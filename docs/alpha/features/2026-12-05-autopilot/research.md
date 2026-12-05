@@ -29,6 +29,14 @@ Fetched from code.claude.com on 2026-12-05.
 
 A background general-purpose subagent spawned a general-purpose subagent, which launched an Explore subagent: no error at either level. Neither nested agent had `AskUserQuestion`; both had `Agent`; both ran in the main checkout (same cwd, HEAD `b35df78`), not a worktree. The middle agent handed back before its child finished, so an orchestrator must wait for each child's completion notification before it goes on. Not shown: SubagentStop at depth 2.
 
+Spike 2, after the build, with `isolation: "worktree"` on the subagent:
+
+- Claude Code put it in `.claude/worktrees/agent-<id>` on branch `worktree-agent-<id>`, at the default branch's commit (`b35df78`), not the session's branch.
+- A Write of a file with an unused import got the post-edit hook's ruff error for that file, which existed only in the worktree, and the SubagentStop hook blocked on it as an untested source change: alpha's hooks checked the worktree.
+- A general-purpose subagent it spawned with no isolation started in the same worktree (same `pwd` and toplevel).
+- The harness refused `git -C <main checkout>` from the isolated agent.
+- The worktree, clean and with no commits, was removed with its branch when the agent finished.
+
 ## 4. Options considered
 
 | Option | What it costs | What it rules out |

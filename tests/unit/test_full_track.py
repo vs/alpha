@@ -165,6 +165,8 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
         assert part in text, part
     finish = text.split("## 6. ")[1]
     assert "Autopilot" in finish and "report" in finish
+    assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
+    assert "`git switch -c`" in mode
 
 
 def test_R8_7_autopilot_converts_a_foreign_plan():
@@ -194,14 +196,9 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     text = _skill("autopilot")
     assert "section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`" in text
     check = _launcher_section(1)
-    for part in (
-        "15 minutes",
-        "built by autopilot",
-        "auto mode",
-        "own checkout",
-        "not to edit",
-    ):
+    for part in ("15 minutes", "git worktree list", "built by autopilot", "auto mode"):
         assert part in check, part
+    assert check.index("15 minutes") < check.index("Whatever matched")
     assert "git worktree add" not in check
     assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
@@ -212,6 +209,8 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "Autopilot mode",
         "can't ask the user",
         "completion",
+        'isolation: "worktree"',
+        "`git switch -c autopilot/<slug> <base>`",
     ):
         assert part in launch, part
 
@@ -228,7 +227,7 @@ def test_R8_8_autopilot_asks_only_at_the_end():
         "blocked",
         "fix check",
         "`Review: not recorded`",
-        "section 5",
+        "a session started in the worktree runs the principles-reviewer",
     ):
         assert part in questions, part
     assert "an open question or a `blocked` line" in _launcher_section(1)
@@ -245,6 +244,8 @@ def test_R8_8_answers_drive_a_rework_run():
         "delete",
         "ledger",
         "never pushes, opens a pull request or merges",
+        "`SendMessage`",
+        "`cleanupPeriodDays`",
     ):
         assert part in rework, part
     mode = _autopilot_mode()

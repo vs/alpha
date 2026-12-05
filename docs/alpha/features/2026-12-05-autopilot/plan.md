@@ -76,7 +76,7 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
   1. In `tests/unit/test_full_track.py`, set `FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]`. In `tests/unit/test_skills.py`, set `TASK_SKILLS = ["do", "brainstorm", "plan", "execute", "autopilot"]`.
   2. Write `test_R8_7_autopilot_launches_one_background_orchestrator`, with `section(n)` returning `## n.`'s text from `_skill("autopilot")`:
      - In the whole text: `"section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`"`.
-     - In section 1: `"15 minutes"`, `"built by autopilot"`, `"auto mode"`, `"own checkout"` and `"not to edit"`, and no `"git worktree add"`.
+     - In section 1: `"15 minutes"`, `"built by autopilot"`, `"auto mode"`, and no `"git worktree add"` (task 6 replaces the checkout assertions).
      - In section 2: `"exactly one background"`, `"general-purpose"`, `"`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`"`, `"Autopilot mode"`, `"can't ask the user"`, `"completion"`.
   3. Write `test_R8_8_autopilot_asks_only_at_the_end`. In section 3, assert: `"ledger"`, `"one round"`, `"`AskUserQuestion`"`, `"four"`, `"provisional"`, `"recommended"`, `"blocked"`, `"fix check"`, `"`Review: not recorded`"`, `"section 5"`. In section 1, assert `"open question"` (a ledger with open questions and no task left goes straight to section 3).
   4. Write `test_R8_8_answers_drive_a_rework_run`. In section 4, assert: `"`Q<n>: answered — <answer> — kept | rework`"`, `"`decision` skill"`, `"again"`, `"delete"` and `"ledger"`, and `"never pushes, opens a pull request or merges"`. In `_skill("execute")`'s Autopilot paragraph, assert `"`## Rework <n>`"` and `"`Task R<m>: complete"`. The last line of the autopilot skill starts with `"**Reply:**"` and contains `"question"`.
@@ -118,4 +118,19 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
   2. Run `uv run pytest tests/unit/test_render_docs.py -q`. Expected: the extended test fails on the missing phrase.
   3. In `src/alpha/render/docs.py` (the `/alpha:brainstorm <task>` bullet, around line 404), end the sentence with: "or `/alpha:autopilot` builds it in the background and asks its questions at the end." In `README.md`, after the paragraph that ends "runs the principles review once at the end.", add one paragraph: pick Autopilot at the plan's approval, or run `/alpha:autopilot <plan file>` on any plan; it builds in the background without asking, then asks what only you can decide and reworks from your answers. In `CLAUDE.md`, line 32, after "then `/alpha:plan` and `/alpha:execute`", add "(or `/alpha:autopilot`, which also takes any plan file)".
   4. Run `uv run pytest -q`. Expected: all pass. Run `mise run check`. Expected: exits 0. This repo's own CONTRIBUTING.md picks the line up at the next `/alpha:update` after the release, as `c9f5ca8` did; it isn't hand-edited (`generated-from-source`).
+  5. Commit by the commit skill.
+
+## Task 6: Run autopilot in its own worktree
+
+`feat(alpha): Run autopilot in its own worktree`
+
+Added after the principles review, at the user's request: each run gets its own worktree so the user's checkout stays free. Spike 2 (research.md section 3) showed alpha's hooks and the orchestrator's subagents follow an isolated subagent's worktree.
+
+- Files: change `skills/autopilot/SKILL.md`, `skills/execute/SKILL.md`, `docs/specification.md`, `specification.md`, `research.md`; test `tests/unit/test_full_track.py`.
+- Interfaces: consumes task 2's report and task 3's launcher. Produces the branch `autopilot/<slug>` (`autopilot/<slug>-<n>` when it exists) at `<base>`, the report lines `Worktree: <path>` and `Branch: <branch>`, and the ledger in the run's worktree.
+- Steps:
+  1. In the launcher test, assert `"git worktree list"` in section 1, the live-run check before `"Whatever matched"`, and `'isolation: "worktree"'` and `` "`git switch -c autopilot/<slug> <base>`" `` in section 2. In the mode test, assert `` "`Worktree: <path>`" `` and `` "`Branch: <branch>`" `` in section 6 and `` "`git switch -c`" `` in the mode. In the rework test, assert `` "`SendMessage`" `` and `` "`cleanupPeriodDays`" `` in section 4. Assert the not-recorded fallback says `"a session started in the worktree runs the principles-reviewer"`. Run `uv run pytest tests/unit/test_full_track.py -q`. Expected: those tests fail on the missing phrases.
+  2. Launcher: find the ledger in any checkout `git worktree list` names; check for a live run before the Status commit; dispatch the orchestrator with `isolation: "worktree"` and a brief that starts with `git switch -c autopilot/<slug> <base>`; read and write the ledger in the run's worktree; continue the same orchestrator with `SendMessage` for a rework, else a new one on the next branch with the ledger copied; tell the user to open the pull request before Claude Code's `cleanupPeriodDays` sweep. Execute's Autopilot mode starts with the brief's `git switch -c` line and reports `Worktree:` and `Branch:`.
+  3. Bring the feature spec (F1, F4, F5, Design, Decisions), research.md and `docs/specification.md` (R8.7, R8.8, the autopilot paragraph) in line.
+  4. Run `uv run pytest tests/unit -q` and `mise run check`. Expected: all pass, exit 0.
   5. Commit by the commit skill.
