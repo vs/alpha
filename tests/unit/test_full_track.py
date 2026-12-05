@@ -130,6 +130,58 @@ def test_R8_6_execute_ends_with_one_principles_review():
     assert "every ruling" in reply and "deferred" in reply
 
 
+def _autopilot_mode() -> str:
+    return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
+
+
+def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
+    text = _skill("execute")
+    mode = _autopilot_mode()
+    for part in (
+        "one task at a time",
+        "`review-change`",
+        "weakened, skipped or edited to pass",
+        "five fix rounds",
+        "writes no code",
+        "never performed or asked about",
+        "risk path",
+        "`Review: not recorded`",
+        "leaves the ledger",
+    ):
+        assert part in mode, part
+    question = (
+        "`Q<n>: Task <N>: <question> — provisional: <what was built>"
+        " — affects: <tasks and commits>`"
+    )
+    for part in (
+        question,
+        "`Task <N>: blocked — <why>`",
+        "**Native.**",
+        "**Subagents.**",
+    ):
+        assert part in text, part
+    finish = text.split("## 6. ")[1]
+    assert "Autopilot" in finish and "report" in finish
+
+
+def test_R8_7_autopilot_converts_a_foreign_plan():
+    text = _skill("execute")
+    mode = _autopilot_mode()
+    for part in (
+        "approved in place",
+        "`source.md`",
+        "docs/alpha/<features|bug-fixes|refactorings|perf>/<YYYY-MM-DD>-<slug>/",
+        "empty or unreadable",
+        "Ruling",
+        "Q<n>",
+    ):
+        assert part in mode, part
+    assert "`converted from <source> by autopilot on <date>`" in text
+    assert "`approved by the user on <date>, built by autopilot`" in text
+    check = text.split("## 1. ")[1].split("\n## ")[0]
+    assert "converted from" in check and "Autopilot" in check
+
+
 @pytest.mark.parametrize("name", FULL_TRACK)
 def test_full_track_credits_superpowers_with_the_full_license(name: str):
     credit = re.search(r"<!--(.*?)-->", _skill(name), re.S)
