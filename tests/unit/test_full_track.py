@@ -167,6 +167,7 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
     assert "Autopilot" in finish and "report" in finish
     assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
     assert "`git switch -c`" in mode
+    assert "the launcher runs section 5" not in mode
 
 
 def test_R8_7_autopilot_converts_a_foreign_plan():
@@ -199,6 +200,8 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     for part in ("15 minutes", "git worktree list", "built by autopilot", "auto mode"):
         assert part in check, part
     assert check.index("15 minutes") < check.index("Whatever matched")
+    bare = next(s for s in _steps(check) if s.startswith("Nothing:"))
+    assert "git worktree list" in bare
     assert "git worktree add" not in check
     assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
@@ -211,8 +214,12 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "completion",
         'isolation: "worktree"',
         "`git switch -c autopilot/<slug> <base>`",
+        "the old ledger's text",
+        "the source's text",
     ):
         assert part in launch, part
+    assert "copy the ledger from" not in launch
+    assert "delete the old ledger's folder" in launch
 
 
 def test_R8_8_autopilot_asks_only_at_the_end():

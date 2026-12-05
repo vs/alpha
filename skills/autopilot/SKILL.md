@@ -42,7 +42,7 @@ Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its sectio
 1. A full-track folder under `docs/alpha/{features,bug-fixes,refactorings,perf}/`: its `plan.md`.
 2. A `plan.md`.
 3. Any other file: passed on for the orchestrator to convert into a folder and a `plan.md`.
-4. Nothing: the folder of the newest ledger in `.claude/alpha/notes/` whose plan's Status says `by autopilot`, else the newest folder with a `plan.md`, as `/alpha:execute` picks it.
+4. Nothing: the folder of the newest ledger in `.claude/alpha/notes/` of any checkout `git worktree list` names whose plan's Status says `by autopilot`, else the newest folder with a `plan.md`, as `/alpha:execute` picks it.
 
 Then the ledger, `.claude/alpha/notes/<slug>/progress.md`, in whichever checkout `git worktree list` names holds it (a run's ledger lives in its worktree):
 
@@ -52,15 +52,15 @@ Then the ledger, `.claude/alpha/notes/<slug>/progress.md`, in whichever checkout
 
 Whatever matched: a draft `plan.md` is passed on for the orchestrator to approve in place; an approved one built native or with subagents gets its Status mode set to `built by autopilot`, committed as a `docs` commit, so Session pickup routes the run back here.
 
-The run gets its own worktree, so this checkout stays the user's: `<base>` is this checkout's HEAD after that commit (the plan's branch, or for a file to convert, wherever the user is), and the build lands on a new branch `autopilot/<slug>`, `<slug>` the folder's name or the source's file name. When that branch exists from an earlier run, use `autopilot/<slug>-<n>`, the next free number, with `<base>` the newest of them, and have the new orchestrator copy the old ledger over (section 2's brief).
+The run gets its own worktree, so this checkout stays the user's: `<base>` is this checkout's HEAD after that commit (the plan's branch, or for a file to convert, wherever the user is), and the build lands on a new branch `autopilot/<slug>`, `<slug>` the folder's name or the source's file name. When that branch exists from an earlier run, use `autopilot/<slug>-<n>`, the next free number, with `<base>` the newest of them, and hand the old ledger to the new orchestrator (section 2).
 
 Unless this session runs in auto mode, warn that a background subagent's permission prompt waits for the user and stalls the run until they answer it. Change no settings.
 
 ## 2. Launch the orchestrator
 
-Dispatch exactly one background general-purpose subagent, on the chat's model, with `isolation: "worktree"`: Claude Code gives it a fresh worktree under `.claude/worktrees/`, its subagents start there too, and alpha's hooks check that worktree. The worktree starts from the default branch, so the brief's first step moves it to `<base>`. The brief, filled in:
+Dispatch exactly one background general-purpose subagent, on the chat's model, with `isolation: "worktree"`: Claude Code gives it a fresh worktree under `.claude/worktrees/`, its subagents start there too, and alpha's hooks check that worktree. The worktree starts from the default branch, so the brief's first step moves it to `<base>`. An isolated agent can't read outside its worktree, so the brief carries what it needs from here: the old ledger's text when the run moves to a new branch, and the source's text when the input is a file to convert (it may be uncommitted, or outside the repo). Once the brief is sent, delete the old ledger's folder, so one ledger names the plan. The brief, filled in:
 
-> You are the orchestrator of an autopilot run, in the worktree you started in. First run `git switch -c autopilot/<slug> <base>` there<, then copy the ledger from `<old ledger path>` to the same path in your worktree>. Read `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` in full and run it in its Autopilot mode on `<folder, plan.md or source file>`. You can't ask the user: every question goes in the ledger as that mode says. Wait for each subagent's completion notification before you go on, and never hand back while one runs. Follow CLAUDE.md, `docs/alpha/principles.toml`, `docs/alpha/specification.md` and `CONTRIBUTING.md`. Hand back the mode's report.
+> You are the orchestrator of an autopilot run, in the worktree you started in. First run `git switch -c autopilot/<slug> <base>` there<, then write this text to `.claude/alpha/notes/<slug>/progress.md`: `<old ledger text>`><; the source plan to convert, named `<file name>`, is: `<source text>`>. Read `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` in full and run it in its Autopilot mode on `<folder, plan.md or source file>`. You can't ask the user: every question goes in the ledger as that mode says. Wait for each subagent's completion notification before you go on, and never hand back while one runs. Follow CLAUDE.md, `docs/alpha/principles.toml`, `docs/alpha/specification.md` and `CONTRIBUTING.md`. Hand back the mode's report.
 
 Then reply and end the turn: the session is the user's again (`never-block-on-the-human`). Its completion arrives later as a notification, and section 3 starts then.
 
@@ -75,7 +75,7 @@ Read the ledger in the worktree the report names (`Worktree: <path>`), not only 
 ## 4. Rework
 
 1. Write `Q<n>: answered — <answer> — kept | rework` in the run's ledger for each answer: `kept` when it confirms the provisional choice, `rework` when it doesn't. An answer that changes what the product does is a `rework` answer; the orchestrator records it with the `decision` skill on the run's branch, the answer being the user's yes, so the spec and the build stay on one branch.
-2. Any `rework` line: continue the same orchestrator with `SendMessage`, so it reworks in its own worktree and ledger; it plans and builds the rework tasks and runs one review and one fix check. When it can't be reached (this session was closed since), launch a new one as section 2 says, on the next `autopilot/<slug>-<n>` branch with the ledger copied over. When it finishes, section 3 again.
+2. Any `rework` line: continue the same orchestrator with `SendMessage`, so it reworks in its own worktree and ledger; it plans and builds the rework tasks and runs one review and one fix check. When it can't be reached (this session was closed since), launch a new one as section 2 says, on the next `autopilot/<slug>-<n>` branch with the ledger's text in its brief. When it finishes, section 3 again.
 3. The loop ends when no question is open and nothing is blocked, or the user says done. Then delete the ledger's folder in the worktree: the git history is the record now.
 
 Autopilot never pushes, opens a pull request or merges: the push or pull request and the merge guard stay the user's, from the run's branch. Removing the worktree is theirs too; Claude Code sweeps leftover agent worktrees after `cleanupPeriodDays`, and the commits stay on the branch, so tell them to open the pull request before then.
