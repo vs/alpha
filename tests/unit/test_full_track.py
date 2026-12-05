@@ -8,7 +8,7 @@ import pytest
 from alpha.cli import PLUGIN_ROOT
 
 SKILLS = PLUGIN_ROOT / "skills"
-FULL_TRACK = ["brainstorm", "plan", "execute"]
+FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]
 
 
 def _skill(name: str) -> str:
@@ -180,6 +180,70 @@ def test_R8_7_autopilot_converts_a_foreign_plan():
     assert "`approved by the user on <date>, built by autopilot`" in text
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "converted from" in check and "Autopilot" in check
+
+
+def _launcher_section(n: int) -> str:
+    return _skill("autopilot").split(f"## {n}. ")[1].split("\n## ")[0]
+
+
+def test_R8_7_autopilot_launches_one_background_orchestrator():
+    text = _skill("autopilot")
+    assert "section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`" in text
+    check = _launcher_section(1)
+    for part in (
+        "15 minutes",
+        "built by autopilot",
+        "auto mode",
+        "own checkout",
+        "not to edit",
+    ):
+        assert part in check, part
+    assert "git worktree add" not in check
+    launch = _launcher_section(2)
+    for part in (
+        "exactly one background",
+        "general-purpose",
+        "`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`",
+        "Autopilot mode",
+        "can't ask the user",
+        "completion",
+    ):
+        assert part in launch, part
+
+
+def test_R8_8_autopilot_asks_only_at_the_end():
+    questions = _launcher_section(3)
+    for part in (
+        "ledger",
+        "one round",
+        "`AskUserQuestion`",
+        "four",
+        "provisional",
+        "recommended",
+        "blocked",
+        "fix check",
+        "`Review: not recorded`",
+        "section 5",
+    ):
+        assert part in questions, part
+    assert "open question" in _launcher_section(1)
+
+
+def test_R8_8_answers_drive_a_rework_run():
+    rework = _launcher_section(4)
+    for part in (
+        "`Q<n>: answered — <answer> — kept | rework`",
+        "`decision` skill",
+        "again",
+        "delete",
+        "ledger",
+        "never pushes, opens a pull request or merges",
+    ):
+        assert part in rework, part
+    mode = _autopilot_mode()
+    assert "`## Rework <n>`" in mode and "`Task R<m>: complete" in mode
+    reply = _skill("autopilot").strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "question" in reply
 
 
 @pytest.mark.parametrize("name", FULL_TRACK)
