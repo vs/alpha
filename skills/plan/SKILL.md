@@ -103,7 +103,7 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
    - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
 
-   Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, without the question.
+   Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
 
    On changes, edit the plan and ask again.
 2. Set its Status, and commit `plan.md` as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).

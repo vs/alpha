@@ -100,7 +100,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     assert "`/alpha:autopilot`" in text.split("## 4. ")[1].split("\n## ")[0]
     assert "built native | with subagents | by autopilot, in a worktree" in template
     mode = text.split("## 4. ")[1].split("\n## ")[0]
-    for part in ("a new worktree", "this checkout", "Autopilot always"):
+    for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
 
 
@@ -128,8 +128,10 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
         "`EnterWorktree`",
         "setup command",
         "linked worktree",
+        "already names `.claude/worktrees/<slug>`",
     ):
         assert part in check, part
+    assert check.index("already names") < check.index("The folder is")
 
 
 def test_R8_6_execute_ends_with_one_principles_review():
