@@ -134,3 +134,18 @@ Added after the principles review, at the user's request: each run gets its own 
   3. Bring the feature spec (F1, F4, F5, Design, Decisions), research.md and `docs/specification.md` (R8.7, R8.8, the autopilot paragraph) in line.
   4. Run `uv run pytest tests/unit -q` and `mise run check`. Expected: all pass, exit 0.
   5. Commit by the commit skill.
+
+## Task 7: Ask where Native and Subagents build
+
+`feat(alpha): Ask where Native and Subagents build`
+
+Added at the user's request after task 6: the plan's approval asks where, not only how, so Native and Subagents can build in a worktree too (spec F11).
+
+- Files: change `skills/plan/SKILL.md`, `skills/execute/SKILL.md`, `skills/brainstorm/SKILL.md`, `docs/specification.md`, `README.md`, `specification.md`; test `tests/unit/test_full_track.py`.
+- Interfaces: consumes the plan Status of task 4. Produces the Status suffix `, in a worktree` or `, in this checkout`, which execute's section 1 reads.
+- Steps:
+  1. Extend `test_R8_3_brainstorm_designs_before_anything_is_built` (the approval step names the plan's approval, not "the branch or the worktree") and `test_R8_4_plan_has_interfaces_expected_output_and_review_focus` (the template's Status ends `by autopilot, in a worktree`; section 4 says `a new worktree`, `this checkout` and `Autopilot always`); write `test_R8_5_execute_builds_in_the_worktree_the_plan_names` (section 1 names `` `in a worktree` ``, `` `git switch <default branch>` ``, `` `git worktree add .claude/worktrees/<slug> <branch>` ``, `` `EnterWorktree` ``, `setup command` and `linked worktree`). Run `uv run pytest tests/unit/test_full_track.py -q`. Expected: the three fail on the missing phrases.
+  2. Plan section 4 asks where after the mode; execute section 1 moves the session into the worktree before the ledger; brainstorm's approval step takes only the branch.
+  3. Bring `docs/specification.md` (plan row, R8.4, R8.5, the plan and execute paragraphs), README.md and the feature spec (F11, Decisions) in line.
+  4. Run `uv run pytest tests/unit -q` and `mise run check`. Expected: all pass, exit 0.
+  5. Commit by the commit skill.

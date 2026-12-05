@@ -158,7 +158,8 @@ spec that names a test for each acceptance check, in a folder named by the
 playbook: `docs/alpha/features/`, `bug-fixes/`, `refactorings/` or `perf/`.
 Once you approve it, `/alpha:plan` writes the plan and asks how to build it:
 native, where Claude builds every task, or with subagents, where a fresh one
-builds each task and another reviews it. Then `/alpha:execute` builds it
+builds each task and another reviews it; and where, in a new worktree so your
+checkout stays free, or in this checkout. Then `/alpha:execute` builds it
 without stopping to check in, keeps a ledger it resumes from, lists every
 call it made on your behalf, and runs the principles review once at the end.
 

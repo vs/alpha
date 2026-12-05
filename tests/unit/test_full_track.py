@@ -49,6 +49,9 @@ def test_R8_3_brainstorm_designs_before_anything_is_built():
     assert "before how" in ask and "one question at a time" in ask
     assert "in a message of their own" in text
     assert "Nothing but the folder is written until the user approves" in text
+    approve = next(s for s in steps if s.startswith("Get the user's approval"))
+    assert "the branch or the worktree" not in approve
+    assert "plan's approval" in approve
     template = text.split("```markdown")[1].split("```")[0]
     assert "| ID | Requirement | Acceptance check | Test |" in template
     for heading in ("Why", "Requirements", "Design", "Decisions", "Out of scope"):
@@ -95,7 +98,10 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     assert "Hand off to `/alpha:execute`" in text
     assert "**Autopilot**" in text
     assert "`/alpha:autopilot`" in text.split("## 4. ")[1].split("\n## ")[0]
-    assert "built native | with subagents | by autopilot" in template
+    assert "built native | with subagents | by autopilot, in a worktree" in template
+    mode = text.split("## 4. ")[1].split("\n## ")[0]
+    for part in ("a new worktree", "this checkout", "Autopilot always"):
+        assert part in mode, part
 
 
 def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
@@ -111,6 +117,19 @@ def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
     assert "one task at a time" in subagents
     assert "`review-change`" in subagents and "five fix rounds" in subagents
     assert "`/alpha:plan`" in text.split("## 1. ")[1].split("\n## ")[0]
+
+
+def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
+    check = _skill("execute").split("## 1. ")[1].split("\n## ")[0]
+    for part in (
+        "`in a worktree`",
+        "`git switch <default branch>`",
+        "`git worktree add .claude/worktrees/<slug> <branch>`",
+        "`EnterWorktree`",
+        "setup command",
+        "linked worktree",
+    ):
+        assert part in check, part
 
 
 def test_R8_6_execute_ends_with_one_principles_review():
