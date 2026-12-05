@@ -71,6 +71,7 @@ No new agent file, no new CLI command and no Python logic beyond the rendered do
 - The live-run guard is a 15-minute ledger age (Claude's call, confirmed).
 - No new agent file: a general-purpose subagent that reads the execute skill (`smallest-change`; Claude's call, confirmed).
 - The orchestrator runs on the chat's model, as `do`'s section 3 says (Claude's call).
+- Plan task 1 (2026-12-05): a principles-reviewer two layers deep records its note (`git notes --ref=alpha-review show HEAD^{tree}` held kind `review` for tree `aea7c51`); the orchestrator runs section 5, and the launcher's run of it stays as the fallback.
 
 ## Out of scope
 
