@@ -83,7 +83,7 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
   5. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: fails with `FileNotFoundError` on `skills/autopilot/SKILL.md`.
   6. Write `skills/autopilot/SKILL.md`: superpowers' credit; the task line `Plan: `$ARGUMENTS``; the four sections by F1, F4 and F5 of the spec, naming (`never-block-on-the-human`) and (`evidence-before-done`) (the ledger, not the report, is the evidence). Section 1 resolves the input in this order:
      - a full-track folder;
-     - a `plan.md`, approved in place when it is a draft; an approved plan's Status mode is set to `built by autopilot`, so pickup routes it back here;
+     - a `plan.md`: a draft is passed on for the orchestrator to approve in place (task 2's mode does it, so one place approves drafts); an approved plan's Status mode is set to `built by autopilot`, so pickup routes it back here;
      - any other file, passed on for conversion;
      - nothing: the newest folder whose plan isn't built.
 
