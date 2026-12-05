@@ -242,6 +242,7 @@ def test_R8_3_the_docs_name_both_tracks(tmp_path: Path):
         line for line in section.splitlines() if "`/alpha:brainstorm <task>`" in line
     )
     assert "`/alpha:plan`" in full and "`/alpha:execute`" in full
+    assert "`/alpha:autopilot`" in full
     docs = out["CLAUDE.md"].split("## Docs\n")[1].split("\n## ")[0]
     spec = next(line for line in docs.splitlines() if "[Specification]" in line)
     for folder in ("features", "bug-fixes", "refactorings", "perf"):

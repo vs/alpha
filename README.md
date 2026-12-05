@@ -162,6 +162,13 @@ builds each task and another reviews it. Then `/alpha:execute` builds it
 without stopping to check in, keeps a ledger it resumes from, lists every
 call it made on your behalf, and runs the principles review once at the end.
 
+Pick Autopilot at the plan's approval, or run `/alpha:autopilot <plan file>`
+on any plan, an alpha one or your own, and walk away. A background
+orchestrator builds every task with a subagent and a reviewer each, never
+asks, and keeps the questions only you can answer, each with the choice it
+built on. When it's done, your session asks them in one round, and your
+answers drive a rework run until the build is what you want.
+
 ## Change it later
 
 ```text
