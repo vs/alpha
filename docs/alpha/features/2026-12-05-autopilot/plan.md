@@ -76,14 +76,14 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
   1. In `tests/unit/test_full_track.py`, set `FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]`. In `tests/unit/test_skills.py`, set `TASK_SKILLS = ["do", "brainstorm", "plan", "execute", "autopilot"]`.
   2. Write `test_R8_7_autopilot_launches_one_background_orchestrator`, with `section(n)` returning `## n.`'s text from `_skill("autopilot")`:
      - In the whole text: `"section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`"`.
-     - In section 1: `"15 minutes"`, `"auto mode"`, `"own checkout"` and `"not to edit"`, and no `"git worktree add"`.
+     - In section 1: `"15 minutes"`, `"built by autopilot"`, `"auto mode"`, `"own checkout"` and `"not to edit"`, and no `"git worktree add"`.
      - In section 2: `"exactly one background"`, `"general-purpose"`, `"`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`"`, `"Autopilot mode"`, `"can't ask the user"`, `"completion"`.
   3. Write `test_R8_8_autopilot_asks_only_at_the_end`. In section 3, assert: `"ledger"`, `"one round"`, `"`AskUserQuestion`"`, `"four"`, `"provisional"`, `"recommended"`, `"blocked"`, `"fix check"`, `"`Review: not recorded`"`, `"section 5"`. In section 1, assert `"open question"` (a ledger with open questions and no task left goes straight to section 3).
   4. Write `test_R8_8_answers_drive_a_rework_run`. In section 4, assert: `"`Q<n>: answered — <answer> — kept | rework`"`, `"`decision` skill"`, `"again"`, `"delete"` and `"ledger"`, and `"never pushes, opens a pull request or merges"`. In `_skill("execute")`'s Autopilot paragraph, assert `"`## Rework <n>`"` and `"`Task R<m>: complete"`. The last line of the autopilot skill starts with `"**Reply:**"` and contains `"question"`.
   5. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: fails with `FileNotFoundError` on `skills/autopilot/SKILL.md`.
   6. Write `skills/autopilot/SKILL.md`: superpowers' credit; the task line `Plan: `$ARGUMENTS``; the four sections by F1, F4 and F5 of the spec, naming (`never-block-on-the-human`) and (`evidence-before-done`) (the ledger, not the report, is the evidence). Section 1 resolves the input in this order:
      - a full-track folder;
-     - a `plan.md`, approved in place when it is a draft;
+     - a `plan.md`, approved in place when it is a draft; an approved plan's Status mode is set to `built by autopilot`, so pickup routes it back here;
      - any other file, passed on for conversion;
      - nothing: the newest folder whose plan isn't built.
 
@@ -100,9 +100,9 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
 - Interfaces: consumes `/alpha:autopilot <folder>` (task 3) and the Status string `built by autopilot` (task 2).
 - Steps:
   1. Extend `test_R8_4_plan_has_interfaces_expected_output_and_review_focus`: assert `"**Autopilot**"` in the text, `"`/alpha:autopilot`"` in section 4, and `"built native | with subagents | by autopilot"` in the template.
-  2. Extend `test_pause_and_pickup_share_the_resume_note`: assert `"`/alpha:autopilot`"` and `"built by autopilot"` in the pickup playbook, and `"`/alpha:autopilot`"` in the pause playbook.
+  2. Extend `test_pause_and_pickup_share_the_resume_note`: assert `"`/alpha:autopilot`"` and `"by autopilot"` in the pickup playbook, and `"`/alpha:autopilot`"` in the pause playbook.
   3. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_do_skill.py -q`. Expected: the two extended tests fail on the missing phrases.
-  4. In `skills/plan/SKILL.md` section 4, add the third bullet `**Autopilot**`: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the queued questions only when it's done; your session stays free. Picking it hands off to `/alpha:autopilot` with the folder instead of `/alpha:execute`. Template Status: `built native | with subagents | by autopilot`. In `session-pickup.md` step 5, a ledger whose plan's Status says `built by autopilot` goes to `/alpha:autopilot`. In `pause.md` step 3, an autopilot run's ledger resumes with `/alpha:autopilot`.
+  4. In `skills/plan/SKILL.md` section 4, add the third bullet `**Autopilot**`: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the queued questions only when it's done; your session stays free. Picking it hands off to `/alpha:autopilot` with the folder instead of `/alpha:execute`. Template Status: `built native | with subagents | by autopilot`. In `session-pickup.md` step 5, a ledger whose plan's Status says `by autopilot` (built or converted) goes to `/alpha:autopilot`. In `pause.md` step 3, an autopilot run's ledger resumes with `/alpha:autopilot`.
   5. In `docs/specification.md`: the `plan` row of the skills table and R8.4 name the third choice; the `plan` paragraph names it; the `do` paragraph's Session pickup sentence names autopilot ledgers.
   6. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_do_skill.py tests/unit/test_skills.py -q`. Expected: all pass. Run `mise run check`. Expected: exits 0.
   7. Commit by the commit skill.
