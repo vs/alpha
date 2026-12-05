@@ -183,6 +183,7 @@ def test_R8_7_autopilot_converts_a_foreign_plan():
     assert "`approved by the user on <date>, built by autopilot`" in text
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "converted from" in check and "Autopilot" in check
+    assert "Convert first" in check and "approved in place" not in check
 
 
 def _launcher_section(n: int) -> str:
@@ -202,6 +203,7 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     ):
         assert part in check, part
     assert "git worktree add" not in check
+    assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
     for part in (
         "exactly one background",
@@ -229,7 +231,9 @@ def test_R8_8_autopilot_asks_only_at_the_end():
         "section 5",
     ):
         assert part in questions, part
-    assert "open question" in _launcher_section(1)
+    assert "an open question or a `blocked` line" in _launcher_section(1)
+    done = next(s for s in _steps(questions) if s.startswith("No open question"))
+    assert "delete" in done
 
 
 def test_R8_8_answers_drive_a_rework_run():

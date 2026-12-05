@@ -37,7 +37,7 @@ Folder: `$ARGUMENTS`
 
 ## 1. Check the project, the plan and the ledger
 
-Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its section 3 rules throughout; section 5 here replaces Done's step 4. The folder is the one named, else the newest under `docs/alpha/{features,bug-fixes,refactorings,perf}/` with an approved `plan.md`. With no `plan.md`, or one whose Status isn't `approved by the user on <date>`, say which and that `/alpha:plan` makes it, and stop; in Autopilot mode a Status of `converted from <source> by autopilot on <date>`, or one `/alpha:autopilot` approved in place, counts as approved. Work on the branch the spec was committed on (`do`'s section 3, Branch).
+Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its section 3 rules throughout; section 5 here replaces Done's step 4. The folder is the one named, else the newest under `docs/alpha/{features,bug-fixes,refactorings,perf}/` with an approved `plan.md`. With no `plan.md`, or one whose Status isn't `approved by the user on <date>`, say which and that `/alpha:plan` makes it, and stop. In Autopilot mode, do section 3's Convert first before this check: a draft or a foreign source is converted, not stopped on, and a Status of `converted from <source> by autopilot on <date>` counts as approved. Work on the branch the spec was committed on (`do`'s section 3, Branch).
 
 The ledger is `.claude/alpha/notes/<slug>/progress.md`, `<slug>` the folder's name: gitignored, and the one place under `.claude/alpha/` the hooks let you write. Your conversation doesn't survive compaction; the ledger and `git log` do, so trust them over what you remember.
 

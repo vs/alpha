@@ -40,15 +40,17 @@ Plan: `$ARGUMENTS`
 Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its section 3 rules throughout. Resolve the input; the first match wins:
 
 1. A full-track folder under `docs/alpha/{features,bug-fixes,refactorings,perf}/`: its `plan.md`.
-2. A `plan.md`. A draft is passed on: the orchestrator approves it in place. An approved plan built native or with subagents gets its Status mode set to `built by autopilot`, committed as a `docs` commit, so Session pickup routes the run back here.
+2. A `plan.md`.
 3. Any other file: passed on for the orchestrator to convert into a folder and a `plan.md`.
 4. Nothing: the folder of the newest ledger in `.claude/alpha/notes/` whose plan's Status says `by autopilot`, else the newest folder with a `plan.md`, as `/alpha:execute` picks it.
+
+Whatever matched: a draft `plan.md` is passed on for the orchestrator to approve in place; an approved one built native or with subagents gets its Status mode set to `built by autopilot`, committed as a `docs` commit, so Session pickup routes the run back here.
 
 Then the ledger, `.claude/alpha/notes/<slug>/progress.md`, when there is one:
 
 - It changed in the last 15 minutes (`find <ledger> -mmin -15` prints it): a run looks live. Say so and stop; two orchestrators on one ledger corrupt it. Once its session is closed and the ledger is older, run `/alpha:autopilot <folder>` again to resume.
 - Its first line names another plan: it isn't yours; leave it, tell the user, and stop.
-- Every task has a `complete` or `blocked` line and an open question is left (a `Q<n>:` line with no `Q<n>: answered` line): go straight to section 3.
+- Every task has a `complete` or `blocked` line and an open question or a `blocked` line is left (an open question is a `Q<n>:` line with no `Q<n>: answered` line): go straight to section 3, so a blocked task reaches the user instead of five more fix rounds.
 
 The run uses this session's own checkout, on the plan's branch (`do`'s section 3, Branch); a converted plan with no branch gets `git switch -c <slug>`, `<slug>` from the source's file name, when the checkout is on the default branch with a clean tree. Never a separate worktree: the hooks find the project from the session's cwd, so a run elsewhere would point the guards, the Stop checks and the reviewer at the wrong tree. To keep the main checkout free, the user starts this session in a worktree. Tell them not to edit this checkout until the run ends.
 
@@ -68,7 +70,7 @@ Read the ledger, not only the report: the report is a summary, the ledger and `g
 
 1. When the report says `Review: not recorded` (no note on HEAD's tree), run execute's section 5 from this session first: the full suites, the principles-reviewer, its fixes and the fix check. A finding it leaves open on a risk path becomes a question.
 2. Ask every open question in one round: `AskUserQuestion`, at most four per dialog, each with its provisional choice as the first, recommended option and what it affects in that option's description; the rest in further dialogs, back to back. With them, show each blocked task and why, and what the fix check left open, with its fix or the case for accepting it. An instruction about a blocked task is an answer too.
-3. No open question and nothing blocked: go to the reply.
+3. No open question and nothing blocked: delete the ledger's folder, as section 4 step 3 says, and go to the reply.
 
 ## 4. Rework
 

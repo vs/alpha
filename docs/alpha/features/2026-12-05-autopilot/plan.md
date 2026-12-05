@@ -83,11 +83,11 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
   5. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: fails with `FileNotFoundError` on `skills/autopilot/SKILL.md`.
   6. Write `skills/autopilot/SKILL.md`: superpowers' credit; the task line `Plan: `$ARGUMENTS``; the four sections by F1, F4 and F5 of the spec, naming (`never-block-on-the-human`) and (`evidence-before-done`) (the ledger, not the report, is the evidence). Section 1 resolves the input in this order:
      - a full-track folder;
-     - a `plan.md`: a draft is passed on for the orchestrator to approve in place (task 2's mode does it, so one place approves drafts); an approved plan's Status mode is set to `built by autopilot`, so pickup routes it back here;
+     - a `plan.md`;
      - any other file, passed on for conversion;
      - nothing: the newest folder whose plan isn't built.
 
-     A ledger with open questions and no task left goes to section 3. The skill is at most 150 lines.
+     Whatever matched, a draft `plan.md` is passed on for the orchestrator to approve in place (task 2's mode does it, so one place approves drafts), and an approved one gets its Status mode set to `built by autopilot`, so pickup routes it back here. A ledger with an open question or a `blocked` line and no task left goes to section 3. The skill is at most 150 lines.
   7. In `docs/specification.md`: add an `autopilot` row to the skills table after `execute`; append the launcher test to R8.7's tests and add F1's acceptance to it; add row R8.8 ("autopilot asks only when the run is done, and reworks from the answers", acceptance from F4 and F5, the two R8_8 tests); add an `autopilot` paragraph under "update, do and the full track"; add `autopilot` to the `skills/` line of the layout block.
   8. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: all pass. Run `mise run check`. Expected: exits 0.
   9. Commit by the commit skill.
