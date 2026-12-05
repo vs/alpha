@@ -93,6 +93,9 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     assert "with your recommendation" in text
     assert "`/alpha:brainstorm`" in text.split("## 1. ")[1].split("\n## ")[0]
     assert "Hand off to `/alpha:execute`" in text
+    assert "**Autopilot**" in text
+    assert "`/alpha:autopilot`" in text.split("## 4. ")[1].split("\n## ")[0]
+    assert "built native | with subagents | by autopilot" in template
 
 
 def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():

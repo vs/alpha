@@ -126,3 +126,5 @@ def test_pause_and_pickup_share_the_resume_note():
     assert ledger in _playbook("pause.md")
     pickup = _playbook("session-pickup.md")
     assert ledger in pickup and "`/alpha:execute`" in pickup
+    assert "`/alpha:autopilot`" in pickup and "by autopilot" in pickup
+    assert "`/alpha:autopilot`" in _playbook("pause.md")
