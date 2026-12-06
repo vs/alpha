@@ -403,7 +403,9 @@ def _workflow_section(a: Answers) -> list[str]:
         "into the work, with no spec files.",
         "- `/alpha:brainstorm <task>` starts the full track: research and a design "
         "spec the user approves, then `/alpha:plan` writes the plan and "
-        "`/alpha:execute` builds it and runs the principles review.",
+        "`/alpha:execute` builds it and runs the principles review, or "
+        "`/alpha:autopilot` builds it in the background and asks its questions "
+        "at the end.",
         "- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` "
         "switches them back on; `/alpha:purge` removes alpha in one commit.",
     ]

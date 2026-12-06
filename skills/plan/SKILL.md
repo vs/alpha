@@ -58,7 +58,7 @@ Plan shape:
 ```markdown
 # <Title>: plan
 
-Status: draft | approved by the user on YYYY-MM-DD, built native | with subagents
+Status: draft | approved by the user on YYYY-MM-DD, built native | with subagents | by autopilot, in a worktree | in this checkout
 Spec: specification.md · Research: research.md
 
 <Goal in one sentence; the approach in two or three. Which tasks depend on which.>
@@ -98,12 +98,15 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 
 ## 4. Approval and the mode
 
-1. Get the user's approval of the plan, every time, and their choice of how to build it. Show the plan's path and its tasks in one line each, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
+1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path and its tasks in one line each, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
    - **Native**: you build every task yourself in this session, test-first, with a ledger. Cheapest and fastest.
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
+   - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
+
+   Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
 
    On changes, edit the plan and ask again.
 2. Set its Status, and commit `plan.md` as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
-3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other.
+3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other. With Autopilot, hand off to `/alpha:autopilot` with the folder instead: invoke the `alpha:autopilot` skill.
 
-**Reply:** the plan's path, its tasks in one line each, the Review Focus, the mode the user chose, and the hand-off to `/alpha:execute`.
+**Reply:** the plan's path, its tasks in one line each, the Review Focus, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.

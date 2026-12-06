@@ -8,7 +8,7 @@ import pytest
 from alpha.cli import PLUGIN_ROOT
 
 SKILLS = PLUGIN_ROOT / "skills"
-FULL_TRACK = ["brainstorm", "plan", "execute"]
+FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]
 
 
 def _skill(name: str) -> str:
@@ -49,6 +49,9 @@ def test_R8_3_brainstorm_designs_before_anything_is_built():
     assert "before how" in ask and "one question at a time" in ask
     assert "in a message of their own" in text
     assert "Nothing but the folder is written until the user approves" in text
+    approve = next(s for s in steps if s.startswith("Get the user's approval"))
+    assert "the branch or the worktree" not in approve
+    assert "plan's approval" in approve
     template = text.split("```markdown")[1].split("```")[0]
     assert "| ID | Requirement | Acceptance check | Test |" in template
     for heading in ("Why", "Requirements", "Design", "Decisions", "Out of scope"):
@@ -93,6 +96,12 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     assert "with your recommendation" in text
     assert "`/alpha:brainstorm`" in text.split("## 1. ")[1].split("\n## ")[0]
     assert "Hand off to `/alpha:execute`" in text
+    assert "**Autopilot**" in text
+    assert "`/alpha:autopilot`" in text.split("## 4. ")[1].split("\n## ")[0]
+    assert "built native | with subagents | by autopilot, in a worktree" in template
+    mode = text.split("## 4. ")[1].split("\n## ")[0]
+    for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
+        assert part in mode, part
 
 
 def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
@@ -108,6 +117,21 @@ def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
     assert "one task at a time" in subagents
     assert "`review-change`" in subagents and "five fix rounds" in subagents
     assert "`/alpha:plan`" in text.split("## 1. ")[1].split("\n## ")[0]
+
+
+def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
+    check = _skill("execute").split("## 1. ")[1].split("\n## ")[0]
+    for part in (
+        "`in a worktree`",
+        "`git switch <default branch>`",
+        "`git worktree add .claude/worktrees/<slug> <branch>`",
+        "`EnterWorktree`",
+        "setup command",
+        "linked worktree",
+        "already names `.claude/worktrees/<slug>`",
+    ):
+        assert part in check, part
+    assert check.index("already names") < check.index("The folder is")
 
 
 def test_R8_6_execute_ends_with_one_principles_review():
@@ -128,6 +152,134 @@ def test_R8_6_execute_ends_with_one_principles_review():
     reply = text.strip().splitlines()[-1]
     assert reply.startswith("**Reply:**")
     assert "every ruling" in reply and "deferred" in reply
+
+
+def _autopilot_mode() -> str:
+    return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
+
+
+def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
+    text = _skill("execute")
+    mode = _autopilot_mode()
+    for part in (
+        "one task at a time",
+        "`review-change`",
+        "weakened, skipped or edited to pass",
+        "five fix rounds",
+        "writes no code",
+        "never performed or asked about",
+        "risk path",
+        "`Review: not recorded`",
+        "leaves the ledger",
+    ):
+        assert part in mode, part
+    question = (
+        "`Q<n>: Task <N>: <question> — provisional: <what was built>"
+        " — affects: <tasks and commits>`"
+    )
+    for part in (
+        question,
+        "`Task <N>: blocked — <why>`",
+        "**Native.**",
+        "**Subagents.**",
+    ):
+        assert part in text, part
+    finish = text.split("## 6. ")[1]
+    assert "Autopilot" in finish and "report" in finish
+    assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
+    assert "`git switch -c`" in mode
+    assert "the launcher runs section 5" not in mode
+
+
+def test_R8_7_autopilot_converts_a_foreign_plan():
+    text = _skill("execute")
+    mode = _autopilot_mode()
+    for part in (
+        "approved in place",
+        "`source.md`",
+        "docs/alpha/<features|bug-fixes|refactorings|perf>/<YYYY-MM-DD>-<slug>/",
+        "empty or unreadable",
+        "Ruling",
+        "Q<n>",
+    ):
+        assert part in mode, part
+    assert "`converted from <source> by autopilot on <date>`" in text
+    assert "`approved by the user on <date>, built by autopilot`" in text
+    check = text.split("## 1. ")[1].split("\n## ")[0]
+    assert "converted from" in check and "Autopilot" in check
+    assert "Convert first" in check and "approved in place" not in check
+
+
+def _launcher_section(n: int) -> str:
+    return _skill("autopilot").split(f"## {n}. ")[1].split("\n## ")[0]
+
+
+def test_R8_7_autopilot_launches_one_background_orchestrator():
+    text = _skill("autopilot")
+    assert "section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`" in text
+    check = _launcher_section(1)
+    for part in ("15 minutes", "git worktree list", "built by autopilot", "auto mode"):
+        assert part in check, part
+    assert check.index("15 minutes") < check.index("Whatever matched")
+    bare = next(s for s in _steps(check) if s.startswith("Nothing:"))
+    assert "git worktree list" in bare
+    assert "git worktree add" not in check
+    assert not [s for s in _steps(check) if "built by autopilot" in s]
+    launch = _launcher_section(2)
+    for part in (
+        "exactly one background",
+        "general-purpose",
+        "`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`",
+        "Autopilot mode",
+        "can't ask the user",
+        "completion",
+        'isolation: "worktree"',
+        "`git switch -c autopilot/<slug> <base>`",
+        "the old ledger's text",
+        "the source's text",
+    ):
+        assert part in launch, part
+    assert "copy the ledger from" not in launch
+    assert "delete the old ledger's folder" in launch
+
+
+def test_R8_8_autopilot_asks_only_at_the_end():
+    questions = _launcher_section(3)
+    for part in (
+        "ledger",
+        "one round",
+        "`AskUserQuestion`",
+        "four",
+        "provisional",
+        "recommended",
+        "blocked",
+        "fix check",
+        "`Review: not recorded`",
+        "a session started in the worktree runs the principles-reviewer",
+    ):
+        assert part in questions, part
+    assert "an open question or a `blocked` line" in _launcher_section(1)
+    done = next(s for s in _steps(questions) if s.startswith("No open question"))
+    assert "delete" in done
+
+
+def test_R8_8_answers_drive_a_rework_run():
+    rework = _launcher_section(4)
+    for part in (
+        "`Q<n>: answered — <answer> — kept | rework`",
+        "`decision` skill",
+        "again",
+        "delete",
+        "ledger",
+        "never pushes, opens a pull request or merges",
+        "`SendMessage`",
+        "`cleanupPeriodDays`",
+    ):
+        assert part in rework, part
+    mode = _autopilot_mode()
+    assert "`## Rework <n>`" in mode and "`Task R<m>: complete" in mode
+    reply = _skill("autopilot").strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "question" in reply
 
 
 @pytest.mark.parametrize("name", FULL_TRACK)
