@@ -737,7 +737,8 @@ def test_unchanged_tree_reuses_command_results(project: Project) -> None:
     project.write("api/tests/test_a.py", "x\n")
     first = reason(run(project))
     second = reason(run(project))
-    assert first == second and "api: typecheck failed" in first
+    assert "api: typecheck failed" in first
+    assert second.replace(f" {stop_checks.CACHED}", "").replace("2 of", "1 of") == first
     marker = project.root / "t.marker"
     assert marker.read_text() == "x"
     project.write("api/src/a.py", "y\n")
@@ -1141,7 +1142,8 @@ def test_cached_failed_repo_check_is_reported_without_rerunning(
     env = fake_mise(project, code=2)
     first = reason(run_with(project, env))
     second = reason(run_with(project, env))
-    assert first == second and "repo check typos failed" in first
+    assert "repo check typos failed" in first
+    assert second.replace(f" {stop_checks.CACHED}", "").replace("2 of", "1 of") == first
     assert len(calls(project)) == 1
 
 
@@ -1352,3 +1354,169 @@ def test_R17_1_not_code_runs_no_test_suite(project: Project) -> None:
     proc = project.run_tests()
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == "tests passed: no component changed\n"
+
+
+def mise_failing_while(project: Project, cause: str) -> dict[str, str | None]:
+    """A `mise` whose every check fails while `cause` exists, as agnix fails on
+    a SKILL.md anywhere in the tree."""
+    script = project.write(
+        "fake-bin/mise",
+        f'#!/bin/sh\n[ -e "{project.root / cause}" ] && exit 2\nexit 0\n',
+    )
+    script.chmod(0o755)
+    return {"PATH": f"{script.parent}:{os.environ['PATH']}"}
+
+
+def test_a_repo_check_failure_goes_with_its_cause_outside_the_globs(
+    project: Project,
+) -> None:
+    enable_repo_checks(project, "agent-config")
+    commit_all(project)
+    project.write("CLAUDE.md", "# Project\n")  # what the check's globs match
+    project.write("viewer/skills/x/SKILL.md", "no frontmatter\n")  # what it reads
+    env = mise_failing_while(project, "viewer/skills/x/SKILL.md")
+    assert "repo check agent-config failed" in reason(run_with(project, env))
+    shutil.rmtree(project.root / "viewer")
+    proc = run_with(project, env)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+
+def test_an_untracked_dependency_folder_is_named_once_and_never_scanned(
+    project: Project,
+) -> None:
+    enable_repo_checks(project, "markdown")
+    commit_all(project)
+    project.write("viewer/node_modules/js-tokens/index.js", f'k = "{AWS_KEY}"\n')
+    project.write("viewer/node_modules/js-tokens/LICENSE.md", "MIT\n")
+    project.write("api/.venv/pyvenv.cfg", "home = /usr\n")
+    project.write("api/.venv/lib/site.py", f'k = "{AWS_KEY}"\n')
+    project.write("README.md", "hello\n")
+    env = fake_mise(project)
+    text = reason(run_with(project, env))
+    assert "looks like a secret" not in text
+    assert (
+        "untracked dependency folder viewer/node_modules: delete it or ignore it"
+        in text
+    )
+    assert "untracked dependency folder api/.venv: delete it or ignore it" in text
+    assert text.count("viewer/node_modules") == 1 and text.count("api/.venv") == 1
+    assert calls(project) == []  # its tools would read every file in them
+    project.write(".gitignore", "node_modules/\n.venv/\n")
+    proc = run_with(project, env)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    assert calls(project) == ["run check:markdown"]
+
+
+def test_a_folder_named_like_a_dependency_folder_without_its_marker_is_checked(
+    project: Project,
+) -> None:
+    commit_all(project)
+    project.write("api/src/target/keys.txt", f"key = {AWS_KEY}\n")
+    assert "api/src/target/keys.txt:1: looks like a secret" in reason(run(project))
+
+
+def test_dependency_folders_leave_the_cache_key_alone(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    project.write(".gitignore", "node_modules/\n")
+    assert run(project).stdout == ""
+    (project.root / ".gitignore").unlink()
+    project.write("api/node_modules/pkg/index.js", "x\n")
+    reason(run(project))  # the folder blocks, but the typecheck isn't rerun
+    assert (project.root / "t.marker").read_text() == "x"
+
+
+def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> None:
+    gone = {"key": "k", "problems": ["viewer: lint failed"]}
+    cache = project.write(
+        ".claude/alpha/state/stop-cache.json",
+        json.dumps({"viewer": gone, "test:viewer": gone, "repo:old": gone}),
+    )
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    assert run(project).stdout == ""
+    assert set(json.loads(cache.read_text())) == {"api"}
+
+
+def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
+    project.set_commands("api", typecheck=FAIL)
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    first = reason(run(project))
+    assert first.startswith("alpha checks before stopping (attempt 1 of 3):\n")
+    assert "cached" not in first
+    second = reason(run(project))
+    assert second.startswith("alpha checks before stopping (attempt 2 of 3):\n")
+    assert (
+        "api: typecheck failed (" + FAIL + ") [cached: nothing it reads changed "
+        "since this result; it reruns when a file it reads changes]"
+    ) in second
+
+
+def test_a_test_pass_recorded_during_a_stop_survives_it(
+    project: Project, monkeypatch: Any
+) -> None:
+    """`stop_checks.py tests` runs beside the Stop hook: the pass it records
+    while a repository check runs isn't overwritten when that check's result
+    is saved."""
+    enable_repo_checks(project, "typos")
+    commit_all(project)
+    project.write("README.md", "hello\n")
+    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    passed: dict[str, Any] = {"test:api": {"key": "k", "problems": []}}
+
+    def tests_finish_meanwhile(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        cache.write_text(json.dumps(passed))
+        return "ok", ""
+
+    monkeypatch.setattr(stop_checks, "run_step", tests_finish_meanwhile)
+    data = project.principles()
+    assert (
+        stop_checks.repo_check_problems(
+            project.root, data, ["README.md"], time.monotonic() + 100
+        )
+        == []
+    )
+    assert set(json.loads(cache.read_text())) == {"test:api", "repo:typos"}
+
+
+def test_a_test_pass_outlives_history_edits_that_keep_the_files(
+    project: Project,
+) -> None:
+    project.set_commands("api", test=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.git("switch", "-q", "-c", "feature")
+    project.write("api/src/a.py", "x\n")
+    project.write("api/src/b.py", "x\n")
+    commit_all(project)
+    assert project.run_tests().returncode == 0
+    project.git("commit", "-q", "--amend", "-m", "feat: Reword")
+    project.git("reset", "-q", "--soft", "main")
+    project.git("commit", "-q", "-m", "feat: Squash")
+    assert project.run_tests().returncode == 0
+    assert marks(project, "t.marker") == 1
+
+
+def test_a_test_pass_ends_with_a_change_to_a_shared_root_manifest(
+    project: Project,
+) -> None:
+    """A workspace member's suite reads the root Cargo.toml and Cargo.lock,
+    which lie outside its folder."""
+    data = project.principles()
+    for comp in data["components"]:
+        if comp["name"] == "api":
+            comp["manifests"].append("Cargo.toml")
+            comp["commands"]["test"] = marker_cmd("../t.marker")
+    project.write_principles(data)
+    project.write("Cargo.toml", "[workspace]\n")
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    assert project.run_tests().returncode == 0
+    project.write("Cargo.toml", '[workspace]\nmembers = ["api"]\n')
+    assert stop_checks.untested_blocker(project.root, project.principles())
+    assert project.run_tests().returncode == 0
+    assert marks(project, "t.marker") == 2

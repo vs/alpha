@@ -42,7 +42,6 @@ class Workspace:
 
     root_templates: dict[str, str]
     member_templates: dict[str, str]
-    root_ignores: list[str]
     member_ignores: list[str]
     # A rule here replaces the recipe's rule of the same id for a member.
     rules: list[StackRule]
@@ -78,6 +77,10 @@ class Recipe:
     # Runs an existing repo's own tools: no templates or
     # bootstrap of its own, proven on the repo's code.
     adopted: bool = False
+    # The folders its package manager or build fills, each with the file that
+    # marks one ("" when the name is enough): ignored at any depth, and never
+    # read by the Stop checks when git doesn't ignore them.
+    dependency_folders: Mapping[str, str] = field(default_factory=lambda: {})
 
 
 class RecipeError(AnswersError):
@@ -98,6 +101,7 @@ _RECIPE_KEYS = frozenset(
         "test_globs",
         "exclude_globs",
         "ignores",
+        "dependency_folders",
         "allow",
         "why",
         "ci",
@@ -369,7 +373,7 @@ def _workspace(
     if not isinstance(value, dict):
         raise _fail(where, "must be a table", "Give files and member_files")
     data = cast("dict[str, object]", value)
-    keys = ("files", "member_files", "root_ignores", "member_ignores", "rules")
+    keys = ("files", "member_files", "member_ignores", "rules")
     _unknown(data, keys, where)
     read: dict[str, dict[str, str]] = {}
     for key in ("files", "member_files"):
@@ -386,7 +390,6 @@ def _workspace(
     return Workspace(
         root_templates=read["files"],
         member_templates=read["member_files"],
-        root_ignores=_texts(data.get("root_ignores", []), f"{where}.root_ignores"),
         member_ignores=_texts(
             data.get("member_ignores", []), f"{where}.member_ignores"
         ),
@@ -408,6 +411,22 @@ def _detect(value: object, where: str) -> tuple[str, ...]:
                 'Name the file itself, e.g. "Cargo.toml": its folder is the component',
             )
     return tuple(markers)
+
+
+def _dependency_folders(value: object, where: str) -> dict[str, str]:
+    folders = _mapping(value, where)
+    for name, marker in folders.items():
+        _one_line(name, where)
+        _one_line(marker, f"{where}.{name}")
+        names = [name, marker] if marker else [name]
+        if any(not n or "/" in n or set(n) & _GLOB_CHARS for n in names):
+            raise _fail(
+                f"{where}.{name}",
+                "must map a folder's plain name to a plain file name",
+                'Write e.g. {"target": "CACHEDIR.TAG"}, or "" for the file when '
+                "the folder's name is enough",
+            )
+    return folders
 
 
 def recipe_from_data(
@@ -653,6 +672,9 @@ def recipe_from_data(
         baselines=_baselines(data.get("baseline", {}), f"{where}.baseline", commands),
         detect=_detect(data.get("detect", {}), f"{where}.detect"),
         adopted=adopted,
+        dependency_folders=_dependency_folders(
+            data.get("dependency_folders", {}), f"{where}.dependency_folders"
+        ),
     )
 
 
@@ -667,6 +689,7 @@ _INHERITED = (
     "test_globs",
     "exclude_globs",
     "ignores",
+    "dependency_folders",
     "allow",
     "ci",
     "dependabot",

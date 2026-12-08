@@ -6,7 +6,8 @@ bootstrap = [
   "pnpm pkg set packageManager=pnpm@$(pnpm --version)",
 ]
 lockfiles = ["pnpm-lock.yaml"]
-ignores = ["node_modules/", "dist/", "coverage/"]
+ignores = ["dist/", "coverage/"]
+dependency_folders = { node_modules = "" }
 # --coverage.include lists the files no test imports too (vitest reports only
 # imported files otherwise), so an untested new file counts as uncovered. The
 # excludes are needed because vitest's defaults don't cover config files, and a

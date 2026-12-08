@@ -259,6 +259,9 @@ def test_kit_recipes_carry_stack_rules():
         ({"source_globs": ["./src/**"]}, r"recipes\.shell\.source_globs\[0\]"),
         ({"lockfiles": ["/abs.lock"]}, r"recipes\.shell\.lockfiles\[0\]"),
         ({"ignores": ["/out"]}, r"recipes\.shell\.ignores\[0\]"),
+        ({"dependency_folders": ["out"]}, r"recipes\.shell\.dependency_folders"),
+        ({"dependency_folders": {"a/b": ""}}, r"dependency_folders\.a/b: .*plain"),
+        ({"dependency_folders": {"out": "*.tag"}}, r"dependency_folders\.out"),
         ({"why": {"tool": 3}}, r"recipes\.shell\.why"),
         (
             {"ci__steps": [{"uses": "owner/repo@main"}]},
@@ -292,6 +295,7 @@ def test_malformed_recipes_name_the_field(changes: dict[str, Any], where: str):
     ("changes", "where"),
     [
         ({"ignores": ["out/\nsecret"]}, r"recipes\.shell\.ignores\[0\]"),
+        ({"dependency_folders": {"o\nut": ""}}, r"recipes\.shell\.dependency_folders"),
         ({"source_globs": ["src/**\n"]}, r"recipes\.shell\.source_globs\[0\]"),
         ({"bootstrap": ["a\nb"]}, r"recipes\.shell\.bootstrap\[0\]"),
         ({"commands__test": "sh a\nsh b"}, r"recipes\.shell\.commands\.test"),
