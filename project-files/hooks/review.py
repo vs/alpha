@@ -606,7 +606,10 @@ def brief(root: Path) -> str:
         accepts = accepts_since(root, base)
         if accepts:
             lines += ["", "## Accepts trailers since the review", "", *accepts]
-    noted = untested.notes(root)
+    main = main_base(root)
+    if main:
+        untested.forget_merged(root, _blobs(root, main))
+    noted = {p: r for p, r in untested.notes(root).items() if p in shown}
     if noted:
         lines += [
             "",
@@ -614,7 +617,7 @@ def brief(root: Path) -> str:
             "",
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(noted.items())]
-    no_docs = untested.notes(root, "docs")
+    no_docs = {p: r for p, r in untested.notes(root, "docs").items() if p in shown}
     if no_docs:
         lines += [
             "",

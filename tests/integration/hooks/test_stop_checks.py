@@ -33,6 +33,13 @@ def commit_all(project: Project) -> None:
     project.git("commit", "-q", "-m", "chore: Baseline")
 
 
+def on_a_branch(project: Project, rel: str) -> None:
+    """Commit one file on a feature branch, so the review brief reviews it."""
+    project.git("switch", "-q", "-c", "feature")
+    project.git("add", "--", rel)
+    project.git("commit", "-q", "-m", f"feat: Change {rel}")
+
+
 def run(project: Project) -> subprocess.CompletedProcess[str]:
     return project.run_hook("stop_checks.py", PAYLOAD)
 
@@ -111,6 +118,7 @@ def test_R12_6_an_untested_note_holds_until_the_file_changes(
     assert untested.notes(project.root) == {"api/src/app.py": "renames a constant only"}
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    on_a_branch(project, "api/src/app.py")
     assert (
         "## Source changes Claude says need no test (check each reason)\n\n"
         "- api/src/app.py: renames a constant only" in review.brief(project.root)
@@ -401,6 +409,7 @@ def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
     assert done.returncode == 0, done.stderr
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    on_a_branch(project, "api/src/a.py")
     assert (
         "## Changes Claude says need no doc update (check each reason)\n\n"
         "- api/src/a.py: moves dispatch only" in review.brief(project.root)

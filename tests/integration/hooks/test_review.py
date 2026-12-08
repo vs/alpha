@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import review
+import untested
 from helpers import show_signatures
 
 from .conftest import Project
@@ -266,6 +267,44 @@ def test_R10_3_the_brief_names_deleted_files_without_their_text(
     diff = text.split("## Diff")[1]
     assert "diff --git a/api/src/c.py b/api/src/c.py" in diff
     assert "viewerText" not in diff and "gone_text" not in diff
+
+
+def test_the_brief_lists_notes_only_for_the_files_it_reviews(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project.root)
+    project.write(".gitignore", ".claude/alpha/state/\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    untested.note(project.root, "renames a field only", ["api/src/a.py"])
+    untested.note(project.root, "internal change only", ["api/src/a.py"], "docs")
+    reviewed(project)
+    commit(project, "api/src/c.py")
+    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    text = review.brief(project.root)
+    assert "- api/src/c.py: wiring only, no logic" in text
+    assert "renames a field only" not in text
+    assert "internal change only" not in text
+
+
+def test_a_note_whose_change_reached_main_is_dropped(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project.root)
+    project.write(".gitignore", ".claude/alpha/state/\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    project.git("rm", "-q", "README.md")
+    commit(project, "api/src/b.py")
+    untested.note(project.root, "renames a field only", ["api/src/a.py"])
+    untested.note(project.root, "drops a stale readme", ["README.md"], "docs")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "-c", "next")
+    commit(project, "api/src/c.py")
+    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    review.brief(project.root)
+    assert untested.notes(project.root) == {"api/src/c.py": "wiring only, no logic"}
+    assert untested.notes(project.root, "docs") == {}
 
 
 def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:

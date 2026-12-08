@@ -216,7 +216,7 @@ In an adopted repo with baselines, the checks that ran through the ratchet run p
 - **Not code:** a file in a `not_code` folder isn't formatted or linted on edit, needs no test or doc at Stop, runs no component check or test suite, and may hold a suppression comment; the secrets check and the repository checks still read it. The hooks match the path themselves before calling any tool, since a tool given a file by name ignores its own excludes.
 - **Risk-path accept:** `accept.py` on UserPromptSubmit, as above.
 - **Git hook:** `commit-msg` only.
-- **Untested notes:** `python3 .claude/alpha/hooks/untested.py [--docs] "<why>" <path>...`, kept in state with each file's blob until it changes: a source change that needs no test, or with `--docs` a change to a mapped path that needs no doc update. The review brief lists both, and the reviewer checks each reason.
+- **Untested notes:** `python3 .claude/alpha/hooks/untested.py [--docs] "<why>" <path>...`, kept in state with each file's blob until it changes: a source change that needs no test, or with `--docs` a change to a mapped path that needs no doc update. The review brief lists the notes on the files it reviews, and the reviewer checks each reason. A brief deletes the notes whose content is on main, since their change is merged.
 - **Repository checks:** secrets, vulns, typos, markdown, links, links-online, agent-config, actions, review-dates, toolchain; `migrations` and `squawk` once data is settled with migration paths; `palette` once the design language is settled with `enforce`; diff coverage in CI.
 - The hooks keep parsing on Python 3.9 (their late `tomllib` imports stay, each with a `noqa: PLC0415` that says why), so an older `python3` gets the guard message rather than an ImportError.
 
