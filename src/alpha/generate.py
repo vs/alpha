@@ -75,11 +75,12 @@ def _ignored(principles: dict[str, Any], book: RecipeBook) -> list[str]:
     ]
     for c in principles["components"]:
         recipe = book.get(c["stack"])
-        entries = recipe.ignores
+        folders = [f"{folder}/" for folder in recipe.dependency_folders]
+        entries = [*folders, *recipe.ignores]
         if c.get("workspace"):
             assert recipe.workspace is not None  # only its members are marked
-            # What the members share is at the repository root, and only there.
-            lines += [f"/{entry}" for entry in recipe.workspace.root_ignores]
+            # The workspace builds into its root, not into each member.
+            lines += [f"/{folder}" for folder in folders]
             entries = recipe.workspace.member_ignores
         for entry in entries:
             # "**/" keeps the any-depth match the unprefixed pattern has.

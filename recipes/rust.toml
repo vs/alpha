@@ -10,7 +10,8 @@ bootstrap = [
   "cargo install --locked cargo-llvm-cov@0.9.1 cargo-machete@0.9.2",
 ]
 lockfiles = ["Cargo.lock"]
-ignores = ["target/", "coverage.xml"]
+ignores = ["coverage.xml"]
+dependency_folders = { target = "CACHEDIR.TAG" }
 # Only this command runs on the nightly: stable Rust records no branches
 #. cargo-llvm-cov leaves test files (tests/, tests.rs) out of
 # the report.
@@ -72,7 +73,6 @@ lint_file = ""
 # root: one Cargo.lock, toolchain, clippy.toml and target/.
 # `layout = "single"` keeps the [files] above.
 [workspace]
-root_ignores = ["target/"]
 member_ignores = ["coverage.xml"]
 
 [workspace.files]

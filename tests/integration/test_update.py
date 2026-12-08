@@ -338,6 +338,26 @@ def test_removing_a_component_with_a_scoped_override_plans_cleanly(
     assert kinds(plan(target))["docs/alpha/principles.toml"] == "change"
 
 
+def test_a_removed_components_dependency_folders_are_named(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    (target / "api/.venv").mkdir(parents=True)
+    (target / "api/.venv/pyvenv.cfg").write_text("home = /usr/bin\n")
+    (target / "api/target").mkdir()  # no CACHEDIR.TAG: not cargo's
+    (target / "web/node_modules").mkdir(parents=True)  # web stays
+    data = answers(target)
+    remove_component(data, "api")
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    save(target, data)
+    text = describe(plan(target), target)
+    assert (
+        "stale     api/.venv (a dependency folder api left behind in api/: delete it)"
+    ) in text
+    assert "api/target" not in text and "node_modules" not in text
+    assert (target / "api/.venv").is_dir()  # the user's to delete
+
+
 def test_renaming_a_component_leaves_its_override_inert(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)

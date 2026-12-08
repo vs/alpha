@@ -248,6 +248,30 @@ def _moved_lockfiles(
     return notes
 
 
+def _left_dependency_folders(
+    target: Path, before: Mapping[str, dict[str, Any]], after: Rendered
+) -> list[str]:
+    """A note for each dependency folder (node_modules, a virtualenv, cargo's
+    target) in the folder of a component that no longer lives there, removed
+    or moved: nothing ignores it any more, and its files would reach every
+    check. The package manager wrote it, so deleting it is the user's."""
+    markers: dict[str, str] = after.principles["dependency_folders"]
+    kept = {c["path"] for c in after.principles["components"]}
+    notes: list[str] = []
+    for name, c in before.items():
+        path = c.get("path")
+        if not isinstance(path, str) or path in kept or path == ".":
+            continue
+        for folder, marker in markers.items():
+            found = target / path / folder
+            if found.is_dir() and (not marker or (found / marker).is_file()):
+                notes.append(
+                    f"{'stale':<10}{path}/{folder} (a dependency folder {name} "
+                    f"left behind in {path}/: delete it)"
+                )
+    return notes
+
+
 def _owned_on_disk(target: Path) -> list[str]:
     found: list[str] = [p for p in RETIRED if (target / p).is_file()]
     for folder in OWNED_DIRS:
@@ -413,7 +437,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         new_components=new_components,
         groups={p: commit_group(p, after.component_of) for p in touched},
         answers=answers,
-        notes=tuple(notes + _moved_lockfiles(target, before_comps, after)),
+        notes=tuple(
+            notes
+            + _moved_lockfiles(target, before_comps, after)
+            + _left_dependency_folders(target, before_comps, after)
+        ),
         upgraded_from=upgraded_from,
         git_hooks=a.git_hooks or "alpha",
     )

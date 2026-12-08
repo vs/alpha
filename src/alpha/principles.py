@@ -392,6 +392,15 @@ def build_principles(
             **({"exhaustive": True} if project["exhaustive_testing"] else {}),
         },
         "components": components,
+        # Every stack's, the project's or not: a removed component's folders
+        # stay on disk after its stack leaves the project.
+        "dependency_folders": {
+            name: marker
+            for stack in dict.fromkeys(
+                [*book.kit_stacks(), *(c.stack for c in a.components)]
+            )
+            for name, marker in book.get(stack).dependency_folders.items()
+        },
         "not_code": list(a.not_code),
         "principles": principles,
     }
