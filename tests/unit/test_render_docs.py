@@ -393,9 +393,9 @@ WORKING_RULES = [
     "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent once, before your work reaches main: "
-    "the merge guard asks for it, and it reviews only what changed since its "
-    "last review.",
+    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "(before a push to main or a pull request merge) or when the user asks, "
+    "not after each change; it reviews only what changed since its last review.",
     "- When you add a code generator, add a `generate` task to `mise.toml` and to "
     "the `ci` task's `depends`; CI fails when checks change tracked files.",
     "- Never disable a lint rule to pass; an exception names one path and one "
