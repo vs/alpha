@@ -196,12 +196,13 @@ def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _blobs(root: Path, treeish: str) -> dict[str, str]:
+    """Each file's object in the tree: a blob, or a submodule's commit."""
     out = _git(root, "ls-tree", "-r", "-z", treeish) or ""
     found: dict[str, str] = {}
     for row in out.split("\0"):
         meta, _, path = row.partition("\t")
         parts = meta.split()
-        if len(parts) == 3 and parts[1] == "blob":
+        if len(parts) == 3 and parts[1] in ("blob", "commit"):
             found[path] = parts[2]
     return found
 
@@ -517,6 +518,27 @@ def _finding_line(f: dict[str, Any]) -> str:
     return f"- {f['id']} {f['principle']} {f['file']}:{f['line']}: {f['problem']}"
 
 
+def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
+    """The deleted files, a folder deleted whole as one line."""
+    kept = {
+        path.rsplit("/", i)[0]
+        for path in present
+        for i in range(1, path.count("/") + 1)
+    }
+    counts: dict[str, int] = {}
+    for path in deleted:
+        parts = path.split("/")
+        folders = ("/".join(parts[:i]) for i in range(1, len(parts)))
+        gone = next((f"{f}/" for f in folders if f not in kept), path)
+        counts[gone] = counts.get(gone, 0) + 1
+    return [
+        f"- {name} ({n} file{'s' if n > 1 else ''})"
+        if name.endswith("/")
+        else f"- {name}"
+        for name, n in counts.items()
+    ]
+
+
 def brief(root: Path) -> str:
     """What the principles-reviewer reviews next: a review of the files the
     branch changed since the last one, or a fix check of its open findings."""
@@ -560,6 +582,8 @@ def brief(root: Path) -> str:
         f"Expected load: {load}",
     ]
     shown = sorted({*fresh, *named})
+    present = _blobs(root, head)
+    deleted = [path for path in shown if path not in present]
     touched = _touched(principles, shown)
     lines += ["", "## Principles", ""]
     lines += [
@@ -583,7 +607,10 @@ def brief(root: Path) -> str:
         accepts = accepts_since(root, base)
         if accepts:
             lines += ["", "## Accepts trailers since the review", "", *accepts]
-    noted = untested.notes(root)
+    main = main_base(root)
+    if main:
+        untested.forget_merged(root, _blobs(root, main))
+    noted = {p: r for p, r in untested.notes(root).items() if p in shown}
     if noted:
         lines += [
             "",
@@ -591,7 +618,7 @@ def brief(root: Path) -> str:
             "",
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(noted.items())]
-    no_docs = untested.notes(root, "docs")
+    no_docs = {p: r for p, r in untested.notes(root, "docs").items() if p in shown}
     if no_docs:
         lines += [
             "",
@@ -600,7 +627,10 @@ def brief(root: Path) -> str:
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(no_docs.items())]
     lines += ["", "## Review afresh" if previous else "## Changed files", ""]
-    lines += [f"- {path}" for path in fresh] or ["(none)"]
+    lines += [f"- {path}" for path in fresh if path in present] or ["(none)"]
+    if deleted:
+        lines += ["", "## Deleted (not in the diff)", ""]
+        lines += _deleted_lines(deleted, present)
     if skipped:
         lines += ["", "## Not code (not reviewed)", ""]
         lines += [f"- {path}" for path in skipped]
@@ -614,7 +644,7 @@ def brief(root: Path) -> str:
     lines += ["", "## Diff", ""]
     if changed_locks:
         lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    diffed = [p for p in shown if p not in lockfiles]
+    diffed = [p for p in shown if p not in lockfiles and p in present]
     lines += _diff(root, base, head, diffed) if diffed else ["(no diff)"]
     return "\n".join(lines) + "\n"
 

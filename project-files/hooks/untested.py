@@ -4,8 +4,8 @@ R12.6).
 The Stop check asks for a test with every source change, and for the mapped
 docs with every change to a documented path. A rename, a constant or wiring
 needs no test; an internal change needs no doc update. Claude says why here,
-and the note holds while the file keeps the content it had when noted. The
-principles-reviewer checks each reason.
+and the note holds while the file keeps the content it had when noted, until
+that content is on main. The principles-reviewer checks each reason.
 
 Usage, from the project root: untested.py [--docs] "<why>" <path> ...
 """
@@ -82,6 +82,17 @@ def note(root: Path, reason: str, paths: list[str], kind: str = "test") -> list[
     ]
     _path(root).write_text(json.dumps(kept, indent=2))
     return []
+
+
+def forget_merged(root: Path, main: dict[str, str]) -> None:
+    """Drop the notes whose content is main's (path → blob): their change is
+    merged, and nothing reviews it again."""
+    found = _notes(root)
+    kept = [
+        n for n in found if main.get(str(n.get("path")), "deleted") != n.get("blob")
+    ]
+    if len(kept) < len(found):
+        _path(root).write_text(json.dumps(kept, indent=2))
 
 
 def notes(root: Path, kind: str = "test") -> dict[str, str]:

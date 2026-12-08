@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 import review
+import untested
 from helpers import show_signatures
 
 from .conftest import Project
@@ -247,6 +248,81 @@ def test_R10_3_the_brief_holds_only_files_changed_since(project: Project) -> Non
     diff = text.split("## Diff")[1]
     assert "diff --git a/api/src/c.py b/api/src/c.py" in diff
     assert "api/src/a.py" not in diff
+
+
+def test_R10_3_the_brief_names_deleted_files_without_their_text(
+    project: Project,
+) -> None:
+    for name in ("a", "b"):
+        project.write(f"viewer/src/{name}.ts", "const viewerText = 1;\n")
+    project.write("api/src/gone.py", "gone_text = 1\n")
+    on_a_branch(project)
+    project.git("rm", "-q", "-r", "viewer", "api/src/gone.py")
+    commit(project, "api/src/c.py")
+    text = review.brief(project.root)
+    changed = text.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == ["- api/src/c.py"]
+    deleted = text.split("## Deleted (not in the diff)\n\n")[1].split("\n\n")[0]
+    assert deleted.splitlines() == ["- api/src/gone.py", "- viewer/ (2 files)"]
+    diff = text.split("## Diff")[1]
+    assert "diff --git a/api/src/c.py b/api/src/c.py" in diff
+    assert "viewerText" not in diff and "gone_text" not in diff
+
+
+def test_R10_3_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
+    (project.root / "third_party/lib").mkdir(parents=True)
+    project.write("README.md", "# Base\n")
+    project.git("add", "README.md")
+    link = "160000,{},third_party/lib"
+    project.git("update-index", "--add", "--cacheinfo", link.format("1" * 40))
+    project.git("commit", "-q", "-m", "chore: Add lib")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "-c", "feature")
+    project.git("update-index", "--cacheinfo", link.format("2" * 40))
+    project.git("commit", "-q", "-m", "chore: Bump lib")
+    text = review.brief(project.root)
+    changed = text.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == ["- third_party/lib"]
+    assert "## Deleted" not in text
+    assert "+Subproject commit " + "2" * 40 in text
+
+
+def test_the_brief_lists_notes_only_for_the_files_it_reviews(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project.root)
+    project.write(".gitignore", ".claude/alpha/state/\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    untested.note(project.root, "renames a field only", ["api/src/a.py"])
+    untested.note(project.root, "internal change only", ["api/src/a.py"], "docs")
+    reviewed(project)
+    commit(project, "api/src/c.py")
+    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    text = review.brief(project.root)
+    assert "- api/src/c.py: wiring only, no logic" in text
+    assert "renames a field only" not in text
+    assert "internal change only" not in text
+
+
+def test_a_note_whose_change_reached_main_is_dropped(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project.root)
+    project.write(".gitignore", ".claude/alpha/state/\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    project.git("rm", "-q", "README.md")
+    commit(project, "api/src/b.py")
+    untested.note(project.root, "renames a field only", ["api/src/a.py"])
+    untested.note(project.root, "drops a stale readme", ["README.md"], "docs")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "-c", "next")
+    commit(project, "api/src/c.py")
+    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    review.brief(project.root)
+    assert untested.notes(project.root) == {"api/src/c.py": "wiring only, no logic"}
+    assert untested.notes(project.root, "docs") == {}
 
 
 def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:
