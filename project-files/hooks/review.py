@@ -196,12 +196,13 @@ def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _blobs(root: Path, treeish: str) -> dict[str, str]:
+    """Each file's object in the tree: a blob, or a submodule's commit."""
     out = _git(root, "ls-tree", "-r", "-z", treeish) or ""
     found: dict[str, str] = {}
     for row in out.split("\0"):
         meta, _, path = row.partition("\t")
         parts = meta.split()
-        if len(parts) == 3 and parts[1] == "blob":
+        if len(parts) == 3 and parts[1] in ("blob", "commit"):
             found[path] = parts[2]
     return found
 

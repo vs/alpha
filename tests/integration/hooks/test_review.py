@@ -269,6 +269,24 @@ def test_R10_3_the_brief_names_deleted_files_without_their_text(
     assert "viewerText" not in diff and "gone_text" not in diff
 
 
+def test_R10_3_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
+    (project.root / "third_party/lib").mkdir(parents=True)
+    project.write("README.md", "# Base\n")
+    project.git("add", "README.md")
+    link = "160000,{},third_party/lib"
+    project.git("update-index", "--add", "--cacheinfo", link.format("1" * 40))
+    project.git("commit", "-q", "-m", "chore: Add lib")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "-c", "feature")
+    project.git("update-index", "--cacheinfo", link.format("2" * 40))
+    project.git("commit", "-q", "-m", "chore: Bump lib")
+    text = review.brief(project.root)
+    changed = text.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == ["- third_party/lib"]
+    assert "## Deleted" not in text
+    assert "+Subproject commit " + "2" * 40 in text
+
+
 def test_the_brief_lists_notes_only_for_the_files_it_reviews(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
