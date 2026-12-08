@@ -204,6 +204,27 @@ def test_R10_2_the_last_reviewed_tree_is_found_in_history(project: Project) -> N
     assert last is not None and last[0] == b
 
 
+def test_R10_2_a_rewritten_review_is_found_before_an_older_one(
+    project: Project,
+) -> None:
+    """A fix folded into the reviewed commit by a rebase takes the last
+    reviewed tree out of the history, while an older reviewed tree stays in
+    it: the newer review is still the last one, open findings and all."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project)
+    commit(project, "api/src/b.py")
+    later = reviewed(project, [{**FINDING, "file": "api/src/b.py"}])
+    commit(project, "api/src/b.py", "x = 2\n")  # the fix
+    project.git("reset", "-q", "--soft", "HEAD~2")
+    project.git("commit", "-q", "-m", "feat: Add b")  # the fold
+    last = review.last_review(project.root)
+    assert last is not None and last[0] == later
+    blocked = gate(project)
+    assert blocked is not None and "open review findings (F-000000)" in blocked
+    assert "Kind: fix-check" in review.brief(project.root)
+
+
 def test_R10_2_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
     commit(project, "api/src/a.py")
     reviewed(project, [FINDING])  # on main, with an open finding
@@ -307,3 +328,25 @@ def test_R17_1_the_review_leaves_out_not_code(project: Project) -> None:
     assert "python:" in rules and "typescript:" not in rules
     blocked = gate(project)
     assert blocked is not None and "(1 file changed since" in blocked
+
+
+@pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
+def test_R10_3_history_edits_that_keep_the_content_need_no_review(
+    project: Project, edit: str
+) -> None:
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    commit(project, "api/src/b.py")
+    reviewed(project)
+    if edit == "reword":
+        project.git("commit", "-q", "--amend", "-m", "feat: Reword")
+    elif edit == "squash":
+        project.git("reset", "-q", "--soft", "refs/remotes/origin/main")
+        project.git("commit", "-q", "-m", "feat: Squash")
+    else:
+        project.git("switch", "-q", "-c", "upstream", "refs/remotes/origin/main")
+        commit(project, "web/src/m.ts", "export const m = 1;\n")
+        project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        project.git("switch", "-q", "feature")
+        project.git("rebase", "-q", "upstream")
+    assert gate(project) is None
