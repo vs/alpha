@@ -2,13 +2,14 @@
 
 The review runs once, before work reaches main (alpha's spec, R9 and R10).
 Reviewing a tree adds a note to that tree object under refs/notes/alpha-review.
-To find the last review, the branch's history since main is walked, each
-commit mapped to its tree; after a rebase, the newest note recorded for the
-branch. Only the files the branch changed since that review are reviewed, and
-a review's findings are the only thing that blocks after it: the next review
-is a fix check, which judges them and reviews afresh only the changed files
-no finding names, so a fix never starts another full review. The notes stay
-local; another clone reviews again.
+The last review is HEAD's tree's, else the newer of the first noted tree
+in the branch's history since main and the newest note recorded for the
+branch, which a rebase may have taken out of that history. Only the files
+the branch changed since that review are reviewed, and a review's findings
+are the only thing that blocks after it: the next review is a fix check,
+which judges them and reviews afresh only the changed files no finding
+names, so a fix never starts another full review. The notes stay local;
+another clone reviews again.
 
 Usage, from the project root: review.py brief
 """
@@ -141,10 +142,13 @@ def write_note(root: Path, tree: str, note: dict[str, Any]) -> None:
 
 
 def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
-    """The last reviewed tree and its note: the first commit since main whose
-    tree has one, walked newest first in topological order; when a rebase
-    gave every commit a new tree, the newest note recorded for this branch.
-    A note on main's history carries nothing into the branch."""
+    """The last reviewed tree and its note: HEAD's tree when it has one, else
+    the newest recorded of the first commit since main whose tree has one
+    (walked newest first in topological order) and the notes recorded for this
+    branch. A rebase can give the reviewed commits new trees, or fold a fix
+    into the reviewed one, while an older reviewed tree stays in the history;
+    the newer review still counts, with its open findings. A note on main's
+    history carries nothing into the branch."""
     noted = _noted(root, NOTES_REF)
     if not noted:
         return None
@@ -152,27 +156,33 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     walk = _git(
         root, "log", "--topo-order", "--format=%T", f"{base}..HEAD" if base else "HEAD"
     )
-    for tree in (walk or "").split():
-        if tree in noted:
-            note = read_note(root, tree)
-            if note is not None:
-                return tree, note
+    found: tuple[str, dict[str, Any]] | None = None
+    trees = (walk or "").split()
+    for tree in trees:
+        note = read_note(root, tree) if tree in noted else None
+        if note is not None:
+            found = (tree, note)
+            break
+    if found is not None and found[0] == trees[0]:
+        return found  # the review of HEAD's own tree: none can be newer
     branch = current_branch(root)
     on_main: set[str] = (
         set((_git(root, "log", "--format=%T", base) or "").split()) if base else set()
     )
-    newest: tuple[int, str, dict[str, Any]] | None = None
     for obj in noted:
-        if obj in on_main:
+        if obj in on_main or (found is not None and obj == found[0]):
             continue
         note = read_note(root, obj)
         if note is None or not branch or note.get("branch") != branch:
             continue
-        stamp = note.get("recorded")
-        when = stamp if isinstance(stamp, int) else 0
-        if newest is None or when > newest[0]:
-            newest = (when, obj, note)
-    return (newest[1], newest[2]) if newest else None
+        if found is None or _recorded(note) > _recorded(found[1]):
+            found = (obj, note)
+    return found
+
+
+def _recorded(note: dict[str, Any]) -> int:
+    stamp = note.get("recorded")
+    return stamp if isinstance(stamp, int) else 0
 
 
 def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -186,12 +196,13 @@ def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _blobs(root: Path, treeish: str) -> dict[str, str]:
+    """Each file's object in the tree: a blob, or a submodule's commit."""
     out = _git(root, "ls-tree", "-r", "-z", treeish) or ""
     found: dict[str, str] = {}
     for row in out.split("\0"):
         meta, _, path = row.partition("\t")
         parts = meta.split()
-        if len(parts) == 3 and parts[1] == "blob":
+        if len(parts) == 3 and parts[1] in ("blob", "commit"):
             found[path] = parts[2]
     return found
 
@@ -507,6 +518,27 @@ def _finding_line(f: dict[str, Any]) -> str:
     return f"- {f['id']} {f['principle']} {f['file']}:{f['line']}: {f['problem']}"
 
 
+def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
+    """The deleted files, a folder deleted whole as one line."""
+    kept = {
+        path.rsplit("/", i)[0]
+        for path in present
+        for i in range(1, path.count("/") + 1)
+    }
+    counts: dict[str, int] = {}
+    for path in deleted:
+        parts = path.split("/")
+        folders = ("/".join(parts[:i]) for i in range(1, len(parts)))
+        gone = next((f"{f}/" for f in folders if f not in kept), path)
+        counts[gone] = counts.get(gone, 0) + 1
+    return [
+        f"- {name} ({n} file{'s' if n > 1 else ''})"
+        if name.endswith("/")
+        else f"- {name}"
+        for name, n in counts.items()
+    ]
+
+
 def brief(root: Path) -> str:
     """What the principles-reviewer reviews next: a review of the files the
     branch changed since the last one, or a fix check of its open findings."""
@@ -550,6 +582,8 @@ def brief(root: Path) -> str:
         f"Expected load: {load}",
     ]
     shown = sorted({*fresh, *named})
+    present = _blobs(root, head)
+    deleted = [path for path in shown if path not in present]
     touched = _touched(principles, shown)
     lines += ["", "## Principles", ""]
     lines += [
@@ -573,7 +607,10 @@ def brief(root: Path) -> str:
         accepts = accepts_since(root, base)
         if accepts:
             lines += ["", "## Accepts trailers since the review", "", *accepts]
-    noted = untested.notes(root)
+    main = main_base(root)
+    if main:
+        untested.forget_merged(root, _blobs(root, main))
+    noted = {p: r for p, r in untested.notes(root).items() if p in shown}
     if noted:
         lines += [
             "",
@@ -581,7 +618,7 @@ def brief(root: Path) -> str:
             "",
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(noted.items())]
-    no_docs = untested.notes(root, "docs")
+    no_docs = {p: r for p, r in untested.notes(root, "docs").items() if p in shown}
     if no_docs:
         lines += [
             "",
@@ -590,7 +627,10 @@ def brief(root: Path) -> str:
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(no_docs.items())]
     lines += ["", "## Review afresh" if previous else "## Changed files", ""]
-    lines += [f"- {path}" for path in fresh] or ["(none)"]
+    lines += [f"- {path}" for path in fresh if path in present] or ["(none)"]
+    if deleted:
+        lines += ["", "## Deleted (not in the diff)", ""]
+        lines += _deleted_lines(deleted, present)
     if skipped:
         lines += ["", "## Not code (not reviewed)", ""]
         lines += [f"- {path}" for path in skipped]
@@ -604,7 +644,7 @@ def brief(root: Path) -> str:
     lines += ["", "## Diff", ""]
     if changed_locks:
         lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    diffed = [p for p in shown if p not in lockfiles]
+    diffed = [p for p in shown if p not in lockfiles and p in present]
     lines += _diff(root, base, head, diffed) if diffed else ["(no diff)"]
     return "\n".join(lines) + "\n"
 

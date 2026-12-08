@@ -342,6 +342,18 @@ def state_path(root: Path, name: str) -> Path:
     return directory / name
 
 
+@contextlib.contextmanager
+def state_lock(root: Path, name: str) -> Generator[None]:
+    """Hold an exclusive lock for a state file while it is read and written
+    back; without fcntl, none."""
+    if fcntl is None:
+        yield
+        return
+    with state_path(root, f"{name}.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(

@@ -96,12 +96,69 @@ def head_sha(root: Path) -> str | None:
     return lines[0] if lines else None
 
 
-def changed_since(root: Path, base: str | None) -> list[str]:
+def dependency_folder(
+    root: Path, rel: str, markers: dict[str, str], seen: dict[str, bool]
+) -> str | None:
+    """The dependency folder holding `rel`, if any: one named in the
+    principles' `dependency_folders` that holds its marker file."""
+    parts = rel.split("/")
+    for depth, part in enumerate(parts[:-1], start=1):
+        if part not in markers:
+            continue
+        folder = "/".join(parts[:depth])
+        if folder not in seen:
+            marker = markers[part]
+            seen[folder] = not marker or (root / folder / marker).is_file()
+        if seen[folder]:
+            return folder
+    return None
+
+
+def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The untracked files git doesn't ignore, leaving out those in dependency
+    folders (node_modules, a virtualenv, cargo's target), which the project
+    wouldn't commit; and those folders."""
+    raw: object = principles.get("dependency_folders")
+    markers = (
+        {str(k): str(v) for k, v in cast("dict[Any, Any]", raw).items()}
+        if isinstance(raw, dict)
+        else {}
+    )
+    seen: dict[str, bool] = {}
+    files: list[str] = []
+    folders: list[str] = []
+    for rel in git_lines(root, "ls-files", "--others", "--exclude-standard") or []:
+        if is_state(rel):
+            continue
+        folder = dependency_folder(root, rel, markers, seen)
+        if folder is None:
+            files.append(rel)
+        elif folder not in folders:
+            folders.append(folder)
+    return files, folders
+
+
+def folder_problem(folder: str) -> str:
+    return (
+        f"untracked dependency folder {folder}: delete it or ignore it (a "
+        f"{Path(folder).name}/ line in .gitignore). alpha's checks skip its files, "
+        "and the repository checks wait until it's gone, since their tools would "
+        "read every one."
+    )
+
+
+def changed_since(
+    root: Path, base: str | None, principles: dict[str, Any]
+) -> list[str]:
+    files, folders = untracked(root, principles)
     if base is None:
-        return _common.changed_files(root)
+        return [
+            n
+            for n in _common.changed_files(root)
+            if not any(n.startswith(f"{f}/") for f in folders)
+        ]
     names = git_lines(root, "diff", "--name-only", base) or []
-    names += git_lines(root, "ls-files", "--others", "--exclude-standard") or []
-    return [n for n in dict.fromkeys(names) if not is_state(n)]
+    return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)]
 
 
 def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
@@ -139,7 +196,7 @@ def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
 
 
 def added_lines(
-    root: Path, changed: list[str], base: str | None
+    root: Path, principles: dict[str, Any], changed: list[str], base: str | None
 ) -> list[tuple[str, int, str]]:
     if head_sha(root) is None:
         found: list[tuple[str, int, str]] = []
@@ -148,9 +205,8 @@ def added_lines(
         return found
     diff = git_lines(root, "diff", base or "HEAD", "-U0", "--no-color", "--no-ext-diff")
     found = parse_added(diff or [])
-    for rel in git_lines(root, "ls-files", "--others", "--exclude-standard") or []:
-        if not is_state(rel):
-            found.extend(whole_file_lines(root, rel))
+    for rel in untracked(root, principles)[0]:
+        found.extend(whole_file_lines(root, rel))
     return found
 
 
@@ -164,7 +220,7 @@ def secret_problems(
 ) -> list[str]:
     problems: list[str] = []
     seen: set[tuple[str, int]] = set()
-    for rel, number, text in added_lines(root, changed, base):
+    for rel, number, text in added_lines(root, principles, changed, base):
         if (rel, number) in seen:
             continue
         name = component_name(rel, principles)
@@ -215,9 +271,15 @@ COMMAND_PRINCIPLES = {
 }
 
 
-def tree_hash(root: Path, comp: dict[str, Any]) -> str | None:
+def tree_hash(
+    root: Path, comp: dict[str, Any], principles: dict[str, Any]
+) -> str | None:
+    """Hash of the component's files (a root component's: the whole tree):
+    the tracked ones and the untracked ones the project could commit, and
+    the manifests and lockfiles it shares from outside its folder (a
+    workspace's root Cargo.toml and Cargo.lock)."""
     base = str(comp.get("path", ".")).strip("/")
-    args = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    args = ["git", "ls-files", "-z", "--cached"]
     if base not in ("", "."):
         args += ["--", base]
     try:
@@ -226,22 +288,20 @@ def tree_hash(root: Path, comp: dict[str, Any]) -> str | None:
         return None
     if proc.returncode != 0:
         return None
+    tracked = proc.stdout.decode(errors="replace").split("\0")
+    loose = [
+        f
+        for f in untracked(root, principles)[0]
+        if base in ("", ".") or f.startswith(f"{base}/")
+    ]
     excluded = [str(g) for g in comp.get("exclude_globs", [])]
-    digest = hashlib.sha256()
-    for rel in sorted(set(proc.stdout.decode(errors="replace").split("\0"))):
-        if not rel or is_state(rel) or _common.matches(rel, excluded):
-            continue
-        digest.update(rel.encode() + b"\0")
-        path = root / rel
-        try:
-            info = path.stat()
-            if info.st_size <= HASH_CONTENT_BYTES:
-                digest.update(hashlib.sha256(path.read_bytes()).digest())
-            else:
-                digest.update(f"{info.st_size}:{info.st_mtime_ns}".encode())
-        except OSError:
-            digest.update(b"-")
-    return digest.hexdigest()
+    shared = [str(f) for f in [*comp.get("manifests", []), *comp.get("lockfiles", [])]]
+    files = {
+        rel
+        for rel in [*tracked, *loose]
+        if rel and not is_state(rel) and not _common.matches(rel, excluded)
+    } | set(shared)
+    return files_hash(root, list(files))
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -282,7 +342,7 @@ def steps_key(
 ) -> str | None:
     """What a result of these steps holds for: the component's files and the
     commands (and the baselines, when the project has any)."""
-    files = tree_hash(root, comp)
+    files = tree_hash(root, comp, principles)
     if files is None:
         return None
     key = json.dumps([files, steps], sort_keys=True)
@@ -291,14 +351,57 @@ def steps_key(
     return key
 
 
-def cached_problems(root: Path, slot: str, key: str | None) -> list[str] | None:
-    hit: object = read_json(_common.state_path(root, "stop-cache.json")).get(slot)
+CACHE = "stop-cache.json"
+CACHED = (
+    "[cached: nothing it reads changed since this result; it reruns when a file "
+    "it reads changes]"
+)
+
+
+def mark_cached(problem: str) -> str:
+    first, newline, rest = problem.partition("\n")
+    if not newline:
+        return f"{problem} {CACHED}"
+    return f"{first.removesuffix(':')} {CACHED}:\n{rest}"
+
+
+def cached_entry(cache: dict[str, Any], slot: str, key: str | None) -> list[str] | None:
+    hit: object = cache.get(slot)
     if key is None or not isinstance(hit, dict):
         return None
     entry = cast("dict[str, Any]", hit)
     if entry.get("key") != key or not isinstance(entry.get("problems"), list):
         return None
     return [str(p) for p in cast("list[Any]", entry["problems"])]
+
+
+def cached_problems(root: Path, slot: str, key: str | None) -> list[str] | None:
+    return cached_entry(read_json(_common.state_path(root, CACHE)), slot, key)
+
+
+def store_results(
+    root: Path, principles: dict[str, Any], results: dict[str, Any]
+) -> None:
+    """Add these slots' results to the cache, keeping only the slots of the
+    components and checks the principles still have: a removed one's results
+    go with it. Under a lock, re-reading the file first, since `stop_checks.py
+    tests` and other agents' hooks write it at the same time."""
+    names = [component_label(c) for c in principles.get("components", [])]
+    entries: object = principles.get("repo_checks")
+    listed = cast("list[object]", entries) if isinstance(entries, list) else []
+    checks = [cast("dict[str, Any]", c) for c in listed if isinstance(c, dict)]
+    live = {
+        *names,
+        *(f"test:{n}" for n in names),
+        *(f"repo:{c.get('id', c.get('command'))}" for c in checks),
+    }
+    path = _common.state_path(root, CACHE)
+    with _common.state_lock(root, CACHE):
+        cache = {**read_json(path), **results}
+        kept = {slot: entry for slot, entry in cache.items() if slot in live}
+        fresh = path.with_name(f"{CACHE}.{os.getpid()}")
+        fresh.write_text(json.dumps(kept))
+        fresh.replace(path)
 
 
 def command_problems(
@@ -321,16 +424,13 @@ def command_problems(
     key = steps_key(root, comp, principles, steps)
     cached = cached_problems(root, slot, key)
     if cached is not None:
-        return cached
+        return [mark_cached(p) for p in cached]
     alone = keys == TESTS
     problems, complete = run_steps(
         comp, steps, root, deadline, TESTS_LIMIT if alone else TIMEOUT
     )
     if key is not None and complete and not (alone and problems):
-        cache_path = _common.state_path(root, "stop-cache.json")
-        cache = read_json(cache_path)
-        cache[slot] = {"key": key, "problems": problems}
-        cache_path.write_text(json.dumps(cache))
+        store_results(root, principles, {slot: {"key": key, "problems": problems}})
     return problems
 
 
@@ -350,7 +450,7 @@ def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str,
     """The components this checkout changed since it left main; every one
     when the repository has no main to compare against."""
     base = review.main_base(root)
-    names = changed_since(root, base)
+    names = changed_since(root, base, principles)
     if base is None:
         tracked = git_lines(root, "ls-files") or names
         names = sorted({*tracked, *names})
@@ -498,14 +598,17 @@ def repo_check_problems(
     root: Path, principles: dict[str, Any], changed: list[str], deadline: float
 ) -> list[str]:
     """Run the `stop = true` repository checks whose globs match a changed
-    file, in catalog order. Results are reused while the matched files and the
-    command are unchanged."""
+    file, in catalog order. Their tools read the whole tree, not only the
+    matched files, so a result is reused only while neither the tree nor the
+    command changed. None runs while an untracked dependency folder is
+    in the tree, whose every file their tools would read: the Stop names the
+    folder instead."""
     entries = principles.get("repo_checks")
-    if not isinstance(entries, list):
+    if not isinstance(entries, list) or untracked(root, principles)[1]:
         return []
-    cache_path = _common.state_path(root, "stop-cache.json")
-    cache = read_json(cache_path)
-    dirty = False
+    cache = read_json(_common.state_path(root, CACHE))
+    whole_tree: str | None = None
+    results: dict[str, Any] = {}
     problems: list[str] = []
     for raw in cast("list[Any]", entries):
         if not isinstance(raw, dict):
@@ -519,16 +622,15 @@ def repo_check_problems(
         hit = [f for f in changed if _common.matches(f, globs)]
         if not hit:
             continue
-        key = json.dumps([files_hash(root, hit), command])
-        if principles.get("baselines"):
+        whole_tree = whole_tree or tree_hash(root, {"path": "."}, principles)
+        key = None if whole_tree is None else json.dumps([whole_tree, command])
+        if key is not None and principles.get("baselines"):
             key = json.dumps([key, baselines_hash(root, principles)])
         name = f"repo:{check_id}"
-        cached: object = cache.get(name)
-        if isinstance(cached, dict):
-            entry = cast("dict[str, Any]", cached)
-            if entry.get("key") == key and isinstance(entry.get("problems"), list):
-                problems += [str(p) for p in cast("list[Any]", entry["problems"])]
-                continue
+        cached = cached_entry(cache, name, key)
+        if cached is not None:
+            problems += [mark_cached(p) for p in cached]
+            continue
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             problems.append(
@@ -555,11 +657,10 @@ def repo_check_problems(
                 f"repo check {check_id} failed ({command}):\n{_common.tail(output)}"
             ]
         problems += found
-        if status in ("ok", "failed"):
-            cache[name] = {"key": key, "problems": found}
-            dirty = True
-    if dirty:
-        cache_path.write_text(json.dumps(cache))
+        if key is not None and status in ("ok", "failed"):
+            results[name] = {"key": key, "problems": found}
+    if results:
+        store_results(root, principles, results)
     return problems
 
 
@@ -808,22 +909,29 @@ def flag(text: str) -> NoReturn:
     sys.exit(0)
 
 
-def block(listing: str) -> NoReturn:
+def block(listing: str, attempt: int | None = None) -> NoReturn:
+    """Block the stop. `attempt` counts the blocks in a row; None for a
+    secret, which blocks every time."""
+    which = "" if attempt is None else f" (attempt {attempt} of {MAX_BLOCKS})"
     print(
         json.dumps(
             {
                 "decision": "block",
-                "reason": f"alpha checks before stopping:\n{listing}",
+                "reason": f"alpha checks before stopping{which}:\n{listing}",
             }
         )
     )
     sys.exit(0)
 
 
+def numbered(problems: list[str]) -> str:
+    return "\n".join(f"{n}. {p}" for n, p in enumerate(problems, start=1))
+
+
 def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoReturn:
     files = _common.agent_files(root, agent)
     base = session_base(root)
-    changed = changed_since(root, base)
+    changed = changed_since(root, base, principles)
     mine = [f for f in changed if f in files] if files else []
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
@@ -839,22 +947,23 @@ def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoRetur
         record.unlink(missing_ok=True)
         counter.unlink(missing_ok=True)
         sys.exit(0)
-    listing = "\n".join(f"{n}. {p}" for n, p in enumerate(problems, start=1))
+    listing = numbered(problems)
     listing += (
         f"\nYou edited {', '.join(mine)}. Fix the problems in those files only; "
         "report the rest to the main session."
     )
-    if not secrets:
-        count = read_count(counter)
-        if count >= MAX_BLOCKS:
-            write_count(counter, 0)
-            flag(
-                "alpha: a subagent's checks still fail after 3 attempts, so it "
-                "stopped; the main session's Stop still checks them before the "
-                f"turn ends:\n{listing}"
-            )
-        write_count(counter, count + 1)
-    block(listing)
+    if secrets:
+        block(listing)
+    count = read_count(counter)
+    if count >= MAX_BLOCKS:
+        write_count(counter, 0)
+        flag(
+            "alpha: a subagent's checks still fail after 3 attempts, so it "
+            "stopped; the main session's Stop still checks them before the "
+            f"turn ends:\n{listing}"
+        )
+    write_count(counter, count + 1)
+    block(listing, count + 1)
 
 
 def main() -> None:
@@ -872,12 +981,14 @@ def main() -> None:
             sys.exit(0)
         subagent_stop(root, principles, agent)
     base = session_base(root)
-    changed = changed_since(root, base)
+    changed = changed_since(root, base, principles)
     counter = _common.state_path(root, "stop-blocks")
     secrets = secret_problems(root, principles, changed, base) if changed else []
-    problems = secrets + (
-        find_problems(root, principles, changed, base) if changed else []
-    )
+    problems = [
+        *secrets,
+        *(find_problems(root, principles, changed, base) if changed else []),
+        *(folder_problem(f) for f in untracked(root, principles)[1]),
+    ]
     accepted = _common.state_path(root, "stop-accepted")
     if not problems:
         write_count(counter, 0)
@@ -886,10 +997,12 @@ def main() -> None:
         if head is not None:
             _common.write_baseline(root, head)
         sys.exit(0)
-    listing = "\n".join(f"{n}. {p}" for n, p in enumerate(problems, start=1))
+    listing = numbered(problems)
     if secrets:
         block(listing)
-    fingerprint = hashlib.sha256(listing.encode()).hexdigest()
+    # A result read from the cache is the same finding as the run that made it.
+    plain = listing.replace(f" {CACHED}", "")
+    fingerprint = hashlib.sha256(plain.encode()).hexdigest()
     try:
         given_up = accepted.read_text().strip() == fingerprint
     except OSError:
@@ -908,7 +1021,7 @@ def main() -> None:
             f"decide:\n{listing}"
         )
     write_count(counter, count + 1)
-    block(listing)
+    block(listing, count + 1)
 
 
 if __name__ == "__main__":
