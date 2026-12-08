@@ -249,6 +249,25 @@ def test_R10_3_the_brief_holds_only_files_changed_since(project: Project) -> Non
     assert "api/src/a.py" not in diff
 
 
+def test_R10_3_the_brief_names_deleted_files_without_their_text(
+    project: Project,
+) -> None:
+    for name in ("a", "b"):
+        project.write(f"viewer/src/{name}.ts", "const viewerText = 1;\n")
+    project.write("api/src/gone.py", "gone_text = 1\n")
+    on_a_branch(project)
+    project.git("rm", "-q", "-r", "viewer", "api/src/gone.py")
+    commit(project, "api/src/c.py")
+    text = review.brief(project.root)
+    changed = text.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == ["- api/src/c.py"]
+    deleted = text.split("## Deleted (not in the diff)\n\n")[1].split("\n\n")[0]
+    assert deleted.splitlines() == ["- api/src/gone.py", "- viewer/ (2 files)"]
+    diff = text.split("## Diff")[1]
+    assert "diff --git a/api/src/c.py b/api/src/c.py" in diff
+    assert "viewerText" not in diff and "gone_text" not in diff
+
+
 def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:
     on_a_branch(project)
     tree = commit(project, ".claude/alpha/hooks/x.py", "# alpha's\n")

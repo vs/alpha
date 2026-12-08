@@ -517,6 +517,27 @@ def _finding_line(f: dict[str, Any]) -> str:
     return f"- {f['id']} {f['principle']} {f['file']}:{f['line']}: {f['problem']}"
 
 
+def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
+    """The deleted files, a folder deleted whole as one line."""
+    kept = {
+        path.rsplit("/", i)[0]
+        for path in present
+        for i in range(1, path.count("/") + 1)
+    }
+    counts: dict[str, int] = {}
+    for path in deleted:
+        parts = path.split("/")
+        folders = ("/".join(parts[:i]) for i in range(1, len(parts)))
+        gone = next((f"{f}/" for f in folders if f not in kept), path)
+        counts[gone] = counts.get(gone, 0) + 1
+    return [
+        f"- {name} ({n} file{'s' if n > 1 else ''})"
+        if name.endswith("/")
+        else f"- {name}"
+        for name, n in counts.items()
+    ]
+
+
 def brief(root: Path) -> str:
     """What the principles-reviewer reviews next: a review of the files the
     branch changed since the last one, or a fix check of its open findings."""
@@ -560,6 +581,8 @@ def brief(root: Path) -> str:
         f"Expected load: {load}",
     ]
     shown = sorted({*fresh, *named})
+    present = _blobs(root, head)
+    deleted = [path for path in shown if path not in present]
     touched = _touched(principles, shown)
     lines += ["", "## Principles", ""]
     lines += [
@@ -600,7 +623,10 @@ def brief(root: Path) -> str:
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(no_docs.items())]
     lines += ["", "## Review afresh" if previous else "## Changed files", ""]
-    lines += [f"- {path}" for path in fresh] or ["(none)"]
+    lines += [f"- {path}" for path in fresh if path in present] or ["(none)"]
+    if deleted:
+        lines += ["", "## Deleted (not in the diff)", ""]
+        lines += _deleted_lines(deleted, present)
     if skipped:
         lines += ["", "## Not code (not reviewed)", ""]
         lines += [f"- {path}" for path in skipped]
@@ -614,7 +640,7 @@ def brief(root: Path) -> str:
     lines += ["", "## Diff", ""]
     if changed_locks:
         lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    diffed = [p for p in shown if p not in lockfiles]
+    diffed = [p for p in shown if p not in lockfiles and p in present]
     lines += _diff(root, base, head, diffed) if diffed else ["(no diff)"]
     return "\n".join(lines) + "\n"
 
