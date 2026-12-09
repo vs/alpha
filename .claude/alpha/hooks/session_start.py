@@ -74,11 +74,23 @@ def _lenient_principles(root: Path) -> dict[str, Any]:
         return {}
 
 
+def runs_alphas_hooks(root: Path) -> bool:
+    """Whether core.hooksPath names alpha's hooks folder: this checkout's, or
+    the main checkout's, which Claude Code's worktrees name by absolute path."""
+    value = git_out(root, "config", "core.hooksPath")
+    if not value:
+        return False
+    common = git_out(root, "rev-parse", "--git-common-dir") or ".git"
+    checkouts = {root, (root / common).resolve().parent}
+    configured = (root / Path(value).expanduser()).resolve()
+    return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
+
+
 def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Whether alpha's commit check runs: through core.hooksPath, or, when the
     project's own hook manager is in charge, from its commit-msg hook."""
     if principles.get("git", {}).get("hooks") != "chain":
-        if git_out(root, "config", "core.hooksPath") == HOOKS_PATH:
+        if runs_alphas_hooks(root):
             return None
         return f"commit hook not active. Run: git config core.hooksPath {HOOKS_PATH}"
     hooks = Path(git_out(root, "rev-parse", "--git-path", "hooks") or ".git/hooks")
