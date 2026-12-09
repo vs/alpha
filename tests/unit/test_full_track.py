@@ -242,6 +242,32 @@ def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     assert "says `none` or `not recorded` writes its `complete` line" in check
 
 
+def test_R8_9_no_doc_says_the_review_runs_once():
+    forbidden = (
+        "runs you once",
+        "review runs once",
+        "reviewer runs once",
+        "agent runs once",
+        "principles review once",
+        "principles review, once",
+        "reviews once before main",
+        "only at the merge gate",
+        "runs only before work reaches main",
+        "only at merge",
+    )
+    docs = [PLUGIN_ROOT / "README.md", PLUGIN_ROOT / "docs" / "specification.md"]
+    for folder in ("project-files", "skills", "src"):
+        for pattern in ("*.md", "*.py"):
+            docs += sorted((PLUGIN_ROOT / folder).rglob(pattern))
+    hits = [
+        f"{doc.relative_to(PLUGIN_ROOT)}: {phrase}"
+        for doc in docs
+        for phrase in forbidden
+        if phrase in " ".join(doc.read_text().split())
+    ]
+    assert hits == []
+
+
 def _autopilot_mode() -> str:
     return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
 

@@ -661,7 +661,8 @@ def _workflow(raw: object) -> AgentWorkflow:
         d,
         w,
         ("review_mode", "max_lines", "max_files"),
-        "is gone: the principles review runs only before work reaches main",
+        "is gone: the principles review runs at set points, before work reaches "
+        "main and at a full-track plan's checkpoints, never by size",
     )
     return AgentWorkflow(strings(d, "extra_risk_paths", w))
 
