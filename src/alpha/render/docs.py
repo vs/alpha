@@ -387,7 +387,7 @@ def _workflow_section(a: Answers) -> list[str]:
     """How alpha runs the project. Every line names an /alpha: command, so
     purge's line remover takes the whole section out."""
     install = (
-        "- `/alpha:install` adopted this repo on `alpha/adopt`; run again, it "
+        "- `/alpha:install` adopted this repo on `chore/adopt-alpha`; run again, it "
         "carries out the next step of `docs/alpha/adoption.md` while one is left."
         if a.steps
         else "- `/alpha:install` set up this process once."

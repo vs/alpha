@@ -114,7 +114,7 @@ def test_R1_3_legacy_findings_pass_and_new_ones_fail(tmp_path: Path, git_env: No
     commit(root, load_project_principles(root), ["Co-Authored-By: T <t@example.com>"])
 
     assert git(root, "status", "--porcelain") == ""
-    assert git(root, "rev-parse", "--abbrev-ref", "HEAD") == "alpha/adopt"
+    assert git(root, "rev-parse", "--abbrev-ref", "HEAD") == "chore/adopt-alpha"
     for rel, data in app.items():  # the app, its manifest and lockfile: untouched
         if rel not in ("README.md", ".gitignore"):
             assert (root / rel).read_bytes() == data, rel

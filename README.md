@@ -124,7 +124,7 @@ recipe for it with you and proves it before it writes anything.
 
 The repo must be a git repository with its work committed. alpha surveys it
 and interviews you with what it already does as the recommendations. Then it
-installs the same enforcement on a branch, `alpha/adopt`, keeping the repo's
+installs the same enforcement on a branch, `chore/adopt-alpha`, keeping the repo's
 own tools where they meet the principles; a file the repo already has becomes
 a proposal you merge, never an overwrite. A part that has docs but no build
 files yet gets the skeleton a new project would, after one question. Today's

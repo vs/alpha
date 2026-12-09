@@ -41,7 +41,7 @@ def test_R1_2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
     (repo / "README.md").write_text("edited\n")
     assert name(repo) == "uncommitted"
     git(repo, "checkout", "--", "README.md")
-    git(repo, "branch", "alpha/adopt")
+    git(repo, "branch", "chore/adopt-alpha")
     assert name(repo) == "adopting"
     interview = tmp_path / "interview"
     place_answers(interview, "python-ml-single")
