@@ -1,4 +1,4 @@
-"""The principles review in git notes on trees (spec, R9 and R10)."""
+"""The principles review in git notes on trees (spec, R8.9, R9 and R10)."""
 
 import json
 from typing import Any
@@ -137,6 +137,46 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     out = json.loads(proc.stdout)
     assert out["decision"] == "block"
     assert "doesn't review afresh" in out["reason"] and "api/src/c.py" in out["reason"]
+
+
+def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project, [FINDING])  # the checkpoint
+    commit(project, "api/src/a.py", "x = 2\n")  # the fix
+    fix_tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
+    brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
+    note: dict[str, Any] = {
+        "kind": "fix-check",
+        "branch": "feature",
+        "base": brief["base"],
+        "recorded": len(review.briefs(project.root)),
+        "findings": [{**f, "status": "fixed"} for f in brief["findings"]],
+    }
+    review.write_note(project.root, fix_tree, note)
+    commit(project, "api/src/b.py")  # a later task
+    text = review.brief(project.root)
+    assert "Kind: review" in text
+    assert f"Base: {fix_tree}" in text
+    changed = text.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == ["- api/src/b.py"]
+
+
+def test_R8_9_an_open_checkpoint_finding_carries_into_the_final_review(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project, [FINDING])  # the checkpoint
+    commit(project, "api/src/a.py", "x = 2\n")
+    commit(project, "api/src/b.py")
+    text = review.brief(project.root)
+    assert "Kind: fix-check" in text
+    assert "- F-000000 fail-helpfully api/src/a.py:1" in text
+    fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
+    assert fresh.splitlines() == ["- api/src/b.py"]
 
 
 def test_a_risk_path_finding_isnt_accepted_by_the_fix_check(project: Project) -> None:
