@@ -638,6 +638,10 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     )
     for part in ("`git status`", "half done", "outside the repository", "Ruling"):
         assert part in left, part
+    # Leftover work after a complete task may be a checkpoint's fix, which the
+    # checkpoint rule above finishes before the next task starts.
+    for part in ("first open step", "checkpoint", "`fixed`", "before Task 7"):
+        assert part in left, part
     asks = next(i for i, s in enumerate(steps) if s.startswith("Ask every"))
     assert steps.index(resume) < asks
 
