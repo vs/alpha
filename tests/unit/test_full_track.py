@@ -330,7 +330,7 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
     ):
         assert part in mode, part
     question = (
-        "`Q<n>: Task <N>: <question> — provisional: <what was built>"
+        "`Q<n>: Task <N>: <kind>: <question> — provisional: <what was built>"
         " — affects: <tasks and commits>`"
     )
     for part in (
@@ -497,6 +497,30 @@ def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
         "`update --dry-run`",
     ):
         assert part in step, part
+
+
+def test_R8_8_spec_deviations_come_first_and_their_approval_is_written_back():
+    """Rulings loosened an approved spec and were built on; the user saw them
+    only in the last round, and 16 Decisions rows still waited for a yes."""
+    mode = _autopilot_mode()
+    for part in (
+        "`deviation`",
+        "`choice`",
+        ' — spec before: "<its text>" — after: "<the text as built>"`',
+        "`Q3: Task 6: deviation: ",
+        "`approved by the user on <date>`",
+        "feature spec and product spec alike",
+        "one `docs` commit",
+    ):
+        assert part in mode, part
+    finish = _skill("execute").split("## 6. ")[1]
+    assert "`Awaiting yes:`" in finish and "`Awaiting yes: none`" in finish
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    assert ask.index("`deviation` questions first") < ask.index("`AskUserQuestion`")
+    assert "before and after" in ask
+    rework = _launcher_section(4)
+    assert "any answered `deviation`" in rework and "approvals" in rework
+    assert "`Awaiting yes:`" in _skill("autopilot").strip().splitlines()[-1]
 
 
 def test_R8_7_no_subagent_leaves_background_work():
