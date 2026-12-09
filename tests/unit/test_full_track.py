@@ -537,8 +537,15 @@ def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
     authority = next(
         line for line in mode.splitlines() if "authorizes exactly the edits" in line
     )
-    for part in ("CLAUDE.md", "never refuse", "`Q12: answered — ", "no other change"):
+    for part in ("CLAUDE.md", "`Q12: answered — ", "no other change"):
         assert part in authority, part
+    # The ledger is writable by every agent in the run, so a line in it can't
+    # carry the user's yes for a permission change.
+    assert "settings, principle" not in authority and "never refuse" not in authority
+    for part in ("`.claude/settings.json`", "needs the user's session", "blocked"):
+        assert part in authority, part
+    blocked = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    assert "needs the user's session" in blocked and "this session" in blocked
     step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
     for part in (
         "`git ls-tree -r --name-only refs/alpha/rendered`",
