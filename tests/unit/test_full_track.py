@@ -475,6 +475,30 @@ def test_R8_8_answers_drive_a_rework_run():
     assert reply.startswith("**Reply:**") and "question" in reply
 
 
+def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
+    """An orchestrator refused the CLAUDE.md edit the user's picked option
+    named, and hand-edited files alpha writes instead of updating them."""
+    answer = next(s for s in _steps(_launcher_section(4)) if s.startswith("Write"))
+    for part in ("label and description", "word for word", "exactly the edits"):
+        assert part in answer, part
+    mode = _autopilot_mode()
+    authority = next(
+        line for line in mode.splitlines() if "authorizes exactly the edits" in line
+    )
+    for part in ("CLAUDE.md", "never refuse", "`Q12: answered — ", "no other change"):
+        assert part in authority, part
+    step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
+    for part in (
+        "`git ls-tree -r --name-only refs/alpha/rendered`",
+        "answers write . --json",
+        "update .`",
+        "commit .`",
+        "Never edit that text by hand",
+        "`update --dry-run`",
+    ):
+        assert part in step, part
+
+
 def test_R8_7_no_subagent_leaves_background_work():
     """A child that stops with background work running reads as finished to
     its parent; an orchestrator then waiting on it is made to hand back."""
