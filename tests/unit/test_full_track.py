@@ -509,7 +509,19 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
         "three resumes in a row",
     ):
         assert part in resume, part
-    assert "`Run: interrupted`" in _launcher_section(1)
+    for part in ("`Orchestrator:` line", "compacted", "half done", "Only when"):
+        assert part in resume, part
+    check = _launcher_section(1)
+    assert "`Run: interrupted`" in check
+    dead = next(line for line in check.splitlines() if "`stopped`" in line)
+    assert "section 3 step 1" in dead and "without asking" in dead
+    left = next(
+        line
+        for line in _skill("execute").splitlines()
+        if line.startswith("- Before you resume")
+    )
+    for part in ("`git status`", "half done", "outside the repository", "Ruling"):
+        assert part in left, part
     asks = next(i for i, s in enumerate(steps) if s.startswith("Ask every"))
     assert steps.index(resume) < asks
 
