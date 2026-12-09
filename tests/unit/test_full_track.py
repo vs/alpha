@@ -205,7 +205,25 @@ def test_R8_6_execute_ends_with_one_principles_review():
     assert "third review" in review
     reply = text.strip().splitlines()[-1]
     assert reply.startswith("**Reply:**")
-    assert "every ruling" in reply and "deferred" in reply
+    assert "every ruling" not in reply and "deferred" in reply
+    assert "ranked" in reply and "`build-log.md`" in reply
+
+
+def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
+    """A report of 111 rulings word for word flooded the launcher's context;
+    about five of them mattered."""
+    finish = _skill("execute").split("## 6. ")[1]
+    report = finish.split("In Autopilot mode, hand back")[1].split("**Reply:**")[0]
+    for part in (
+        "`Rulings:` with the count per task",
+        "cost if wrong isn't `none`, costliest first and at most ten",
+        "build log keeps every one",
+        "Rulings: 111 (Task 1: 3",
+    ):
+        assert part in report, part
+    assert "every `Ruling:`" not in report
+    launcher = _skill("autopilot").strip().splitlines()[-1]
+    assert "every ruling" not in launcher and "at most ten" in launcher
 
 
 def test_R8_9_execute_reviews_at_each_checkpoint():

@@ -125,6 +125,12 @@ Plan: plan.md · built with subagents · 2026-12-08 to 2026-12-09
 - Task 3: Ruling: one parser error type, not the plan's two — the spec names one — a second type later is a rename
 ```
 
-In Autopilot mode, hand back a report instead and leave the ledger, for the launcher writes the build log when its loop ends, an interrupted run's starting with `Interrupted: <the step in progress>`: `Folder: <path>`, `Worktree: <path>`, `Branch: <branch>`, `Review: recorded` or `Review: not recorded`, then every `Ruling:`, every `Checkpoint` line, every open `Q<n>:` and every `blocked` line, then the findings the fix check left open, then `Awaiting yes:` with each Decisions row and spec line that still waits for the user's yes, or `Awaiting yes: none`, which is the aim.
+In Autopilot mode, hand back a report instead and leave the ledger, for the launcher writes the build log when its loop ends, an interrupted run's starting with `Interrupted: <the step in progress>`: `Folder: <path>`, `Worktree: <path>`, `Branch: <branch>`, `Review: recorded` or `Review: not recorded`, then `Rulings:` with the count per task, the rulings whose cost if wrong isn't `none`, costliest first and at most ten, word for word, each `Checkpoint review after Task <N>: complete` line, every open `Q<n>:` and every `blocked` line, then the findings the fix check left open, then `Awaiting yes:` with each Decisions row and spec line that still waits for the user's yes, or `Awaiting yes: none`, which is the aim. The other rulings stay in the ledger, and the build log keeps every one. For example:
 
-**Reply:** the folder and the mode, each acceptance check with its test and result, every ruling with what it costs if wrong, every `Checkpoint` line, the findings fixed and the deferred ones, what the fix check left open, the rulings that change the spec and wait for the user's yes, and what is still ahead before main (the push or pull request).
+```text
+Rulings: 111 (Task 1: 3, Task 2: 9, …, Task 16: 4); 5 with a cost if wrong:
+Task 13: Ruling: no_credential is read as a failed attempt — the CLI never emits it — a missing sign-in retries three times before it fails
+Task 6: Ruling: …
+```
+
+**Reply:** the folder and the mode, each acceptance check with its test and result, the rulings with a cost if wrong ranked as the Autopilot report ranks them, with how many more `build-log.md` holds, each checkpoint's `complete` line, the findings fixed and the deferred ones, what the fix check left open, the rulings that change the spec and wait for the user's yes, and what is still ahead before main (the push or pull request).
