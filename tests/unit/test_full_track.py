@@ -226,8 +226,7 @@ def test_R8_6_execute_ends_with_one_principles_review():
 def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
     """A report of 111 rulings word for word flooded the launcher's context;
     about five of them mattered."""
-    finish = _skill("execute").split("## 6. ")[1]
-    report = finish.split("In Autopilot mode, hand back")[1].split("**Reply:**")[0]
+    report = _report()
     for part in (
         "`Rulings:` with the count per task",
         "cost if wrong isn't `none`, costliest first and at most ten",
@@ -362,7 +361,12 @@ def test_R8_9_no_doc_says_the_review_runs_once():
 
 
 def _autopilot_mode() -> str:
-    return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
+    """execute's Autopilot mode, kept beside SKILL.md to hold its size."""
+    return (SKILLS / "execute" / "autopilot.md").read_text()
+
+
+def _report() -> str:
+    return _autopilot_mode().split("## The report")[1]
 
 
 def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
@@ -384,16 +388,13 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
         "`Q<n>: Task <N>: <kind>: <question> — provisional: <what was built>"
         " — affects: <tasks and commits>`"
     )
-    for part in (
-        question,
-        "`Task <N>: blocked — <why>`",
-        "**Native.**",
-        "**Subagents.**",
-    ):
+    for part in (question, "`Task <N>: blocked — <why>`"):
+        assert part in mode, part
+    for part in ("**Native.**", "**Subagents.**", "`autopilot.md`"):
         assert part in text, part
     finish = text.split("## 6. ")[1]
-    assert "Autopilot" in finish and "report" in finish
-    assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
+    assert "Autopilot" in finish and "report `autopilot.md` describes" in finish
+    assert "`Worktree: <path>`" in _report() and "`Branch: <branch>`" in _report()
     assert "`git switch -c`" not in mode
     assert "in the worktree the brief names" in mode
     assert "the launcher runs section 5" not in mode
@@ -413,7 +414,7 @@ def test_R8_7_autopilot_converts_a_foreign_plan():
     ):
         assert part in mode, part
     assert "`converted from <source> by autopilot on <date>`" in text
-    assert "`approved by the user on <date>, built by autopilot`" in text
+    assert "`approved by the user on <date>, built by autopilot`" in mode
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "converted from" in check and "Autopilot" in check
     assert "Convert first" in check and "approved in place" not in check
@@ -557,17 +558,16 @@ def test_R8_8_spec_deviations_come_first_and_their_approval_is_written_back():
     for part in (
         "`deviation`",
         "`decision`",
-        "` — alternatives: <each one>`",
+        "`— alternatives: <each one>`",
         "`confirmation`",
-        ' — spec before: "<its text>" — after: "<the text as built>"`',
+        '`— spec before: "<its text>" — after: "<the text as built>"`',
         "`Q3: Task 6: deviation: ",
         "`approved by the user on <date>`",
         "feature spec and product spec alike",
         "one `docs` commit",
     ):
         assert part in mode, part
-    finish = _skill("execute").split("## 6. ")[1]
-    assert "`Awaiting yes:`" in finish and "`Awaiting yes: none`" in finish
+    assert "`Awaiting yes:`" in _report() and "`Awaiting yes: none`" in _report()
     ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
     assert ask.index("each `deviation`") < ask.index("each `decision`")
     assert "before and after" in ask
@@ -613,8 +613,7 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     assert "`Run: interrupted — <the step in progress>`" in mode
     assert "never a `blocked` line" in mode
     assert "`Run: resumed`" in mode
-    finish = _skill("execute").split("## 6. ")[1]
-    assert "`Interrupted: <the step in progress>`" in finish
+    assert "`Interrupted: <the step in progress>`" in _report()
     steps = _steps(_launcher_section(3))
     resume = next(s for s in steps if s.startswith("Interrupted:"))
     for part in (
