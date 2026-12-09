@@ -58,7 +58,7 @@ Unless this session runs in auto mode, warn that a background subagent's permiss
 
 ## 2. Launch the orchestrator
 
-Move this session into the run's worktree with `EnterWorktree` and its path, dispatch exactly one background general-purpose subagent there, on the chat's model, with no `isolation` (it would make an `agent-<hash>` worktree of its own), then come back with `ExitWorktree` and `keep`: the orchestrator stays in the worktree it started in, its subagents start there too, and alpha's hooks check that worktree. The brief, filled in:
+Move this session into the run's worktree with `EnterWorktree` and its path, dispatch exactly one background agent there, `alpha:orchestrator` with the description `Orchestrator: <name>`, on the chat's model, with no `isolation` (it would make an `agent-<hash>` worktree of its own), then come back with `ExitWorktree` and `keep`: the orchestrator stays in the worktree it started in, its subagents start there too, and alpha's hooks check that worktree. The brief, filled in:
 
 > You are the orchestrator of an autopilot run, in the worktree `.claude/worktrees/<name>` on branch `<branch>`; work only there. Read `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` in full and run it in its Autopilot mode on `<folder, plan.md, or the source file's absolute path>`. You can't ask the user: every question goes in the ledger as that mode says. Wait for each subagent's completion notification before you go on, and never hand back while one runs. Run every command in the foreground, never with `run_in_background`, `Monitor` or background agents, and give every subagent the same rule. Follow CLAUDE.md, `docs/alpha/principles.toml`, `docs/alpha/specification.md` and `CONTRIBUTING.md`. Hand back the mode's report.
 

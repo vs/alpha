@@ -366,7 +366,8 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     launch = _launcher_section(2)
     for part in (
         "exactly one background",
-        "general-purpose",
+        "`alpha:orchestrator`",
+        "`Orchestrator: <name>`",
         "`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`",
         "Autopilot mode",
         "can't ask the user",
@@ -486,3 +487,30 @@ def test_principles_the_full_track_names_exist_in_the_kit():
         named = set(re.findall(r"\(`([a-z]+(?:-[a-z]+)+)`\)", _skill(name)))
         assert named, f"{name}: name principles as (`id`)"
         assert named <= ids, (name, named - ids)
+
+
+def test_R8_5_every_agent_is_named_for_its_role():
+    names = _skill("execute").split("**Agent names.**")[1].split("\n\n")[0]
+    for part in (
+        "`subagent_type`",
+        "`description`",
+        "`alpha:implementer`",
+        "`Task <N>: <task name>`",
+        "`alpha:task-reviewer`",
+        "`Review Task <N>`",
+        "`principles-reviewer`",
+        "`Checkpoint review after Task <N>`",
+        "`Checkpoint fix check after Task <N>`",
+        "`Final review`",
+        "`Final fix check`",
+        "never `general-purpose`",
+    ):
+        assert part in names, part
+    assert "`Fix Task <N>`" not in names
+    for skill in ("execute", "autopilot"):
+        assert "general-purpose subagent" not in _skill(skill), skill
+    for agent in ("orchestrator", "implementer", "task-reviewer"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        front = text.split("---")[1]
+        assert f"\nname: {agent}\n" in front, agent
+        assert "\nmodel: inherit\n" in front and "tools:" not in front, agent
