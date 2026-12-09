@@ -12,7 +12,6 @@ from alpha import (
     apply,
     baseline,
     defaults,
-    github,
     hooks_wiring,
     purge,
     recipe_cli,
@@ -319,15 +318,21 @@ def _recipe(args: argparse.Namespace) -> int:
 
 
 def _registry_outdated(reg: registry.Registry, cooldown_days: int) -> int:
+    from alpha import github  # noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)
+
     behind = 0
-    for action in reg.actions():
-        newer = registry.newer_release(
-            action, github.releases(action.repo), date.today(), cooldown_days
-        )
-        if newer is not None:
-            sha = github.tag_commit(action.repo, newer.tag)
-            print(f"{action.repo}\t{action.version}\t{newer.tag}\t{sha}")
-            behind += 1
+    try:
+        for action in reg.actions():
+            newer = registry.newer_release(
+                action, github.releases(action.repo), date.today(), cooldown_days
+            )
+            if newer is not None:
+                sha = github.tag_commit(action.repo, newer.tag)
+                print(f"{action.repo}\t{action.version}\t{newer.tag}\t{sha}")
+                behind += 1
+    except github.GitHubError as e:
+        print(e, file=sys.stderr)
+        return 3
     if behind:
         print(
             f"Registry actions with a release at least {cooldown_days} days old: "
@@ -353,7 +358,7 @@ def _registry(args: argparse.Namespace) -> int:
             tools = reg.for_stack(args.stack) if args.stack else reg.all()
         else:
             tools = reg.stale(date.today())
-    except (defaults.DefaultsError, github.GitHubError) as e:
+    except defaults.DefaultsError as e:
         print(e, file=sys.stderr)
         return 3
     except answers.AnswersError as e:
