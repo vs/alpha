@@ -156,3 +156,23 @@ def test_action_shas_match_tags():
         # An annotated tag lists its own object first and the commit as ^{}.
         shas = {line.split()[1]: line.split()[0] for line in out.splitlines()}
         assert shas.get(f"{tag}^{{}}", shas.get(tag)) == entry["sha"], repo
+
+
+def test_an_action_version_that_is_not_a_release_tag_names_the_field(tmp_path: Path):
+    source = bad_registry(tmp_path, "rationale", '"r"')
+    (tmp_path / "registry" / "actions.toml").write_text(
+        f'[actions."a/b"]\nversion = "main"\nsha = "{"a" * 40}"\n'
+    )
+    with pytest.raises(RegistryError, match=r"actions\.a/b\.version"):
+        load_registry(source)
+
+
+@pytest.mark.slow
+def test_cli_outdated_asks_github():
+    done = run_cli("registry", "outdated")
+    assert done.returncode in (0, 1), done.stderr
+    for line in done.stdout.splitlines():
+        repo, pinned, newer, sha = line.split("\t")
+        assert kit().action(repo).version == pinned != newer
+        assert len(sha) == 40
+    assert (done.returncode == 1) == bool(done.stdout)
