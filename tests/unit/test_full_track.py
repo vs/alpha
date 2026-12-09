@@ -186,6 +186,62 @@ def test_R8_6_execute_ends_with_one_principles_review():
     assert "every ruling" in reply and "deferred" in reply
 
 
+def test_R8_9_execute_reviews_at_each_checkpoint():
+    text = _skill("execute")
+    cp = text.split("**Checkpoints.**")[1].split("**Autopilot.**")[0]
+    for part in (
+        "`- After Task <N>:`",
+        "`None:`",
+        "before the next task",
+        "Native, Subagents and Autopilot",
+        "everything is committed",
+        "fresh principles-reviewer",
+        "fail first",
+        "fresh implementer",
+        "fix check",
+        "only when",
+        "third review",
+        "full suites",
+        "skipped with a Ruling",
+        "is a Ruling, or a `Q<n>`",
+        "`not recorded`",
+        "last task",
+        "blocked",
+        "`## Rework <n>`",
+    ):
+        assert part in cp, part
+    convert = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- Convert first.")
+    )
+    assert "checkpoints picked by" in convert
+    assert "each checkpoint included, is a Ruling" in convert
+    final = text.split("\n## 5. ")[1].split("\n## ")[0]
+    assert final.startswith("The final principles review")
+    assert "since the last checkpoint" in final
+    assert "`Checkpoint`" in text.split("\n## 6. ")[1]
+    description = text.split("\ndescription: ")[1].splitlines()[0]
+    assert "checkpoint" in description
+
+
+def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
+    text = _skill("execute")
+    for line in (
+        "`Checkpoint after Task <N>: review — <finding ids, or none>"
+        " — recorded | not recorded`",
+        "`Checkpoint after Task <N>: fixed <id> — <test>`",
+        "`Checkpoint review after Task <N>: complete — findings: <ids or none>"
+        " — fix commits: <shas or none>"
+        " — open: <id → Ruling or Q<n>, or none>`",
+    ):
+        assert line in text, line
+    check = text.split("## 1. ")[1].split("\n## ")[0]
+    assert "never run again" in check and "no `fixed` line" in check
+    assert "whose `review` line names findings" in check
+    assert "says `none` or `not recorded` writes its `complete` line" in check
+
+
 def _autopilot_mode() -> str:
     return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
 
