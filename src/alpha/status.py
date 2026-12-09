@@ -65,6 +65,19 @@ def _hooks_wired(target: Path) -> bool:
     return False
 
 
+def alphas_hooks_path(target: Path) -> bool:
+    """Whether core.hooksPath runs alpha's git hooks: this checkout's folder,
+    or the main checkout's, which Claude Code's worktrees name by absolute
+    path. A relative path is git's, from the checkout's root."""
+    value = git_output(target, "config", "--get", "core.hooksPath")
+    if not value:
+        return False
+    common = git_output(target, "rev-parse", "--git-common-dir") or ".git"
+    checkouts = {target, (target / common).resolve().parent}
+    configured = (target / Path(value).expanduser()).resolve()
+    return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
+
+
 def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
     """What's switched off of alpha's hooks in an installed project."""
     off: list[str] = []
@@ -78,7 +91,7 @@ def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
     if chained:
         if (target / CHAIN_STATE).is_file():
             off.append("alpha's call from the hook manager's commit-msg hook")
-    elif git_output(target, "config", "--get", "core.hooksPath") != HOOKS_PATH:
+    elif not alphas_hooks_path(target):
         off.append(f"core.hooksPath ({HOOKS_PATH})")
     return off
 

@@ -49,6 +49,17 @@ def test_no_warning_when_hooks_path_set(project: Project) -> None:
     assert "core.hooksPath" not in context(result.stdout)
 
 
+def test_no_warning_when_hooks_path_names_alphas_folder_absolutely(
+    project: Project,
+) -> None:
+    """Claude Code's worktrees name alpha's hooks folder by absolute path."""
+    install_shim(project)
+    project.git("config", "core.hooksPath", str(project.root / HOOKS_PATH))
+    assert "core.hooksPath" not in context(start(project).stdout)
+    project.git("config", "core.hooksPath", str(project.root / "other-hooks"))
+    assert "core.hooksPath" in context(start(project).stdout)
+
+
 def test_no_hooks_path_warning_without_shim(project: Project) -> None:
     assert "core.hooksPath" not in context(start(project).stdout)
 
