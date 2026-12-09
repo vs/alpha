@@ -458,7 +458,13 @@ def _show_commits(target: Path, hashes: list[str]) -> None:
 
 def _commit(target: Path, trailers: list[str]) -> None:
     hashes, notes = commit(target, load_project_principles(target), trailers)
-    _show_commits(target, hashes)
+    if hashes:
+        _show_commits(target, hashes)
+    else:
+        print(
+            f"Nothing left to commit in {target}: the update's files are already "
+            "committed. Recorded this render as the base of the next update."
+        )
     for note in notes:
         print(note)
 
@@ -482,6 +488,11 @@ def _apply(target: Path, dry_run: bool, updating: bool) -> None:
         print(note)
     if plan.mode != "update":
         print(f'Next: "alpha bootstrap {target}", then "alpha commit {target}".')
+    else:
+        print(
+            f'Next: "alpha commit {target}" commits these files and records this '
+            "render as the base of the next update; don't commit them by hand."
+        )
 
 
 def _wiring(target: Path, on: bool) -> None:

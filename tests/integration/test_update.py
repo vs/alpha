@@ -426,7 +426,7 @@ def test_update_refuses_while_an_update_awaits_commit(tmp_path: Path, git_env: N
     data["agent_workflow"]["extra_risk_paths"].append("infra/**")
     save(target, data)
     apply.write(target, plan(target))
-    with pytest.raises(GenerateError, match="An update is waiting to be committed"):
+    with pytest.raises(GenerateError, match="An update is waiting for alpha commit"):
         plan(target)
     assert (target / UPDATE_STATE).is_file()
     assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
@@ -788,6 +788,37 @@ def test_R11_1_a_discarded_update_is_planned_again(tmp_path: Path, git_env: None
     git(target, "checkout", "--", "docs/alpha/principles.toml")
     (target / UPDATE_STATE).unlink()
     assert kinds(plan(target)) == {"docs/alpha/principles.toml": "change"}
+
+
+def test_R11_1_an_update_says_alpha_commit_makes_its_commit(
+    tmp_path: Path, git_env: None
+):
+    """A run committed update's file by hand; alpha commit then said it made
+    0 commits, though recording the render is its job too."""
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    commit(target, "chore: Add a risk path")
+    env = {"ALPHA_SOURCE": str(PLUGIN_ROOT)}
+    out = run_cli("update", str(target), env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[-1] == (
+        f'Next: "alpha commit {target}" commits these files and records this '
+        "render as the base of the next update; don't commit them by hand."
+    )
+    commit(target, "docs: Commit the update by hand")
+    waiting = run_cli("update", str(target), "--dry-run", env=env)
+    assert "records the render even when the files are already committed" in (
+        waiting.stderr
+    )
+    done = run_cli("commit", str(target), env=env)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.splitlines()[0] == (
+        f"Nothing left to commit in {target}: the update's files are already "
+        "committed. Recorded this render as the base of the next update."
+    )
+    assert kinds(plan(target)) == {}
 
 
 def test_R11_1_an_update_ignores_a_render_from_another_branch(
