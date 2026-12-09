@@ -279,6 +279,25 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
     assert "checkpoint" in description
 
 
+def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
+    """A review asked for after task 11 paused task 13's implementer and kept
+    its work in /tmp/task13-wip.patch, outside the repository."""
+    text = _skill("execute")
+    rule = next(
+        line for line in text.splitlines() if line.startswith("A review the user asks")
+    )
+    for part in (
+        "checkpoint after the task in progress",
+        "`complete` line is written",
+        "never as a patch in `/tmp`, a stash",
+        "`git switch -c <branch>-wip`",
+        "`chore: Save Task <N> work in progress`",
+        "`Task <N>: paused — <branch>-wip`",
+        "`git cherry-pick --no-commit <branch>-wip`",
+    ):
+        assert part in rule, part
+
+
 def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     text = _skill("execute")
     for line in (
