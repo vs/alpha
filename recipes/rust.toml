@@ -114,8 +114,8 @@ version = "v2.0.1"
 with = { rust-src-dir = "${dir}.", cache-workspaces = "${dir}." }
 
 [[ci.steps]]
-uses = "taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39"
-version = "v2.90.3"
+uses = "taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+version = "v2.90.12"
 with = { tool = "cargo-llvm-cov@0.9.1,cargo-machete@0.9.2" }
 
 [[rules]]

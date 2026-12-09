@@ -6,25 +6,25 @@ version = "v7.0.1"
 sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 
 [actions."jdx/mise-action"]
-version = "v5.2.7"
-sha = "b44d12e7d0d8ee7461bb893e1b1993500433185b"
+version = "v5.5.0"
+sha = "7e2b3c3d1450331892809a84e22e30e3f52c1e92"
 
 [actions."astral-sh/setup-uv"]
-version = "v10.3.3"
-sha = "68559e99cc807c1eb7e9238fd43a15bba460eec2"
+version = "v10.4.1"
+sha = "2a39bcff78b189a5800d31cfcf0205c7a3e8381e"
 
 [actions."pnpm/action-setup"]
 version = "v6.1.1"
 sha = "73e46992e05b19abd31f2f3c20e0e7370d762115"
 
 [actions."actions/setup-node"]
-version = "v7.1.0"
-sha = "949feb2413d6458794dcd2491c4babbbce0c15c1"
+version = "v7.2.0"
+sha = "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 
 [actions."actions-rust-lang/setup-rust-toolchain"]
 version = "v2.0.1"
 sha = "a188e68d0fd2bd36ad51dccb2b07ba6e75105f30"
 
 [actions."taiki-e/install-action"]
-version = "v2.90.3"
-sha = "cfdb7ed4ccc7c7dce37759eae89dc5674b469b39"
+version = "v2.90.12"
+sha = "43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
