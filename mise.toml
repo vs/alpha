@@ -51,6 +51,10 @@ run = "python3 .claude/alpha/checks/review_dates.py"
 [tasks."check:toolchain"]
 run = "mise outdated --no-global --bump --json | python3 -c \"import json,sys; d=json.load(sys.stdin); print(json.dumps(d, indent=2)); d and print('Pinned tools have newer releases: run mise upgrade --bump --no-global and commit mise.toml (then rerun the checks)'); sys.exit(1 if d else 0)\""
 
+[tasks."check:registry"]
+description = "Find registry actions with a release past the update cooldown"
+run = "bin/alpha registry outdated"
+
 [tasks."check:component:alpha"]
 dir = "."
 run = ["uv sync", "uv run ruff format --check --extend-exclude .claude", "uv run ruff check --extend-exclude .claude", "uv run pyright", "uv run deptry . --extend-exclude .claude", "uv run pytest"]

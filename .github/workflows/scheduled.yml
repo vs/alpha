@@ -26,5 +26,10 @@ jobs:
       - name: "mise run check:toolchain"
         if: "${{ !cancelled() }}"
         run: "mise run check:toolchain"
+      - name: "mise run check:registry"
+        if: "${{ !cancelled() }}"
+        env:
+          GITHUB_TOKEN: "${{ github.token }}"
+        run: "mise run check:registry"
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
