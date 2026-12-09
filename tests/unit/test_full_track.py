@@ -436,12 +436,21 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     mode = _autopilot_mode()
     assert "`Run: interrupted — <the step in progress>`" in mode
     assert "never a `blocked` line" in mode
+    assert "`Run: resumed`" in mode
     finish = _skill("execute").split("## 6. ")[1]
     assert "`Interrupted: <the step in progress>`" in finish
     steps = _steps(_launcher_section(3))
     resume = next(s for s in steps if s.startswith("Interrupted:"))
-    for part in ("`SendMessage`", "without asking", "relay", "again"):
+    for part in (
+        "`SendMessage`",
+        "without asking",
+        "relay",
+        "again",
+        "last `Run:` line is `Run: interrupted`",
+        "three resumes in a row",
+    ):
         assert part in resume, part
+    assert "`Run: interrupted`" in _launcher_section(1)
     asks = next(i for i, s in enumerate(steps) if s.startswith("Ask every"))
     assert steps.index(resume) < asks
 
