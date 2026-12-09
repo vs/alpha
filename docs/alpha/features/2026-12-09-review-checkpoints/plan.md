@@ -73,7 +73,7 @@ None: 6 tasks or fewer.
 
      Write `test_R8_9_a_resumed_run_skips_a_finished_checkpoint`: the text holds each of the three ledger lines verbatim in backticks, and section 1 contains `never run again` and `` no `fixed` line ``. Run `uv run pytest tests/unit/test_full_track.py -k R8_9`. Expected: both new tests fail, on `**Checkpoints.**` and on the missing ledger lines.
   2. In `skills/execute/SKILL.md`:
-     - **Section 1, ledger bullets:** a checkpoint with a `complete` line is never run again. One whose task is complete but which has no `complete` line runs before the next task: one whose `review` line names findings fixes those with no `fixed` line, then runs the fix check; one whose `review` line says `none` or `not recorded` writes its `complete` line (F2: no fix check without findings). The resume test pins both halves.
+     - **Section 1, ledger bullets:** a checkpoint with a `complete` line is never run again. One whose task is complete but which has no `complete` line runs before the next task; with a `review` line already, it fixes the findings with no `fixed` line, then runs the fix check. Rework 1 (R1) settles a `review` line that says `none` or `not recorded`.
      - **Section 3:** a `**Checkpoints.**` paragraph between `**Subagents.**` and `**Autopilot.**`. It applies in Native, Subagents and Autopilot, after a task named by a `- After Task <N>:` line has its `complete` line and before the next task. A plan with no such line (no section, or a `None:` line) has none, and `## Rework <n>` tasks get none. Its five steps are the spec's Design, section "The execute skill", steps (1) to (5):
        1. Everything committed; a fresh principles-reviewer, as section 5 step 2 says; the `review` line.
        2. No findings, or `not recorded`: the `complete` line.
@@ -143,3 +143,26 @@ None: 6 tasks or fewer.
      - **`src/alpha/answers.py`:** the error for an old `review_mode`, `max_lines` or `max_files` answer says "is gone: the principles review runs at set points, before work reaches main and at a full-track plan's checkpoints, never by size"; `tests/unit/test_answers.py`'s moved-field case follows.
   3. Run `uv run pytest` and `mise run check`. Expected: all tests pass, every check passes.
   4. Commit by the commit skill.
+
+## Rework 1
+
+The user's answers to the build's questions (2026-12-09): Q1, corrected by the user into two cases: a recorded checkpoint review with no findings is done and never rerun ("Never redo review if it was already done but found nothing."), and one that didn't record is run again with a fresh reviewer, in a live run and on resume; Q2 "Keep the new wording" (recorded in the spec's F7 and Decisions, no task). Built as before: test first, one commit. R1 changes the resume rule Task 2 built and the checkpoint step's step 2.
+
+## Task R1: Rerun an unrecorded checkpoint review
+
+`fix(alpha): Rerun an unrecorded checkpoint review`
+
+- Files: change `skills/execute/SKILL.md`, `docs/specification.md`; test `tests/unit/test_full_track.py`.
+- Interfaces: the three ledger lines stay as they are; a `review` line is written for each try.
+- Steps:
+  1. Tests first, each shown failing on the current text:
+     - In `test_R8_9_execute_reviews_at_each_checkpoint`, on `cp`: it contains `` `not recorded`, whatever findings it names: run a fresh principles-reviewer again ``, ``three reruns that don't record (four `not recorded` lines``, `no note moved the review's start` and `never rerun`; step 4 contains `third review at that checkpoint, not counting unrecorded ones`, `When it doesn't record, run it again with a fresh reviewer` and ``the `complete` line's `open:` names its findings``.
+     - In `test_R8_9_a_resumed_run_skips_a_finished_checkpoint`: section 1 contains ``says `not recorded`, whatever findings it names, goes on from section 3's step 2``, `counting toward its three reruns, so with four` and ``says `none — recorded` writes its `complete` line``, and no longer contains ``says `none` or `not recorded` writes its `complete` line``; the assertion ``says `none` runs the reviewer again`` is removed.
+     Run `uv run pytest tests/unit/test_full_track.py -k R8_9`. Expected: both tests fail on the new phrases.
+  2. In `skills/execute/SKILL.md`:
+     - Section 3, checkpoint step 2 becomes two cases: `not recorded`, whatever findings it names: run a fresh principles-reviewer again as step 1 says, and go on from step 2 with its `review` line; after three reruns that don't record (four `not recorded` lines at this checkpoint), write a Ruling, or a `Q<n>` line in Autopilot, saying that no note moved the review's start, so the next recorded review covers its range, then go to step 5. Recorded with no findings: go to step 5; that review is never rerun.
+     - Step 4: never a third review at that checkpoint, not counting unrecorded ones; a fix check that doesn't record is run again with a fresh reviewer, up to three reruns, after which the `complete` line's `open:` names its findings, each a Ruling, or a `Q<n>` line in Autopilot.
+     - Section 1's resume sentence, by the last `review` line: one that says `not recorded`, whatever findings it names, goes on from section 3's step 2, the `not recorded` lines already there counting toward its three reruns, so with four it writes step 2's Ruling and its `complete` line; one that names findings fixes those with no `fixed` line, then runs the fix check; one that says `none — recorded` writes its `complete` line and never runs the reviewer again.
+  3. In `docs/specification.md`, R8.9's acceptance check says the same, and the execute bullet if it names the `not recorded` case.
+  4. Run `uv run pytest tests/unit/test_full_track.py` and `mise run check:markdown`. Expected: all pass, `Success: No issues found`.
+  5. Commit by the commit skill.

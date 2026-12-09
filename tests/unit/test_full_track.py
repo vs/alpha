@@ -210,6 +210,18 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
         "`## Rework <n>`",
     ):
         assert part in cp, part
+    for part in (
+        "`not recorded`, whatever findings it names:"
+        " run a fresh principles-reviewer again",
+        "three fresh reviewers that don't record",
+        "no note moved the review's start",
+        "never rerun",
+    ):
+        assert part in cp, part
+    fix_check = next(
+        s for s in _steps(cp) if s.startswith("Run a fresh principles-reviewer as")
+    )
+    assert "third review at that checkpoint, not counting unrecorded ones" in fix_check
     convert = next(
         line
         for line in _autopilot_mode().splitlines()
@@ -239,7 +251,12 @@ def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "never run again" in check and "no `fixed` line" in check
     assert "whose `review` line names findings" in check
-    assert "says `none` or `not recorded` writes its `complete` line" in check
+    assert (
+        "says `not recorded`, whatever findings it names,"
+        " runs a fresh review in its place" in check
+    )
+    assert "says `none — recorded` writes its `complete` line" in check
+    assert "runs the reviewer again as the fix check of a clean review" not in text
 
 
 def test_R8_9_no_doc_says_the_review_runs_once():
