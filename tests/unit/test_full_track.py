@@ -68,6 +68,8 @@ def test_R8_3_the_folder_is_named_by_the_playbook():
         "Perf": "perf",
     }
     assert "`docs/alpha/<folder>/<YYYY-MM-DD>-<slug>/`" in text
+    approval = next(s for s in _steps(text) if s.startswith("Get the user's approval"))
+    assert "`<type>/<name>`" in approval and "without its date" in approval
     back = next(line for line in text.splitlines() if "no full track" in line)
     assert "`/alpha:do <task>`" in back
     for mode in ("investigation", "prototype", "pause", "session pickup"):
@@ -156,11 +158,11 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     for part in (
         "`in a worktree`",
         "`git switch <default branch>`",
-        "`git worktree add .claude/worktrees/<slug> <branch>`",
+        "`git worktree add .claude/worktrees/<name> <branch>`",
         "`EnterWorktree`",
         "setup command",
         "linked worktree",
-        "already names `.claude/worktrees/<slug>`",
+        "already names `.claude/worktrees/<name>`",
     ):
         assert part in check, part
     assert check.index("already names") < check.index("The folder is")
@@ -321,7 +323,8 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
     finish = text.split("## 6. ")[1]
     assert "Autopilot" in finish and "report" in finish
     assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
-    assert "`git switch -c`" in mode
+    assert "`git switch -c`" not in mode
+    assert "in the worktree the brief names" in mode
     assert "the launcher runs section 5" not in mode
 
 
@@ -335,6 +338,7 @@ def test_R8_7_autopilot_converts_a_foreign_plan():
         "empty or unreadable",
         "Ruling",
         "Q<n>",
+        "`<slug>` the name of the worktree you run in",
     ):
         assert part in mode, part
     assert "`converted from <source> by autopilot on <date>`" in text
@@ -357,7 +361,7 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     assert check.index("15 minutes") < check.index("Whatever matched")
     bare = next(s for s in _steps(check) if s.startswith("Nothing:"))
     assert "git worktree list" in bare
-    assert "git worktree add" not in check
+    assert check.index("15 minutes") < check.index("git worktree add")
     assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
     for part in (
@@ -367,14 +371,24 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "Autopilot mode",
         "can't ask the user",
         "completion",
-        'isolation: "worktree"',
-        "`git switch -c autopilot/<slug> <base>`",
-        "the old ledger's text",
-        "the source's text",
+        "`EnterWorktree` and its path",
+        "`ExitWorktree` and `keep`",
+        "no `isolation`",
+        "in the worktree `.claude/worktrees/<name>` on branch `<branch>`",
+        "absolute path",
     ):
         assert part in launch, part
-    assert "copy the ledger from" not in launch
-    assert "delete the old ledger's folder" in launch
+    for gone in ("git switch -c", "old ledger", "<base>"):
+        assert gone not in launch, gone
+    place = check.split("Whatever matched")[1]
+    for part in (
+        "`git worktree add .claude/worktrees/<name> <branch>`",
+        "`git worktree add .claude/worktrees/<name> -b <type>/<name>`",
+        "already names a worktree on it",
+        "ask the user",
+        "name them and stop",
+    ):
+        assert part in place, part
 
 
 def test_R8_8_autopilot_asks_only_at_the_end():
@@ -407,9 +421,11 @@ def test_R8_8_answers_drive_a_rework_run():
         "ledger",
         "never pushes, opens a pull request or merges",
         "`SendMessage`",
-        "`cleanupPeriodDays`",
+        "in the same worktree",
     ):
         assert part in rework, part
+    for gone in ("<slug>-<n>", "cleanupPeriodDays", "old ledger"):
+        assert gone not in rework, gone
     mode = _autopilot_mode()
     assert "`## Rework <n>`" in mode and "`Task R<m>: complete" in mode
     reply = _skill("autopilot").strip().splitlines()[-1]

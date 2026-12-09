@@ -26,6 +26,7 @@ from alpha.principles import diff_coverage
 from alpha.recipes import RecipeBook, matches
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
+from alpha.status import ADOPT_BRANCH
 from alpha.validate import strings
 
 CAP = 50  # entries per list; the rest are counted
@@ -211,7 +212,6 @@ def saved_adoption(target: Path) -> dict[str, Any]:
 
 # --- installing alpha onto the repo ---
 
-ADOPT_BRANCH = "alpha/adopt"
 SETTINGS = ".claude/settings.json"
 
 
@@ -313,7 +313,7 @@ def new_components(target: Path, a: Answers) -> set[str]:
 
 
 def switch_branch(target: Path) -> str:
-    """The branch the adoption goes on: alpha/adopt from the default branch,
+    """The branch the adoption goes on: chore/adopt-alpha from the default branch,
     or the branch the user is on."""
     branch = _out(target, "rev-parse", "--abbrev-ref", "HEAD") or ""
     if branch in ("", "HEAD"):

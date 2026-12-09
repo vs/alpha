@@ -96,12 +96,12 @@ def test_R1_3_adoption_installs_on_its_branch(repo: Path):
     assert plan.mode == "adopt"
     assert _kinds(repo)["docs/alpha/adoption.md"] == "new"
     apply.write(repo, plan)
-    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "alpha/adopt"
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "chore/adopt-alpha"
     assert "p2-lint-ml" in (repo / "docs/alpha/adoption.md").read_text()
 
 
 def test_existing_adopt_branch_is_refused(repo: Path):
-    git(repo, "branch", "alpha/adopt")
+    git(repo, "branch", "chore/adopt-alpha")
     with pytest.raises(AdoptError, match="already exists. Switch to it"):
         apply.write(repo, _plan(repo))
 

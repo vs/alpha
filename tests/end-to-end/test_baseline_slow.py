@@ -72,7 +72,7 @@ def test_legacy_project_runs_green_and_ratchets(tmp_path: Path, git_env: None):
     data = json.loads(answers.read_text())
     data["adoption"] = {"baselines": CHECKS, "git_hooks": "alpha"}
     answers.write_text(json.dumps(data))
-    install(tmp_path)  # on alpha/adopt, with a skeleton for each component
+    install(tmp_path)  # on chore/adopt-alpha, with a skeleton for each component
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
 
     bootstrap(tmp_path, principles, capture_baselines=True)  # mise run ci passes

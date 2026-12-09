@@ -263,7 +263,7 @@ def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
     adopted = workflow(
         render(load(tmp_path / "adopted", with_a_plan))["CONTRIBUTING.md"]
     )
-    assert "adopted this repo on `alpha/adopt`" in adopted
+    assert "adopted this repo on `chore/adopt-alpha`" in adopted
     assert "next step of `docs/alpha/adoption.md`" in adopted
 
 

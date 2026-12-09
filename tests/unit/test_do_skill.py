@@ -110,11 +110,29 @@ def test_tests_fail_first_but_are_committed_with_their_code():
         assert "`clean-history`" in text, name
 
 
-def test_worktrees_prefer_the_harness_tool_and_an_ignored_folder():
+def test_R8_10_every_branch_and_worktree_has_a_readable_name():
+    branch = _router().split("**Branch.**")[1].split("\n\n")[0]
+    for part in (
+        "`<type>/<name>`",
+        "`feat`",
+        "`bug-fixes` `fix`",
+        "without its date",
+        "no date, number, hash",
+        "ask the user",
+    ):
+        assert part in branch, part
     rules = _router().split("**Worktrees.**")[1].split("\n\n")[0]
-    assert rules.index("EnterWorktree") < rules.index("git worktree add")
-    assert ".claude/worktrees/" in rules and "git check-ignore" in rules
-    assert 'isolation: "worktree"' in rules
+    add = "`git worktree add .claude/worktrees/<name> -b <type>/<name>`"
+    assert add in rules
+    assert rules.index(add) < rules.index("`EnterWorktree` and its path")
+    assert "git check-ignore" in rules and "`ExitWorktree`" in rules
+    assert "Never let a tool name it" in rules
+    skills = PLUGIN_ROOT / "skills"
+    for path in skills.rglob("*.md"):
+        text = path.read_text()
+        assert "autopilot/<slug>" not in text, path
+        uses = 1 if path == DO / "SKILL.md" else 0
+        assert text.count('isolation: "worktree"') == uses, path
 
 
 def test_pause_and_pickup_share_the_resume_note():

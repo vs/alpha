@@ -12,7 +12,7 @@ from alpha.shell import git_output
 HOOKS_PATH = ".claude/alpha/githooks"
 SETTINGS = ".claude/settings.json"
 CHAIN_STATE = ".claude/alpha/state/chain.json"
-ADOPT_BRANCH = "alpha/adopt"
+ADOPT_BRANCH = "chore/adopt-alpha"
 # What an empty folder may hold: macOS litter and Claude Code's local settings.
 _IGNORED = frozenset({".DS_Store", ".git", ".claude/settings.local.json"})
 

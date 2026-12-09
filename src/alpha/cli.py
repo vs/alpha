@@ -142,7 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("target", type=Path, help="the folder")
     ap = sub.add_parser(
         "apply",
-        help="write alpha's files: a new project, an adoption on alpha/adopt, "
+        help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
         "or an update",
     )
     ap.add_argument("target", type=Path, help="the folder holding the answers")
