@@ -505,7 +505,9 @@ def test_R8_8_spec_deviations_come_first_and_their_approval_is_written_back():
     mode = _autopilot_mode()
     for part in (
         "`deviation`",
-        "`choice`",
+        "`decision`",
+        "` — alternatives: <each one>`",
+        "`confirmation`",
         ' — spec before: "<its text>" — after: "<the text as built>"`',
         "`Q3: Task 6: deviation: ",
         "`approved by the user on <date>`",
@@ -516,11 +518,27 @@ def test_R8_8_spec_deviations_come_first_and_their_approval_is_written_back():
     finish = _skill("execute").split("## 6. ")[1]
     assert "`Awaiting yes:`" in finish and "`Awaiting yes: none`" in finish
     ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
-    assert ask.index("`deviation` questions first") < ask.index("`AskUserQuestion`")
+    assert ask.index("each `deviation`") < ask.index("each `decision`")
     assert "before and after" in ask
     rework = _launcher_section(4)
     assert "any answered `deviation`" in rework and "approvals" in rework
     assert "`Awaiting yes:`" in _skill("autopilot").strip().splitlines()[-1]
+
+
+def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
+    """15 questions in 4 dialogs, 13 of them confirming the provisional
+    choice: asking each confirmation alone costs more than it decides."""
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    for part in (
+        "each `decision`, one per dialog",
+        "every `confirmation` together, as multi-select questions of up to four",
+        "unticked one is `kept`",
+        "asked again on its own as a `decision`",
+        "The user's own limit on questions per dialog",
+        "15 open lines",
+    ):
+        assert part in ask, part
+    assert ask.index("each `deviation`") < ask.index("every `confirmation`")
 
 
 def test_R8_7_no_subagent_leaves_background_work():
