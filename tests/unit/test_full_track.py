@@ -416,6 +416,36 @@ def test_R8_8_answers_drive_a_rework_run():
     assert reply.startswith("**Reply:**") and "question" in reply
 
 
+def test_R8_7_no_subagent_leaves_background_work():
+    """A child that stops with background work running reads as finished to
+    its parent; an orchestrator then waiting on it is made to hand back."""
+    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+    for part in ("`run_in_background`", "`Monitor`", "background agents", "600000"):
+        assert part in subagents, part
+    assert "in the foreground" in subagents
+    assert "in the foreground" in _autopilot_mode()
+    brief = next(
+        line
+        for line in _launcher_section(2).splitlines()
+        if line.startswith("> You are the orchestrator")
+    )
+    assert "`run_in_background`" in brief and "in the foreground" in brief
+
+
+def test_R8_8_an_interrupted_run_is_resumed_without_asking():
+    mode = _autopilot_mode()
+    assert "`Run: interrupted — <the step in progress>`" in mode
+    assert "never a `blocked` line" in mode
+    finish = _skill("execute").split("## 6. ")[1]
+    assert "`Interrupted: <the step in progress>`" in finish
+    steps = _steps(_launcher_section(3))
+    resume = next(s for s in steps if s.startswith("Interrupted:"))
+    for part in ("`SendMessage`", "without asking", "relay", "again"):
+        assert part in resume, part
+    asks = next(i for i, s in enumerate(steps) if s.startswith("Ask every"))
+    assert steps.index(resume) < asks
+
+
 @pytest.mark.parametrize("name", FULL_TRACK)
 def test_full_track_credits_superpowers_with_the_full_license(name: str):
     credit = re.search(r"<!--(.*?)-->", _skill(name), re.S)
