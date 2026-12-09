@@ -506,6 +506,7 @@ def test_R8_5_every_agent_is_named_for_its_role():
         "never `general-purpose`",
     ):
         assert part in names, part
+    assert "`Fix Task <N>`" not in names
     for skill in ("execute", "autopilot"):
         assert "general-purpose subagent" not in _skill(skill), skill
     for agent in ("orchestrator", "implementer", "task-reviewer"):
