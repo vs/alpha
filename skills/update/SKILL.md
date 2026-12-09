@@ -27,7 +27,7 @@ With a request, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run
 
 Each `update <target> --dry-run` in this skill lists the changes, prints that there is nothing to change, or refuses. Read the first line it prints:
 
-- It refuses because an update is waiting to be committed: that update is applied already. Merge its proposals as step 6 says, commit as step 8 says, then go on where you were.
+- It refuses because an update is waiting for its commit: that update is applied already. Merge its proposals as step 6 says, commit as step 8 says, then go on where you were. Its files committed by hand still need step 8's commit, which records the render the next update merges against.
 - "Revisit the `<area>` area: …": read that area's guide for this change, then rerun. If the same message comes back twice, show it to the user and ask what to change instead of revisiting the area again.
 - "Fix .claude/alpha/project.json: …": fix it with one one-line `answers write` call (ask the user when the fix needs a decision; an area left `in_progress` is finished from its guide first), then rerun.
 - Any other refusal (such as files to commit first): show it to the user and do what it says, then rerun.

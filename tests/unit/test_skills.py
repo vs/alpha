@@ -275,7 +275,7 @@ def test_update_reads_every_dry_run_the_same_way() -> None:
     the dry run; a no at the preview gives the user a way out."""
     reading = _section("update/SKILL.md", "Reading a dry run")
     for refusal in (
-        "an update is waiting to be committed",
+        "an update is waiting for its commit",
         "Revisit the `<area>` area",
         "Fix .claude/alpha/project.json",
         "Any other refusal",

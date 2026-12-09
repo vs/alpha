@@ -25,6 +25,16 @@ PROPOSALS = ".claude/alpha/state/update"
 _MAX_DESCRIPTION = 50
 
 
+def update_waiting(target: Path, then: str) -> str:
+    """Why apply, update or purge refuses while an update awaits alpha commit."""
+    return (
+        "An update is waiting for alpha commit, which commits its files and "
+        "records the render the next update merges against; it records the "
+        "render even when the files are already committed. Merge any proposals "
+        f"in {PROPOSALS}/, run alpha commit {target}, then {then}."
+    )
+
+
 def commit_group(path: str, component_of: Mapping[str, str]) -> str:
     if path in component_of:
         return f"build:{component_of[path]}"

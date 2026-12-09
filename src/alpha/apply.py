@@ -41,6 +41,7 @@ from alpha.gitops import (
     git_init,
     set_hooks_path,
     status_paths,
+    update_waiting,
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.registry import load_registry
@@ -320,10 +321,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     top = _project_json(target)
     mode = _mode(top)
     if (target / UPDATE_STATE).exists():
-        raise GenerateError(
-            "An update is waiting to be committed. Merge any proposals in "
-            f"{PROPOSALS}/, run alpha commit {target}, then run this again."
-        )
+        raise GenerateError(update_waiting(target, "run this again"))
     installed = _installed(top)
     upgraded_from = _upgraded_from(target, installed)
     base = find_base(target) if mode == "update" else None

@@ -170,7 +170,7 @@ def test_apply_records_the_installation(repo: Path):
     )
     state = json.loads((repo / ".claude/alpha/state/update.json").read_text())
     assert state["kind"] == "adopt" and state["new_components"] == []
-    with pytest.raises(GenerateError, match="waiting to be committed"):
+    with pytest.raises(GenerateError, match="waiting for alpha commit"):
         apply.plan(
             repo, PLUGIN_ROOT, SOURCE, TODAY
         )  # like any update, until alpha commit

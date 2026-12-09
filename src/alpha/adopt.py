@@ -21,12 +21,12 @@ from alpha.answers import (
     save_answers,
 )
 from alpha.defaults import Source, load_defaults, load_survey
-from alpha.gitops import HOOKS_PATH, status_paths
+from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
 from alpha.recipes import RecipeBook, matches
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
-from alpha.status import ADOPT_BRANCH
+from alpha.status import ADOPT_BRANCH, alphas_hooks_path
 from alpha.validate import strings
 
 CAP = 50  # entries per list; the rest are counted
@@ -246,7 +246,7 @@ def _ignored(target: Path) -> list[str]:
 def _hooks_in_use(target: Path) -> str | None:
     """Where the repo's own git hooks run from, when it has any."""
     path = _out(target, "config", "--get", "core.hooksPath")
-    if path and path != HOOKS_PATH:
+    if path and not alphas_hooks_path(target):
         return f"core.hooksPath is {path}"
     hooks = Path(_out(target, "rev-parse", "--git-path", "hooks") or ".git/hooks")
     folder = hooks if hooks.is_absolute() else target / hooks
@@ -484,7 +484,7 @@ def _hook_runs_alpha(target: Path, a: Answers) -> bool:
     charge, its file is often a generated launcher, so run it with a message
     alpha rejects and look for alpha's rejection."""
     if a.git_hooks != "chain":
-        return _out(target, "config", "core.hooksPath") == HOOKS_PATH
+        return alphas_hooks_path(target)
     hooks = Path(_out(target, "rev-parse", "--git-path", "hooks") or ".git/hooks")
     hook = (hooks if hooks.is_absolute() else target / hooks) / "commit-msg"
     if not hook.is_file():

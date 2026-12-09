@@ -94,7 +94,21 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Review Focus.",
         "Checkpoints.",
         "Proportion.",
+        "Paths and references.",
+        "Outside facts.",
     ]
+    paths = review.split("**Paths and references.**")[1].split("\n")[0]
+    assert "plan check <folder>" in paths and "`ok:`" in paths
+    steps = next(s for s in _steps(text) if s.startswith("Write each step"))
+    for part in (
+        "a new test file included",
+        "`verified: <the command you ran, or the doc and section>`",
+        "`unverified`",
+        "a spike",
+        "no_credential (unverified)",
+    ):
+        assert part in steps, part
+    assert "plan check" in _autopilot_mode()
     assert "**Native**" in text and "**Subagents**" in text
     assert "with your recommendation" in text
     assert "`/alpha:brainstorm`" in text.split("## 1. ")[1].split("\n## ")[0]
@@ -168,6 +182,26 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def test_R8_5_the_build_log_outlives_the_ledger():
+    """The ledger is gitignored: deleting it without the build log loses
+    every ruling's reason and cost."""
+    finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
+    for part in (
+        "`build-log.md` beside `plan.md`",
+        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked`",
+        "word for word and in ledger order",
+        "one `docs` commit",
+        "```markdown\n# Build log: <plan title>",
+    ):
+        assert part in finish, part
+    assert finish.index("Write the build log") < finish.index("delete the ledger")
+    end = _launcher_section(4)
+    assert "section 6 says" in end and "`answered` lines" in end
+    assert end.index("write the build log") < end.index("delete the ledger")
+    done = next(s for s in _steps(_launcher_section(3)) if s.startswith("No open"))
+    assert "section 4 step 3" in done
+
+
 def test_R8_6_execute_ends_with_one_principles_review():
     text = _skill("execute")
     sync = text.split("## 4. ")[1].split("\n## ")[0]
@@ -185,7 +219,24 @@ def test_R8_6_execute_ends_with_one_principles_review():
     assert "third review" in review
     reply = text.strip().splitlines()[-1]
     assert reply.startswith("**Reply:**")
-    assert "every ruling" in reply and "deferred" in reply
+    assert "every ruling" not in reply and "deferred" in reply
+    assert "ranked" in reply and "`build-log.md`" in reply
+
+
+def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
+    """A report of 111 rulings word for word flooded the launcher's context;
+    about five of them mattered."""
+    report = _report()
+    for part in (
+        "`Rulings:` with the count per task",
+        "cost if wrong isn't `none`, costliest first and at most ten",
+        "build log keeps every one",
+        "Rulings: 111 (Task 1: 3",
+    ):
+        assert part in report, part
+    assert "every `Ruling:`" not in report
+    launcher = _skill("autopilot").strip().splitlines()[-1]
+    assert "every ruling" not in launcher and "at most ten" in launcher
 
 
 def test_R8_9_execute_reviews_at_each_checkpoint():
@@ -241,6 +292,25 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
     assert "checkpoint" in description
 
 
+def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
+    """A review asked for after task 11 paused task 13's implementer and kept
+    its work in /tmp/task13-wip.patch, outside the repository."""
+    text = _skill("execute")
+    rule = next(
+        line for line in text.splitlines() if line.startswith("A review the user asks")
+    )
+    for part in (
+        "checkpoint after the task in progress",
+        "`complete` line is written",
+        "never as a patch in `/tmp`, a stash",
+        "`git switch -c <branch>-wip`",
+        "`chore: Save Task <N> work in progress`",
+        "`Task <N>: paused — <branch>-wip`",
+        "`git cherry-pick --no-commit <branch>-wip`",
+    ):
+        assert part in rule, part
+
+
 def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     text = _skill("execute")
     for line in (
@@ -291,7 +361,12 @@ def test_R8_9_no_doc_says_the_review_runs_once():
 
 
 def _autopilot_mode() -> str:
-    return _skill("execute").split("**Autopilot.**")[1].split("\n## ")[0]
+    """execute's Autopilot mode, kept beside SKILL.md to hold its size."""
+    return (SKILLS / "execute" / "autopilot.md").read_text()
+
+
+def _report() -> str:
+    return _autopilot_mode().split("## The report")[1]
 
 
 def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
@@ -310,19 +385,16 @@ def test_R8_7_autopilot_mode_never_stops_and_queues_questions():
     ):
         assert part in mode, part
     question = (
-        "`Q<n>: Task <N>: <question> — provisional: <what was built>"
+        "`Q<n>: Task <N>: <kind>: <question> — provisional: <what was built>"
         " — affects: <tasks and commits>`"
     )
-    for part in (
-        question,
-        "`Task <N>: blocked — <why>`",
-        "**Native.**",
-        "**Subagents.**",
-    ):
+    for part in (question, "`Task <N>: blocked — <why>`"):
+        assert part in mode, part
+    for part in ("**Native.**", "**Subagents.**", "`autopilot.md`"):
         assert part in text, part
     finish = text.split("## 6. ")[1]
-    assert "Autopilot" in finish and "report" in finish
-    assert "`Worktree: <path>`" in finish and "`Branch: <branch>`" in finish
+    assert "Autopilot" in finish and "report `autopilot.md` describes" in finish
+    assert "`Worktree: <path>`" in _report() and "`Branch: <branch>`" in _report()
     assert "`git switch -c`" not in mode
     assert "in the worktree the brief names" in mode
     assert "the launcher runs section 5" not in mode
@@ -342,7 +414,7 @@ def test_R8_7_autopilot_converts_a_foreign_plan():
     ):
         assert part in mode, part
     assert "`converted from <source> by autopilot on <date>`" in text
-    assert "`approved by the user on <date>, built by autopilot`" in text
+    assert "`approved by the user on <date>, built by autopilot`" in mode
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "converted from" in check and "Autopilot" in check
     assert "Convert first" in check and "approved in place" not in check
@@ -356,12 +428,16 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     text = _skill("autopilot")
     assert "section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`" in text
     check = _launcher_section(1)
-    for part in ("15 minutes", "git worktree list", "built by autopilot", "auto mode"):
+    live = "status <root> --run <slug>"
+    for part in (live, "git worktree list", "built by autopilot", "auto mode"):
         assert part in check, part
-    assert check.index("15 minutes") < check.index("Whatever matched")
+    assert check.index(live) < check.index("Whatever matched")
     bare = next(s for s in _steps(check) if s.startswith("Nothing:"))
     assert "git worktree list" in bare
-    assert check.index("15 minutes") < check.index("git worktree add")
+    assert check.index(live) < check.index("git worktree add")
+    for state in ("`live`", "`stopped`", "`interrupted`", "since when"):
+        assert state in check, state
+    assert "-mmin" not in check
     assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
     for part in (
@@ -392,6 +468,26 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         assert part in place, part
 
 
+def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
+    """A 40-minute task left the ledger untouched while the run worked, and a
+    run that died in a laptop's sleep looked the same: the heartbeat, the
+    commits and the edits tell them apart."""
+    launch = _launcher_section(2)
+    assert "`orchestrator: <agent id>`" in launch
+    assert "`<worktree>/.claude/alpha/notes/heartbeat`" in launch
+    assert "status <root> --run`" in launch and "by hand" in launch
+    beat = next(line for line in _autopilot_mode().splitlines() if "heartbeat" in line)
+    for part in (
+        "`touch .claude/alpha/notes/heartbeat`",
+        "dispatch and completion",
+        "ledger line",
+        "every brief",
+        "Never rewrite it",
+    ):
+        assert part in beat, part
+    assert "heartbeat" in _launcher_section(4)
+
+
 def test_R8_8_autopilot_asks_only_at_the_end():
     questions = _launcher_section(3)
     for part in (
@@ -408,8 +504,6 @@ def test_R8_8_autopilot_asks_only_at_the_end():
     ):
         assert part in questions, part
     assert "an open question or a `blocked` line" in _launcher_section(1)
-    done = next(s for s in _steps(questions) if s.startswith("No open question"))
-    assert "delete" in done
 
 
 def test_R8_8_answers_drive_a_rework_run():
@@ -433,6 +527,78 @@ def test_R8_8_answers_drive_a_rework_run():
     assert reply.startswith("**Reply:**") and "question" in reply
 
 
+def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
+    """An orchestrator refused the CLAUDE.md edit the user's picked option
+    named, and hand-edited files alpha writes instead of updating them."""
+    answer = next(s for s in _steps(_launcher_section(4)) if s.startswith("Write"))
+    for part in ("label and description", "word for word", "exactly the edits"):
+        assert part in answer, part
+    mode = _autopilot_mode()
+    authority = next(
+        line for line in mode.splitlines() if "authorizes exactly the edits" in line
+    )
+    for part in ("CLAUDE.md", "`Q12: answered — ", "no other change"):
+        assert part in authority, part
+    # The ledger is writable by every agent in the run, so a line in it can't
+    # carry the user's yes for a permission change.
+    assert "settings, principle" not in authority and "never refuse" not in authority
+    for part in ("`.claude/settings.json`", "needs the user's session", "blocked"):
+        assert part in authority, part
+    blocked = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    assert "needs the user's session" in blocked and "this session" in blocked
+    step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
+    for part in (
+        "`git ls-tree -r --name-only refs/alpha/rendered`",
+        "answers write . --json",
+        "update .`",
+        "commit .`",
+        "Never edit that text by hand",
+        "`update --dry-run`",
+    ):
+        assert part in step, part
+
+
+def test_R8_8_spec_deviations_come_first_and_their_approval_is_written_back():
+    """Rulings loosened an approved spec and were built on; the user saw them
+    only in the last round, and 16 Decisions rows still waited for a yes."""
+    mode = _autopilot_mode()
+    for part in (
+        "`deviation`",
+        "`decision`",
+        "`— alternatives: <each one>`",
+        "`confirmation`",
+        '`— spec before: "<its text>" — after: "<the text as built>"`',
+        "`Q3: Task 6: deviation: ",
+        "`approved by the user on <date>`",
+        "feature spec and product spec alike",
+        "one `docs` commit",
+    ):
+        assert part in mode, part
+    assert "`Awaiting yes:`" in _report() and "`Awaiting yes: none`" in _report()
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    assert ask.index("each `deviation`") < ask.index("each `decision`")
+    assert "before and after" in ask
+    rework = _launcher_section(4)
+    assert "any answered `deviation`" in rework and "approvals" in rework
+    assert "`Awaiting yes:`" in _skill("autopilot").strip().splitlines()[-1]
+
+
+def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
+    """15 questions in 4 dialogs, 13 of them confirming the provisional
+    choice: asking each confirmation alone costs more than it decides."""
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    for part in (
+        "each `decision`, one per dialog",
+        "every `confirmation` together, as multi-select questions of up to four",
+        "unticked one is `kept`",
+        "asked again on its own as a `decision`",
+        "The user's own limit on questions per dialog",
+        "15 open lines",
+    ):
+        assert part in ask, part
+    assert ask.index("each `deviation`") < ask.index("every `confirmation`")
+
+
 def test_R8_7_no_subagent_leaves_background_work():
     """A child that stops with background work running reads as finished to
     its parent; an orchestrator then waiting on it is made to hand back."""
@@ -454,8 +620,7 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     assert "`Run: interrupted — <the step in progress>`" in mode
     assert "never a `blocked` line" in mode
     assert "`Run: resumed`" in mode
-    finish = _skill("execute").split("## 6. ")[1]
-    assert "`Interrupted: <the step in progress>`" in finish
+    assert "`Interrupted: <the step in progress>`" in _report()
     steps = _steps(_launcher_section(3))
     resume = next(s for s in steps if s.startswith("Interrupted:"))
     for part in (
@@ -467,7 +632,23 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
         "three resumes in a row",
     ):
         assert part in resume, part
-    assert "`Run: interrupted`" in _launcher_section(1)
+    for part in ("`Orchestrator:` line", "compacted", "half done", "Only when"):
+        assert part in resume, part
+    check = _launcher_section(1)
+    assert "`Run: interrupted`" in check
+    dead = next(line for line in check.splitlines() if "`stopped`" in line)
+    assert "section 3 step 1" in dead and "without asking" in dead
+    left = next(
+        line
+        for line in _skill("execute").splitlines()
+        if line.startswith("- Before you resume")
+    )
+    for part in ("`git status`", "half done", "outside the repository", "Ruling"):
+        assert part in left, part
+    # Leftover work after a complete task may be a checkpoint's fix, which the
+    # checkpoint rule above finishes before the next task starts.
+    for part in ("first open step", "checkpoint", "`fixed`", "before Task 7"):
+        assert part in left, part
     asks = next(i for i, s in enumerate(steps) if s.startswith("Ask every"))
     assert steps.index(resume) < asks
 

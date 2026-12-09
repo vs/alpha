@@ -29,7 +29,7 @@ from alpha.generate import (
     read_text,
     render_project,
 )
-from alpha.gitops import PROPOSALS, UPDATE_STATE, status_paths
+from alpha.gitops import UPDATE_STATE, status_paths, update_waiting
 from alpha.hooks_wiring import (
     HOOKS_STATE,
     hook_files,
@@ -418,10 +418,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
             f"alpha isn't installed in {target}, so there is nothing to purge."
         )
     if (target / UPDATE_STATE).exists():
-        raise GenerateError(
-            "An update is waiting to be committed. Merge any proposals in "
-            f"{PROPOSALS}/, run alpha commit {target}, then run purge again."
-        )
+        raise GenerateError(update_waiting(target, "run purge again"))
     raw: object = cast(dict[str, Any], top["installed"]).get("components", {})
     former: set[str] = (
         set(cast(dict[str, object], raw)) if isinstance(raw, dict) else set()

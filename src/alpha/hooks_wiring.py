@@ -19,7 +19,7 @@ from alpha.merge import merge_settings, strip_alpha_hooks
 from alpha.render.claude_settings import alpha_hooks
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git_output
-from alpha.status import CHAIN_STATE, HOOKS_PATH, SETTINGS
+from alpha.status import CHAIN_STATE, HOOKS_PATH, SETTINGS, alphas_hooks_path
 
 HOOKS_STATE = ".claude/alpha/state/hooks.json"
 
@@ -212,7 +212,7 @@ def uninstall(target: Path) -> list[str]:
         done.append(f"removed alpha's hook entries from {SETTINGS}")
     if _chained(answers):
         done += _chain_off(target)
-    elif git_output(target, "config", "--get", "core.hooksPath") == HOOKS_PATH:
+    elif alphas_hooks_path(target):
         unset_hooks_path(target, "uninstall")
         done.append(f"unset core.hooksPath ({HOOKS_PATH})")
     return done
@@ -261,7 +261,7 @@ def hooks_on(target: Path) -> list[str]:
         done.append(f"put alpha's hook entries back into {SETTINGS}")
     if _chained(answers):
         done += _chain_on(target)
-    elif git_output(target, "config", "--get", "core.hooksPath") != HOOKS_PATH:
+    elif not alphas_hooks_path(target):
         set_hooks_path(target, "hooks on")
         done.append(f"set core.hooksPath to {HOOKS_PATH}")
     return done

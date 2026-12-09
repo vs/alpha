@@ -374,6 +374,24 @@ def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:
     assert review.files_to_review(project.root, None) == ["api/src/a.py"]
 
 
+def test_R8_5_the_build_log_after_the_final_review_needs_no_review(
+    project: Project,
+) -> None:
+    """execute commits the build log, the ledger's lines word for word, after
+    the final review; that commit mustn't send the branch back for another."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project)
+    log = "docs/alpha/features/2026-12-09-parser/build-log.md"
+    commit(project, log, "# Build log: Parser\n")
+    assert gate(project) is None
+    commit(project, "docs/alpha/features/2026-12-09-parser/notes.md", "# Notes\n")
+    assert review.files_to_review(project.root, None) == [
+        "api/src/a.py",
+        "docs/alpha/features/2026-12-09-parser/notes.md",
+    ]
+
+
 ANSWERS = ".claude/alpha/project.json"
 
 

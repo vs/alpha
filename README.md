@@ -160,16 +160,20 @@ Once you approve it, `/alpha:plan` writes the plan and asks how to build it:
 native, where Claude builds every task, or with subagents, where a fresh one
 builds each task and another reviews it; and where, in a new worktree so your
 checkout stays free, or in this checkout. Then `/alpha:execute` builds it
-without stopping to check in, keeps a ledger it resumes from, lists every
-call it made on your behalf, and runs the principles review at the plan's
-checkpoints and at the end.
+without stopping to check in, keeps a ledger it resumes from, records every
+call it made on your behalf in the folder's `build-log.md`, tells you the
+costly ones, and runs the principles review at the plan's checkpoints and at
+the end.
 
 Pick Autopilot at the plan's approval, or run `/alpha:autopilot <plan file>`
 on any plan, an alpha one or your own, and walk away. A background
 orchestrator builds every task with a subagent and a reviewer each, never
 asks, and keeps the questions only you can answer, each with the choice it
-built on. When it's done, your session asks them in one round, and your
-answers drive a rework run until the build is what you want.
+built on. `alpha status --run` tells how it's going, and whether it's still
+running. When it's done, your session asks them in one round: first what
+changed an approved spec, then the real decisions one by one, then the
+choices it only needs you to confirm, all in one list. Your answers drive a
+rework run until the build is what you want.
 
 ## Change it later
 

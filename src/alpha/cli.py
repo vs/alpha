@@ -26,6 +26,8 @@ from alpha.generate import (
     load_project_principles,
 )
 from alpha.gitops import commit
+from alpha.plan_check import PlanError, check_plan_file
+from alpha.run_status import RunError, run_status
 from alpha.shell import GitError, git
 from alpha.status import status
 
@@ -138,8 +140,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     btight = bsub.add_parser("tighten", help="lower each baseline to what's left")
     btight.add_argument("target", type=Path, help="the project")
+    pl = sub.add_parser("plan", help="check a full-track plan")
+    plsub = pl.add_subparsers(dest="plan_command", required=True)
+    plcheck = plsub.add_parser(
+        "check",
+        help="every path a task lists exists or is new as its verb says, and every "
+        "task reference names a task the plan has",
+    )
+    plcheck.add_argument("plan", type=Path, help="a full-track folder or its plan.md")
     st = sub.add_parser("status", help="the folder's state, for /alpha:install")
-    st.add_argument("target", type=Path, help="the folder")
+    st.add_argument(
+        "target", type=Path, nargs="?", default=Path("."), help="the folder"
+    )
+    st.add_argument(
+        "--run",
+        nargs="?",
+        const="",
+        metavar="SLUG",
+        help="instead, the state of the newest full-track build in any of the "
+        "repository's worktrees, or of the one whose folder ends in SLUG",
+    )
     ap = sub.add_parser(
         "apply",
         help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
@@ -438,7 +458,13 @@ def _show_commits(target: Path, hashes: list[str]) -> None:
 
 def _commit(target: Path, trailers: list[str]) -> None:
     hashes, notes = commit(target, load_project_principles(target), trailers)
-    _show_commits(target, hashes)
+    if hashes:
+        _show_commits(target, hashes)
+    else:
+        print(
+            f"Nothing left to commit in {target}: the update's files are already "
+            "committed. Recorded this render as the base of the next update."
+        )
     for note in notes:
         print(note)
 
@@ -462,6 +488,11 @@ def _apply(target: Path, dry_run: bool, updating: bool) -> None:
         print(note)
     if plan.mode != "update":
         print(f'Next: "alpha bootstrap {target}", then "alpha commit {target}".')
+    else:
+        print(
+            f'Next: "alpha commit {target}" commits these files and records this '
+            "render as the base of the next update; don't commit them by hand."
+        )
 
 
 def _wiring(target: Path, on: bool) -> None:
@@ -478,7 +509,27 @@ def _purge(target: Path, trailers: list[str]) -> None:
         print(note)
 
 
-def _status(target: Path) -> int:
+def _plan(given: Path) -> int:
+    try:
+        problems = check_plan_file(given)
+    except PlanError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if not problems:
+        print("ok: every path and task reference in the plan checks out")
+    return 1 if problems else 0
+
+
+def _status(target: Path, run: str | None) -> int:
+    if run is not None:
+        try:
+            print(run_status(target, run or None))
+        except RunError as e:
+            print(e, file=sys.stderr)
+            return 1
+        return 0
     found = status(target)
     print(found.name + (f": {found.detail}" if found.detail else ""))
     return 0
@@ -541,8 +592,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _baseline(args)
     if args.command == "adopt":
         return _adopt(args)
+    if args.command == "plan":
+        return _plan(args.plan)
     if args.command == "status":
-        return _status(args.target)
+        return _status(args.target, args.run)
     if args.command in _PROJECT_COMMANDS:
         return _project(args)
     return 2  # unreachable: argparse rejects unknown commands

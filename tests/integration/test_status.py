@@ -160,3 +160,21 @@ def test_a_new_project_has_no_adoption_plan_to_report(tmp_path: Path, git_env: N
     answers.write_text(json.dumps(data))
     git(repo, "commit", "-qam", "chore: Break the answers")
     assert status(repo).detail == ""
+
+
+def test_R1_2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
+    tmp_path: Path, git_env: None
+):
+    """Claude Code's agent worktrees name the main checkout's githooks folder
+    by absolute path; those hooks exist and run, so they count as on."""
+    main = generated_repo(tmp_path / "main", "python-ml-single")
+    tree = main / ".claude/worktrees/parser"
+    git(main, "worktree", "add", "-q", str(tree), "-b", "feat/parser")
+    git(main, "config", "core.hooksPath", str(main / ".claude/alpha/githooks"))
+    assert name(tree) == "installed"
+    assert name(main) == "installed"
+    out = run_cli("hooks", "on", str(tree))
+    assert out.stdout.strip() == "alpha's hooks were already on."
+    git(main, "config", "core.hooksPath", str(tmp_path / "elsewhere"))
+    off = status(tree)
+    assert off.name == "hooks-off" and "core.hooksPath" in off.detail
