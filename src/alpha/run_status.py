@@ -1,0 +1,230 @@
+"""The state of a full-track build, read from its ledger in whichever worktree
+holds it: what `alpha status --run` prints."""
+
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from alpha.shell import git_output
+
+NOTES = ".claude/alpha/notes"
+HEARTBEAT = f"{NOTES}/heartbeat"
+# The orchestrator beats at every dispatch, completion and ledger line, a
+# subagent's foreground command ends within Bash's 10-minute limit, and its
+# edits and commits count too: 20 quiet minutes means nothing is running.
+STOPPED_AFTER = 20 * 60
+
+_TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
+_COMPLETE = re.compile(r"^(?:- )?Task (R?\d+): complete\b", re.M)
+_BLOCKED = re.compile(r"^(?:- )?Task (R?\d+): blocked — (.*)$", re.M)
+_QUESTION = re.compile(r"^(?:- )?(Q(\d+): .*)$", re.M)
+_ANSWERED = re.compile(r"^(?:- )?Q(\d+): answered\b", re.M)
+_RUN = re.compile(r"^(?:- )?Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+
+
+class RunError(Exception):
+    """No ledger to report on."""
+
+
+@dataclass(frozen=True)
+class Ledger:
+    plan: str
+    complete: frozenset[str]
+    blocked: dict[str, str]
+    questions: list[str]  # the open ones, as written
+    interrupted: str | None  # the step, when the last Run: line says interrupted
+
+
+@dataclass(frozen=True)
+class Commit:
+    sha: str
+    subject: str
+    when: float
+
+
+@dataclass(frozen=True)
+class Run:
+    slug: str
+    worktree: Path
+    branch: str
+    ledger: Ledger
+    tasks: list[tuple[str, str]] | None  # None: the plan can't be read
+    last_commit: Commit | None
+    heartbeat: float | None
+    orchestrator: str | None
+    activity: float  # the newest of the heartbeat, ledger, commit and edits
+
+
+def read_ledger(text: str) -> Ledger:
+    first = text.split("\n", 1)[0]
+    answered = set(_ANSWERED.findall(text))
+    runs = _RUN.findall(text)
+    return Ledger(
+        plan=first.removeprefix("# Ledger: ").strip()
+        if first.startswith("# Ledger: ")
+        else "",
+        complete=frozenset(_COMPLETE.findall(text)),
+        blocked=dict(_BLOCKED.findall(text)),
+        questions=[line for line, n in _QUESTION.findall(text) if n not in answered],
+        interrupted=(runs[-1][1] or "a step it didn't name")
+        if runs and runs[-1][0] == "interrupted"
+        else None,
+    )
+
+
+def plan_tasks(text: str) -> list[tuple[str, str]]:
+    return [(n, name.strip()) for n, name in _TASK.findall(text)]
+
+
+def _age(seconds: float) -> str:
+    minutes = int(max(seconds, 0) // 60)
+    if minutes < 1:
+        return "under a minute"
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def _state(run: Run, now: float) -> str:
+    if run.ledger.interrupted is not None:
+        return f"interrupted at {run.ledger.interrupted}"
+    quiet = now - run.activity
+    if quiet < STOPPED_AFTER:
+        return f"live, last activity {_age(quiet)} ago"
+    return f"stopped, no activity for {_age(quiet)}"
+
+
+def describe(run: Run, now: float) -> str:
+    ledger = run.ledger
+    lines = [
+        f"Run: {run.slug}",
+        f"Worktree: {run.worktree} (branch {run.branch})",
+        f"Plan: {ledger.plan or 'not named on the ledger first line'}",
+    ]
+    if run.tasks is None:
+        lines += ["Tasks: unknown, the plan can't be read", "Current: unknown"]
+    else:
+        ids = [n for n, _ in run.tasks]
+        done = sum(n in ledger.complete for n in ids)
+        blocked = sum(n in ledger.blocked for n in ids)
+        lines.append(
+            f"Tasks: {done} of {len(ids)} complete"
+            + (f", {blocked} blocked" if blocked else "")
+        )
+        left = [
+            (n, name)
+            for n, name in run.tasks
+            if n not in ledger.complete and n not in ledger.blocked
+        ]
+        lines.append(
+            f"Current: Task {left[0][0]}: {left[0][1]}"
+            if left
+            else "Current: none, every task is complete or blocked"
+        )
+    commit = run.last_commit
+    lines += [
+        f"Last commit: {commit.sha} {commit.subject} ({_age(now - commit.when)} ago)"
+        if commit
+        else "Last commit: none",
+        f"Heartbeat: {_age(now - run.heartbeat)} ago"
+        if run.heartbeat is not None
+        else "Heartbeat: none",
+        f"Orchestrator: {run.orchestrator or 'not recorded'}",
+        f"State: {_state(run, now)}",
+    ]
+    if ledger.questions:
+        lines.append(f"Open questions: {len(ledger.questions)}")
+        lines += [f"  {q}" for q in ledger.questions]
+    if ledger.blocked:
+        lines.append(f"Blocked: {len(ledger.blocked)}")
+        lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]
+    return "\n".join(lines)
+
+
+def _worktrees(target: Path) -> list[tuple[Path, str]]:
+    out = git_output(target, "worktree", "list", "--porcelain") or ""
+    found: list[tuple[Path, str]] = []
+    for block in out.split("\n\n"):
+        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+        if "worktree" in fields:
+            branch = fields.get("branch", "").removeprefix("refs/heads/")
+            found.append((Path(fields["worktree"]), branch or "detached HEAD"))
+    return found
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _last_commit(tree: Path) -> Commit | None:
+    out = git_output(tree, "log", "-1", "--format=%h%x00%s%x00%ct")
+    if not out:
+        return None
+    sha, subject, when = out.split("\0")
+    return Commit(sha, subject, float(when))
+
+
+def _edits(tree: Path) -> list[float]:
+    """When each uncommitted file in the worktree last changed."""
+    out = git_output(tree, "status", "--porcelain", "-z", "-uall") or ""
+    times = [_mtime(tree / entry[3:]) for entry in out.split("\0") if len(entry) > 3]
+    return [t for t in times if t is not None]
+
+
+def find_run(target: Path, slug: str | None) -> Run:
+    """The newest ledger in any worktree of `target`'s repository, or the one
+    whose folder is `slug` or ends in `-<slug>`."""
+    found = [
+        (ledger, tree, branch)
+        for tree, branch in _worktrees(target)
+        for ledger in (tree / NOTES).glob("*/progress.md")
+        if slug is None
+        or ledger.parent.name == slug
+        or ledger.parent.name.endswith(f"-{slug}")
+    ]
+    if not found:
+        named = f" for {slug}" if slug else ""
+        raise RunError(
+            f"No build ledger{named} in {NOTES}/ of any worktree `git worktree "
+            f"list` names from {target}. Start a build with /alpha:execute or "
+            "/alpha:autopilot, or name the folder of one that is running."
+        )
+    ledger_path, tree, branch = max(found, key=lambda f: _mtime(f[0]) or 0.0)
+    text = _read(ledger_path)
+    if text is None:
+        raise RunError(
+            f"{ledger_path} can't be read as text. Check its permissions, then retry."
+        )
+    ledger = read_ledger(text)
+    plan_text = _read(tree / ledger.plan) if ledger.plan else None
+    beat = _mtime(tree / HEARTBEAT)
+    heartbeat = (_read(tree / HEARTBEAT) or "").strip()
+    agent = heartbeat.removeprefix("orchestrator:").strip() or None
+    commit = _last_commit(tree)
+    times = [beat, _mtime(ledger_path), commit.when if commit else None]
+    return Run(
+        slug=ledger_path.parent.name,
+        worktree=tree,
+        branch=branch,
+        ledger=ledger,
+        tasks=plan_tasks(plan_text) if plan_text is not None else None,
+        last_commit=commit,
+        heartbeat=beat,
+        orchestrator=agent,
+        activity=max([t for t in times if t is not None] + _edits(tree)),
+    )
+
+
+def run_status(target: Path, slug: str | None) -> str:
+    return describe(find_run(target, slug), time.time())

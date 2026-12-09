@@ -46,7 +46,7 @@ Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its sectio
 
 Then the ledger, `.claude/alpha/notes/<slug>/progress.md`, in whichever checkout `git worktree list` names holds it (a run's ledger lives in its worktree):
 
-- It changed in the last 15 minutes (`find <ledger> -mmin -15` prints it): a run looks live. Say so and stop; two orchestrators on one ledger corrupt it. Once its session is closed and the ledger is older, run `/alpha:autopilot <folder>` again to resume.
+- Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run <slug>` and read its `State:` line, which weighs the newest of the heartbeat the orchestrator touches, the ledger, the branch's last commit and the worktree's uncommitted edits. `live`: a run is working; say so with its `Tasks:`, `Current:` and `Last commit:` lines, and stop, since two orchestrators on one ledger corrupt it. `stopped` (nothing changed for 20 minutes) or `interrupted` (it handed back early): no orchestrator is working; tell the user which and since when, then go on. For example, `State: stopped, no activity for 3 h 5 min` after the laptop slept is an orchestrator that died with the session, and `State: live, last activity 2 min ago` during a 40-minute task is an implementer still editing and committing, though the ledger hasn't changed.
 - Its first line names another plan: it isn't yours; leave it, tell the user, and stop.
 - Every task has a `complete` or `blocked` line, the ledger's last `Run:` line isn't `Run: interrupted`, and an open question or a `blocked` line is left (an open question is a `Q<n>:` line with no `Q<n>: answered` line): go straight to section 3, so a blocked task reaches the user instead of five more fix rounds.
 
@@ -58,11 +58,11 @@ Unless this session runs in auto mode, warn that a background subagent's permiss
 
 ## 2. Launch the orchestrator
 
-Move this session into the run's worktree with `EnterWorktree` and its path, dispatch exactly one background agent there, `alpha:orchestrator` with the description `Orchestrator: <name>`, on the chat's model, with no `isolation` (it would make an `agent-<hash>` worktree of its own), then come back with `ExitWorktree` and `keep`: the orchestrator stays in the worktree it started in, its subagents start there too, and alpha's hooks check that worktree. The brief, filled in:
+Move this session into the run's worktree with `EnterWorktree` and its path, dispatch exactly one background agent there, `alpha:orchestrator` with the description `Orchestrator: <name>`, on the chat's model, with no `isolation` (it would make an `agent-<hash>` worktree of its own), then come back with `ExitWorktree` and `keep`: the orchestrator stays in the worktree it started in, its subagents start there too, and alpha's hooks check that worktree. Right after the dispatch, write the agent ID the Agent tool returned to the run's heartbeat, `<worktree>/.claude/alpha/notes/heartbeat`, as one line `orchestrator: <agent id>` (make the folder first): that starts the heartbeat, and a resume reads the ID there. The brief, filled in:
 
 > You are the orchestrator of an autopilot run, in the worktree `.claude/worktrees/<name>` on branch `<branch>`; work only there. Read `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` in full and run it in its Autopilot mode on `<folder, plan.md, or the source file's absolute path>`. You can't ask the user: every question goes in the ledger as that mode says. Wait for each subagent's completion notification before you go on, and never hand back while one runs. Run every command in the foreground, never with `run_in_background`, `Monitor` or background agents, and give every subagent the same rule. Follow CLAUDE.md, `docs/alpha/principles.toml`, `docs/alpha/specification.md` and `CONTRIBUTING.md`. Hand back the mode's report.
 
-Then reply and end the turn: the session is the user's again (`never-block-on-the-human`). Its completion arrives later as a notification, and section 3 starts then.
+Then reply and end the turn: the session is the user's again (`never-block-on-the-human`). Its completion arrives later as a notification, and section 3 starts then. When the user asks how the run is going meanwhile, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run` and relay its lines; don't read the ledger, `git log` or `ps` by hand.
 
 ## 3. The questions
 
@@ -77,7 +77,7 @@ Read the ledger in the worktree the report names (`Worktree: <path>`), not only 
 
 1. Write `Q<n>: answered — <answer> — kept | rework` in the run's ledger for each answer: `kept` when it confirms the provisional choice, `rework` when it doesn't. An answer that changes what the product does is a `rework` answer; the orchestrator records it with the `decision` skill on the run's branch, the answer being the user's yes, so the spec and the build stay on one branch.
 2. Any `rework` line: continue the same orchestrator with `SendMessage`, so it reworks in its own worktree and ledger; it plans and builds the rework tasks and runs one review and one fix check. When it can't be reached (this session was closed since), launch a new one in the same worktree as section 2 says: the ledger is there. When it finishes, section 3 again.
-3. The loop ends when no question is open and nothing is blocked, or the user says done. Then, from inside the run's worktree (`EnterWorktree` and its path, back with `ExitWorktree` and `keep`), write the build log as `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` section 6 says, its `Q<n>:` lines with their `answered` lines, commit it, and delete the ledger's folder: the build log and `git log` are the record now.
+3. The loop ends when no question is open and nothing is blocked, or the user says done. Then, from inside the run's worktree (`EnterWorktree` and its path, back with `ExitWorktree` and `keep`), write the build log as `${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md` section 6 says, its `Q<n>:` lines with their `answered` lines, commit it, and delete the ledger's folder and the heartbeat: the build log and `git log` are the record now.
 
 Autopilot never pushes, opens a pull request or merges: the push or pull request and the merge guard stay the user's, from the run's branch. Removing the worktree is theirs too.
 

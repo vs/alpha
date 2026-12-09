@@ -26,6 +26,7 @@ from alpha.generate import (
     load_project_principles,
 )
 from alpha.gitops import commit
+from alpha.run_status import RunError, run_status
 from alpha.shell import GitError, git
 from alpha.status import status
 
@@ -139,7 +140,17 @@ def build_parser() -> argparse.ArgumentParser:
     btight = bsub.add_parser("tighten", help="lower each baseline to what's left")
     btight.add_argument("target", type=Path, help="the project")
     st = sub.add_parser("status", help="the folder's state, for /alpha:install")
-    st.add_argument("target", type=Path, help="the folder")
+    st.add_argument(
+        "target", type=Path, nargs="?", default=Path("."), help="the folder"
+    )
+    st.add_argument(
+        "--run",
+        nargs="?",
+        const="",
+        metavar="SLUG",
+        help="instead, the state of the newest full-track build in any of the "
+        "repository's worktrees, or of the one whose folder ends in SLUG",
+    )
     ap = sub.add_parser(
         "apply",
         help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
@@ -478,7 +489,14 @@ def _purge(target: Path, trailers: list[str]) -> None:
         print(note)
 
 
-def _status(target: Path) -> int:
+def _status(target: Path, run: str | None) -> int:
+    if run is not None:
+        try:
+            print(run_status(target, run or None))
+        except RunError as e:
+            print(e, file=sys.stderr)
+            return 1
+        return 0
     found = status(target)
     print(found.name + (f": {found.detail}" if found.detail else ""))
     return 0
@@ -542,7 +560,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "adopt":
         return _adopt(args)
     if args.command == "status":
-        return _status(args.target)
+        return _status(args.target, args.run)
     if args.command in _PROJECT_COMMANDS:
         return _project(args)
     return 2  # unreachable: argparse rejects unknown commands

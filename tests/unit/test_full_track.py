@@ -376,12 +376,16 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
     text = _skill("autopilot")
     assert "section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`" in text
     check = _launcher_section(1)
-    for part in ("15 minutes", "git worktree list", "built by autopilot", "auto mode"):
+    live = "status <root> --run <slug>"
+    for part in (live, "git worktree list", "built by autopilot", "auto mode"):
         assert part in check, part
-    assert check.index("15 minutes") < check.index("Whatever matched")
+    assert check.index(live) < check.index("Whatever matched")
     bare = next(s for s in _steps(check) if s.startswith("Nothing:"))
     assert "git worktree list" in bare
-    assert check.index("15 minutes") < check.index("git worktree add")
+    assert check.index(live) < check.index("git worktree add")
+    for state in ("`live`", "`stopped`", "`interrupted`", "since when"):
+        assert state in check, state
+    assert "-mmin" not in check
     assert not [s for s in _steps(check) if "built by autopilot" in s]
     launch = _launcher_section(2)
     for part in (
@@ -410,6 +414,26 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "name them and stop",
     ):
         assert part in place, part
+
+
+def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
+    """A 40-minute task left the ledger untouched while the run worked, and a
+    run that died in a laptop's sleep looked the same: the heartbeat, the
+    commits and the edits tell them apart."""
+    launch = _launcher_section(2)
+    assert "`orchestrator: <agent id>`" in launch
+    assert "`<worktree>/.claude/alpha/notes/heartbeat`" in launch
+    assert "status <root> --run`" in launch and "by hand" in launch
+    beat = next(line for line in _autopilot_mode().splitlines() if "heartbeat" in line)
+    for part in (
+        "`touch .claude/alpha/notes/heartbeat`",
+        "dispatch and completion",
+        "ledger line",
+        "every brief",
+        "Never rewrite it",
+    ):
+        assert part in beat, part
+    assert "heartbeat" in _launcher_section(4)
 
 
 def test_R8_8_autopilot_asks_only_at_the_end():
