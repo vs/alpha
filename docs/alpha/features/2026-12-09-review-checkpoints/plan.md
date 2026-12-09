@@ -11,7 +11,7 @@ Goal: long plans get principles reviews at the phase boundaries the plan marks, 
 - Count rule: a plan of 6 tasks or fewer has none; a longer one has at least one, about one per 4-6 tasks, and never one after the last task.
 - Placement rules, verbatim from the spec: after the last task that adds a dependency, a public interface or a record format that later tasks consume; after the first task that brings in I/O or side effects at the edges; before a stretch of tasks that all build on one interface.
 - Ledger lines, verbatim: `Checkpoint after Task <N>: review — <finding ids, or none> — recorded | not recorded`; `Checkpoint after Task <N>: fixed <id> — <test>`; `Checkpoint review after Task <N>: complete — findings: <ids or none> — fix commits: <shas or none> — open: <id → Ruling or Q<n>, or none>`.
-- Forbidden phrases (F7) in `project-files/`, `skills/`, `src/`, `README.md` and `docs/specification.md`: `runs you once`, `review runs once`, `reviewer runs once`, `agent runs once`, `principles review once`, `principles review, once`, `reviews once before main`, `only at the merge gate`.
+- Forbidden phrases (F7) in `project-files/`, `skills/`, `src/`, `README.md` and `docs/specification.md`: `runs you once`, `review runs once`, `reviewer runs once`, `agent runs once`, `principles review once`, `principles review, once`, `reviews once before main`, `only at the merge gate`, `runs only before work reaches main`, `only at merge`; matched on whitespace-normalized text, so a line wrap hides none.
 - No change to `review.py`, `review_record.py` or `guard_bash.py` beyond `review.py`'s docstring.
 - Each change to `skills/*/SKILL.md` updates `docs/specification.md` in the same commit (CONTRIBUTING.md, Documentation). Tests name `R8_9` (CONTRIBUTING.md, Testing).
 - Commits: conventional, scopes from CLAUDE.md, the description after the prefix at most 50 chars, imperative, capitalized, no trailing period; by the commit skill.
@@ -44,7 +44,8 @@ None: 6 tasks or fewer.
 
      Run `uv run pytest tests/unit/test_full_track.py -k "R8_4 or R8_9"`. Expected: both fail, on the missing `Checkpoints.` check and the missing template section.
   2. In `skills/plan/SKILL.md`:
-     - The template gets the section after Review Focus: `## Checkpoints`, a blank line, `- After Task <N>: <one-line reason>`.
+     - The template gets the section after Review Focus: `## Checkpoints`, a blank line, `- After Task <N>: <one-line reason>`, a blank line, `<or instead, in a plan of 6 tasks or fewer:> None: 6 tasks or fewer.` (step 1's test needs the empty form in the template).
+     - Step 1's test also pins the new sentences: check 5 contains `last task`, section 4 contains `accept the checkpoints, move them or drop them`, and the `**Reply:**` line contains `checkpoints`.
      - Section 2 gets step 6, `Write Checkpoints`, after step 5. It carries the placement rules, the count rule, the reason per line and both `None:` forms, verbatim from Global constraints.
      - Section 3 gets check 5, `**Checkpoints.**`, before Proportion: the count rule holds, each checkpoint has its reason, none follows the last task.
      - Section 4 step 1 lists the checkpoints with the tasks, and says the user can accept, move or drop them. A move or drop edits the plan; dropping them all writes `None: dropped by the user.`.
@@ -64,15 +65,15 @@ None: 6 tasks or fewer.
 - Interfaces: consumes Task 1's `## Checkpoints` line forms; produces the three ledger lines (Global constraints).
 - Steps:
   1. Write `test_R8_9_execute_reviews_at_each_checkpoint`. Let `cp = text.split("**Checkpoints.**")[1].split("**Autopilot.**")[0]`. It checks:
-     - `cp` contains `` `- After Task <N>:` ``, `` `None:` ``, `before the next task`, `Native, Subagents and Autopilot`, `committed`, `fresh principles-reviewer`, `fail first`, `fresh implementer`, `fix check`, `only when`, `third review`, `full suites`, `Ruling`, `` `Q<n>` ``, `` `not recorded` ``, `last task`, `blocked` and `` `## Rework <n>` ``.
-     - Autopilot mode's Convert first bullet contains `checkpoints` and `Ruling`.
+     - `cp` contains `` `- After Task <N>:` ``, `` `None:` ``, `before the next task`, `Native, Subagents and Autopilot`, `everything is committed`, `fresh principles-reviewer`, `fail first`, `fresh implementer`, `fix check`, `only when`, `third review`, `full suites`, `skipped with a Ruling`, ``is a Ruling, or a `Q<n>` ``, `` `not recorded` ``, `last task`, `blocked` and `` `## Rework <n>` ``.
+     - Autopilot mode's Convert first bullet contains `checkpoints picked by` and `each checkpoint included, is a Ruling` (the bare `Ruling` was already there).
      - Section 5 starts `## 5. The final principles review` and contains `since the last checkpoint`.
      - Section 6 contains `` `Checkpoint` ``.
      - The frontmatter `description` contains `checkpoint`.
 
      Write `test_R8_9_a_resumed_run_skips_a_finished_checkpoint`: the text holds each of the three ledger lines verbatim in backticks, and section 1 contains `never run again` and `` no `fixed` line ``. Run `uv run pytest tests/unit/test_full_track.py -k R8_9`. Expected: both new tests fail, on `**Checkpoints.**` and on the missing ledger lines.
   2. In `skills/execute/SKILL.md`:
-     - **Section 1, ledger bullets:** a checkpoint with a `complete` line is never run again. One whose task is complete but which has no `complete` line runs before the next task; with a `review` line already, it fixes the findings with no `fixed` line, then runs the fix check.
+     - **Section 1, ledger bullets:** a checkpoint with a `complete` line is never run again. One whose task is complete but which has no `complete` line runs before the next task: one whose `review` line names findings fixes those with no `fixed` line, then runs the fix check; one whose `review` line says `none` or `not recorded` writes its `complete` line (F2: no fix check without findings). The resume test pins both halves.
      - **Section 3:** a `**Checkpoints.**` paragraph between `**Subagents.**` and `**Autopilot.**`. It applies in Native, Subagents and Autopilot, after a task named by a `- After Task <N>:` line has its `complete` line and before the next task. A plan with no such line (no section, or a `None:` line) has none, and `## Rework <n>` tasks get none. Its five steps are the spec's Design, section "The execute skill", steps (1) to (5):
        1. Everything committed; a fresh principles-reviewer, as section 5 step 2 says; the `review` line.
        2. No findings, or `not recorded`: the `complete` line.
@@ -82,14 +83,14 @@ None: 6 tasks or fewer.
 
        It also says: no full suites run at a checkpoint; a checkpoint on a task the plan doesn't have, or on the last task, is skipped with a Ruling; a checkpoint after a blocked task still runs.
      - **Autopilot mode:** Convert first's plan picks checkpoints by the plan skill's rules, each a Ruling. "Run sections 4 and 5 as written: one review and one fix check per run" becomes the final review's, with the checkpoints' reviews besides.
-     - **Section 5:** retitled `## 5. The final principles review`. Its first sentence says it covers what changed since the last checkpoint, or the whole branch when the plan has none.
+     - **Section 5:** retitled `## 5. The final principles review`. Its first sentence says it covers what changed since the last checkpoint, or the whole branch when the plan has none; step 2 drops "over the branch", which that range contradicts.
      - **Section 6 and the Reply:** copy every `Checkpoint` line too.
      - **Frontmatter description:** "run the principles review once" becomes "run the principles review at each checkpoint the plan marks and at the end".
   3. In `docs/specification.md`:
      - The execute row of the Commands table follows the new description.
      - R8.6 becomes "`execute` ends with the final principles review, over what changed since the last checkpoint, and reports its rulings", with its acceptance check worded to match.
      - R8.9's acceptance check adds F2, F3, F5 and F6, and its Test cell adds both new tests.
-     - The **execute** bullet names the checkpoint step, the ledger lines, and the final review's range; its Autopilot part says "one review per checkpoint, then one review and one fix check".
+     - The **execute** bullet names the checkpoint step, the ledger lines, and the final review's range; its Autopilot part says "each checkpoint's review and fix check, then one review and one fix check"; R8.9 says the checkpoint checks that everything is committed.
   4. Run `uv run pytest tests/unit/test_full_track.py` and `mise run check:markdown`. Expected: all pass (`test_R8_6_execute_ends_with_one_principles_review` included), `Success: No issues found`.
   5. Commit by the commit skill.
 
@@ -102,7 +103,7 @@ None: 6 tasks or fewer.
 - Steps:
   1. Write `test_R8_9_the_final_review_starts_after_the_last_checkpoint`:
      - Setup: `on_a_branch`; `commit` `api/src/a.py`; `reviewed(project, [FINDING])` (the checkpoint); `commit` `api/src/a.py` with `"x = 2\n"` (the fix).
-     - The fix check: brief the tree, then `review.write_note` with the brief's findings marked `fixed`, as `test_R9_3_a_fix_check_reviews_only_whats_new` does. Keep the fix check's tree.
+     - The fix check: brief the tree, then `review.write_note` with the brief's findings marked `fixed`, as `test_R9_3_a_fix_check_reviews_only_whats_new` does, plus a `recorded` stamp as the `reviewed` helper writes (the real recorder always stamps, and `last_review` prefers the later stamp to history order). Keep the fix check's tree.
      - Then `commit` `api/src/b.py` (a later task).
      - Assert that `review.brief` holds `Kind: review` and `Base: <fix check's tree>`, and that its `## Changed files` list is `["- api/src/b.py"]`.
 
@@ -111,7 +112,7 @@ None: 6 tasks or fewer.
      - Assert that the brief holds `Kind: fix-check` and `- F-000000 fail-helpfully api/src/a.py:1`, and that its `## Review afresh` list is `["- api/src/b.py"]`.
 
      Run `uv run pytest tests/integration/hooks/test_review.py -k R8_9`. Expected: both pass at once. They pin behavior the hooks already have (research.md), so passing before any change is correct here, not a finding about the tests.
-  2. In `docs/specification.md`, R8.9's acceptance check adds F4's hook case, and its Test cell adds both tests (integration).
+  2. In `docs/specification.md`, R8.9's acceptance check adds F4's hook case and the open-finding case the second test pins, and its Test cell adds both tests (integration).
   3. Run `mise run check:markdown`. Expected: `Success: No issues found`.
   4. Commit by the commit skill.
 
@@ -119,7 +120,7 @@ None: 6 tasks or fewer.
 
 `docs(alpha): Say the review also runs at checkpoints`
 
-- Files: change `project-files/agents/principles-reviewer.md`, `project-files/hooks/review.py` (docstring only), `src/alpha/render/docs.py`, `skills/do/SKILL.md`, `skills/install/areas/agent_workflow.md`, `skills/install/new-project.md`, `README.md`, `docs/specification.md`; test `tests/unit/test_full_track.py`, `tests/unit/test_render_docs.py`.
+- Files: change `project-files/agents/principles-reviewer.md`, `project-files/hooks/review.py` (docstring only), `src/alpha/render/docs.py`, `src/alpha/answers.py`, `skills/do/SKILL.md`, `skills/install/areas/agent_workflow.md`, `skills/install/new-project.md`, `README.md`, `docs/specification.md`; test `tests/unit/test_full_track.py`, `tests/unit/test_render_docs.py`, `tests/unit/test_answers.py`.
 - Interfaces: consumes Task 2's reworded execute description, Commands row and R8.6, which the phrase test also scans.
 - Steps:
   1. Write `test_R8_9_no_doc_says_the_review_runs_once`. It reads every `*.md` and `*.py` file under `PLUGIN_ROOT / "project-files"`, `"skills"` and `"src"`, plus `README.md` and `docs/specification.md`. It collects `f"{rel}: {phrase}"` for each forbidden phrase (Global constraints) found, and asserts the list is `[]`. In `test_render_docs.py`, change the `WORKING_RULES` entry for the reviewer to the new rule from step 2. Run `uv run pytest tests/unit/test_full_track.py -k no_doc tests/unit/test_render_docs.py -k working_rules`. Expected: the phrase test fails, naming the reviewer prompt, `review.py`, `do`, `agent_workflow.md`, `new-project.md`, README (two lines) and the specification's intro and Review section. The working-rules test fails on the old rule.
@@ -136,7 +137,9 @@ None: 6 tasks or fewer.
        - The intro's "reviews once before main without looping" becomes "reviews before main and at a long plan's checkpoints, without looping".
        - R8.2's check reads "the principles review happens at merge, or at a full-track plan's checkpoints".
        - R9.1 becomes "The hooks never ask for the principles review at Stop or after a task", with its check and test unchanged.
-       - Review's "When:" becomes "At the merge gate, and at the checkpoints a full-track plan marks, where `execute` runs it (R8.9)." The rest of that bullet stays.
+       - Review's "When:" becomes "at the merge gate, and at the checkpoints a full-track plan marks, where `execute` runs it (R8.9)." The rest of that bullet stays.
+       - The Decisions bullet on `agent_workflow`'s review mode ends "when the review runs at set points, the merge and a full-track plan's checkpoints, never by size."
        - R8.9's Test cell adds this test.
+     - **`src/alpha/answers.py`:** the error for an old `review_mode`, `max_lines` or `max_files` answer says "is gone: the principles review runs at set points, before work reaches main and at a full-track plan's checkpoints, never by size"; `tests/unit/test_answers.py`'s moved-field case follows.
   3. Run `uv run pytest` and `mise run check`. Expected: all tests pass, every check passes.
   4. Commit by the commit skill.
