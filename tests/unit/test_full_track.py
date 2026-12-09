@@ -1,4 +1,4 @@
-"""The full track: brainstorm, plan and execute (spec, R8.3 to R8.6)."""
+"""The full track: brainstorm, plan, execute and autopilot (spec, R8.3 to R8.9)."""
 
 import re
 import tomllib
@@ -90,6 +90,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Step scan.",
         "Consistency.",
         "Review Focus.",
+        "Checkpoints.",
         "Proportion.",
     ]
     assert "**Native**" in text and "**Subagents**" in text
@@ -102,6 +103,37 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     mode = text.split("## 4. ")[1].split("\n## ")[0]
     for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
+
+
+def test_R8_9_plan_marks_checkpoints():
+    text = _skill("plan")
+    template = text.split("```markdown")[1].split("```")[0]
+    checkpoints = template.index("## Checkpoints")
+    assert template.index("## Review Focus") < checkpoints
+    assert checkpoints < template.index("## Task <N>:")
+    assert "- After Task <N>: <one-line reason>" in template
+    assert "None: 6 tasks or fewer." in template
+    assert "None: dropped by the user." in text
+    write = text.split("## 2. ")[1].split("\n## ")[0]
+    step = next(s for s in _steps(write) if s.startswith("Write Checkpoints"))
+    for part in (
+        "dependency",
+        "public interface",
+        "record format",
+        "I/O",
+        "one interface",
+        "6 tasks or fewer",
+        "4-6 tasks",
+        "last task",
+    ):
+        assert part in step, part
+    review = text.split("## 3. Self-review")[1].split("\n## ")[0]
+    check = next(s for s in _steps(review) if s.startswith("**Checkpoints.**"))
+    assert "last task" in check
+    approval = text.split("## 4. ")[1].split("\n## ")[0]
+    assert "accept the checkpoints, move them or drop them" in approval
+    reply = text.strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "checkpoints" in reply
 
 
 def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
@@ -152,6 +184,108 @@ def test_R8_6_execute_ends_with_one_principles_review():
     reply = text.strip().splitlines()[-1]
     assert reply.startswith("**Reply:**")
     assert "every ruling" in reply and "deferred" in reply
+
+
+def test_R8_9_execute_reviews_at_each_checkpoint():
+    text = _skill("execute")
+    cp = text.split("**Checkpoints.**")[1].split("**Autopilot.**")[0]
+    for part in (
+        "`- After Task <N>:`",
+        "`None:`",
+        "before the next task",
+        "Native, Subagents and Autopilot",
+        "everything is committed",
+        "fresh principles-reviewer",
+        "fail first",
+        "fresh implementer",
+        "fix check",
+        "only when",
+        "third review",
+        "full suites",
+        "skipped with a Ruling",
+        "is a Ruling, or a `Q<n>`",
+        "`not recorded`",
+        "last task",
+        "blocked",
+        "`## Rework <n>`",
+    ):
+        assert part in cp, part
+    for part in (
+        "`not recorded`, whatever findings it names:"
+        " run a fresh principles-reviewer again",
+        "three reruns that don't record (four `not recorded` lines",
+        "no note moved the review's start",
+        "never rerun",
+    ):
+        assert part in cp, part
+    fix_check = next(
+        s for s in _steps(cp) if s.startswith("Run a fresh principles-reviewer as")
+    )
+    assert "third review at that checkpoint, not counting unrecorded ones" in fix_check
+    assert "When it doesn't record, run it again with a fresh reviewer" in fix_check
+    assert "the `complete` line's `open:` names its findings" in fix_check
+    convert = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- Convert first.")
+    )
+    assert "checkpoints picked by" in convert
+    assert "each checkpoint included, is a Ruling" in convert
+    final = text.split("\n## 5. ")[1].split("\n## ")[0]
+    assert final.startswith("The final principles review")
+    assert "since the last checkpoint" in final
+    assert "`Checkpoint`" in text.split("\n## 6. ")[1]
+    description = text.split("\ndescription: ")[1].splitlines()[0]
+    assert "checkpoint" in description
+
+
+def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
+    text = _skill("execute")
+    for line in (
+        "`Checkpoint after Task <N>: review — <finding ids, or none>"
+        " — recorded | not recorded`",
+        "`Checkpoint after Task <N>: fixed <id> — <test>`",
+        "`Checkpoint review after Task <N>: complete — findings: <ids or none>"
+        " — fix commits: <shas or none>"
+        " — open: <id → Ruling or Q<n>, or none>`",
+    ):
+        assert line in text, line
+    check = text.split("## 1. ")[1].split("\n## ")[0]
+    assert "never run again" in check and "no `fixed` line" in check
+    assert "whose `review` line names findings" in check
+    assert (
+        "says `not recorded`, whatever findings it names,"
+        " goes on from section 3's step 2" in check
+    )
+    assert "counting toward its three reruns, so with four" in check
+    assert "says `none — recorded` writes its `complete` line" in check
+    assert "says `none` or `not recorded` writes its `complete` line" not in check
+
+
+def test_R8_9_no_doc_says_the_review_runs_once():
+    forbidden = (
+        "runs you once",
+        "review runs once",
+        "reviewer runs once",
+        "agent runs once",
+        "principles review once",
+        "principles review, once",
+        "reviews once before main",
+        "only at the merge gate",
+        "runs only before work reaches main",
+        "only at merge",
+    )
+    docs = [PLUGIN_ROOT / "README.md", PLUGIN_ROOT / "docs" / "specification.md"]
+    for folder in ("project-files", "skills", "src"):
+        for pattern in ("*.md", "*.py"):
+            docs += sorted((PLUGIN_ROOT / folder).rglob(pattern))
+    hits = [
+        f"{doc.relative_to(PLUGIN_ROOT)}: {phrase}"
+        for doc in docs
+        for phrase in forbidden
+        if phrase in " ".join(doc.read_text().split())
+    ]
+    assert hits == []
 
 
 def _autopilot_mode() -> str:

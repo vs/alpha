@@ -6,7 +6,7 @@
 
 ## Purpose
 
-The principles-reviewer agent runs once, before work reaches main (a push to main, or merging a pull request). The cheap mechanical checks (hooks on every edit, at Stop and on commit) are always on and need no answers here. A finding on a risk path is accepted only by the user; Claude may accept another one it disproves, recorded as an `Accepts:` trailer in the commit that settles it. This area adds the project's own risk paths to the kit's.
+The principles-reviewer agent runs before work reaches main (a push to main, or merging a pull request), and at the checkpoints a long full-track plan marks. The cheap mechanical checks (hooks on every edit, at Stop and on commit) are always on and need no answers here. A finding on a risk path is accepted only by the user; Claude may accept another one it disproves, recorded as an `Accepts:` trailer in the commit that settles it. This area adds the project's own risk paths to the kit's.
 
 ## Fields this area settles
 

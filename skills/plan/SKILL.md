@@ -49,6 +49,7 @@ Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its sectio
 3. Write each step so the builder can write exactly one reasonable thing from it. A test step: the test's name, as CONTRIBUTING.md's Testing names tests (`R<n>` when the work serves a product requirement), and its assertions, with the spec's exact values. A code step: the signature (name, parameters, return type), its file, and the values the spec pins; a body only for an algorithm the signature and tests don't determine. A verification step: the command and the `Expected:` output that means it passed; a test step's run is expected to fail on the missing behavior. A step that uses another task's work points to that task's Interfaces instead of repeating it.
 4. Write Global constraints: the spec's project-wide requirements (versions, limits, naming, copy), one line each, values verbatim. Every task includes them.
 5. Write Review Focus: the five inputs or failure modes the spec implies but no task's tests exercise that are likeliest to bite a user, most likely first, each with what a reasonable user expects. Then add each one's test to the task that owns the code.
+6. Write Checkpoints: the tasks after which `/alpha:execute` runs a principles review, so a violation is caught before later tasks build on it. Place one after the last task that adds a dependency, a public interface or a record format that later tasks consume; after the first task that brings in I/O or side effects at the edges; before a stretch of tasks that all build on one interface. A plan of 6 tasks or fewer has none and writes `None: 6 tasks or fewer.`; a longer one has at least one, about one per 4-6 tasks, and never one after the last task, which the final review covers. Each line is `- After Task <N>: <one-line reason>`, the reason naming what the later tasks build on. When the user drops every checkpoint at approval, the section says `None: dropped by the user.`
 
 Plan shape:
 
@@ -70,6 +71,12 @@ Spec: specification.md · Research: research.md
 ## Review Focus
 
 1. <input or condition>: <what a reasonable user expects>. Test: <task, test name>.
+
+## Checkpoints
+
+- After Task <N>: <one-line reason>
+
+<or instead, in a plan of 6 tasks or fewer:> None: 6 tasks or fewer.
 
 ## Task <N>: <name>
 
@@ -94,19 +101,20 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 2. **Step scan.** No step decides nothing ("handle edge cases", "add validation", "TBD", a name no task defines), and none carries a body the signature and tests already determine.
 3. **Consistency.** Names, signatures and types match across tasks: a function called one thing in task 3 and another in task 7 is a bug.
 4. **Review Focus.** Each line has its test in the owning task; an empty section means you looked and found none.
-5. **Proportion.** A plan several times longer than its spec has written the code instead: replace bodies with signatures and assertions.
+5. **Checkpoints.** The count rule holds (none in a plan of 6 tasks or fewer, else at least one, about one per 4-6 tasks), each checkpoint has its reason, and none follows the last task.
+6. **Proportion.** A plan several times longer than its spec has written the code instead: replace bodies with signatures and assertions.
 
 ## 4. Approval and the mode
 
-1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path and its tasks in one line each, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
+1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path, its tasks in one line each and its checkpoints with the task each follows, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
    - **Native**: you build every task yourself in this session, test-first, with a ledger. Cheapest and fastest.
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
    - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
 
    Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
 
-   On changes, edit the plan and ask again.
+   The user can accept the checkpoints, move them or drop them: a move or a drop edits the plan's Checkpoints section, and dropping them all writes `None: dropped by the user.` there. On changes, edit the plan and ask again.
 2. Set its Status, and commit `plan.md` as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
 3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other. With Autopilot, hand off to `/alpha:autopilot` with the folder instead: invoke the `alpha:autopilot` skill.
 
-**Reply:** the plan's path, its tasks in one line each, the Review Focus, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.
+**Reply:** the plan's path, its tasks in one line each, the Review Focus, the checkpoints, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.

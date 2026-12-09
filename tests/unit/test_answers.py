@@ -147,7 +147,12 @@ def test_R5_1_a_product_area_may_be_settled_at_install(tmp_path: Path):
         ("identity", "target_users", "Teams", "belongs to the requirements area"),
         ("identity", "requirements", [], "belongs to the requirements area"),
         ("security", "auth", "none", "belongs to the auth area"),
-        ("agent_workflow", "max_lines", 200, "the principles review runs only"),
+        (
+            "agent_workflow",
+            "max_lines",
+            200,
+            "the principles review runs at set points",
+        ),
         ("testing", "run", "at-merge", "full suite runs once before main"),
     ],
 )

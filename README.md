@@ -63,12 +63,12 @@ it. It never overwrites a file of yours.
   `commit-msg` hook.
 - **Before work reaches main** (a push to main, or merging a pull request):
   each changed component's full test suite, and the principles reviewer. The
-  reviewer runs once there, on what changed since its last review, never at
-  Stop or after a task. Its result is a git note on the tree it reviewed,
-  which stays in your clone. When it finds problems, the next review only
-  checks those and what's new; Claude may accept a finding it disproves with
-  an `Accepts:` trailer, but a finding on a risky path needs you to reply
-  `accept F-…`.
+  reviewer runs there on what changed since its last review (on the full track,
+  also at the plan's checkpoints), never at Stop or after a task. Its result is
+  a git note on the tree it reviewed, which stays in your clone. When it finds
+  problems, the next review only checks those and what's new; Claude may accept
+  a finding it disproves with an `Accepts:` trailer, but a finding on a risky
+  path needs you to reply `accept F-…`.
 - **In CI:** every component's checks, and a pull request fails when its tests
   leave too much of the changed lines uncovered.
 
@@ -161,7 +161,8 @@ native, where Claude builds every task, or with subagents, where a fresh one
 builds each task and another reviews it; and where, in a new worktree so your
 checkout stays free, or in this checkout. Then `/alpha:execute` builds it
 without stopping to check in, keeps a ledger it resumes from, lists every
-call it made on your behalf, and runs the principles review once at the end.
+call it made on your behalf, and runs the principles review at the plan's
+checkpoints and at the end.
 
 Pick Autopilot at the plan's approval, or run `/alpha:autopilot <plan file>`
 on any plan, an alpha one or your own, and walk away. A background

@@ -53,8 +53,9 @@ _WORKING_RULES = (
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
     "- Run the principles-reviewer agent when the merge guard asks for it "
-    "(before a push to main or a pull request merge) or when the user asks, "
-    "not after each change; it reviews only what changed since its last review.",
+    "(before a push to main or a pull request merge), at a checkpoint of the plan "
+    "`/alpha:execute` builds, or when the user asks, not after each change; it "
+    "reviews only what changed since its last review.",
 )
 _TEST_RUN = (
     "The hooks leave the full test suites to one checkpoint: before your "
