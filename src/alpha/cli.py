@@ -26,6 +26,7 @@ from alpha.generate import (
     load_project_principles,
 )
 from alpha.gitops import commit
+from alpha.plan_check import PlanError, check_plan_file
 from alpha.run_status import RunError, run_status
 from alpha.shell import GitError, git
 from alpha.status import status
@@ -139,6 +140,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     btight = bsub.add_parser("tighten", help="lower each baseline to what's left")
     btight.add_argument("target", type=Path, help="the project")
+    pl = sub.add_parser("plan", help="check a full-track plan")
+    plsub = pl.add_subparsers(dest="plan_command", required=True)
+    plcheck = plsub.add_parser(
+        "check",
+        help="every path a task lists exists or is new as its verb says, and every "
+        "task reference names a task the plan has",
+    )
+    plcheck.add_argument("plan", type=Path, help="a full-track folder or its plan.md")
     st = sub.add_parser("status", help="the folder's state, for /alpha:install")
     st.add_argument(
         "target", type=Path, nargs="?", default=Path("."), help="the folder"
@@ -489,6 +498,19 @@ def _purge(target: Path, trailers: list[str]) -> None:
         print(note)
 
 
+def _plan(given: Path) -> int:
+    try:
+        problems = check_plan_file(given)
+    except PlanError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if not problems:
+        print("ok: every path and task reference in the plan checks out")
+    return 1 if problems else 0
+
+
 def _status(target: Path, run: str | None) -> int:
     if run is not None:
         try:
@@ -559,6 +581,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _baseline(args)
     if args.command == "adopt":
         return _adopt(args)
+    if args.command == "plan":
+        return _plan(args.plan)
     if args.command == "status":
         return _status(args.target, args.run)
     if args.command in _PROJECT_COMMANDS:

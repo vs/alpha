@@ -94,7 +94,21 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Review Focus.",
         "Checkpoints.",
         "Proportion.",
+        "Paths and references.",
+        "Outside facts.",
     ]
+    paths = review.split("**Paths and references.**")[1].split("\n")[0]
+    assert "plan check <folder>" in paths and "`ok:`" in paths
+    steps = next(s for s in _steps(text) if s.startswith("Write each step"))
+    for part in (
+        "a new test file included",
+        "`verified: <the command you ran, or the doc and section>`",
+        "`unverified`",
+        "a spike",
+        "no_credential (unverified)",
+    ):
+        assert part in steps, part
+    assert "plan check" in _autopilot_mode()
     assert "**Native**" in text and "**Subagents**" in text
     assert "with your recommendation" in text
     assert "`/alpha:brainstorm`" in text.split("## 1. ")[1].split("\n## ")[0]

@@ -1,0 +1,225 @@
+"""The mechanical part of a plan's self-review: every path a task lists exists
+or is new as its verb says, and every task reference names a task the plan
+has, in an order the build can follow. What `alpha plan check` prints."""
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from alpha.shell import git_output
+
+_SECTION = re.compile(r"^## (.+)$", re.M)
+_TASK_HEADING = re.compile(r"^Task (R?\d+): ")
+_FIELD = re.compile(r"^- (Files|Interfaces):(.*?)(?=^- |\Z)", re.M | re.S)
+_FILES_TOKEN = re.compile(r"`([^`]+)`|\b(create|change|test)s?\b")
+_PATH = re.compile(r"[\w.@+/-]+")
+_REFS = re.compile(r"\bTasks? (R?\d+(?:(?:,? and |, | or | to |-)R?\d+)*)")
+_ID = re.compile(r"R?\d+")
+_NAME = re.compile(r"`([^`]+)`")
+_FROM = re.compile(r"\((Tasks? [^)]*)\)")
+_POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
+_PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
+_CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
+
+
+@dataclass(frozen=True)
+class _Section:
+    where: str  # "Task 3", "Review Focus", or "The plan's introduction"
+    task: str | None  # the task's id, for a task section
+    text: str
+
+
+def _sections(plan: str) -> list[_Section]:
+    heads = list(_SECTION.finditer(plan))
+    found = [
+        _Section(
+            "The plan's introduction", None, plan[: heads[0].start()] if heads else plan
+        )
+    ]
+    for i, head in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(plan)
+        title = head.group(1).strip()
+        task = _TASK_HEADING.match(title)
+        found.append(
+            _Section(
+                f"Task {task.group(1)}" if task else title,
+                task.group(1) if task else None,
+                plan[head.end() : end],
+            )
+        )
+    return found
+
+
+def _field(section: _Section, name: str) -> str:
+    for match in _FIELD.finditer(section.text):
+        if match.group(1) == name:
+            return match.group(2)
+    return ""
+
+
+def _without_asides(text: str) -> str:
+    """Files text without its parentheses, which name files a task mentions
+    rather than writes."""
+    while True:
+        bare = re.sub(r"\([^()]*\)", "", text)
+        if bare == text:
+            return text
+        text = bare
+
+
+def _paths(files: str) -> list[tuple[str, str]]:
+    """Each path the Files text lists, with the verb before it."""
+    verb = "change"
+    found: list[tuple[str, str]] = []
+    for match in _FILES_TOKEN.finditer(_without_asides(files)):
+        if match.group(2):
+            verb = match.group(2)
+            continue
+        token = match.group(1).split("::")[0]
+        looks_like_path = "/" in token or re.search(r"\.\w+$", token)
+        if _PATH.fullmatch(token) and looks_like_path:
+            found.append((verb, token))
+    return found
+
+
+def _covered(path: str, created: set[str]) -> bool:
+    """Whether `path` is created, itself or as part of a created folder."""
+    return any(path == c or (c.endswith("/") and path.startswith(c)) for c in created)
+
+
+def _mentions(text: str, name: str) -> bool:
+    """Whether `text` names `name` as a whole word, or each part of a
+    qualified `A::b` or `A.b`."""
+
+    def word(w: str) -> bool:
+        return re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text) is not None
+
+    return word(name) or all(word(p) for p in re.split(r"::|\.", name) if p)
+
+
+def _path_problems(
+    tasks: list[_Section], exists: Callable[[str], bool]
+) -> dict[str, list[str]]:
+    created: dict[str, str] = {}
+    problems: dict[str, list[str]] = {}
+    for section in tasks:
+        listed = _paths(_field(section, "Files"))
+        mine: list[str] = []
+        for verb, path in listed:
+            if verb != "create":
+                continue
+            if path in created:
+                mine.append(
+                    f"{section.where} creates `{path}`, which Task {created[path]} "
+                    "already creates; list it under change."
+                )
+            elif exists(path):
+                mine.append(
+                    f"{section.where} creates `{path}`, which already exists; list "
+                    "it under change."
+                )
+        own = {path for verb, path in listed if verb == "create"}
+        for verb, path in listed:
+            if (
+                verb != "create"
+                and not exists(path)
+                and not _covered(path, {*created, *own})
+            ):
+                mine.append(
+                    f"{section.where} {verb}s `{path}`, which doesn't exist and no "
+                    "earlier task creates; fix the path, or list it under create."
+                )
+        for path in own:
+            created.setdefault(path, str(section.task))
+        problems[section.where] = mine
+    return problems
+
+
+def _consumed(interfaces: str) -> list[tuple[list[str], list[str]]]:
+    """Each group of names the Interfaces text consumes, with the tasks it
+    names them from."""
+    consumes = _PRODUCES.split(interfaces, maxsplit=1)[0]
+    groups: list[tuple[list[str], list[str]]] = []
+    start = 0
+    for match in _FROM.finditer(consumes):
+        names = _NAME.findall(consumes[start : match.start()])
+        groups.append((names, _ID.findall(match.group(1))))
+        start = match.end()
+    for match in _POSSESSIVE.finditer(consumes):
+        groups.append((_NAME.findall(match.group(2)), [match.group(1)]))
+    return groups
+
+
+def _interface_problems(
+    section: _Section, order: dict[str, int], text: dict[str, str]
+) -> list[str]:
+    problems: list[str] = []
+    for names, ids in _consumed(_field(section, "Interfaces")):
+        known = [i for i in ids if i in order]
+        for name in names:
+            sources = " and ".join(f"Task {i}" for i in known)
+            late = [i for i in known if order[i] >= order[str(section.task)]]
+            if late:
+                problems.append(
+                    f"{section.where} consumes `{name}` from {sources}, which comes "
+                    "after it; reorder the tasks or fix the reference."
+                )
+            if known and not any(_mentions(text[i], name) for i in known):
+                problems.append(
+                    f"{section.where} consumes `{name}` from {sources}, which doesn't "
+                    "mention it; name the task that produces it."
+                )
+    return problems
+
+
+def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
+    """Every problem in `plan`, in plan order; `exists` says whether a path
+    is in the repository now."""
+    sections = _sections(plan)
+    tasks = [s for s in sections if s.task is not None]
+    order = {str(s.task): i for i, s in enumerate(tasks)}
+    text = {str(s.task): s.text for s in tasks}
+    paths = _path_problems(tasks, exists)
+    problems: list[str] = []
+    for section in sections:
+        problems += paths.get(section.where, [])
+        if section.where != "Checkpoints":
+            named = [i for r in _REFS.findall(section.text) for i in _ID.findall(r)]
+            problems += [
+                f"{section.where} names Task {i}, which the plan doesn't have."
+                for i in dict.fromkeys(named)
+                if i not in order
+            ]
+        if section.task is not None:
+            problems += _interface_problems(section, order, text)
+        if section.where == "Checkpoints":
+            for i in _CHECKPOINT.findall(section.text):
+                if i not in order:
+                    problems.append(
+                        f"The checkpoint after Task {i} names a task the plan "
+                        "doesn't have."
+                    )
+                elif order[i] == len(tasks) - 1:
+                    problems.append(
+                        f"The checkpoint after Task {i} follows the last task, which "
+                        "the final review covers; move or drop it."
+                    )
+    return problems
+
+
+class PlanError(Exception):
+    """The plan can't be read."""
+
+
+def check_plan_file(given: Path) -> list[str]:
+    plan = given / "plan.md" if given.is_dir() else given
+    try:
+        text = plan.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise PlanError(
+            f"Can't read {plan} ({e}). Give a full-track folder or its plan.md."
+        ) from None
+    top = git_output(plan.parent, "rev-parse", "--show-toplevel")
+    root = Path(top) if top else plan.parent
+    return check_plan(text, lambda path: (root / path).exists())
