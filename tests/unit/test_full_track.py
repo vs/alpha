@@ -1,4 +1,4 @@
-"""The full track: brainstorm, plan and execute (spec, R8.3 to R8.6)."""
+"""The full track: brainstorm, plan, execute and autopilot (spec, R8.3 to R8.9)."""
 
 import re
 import tomllib
@@ -90,6 +90,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Step scan.",
         "Consistency.",
         "Review Focus.",
+        "Checkpoints.",
         "Proportion.",
     ]
     assert "**Native**" in text and "**Subagents**" in text
@@ -102,6 +103,37 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     mode = text.split("## 4. ")[1].split("\n## ")[0]
     for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
+
+
+def test_R8_9_plan_marks_checkpoints():
+    text = _skill("plan")
+    template = text.split("```markdown")[1].split("```")[0]
+    checkpoints = template.index("## Checkpoints")
+    assert template.index("## Review Focus") < checkpoints
+    assert checkpoints < template.index("## Task <N>:")
+    assert "- After Task <N>: <one-line reason>" in template
+    assert "None: 6 tasks or fewer." in template
+    assert "None: dropped by the user." in text
+    write = text.split("## 2. ")[1].split("\n## ")[0]
+    step = next(s for s in _steps(write) if s.startswith("Write Checkpoints"))
+    for part in (
+        "dependency",
+        "public interface",
+        "record format",
+        "I/O",
+        "one interface",
+        "6 tasks or fewer",
+        "4-6 tasks",
+        "last task",
+    ):
+        assert part in step, part
+    review = text.split("## 3. Self-review")[1].split("\n## ")[0]
+    check = next(s for s in _steps(review) if s.startswith("**Checkpoints.**"))
+    assert "last task" in check
+    approval = text.split("## 4. ")[1].split("\n## ")[0]
+    assert "accept the checkpoints, move them or drop them" in approval
+    reply = text.strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "checkpoints" in reply
 
 
 def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
