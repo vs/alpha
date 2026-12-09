@@ -12,6 +12,7 @@ from alpha import (
     apply,
     baseline,
     defaults,
+    github,
     hooks_wiring,
     purge,
     recipe_cli,
@@ -97,6 +98,9 @@ def build_parser() -> argparse.ArgumentParser:
     rshow = regsub.add_parser("show", help="one tool's rationale, limits and pin")
     rshow.add_argument("id", help="a tool id from `alpha registry list`")
     regsub.add_parser("stale", help="tools not reviewed in the last 180 days")
+    regsub.add_parser(
+        "outdated", help="actions with a newer release past the update cooldown"
+    )
     ad = sub.add_parser("adopt", help="bring an existing repo under alpha")
     adsub = ad.add_subparsers(dest="adopt_command", required=True)
     asurvey = adsub.add_parser("survey", help="what the repo already has, as JSON")
@@ -314,10 +318,34 @@ def _recipe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _registry_outdated(reg: registry.Registry, cooldown_days: int) -> int:
+    behind = 0
+    for action in reg.actions():
+        newer = registry.newer_release(
+            action, github.releases(action.repo), date.today(), cooldown_days
+        )
+        if newer is not None:
+            sha = github.tag_commit(action.repo, newer.tag)
+            print(f"{action.repo}\t{action.version}\t{newer.tag}\t{sha}")
+            behind += 1
+    if behind:
+        print(
+            f"Registry actions with a release at least {cooldown_days} days old: "
+            f"{behind}. Put each one's tag and sha in registry/actions.toml, in "
+            "the kit recipes under recipes/ and in the workflows under .github/ "
+            "that use it.",
+            file=sys.stderr,
+        )
+    return 1 if behind else 0
+
+
 def _registry(args: argparse.Namespace) -> int:
     try:
         source = defaults.locate_source(PLUGIN_ROOT, os.environ, Path.home())
         reg = registry.load_registry(source)
+        if args.registry_command == "outdated":
+            cooldown = defaults.load_defaults(source)["dependencies"]["cooldown_days"]
+            return _registry_outdated(reg, cooldown)
         if args.registry_command == "show":
             print(_describe_tool(reg.tool(args.id)))
             return 0
@@ -325,7 +353,7 @@ def _registry(args: argparse.Namespace) -> int:
             tools = reg.for_stack(args.stack) if args.stack else reg.all()
         else:
             tools = reg.stale(date.today())
-    except defaults.DefaultsError as e:
+    except (defaults.DefaultsError, github.GitHubError) as e:
         print(e, file=sys.stderr)
         return 3
     except answers.AnswersError as e:

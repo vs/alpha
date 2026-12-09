@@ -1,6 +1,7 @@
 """Tool registry: reviewed quality tools with verified pins, and pinned actions."""
 
 import os
+import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ BUNDLED = Path(__file__).resolve().parents[2]
 _TOOLS = "registry/tools.toml"
 _ACTIONS = "registry/actions.toml"
 _SHA_CHARS = frozenset("0123456789abcdef")
+_RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
 T = TypeVar("T")
 
@@ -52,8 +54,43 @@ class Tool:
 @dataclass(frozen=True)
 class Action:
     repo: str
-    version: str
+    version: str  # a release tag, vX.Y.Z
     sha: str
+
+
+@dataclass(frozen=True)
+class Release:
+    """A published, stable release of an action's repository."""
+
+    tag: str
+    published: date
+
+
+def _version(tag: str) -> tuple[int, int, int] | None:
+    found = _RELEASE_TAG.fullmatch(tag)
+    if found is None:
+        return None
+    major, minor, patch = found.groups()
+    return int(major), int(minor), int(patch)
+
+
+def newer_release(
+    action: Action, releases: list[Release], today: date, cooldown_days: int
+) -> Release | None:
+    """The newest vX.Y.Z release newer than the pinned one and at least
+    `cooldown_days` old, the age generated projects' updates wait for."""
+    pinned = _version(action.version)
+    if pinned is None:  # load_registry accepts only release tags
+        raise RegistryError(f"{action.repo}'s version {action.version!r} isn't vX.Y.Z")
+    cutoff = today - timedelta(days=cooldown_days)
+    ready = [
+        (version, r)
+        for r in releases
+        if (version := _version(r.tag)) is not None
+        and version > pinned
+        and r.published <= cutoff
+    ]
+    return max(ready, key=lambda pair: pair[0])[1] if ready else None
 
 
 class Registry:
@@ -79,6 +116,9 @@ class Registry:
 
     def all(self) -> list[Tool]:
         return list(self._tools.values())
+
+    def actions(self) -> list[Action]:
+        return list(self._actions.values())
 
     def for_stack(self, stack: str) -> list[Tool]:
         """Tools for the stack, then the cross-cutting ones."""
@@ -151,7 +191,14 @@ def _action(repo: str, value: object) -> Action:
             f"{sha!r} is not a full 40-hex commit SHA",
             "Copy it from `git ls-remote https://github.com/<repo> refs/tags/<tag>`",
         )
-    return Action(repo, string(d, "version", where), sha)
+    version = string(d, "version", where)
+    if _version(version) is None:
+        raise fail(
+            join(where, "version"),
+            f"{version!r} is not a release tag like v1.2.3",
+            "Write the tag of the release the sha points to",
+        )
+    return Action(repo, version, sha)
 
 
 def _read(source: Source, name: str) -> dict[str, Any]:

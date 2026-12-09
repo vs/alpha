@@ -55,6 +55,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
+| registry | Actions in `registry/actions.toml`, which Dependabot can't see, that have a release past the update cooldown (`alpha registry outdated`) | weekly |
 
 ## Commit convention
 
