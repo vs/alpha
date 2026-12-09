@@ -84,7 +84,7 @@ In Autopilot mode none of them stops you: there is no one to ask, so each become
 - A rework run is one whose ledger has `Q<n>: answered — <answer> — rework` lines with no rework task yet, or open tasks under `## Rework <n>` in `plan.md`: record each answer that changes what the product does with the `decision` skill (the answer is the user's yes; in the spec's Decisions, or for a converted plan in `plan.md`'s Global constraints, `source.md` staying as given), plan each `rework` answer as tasks `R<m>` in the plan skill's task shape under `## Rework <n>`, commit them as a `docs` commit, build them as above (`Task R<m>: complete` lines), then run section 5 once.
 - Run sections 4 and 5 as written: the final review is one review and one fix check per run, besides the checkpoints' reviews. When no review note is on HEAD's tree after the reviewer returns (`git notes --ref=alpha-review show HEAD^{tree}`), skip the fixes and the fix check and report `Review: not recorded`.
 - When the run is made to end before section 5 is done (the harness demands a hand-back, a subagent you waited on stopped early), write `Run: interrupted — <the step in progress>` in the ledger, never a `blocked` line for it, and hand back: the launcher resumes you from the ledger, and you write `Run: resumed` before you go on.
-- The run leaves the ledger in place: the launcher deletes it when the loop ends.
+- The run leaves the ledger in place: the launcher writes the build log (section 6) and deletes the ledger when its loop ends.
 
 ## 4. Bring the docs in line
 
@@ -96,7 +96,7 @@ After the last task, and before the review, so the review covers the final tree:
 
 ## 5. The final principles review
 
-The review the merge guard asks for runs here (`docs/alpha/specification.md`, Review), over what changed since the last checkpoint, or the whole branch when the plan has none; it doesn't run again at the push, and nothing but a review fix is committed after it.
+The review the merge guard asks for runs here (`docs/alpha/specification.md`, Review), over what changed since the last checkpoint, or the whole branch when the plan has none; it doesn't run again at the push, and nothing but a review fix and section 6's build log is committed after it.
 
 1. Run the full suites: `python3 .claude/alpha/hooks/stop_checks.py tests`. Fix what fails as section 3 does.
 2. Run the principles-reviewer agent once: a fresh one, from a session started in the checkout that holds the branch, since the hook records only such a run.
@@ -105,8 +105,23 @@ The review the merge guard asks for runs here (`docs/alpha/specification.md`, Re
 
 ## 6. Finish
 
-Copy every `Ruling:`, `Checkpoint` and `Final:` line into the reply, then delete the ledger's folder: the git history is the record now.
+Write the build log, then delete the ledger's folder: the build log and `git log` are the record, the ledger only the working state. The build log is `build-log.md` beside `plan.md`: a heading, the plan, the mode and the dates, then every `Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked` line of the ledger as a list item, word for word and in ledger order; the `complete`, pre-flight and `Run:` lines stay out, since `git log` has the commits. Commit it as one `docs` commit by the commit skill. A ledger holding
 
-In Autopilot mode, hand back a report instead and leave the ledger, an interrupted run's starting with `Interrupted: <the step in progress>`: `Folder: <path>`, `Worktree: <path>`, `Branch: <branch>`, `Review: recorded` or `Review: not recorded`, then every `Ruling:`, every `Checkpoint` line, every open `Q<n>:` and every `blocked` line, then the findings the fix check left open.
+```text
+Task 3: Ruling: one parser error type, not the plan's two — the spec names one — a second type later is a rename
+Task 3: complete (commits a1b2c3d..e4f5a6b, tests: uv run pytest tests/unit/test_parse.py → 12 passed)
+```
+
+gives a `build-log.md` of
+
+```markdown
+# Build log: <plan title>
+
+Plan: plan.md · built with subagents · 2026-12-08 to 2026-12-09
+
+- Task 3: Ruling: one parser error type, not the plan's two — the spec names one — a second type later is a rename
+```
+
+In Autopilot mode, hand back a report instead and leave the ledger, for the launcher writes the build log when its loop ends, an interrupted run's starting with `Interrupted: <the step in progress>`: `Folder: <path>`, `Worktree: <path>`, `Branch: <branch>`, `Review: recorded` or `Review: not recorded`, then every `Ruling:`, every `Checkpoint` line, every open `Q<n>:` and every `blocked` line, then the findings the fix check left open.
 
 **Reply:** the folder and the mode, each acceptance check with its test and result, every ruling with what it costs if wrong, every `Checkpoint` line, the findings fixed and the deferred ones, what the fix check left open, the rulings that change the spec and wait for the user's yes, and what is still ahead before main (the push or pull request).

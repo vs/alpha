@@ -168,6 +168,26 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def test_R8_5_the_build_log_outlives_the_ledger():
+    """The ledger is gitignored: deleting it without the build log loses
+    every ruling's reason and cost."""
+    finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
+    for part in (
+        "`build-log.md` beside `plan.md`",
+        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked`",
+        "word for word and in ledger order",
+        "one `docs` commit",
+        "```markdown\n# Build log: <plan title>",
+    ):
+        assert part in finish, part
+    assert finish.index("Write the build log") < finish.index("delete the ledger")
+    end = _launcher_section(4)
+    assert "section 6 says" in end and "`answered` lines" in end
+    assert end.index("write the build log") < end.index("delete the ledger")
+    done = next(s for s in _steps(_launcher_section(3)) if s.startswith("No open"))
+    assert "section 4 step 3" in done
+
+
 def test_R8_6_execute_ends_with_one_principles_review():
     text = _skill("execute")
     sync = text.split("## 4. ")[1].split("\n## ")[0]
@@ -408,8 +428,6 @@ def test_R8_8_autopilot_asks_only_at_the_end():
     ):
         assert part in questions, part
     assert "an open question or a `blocked` line" in _launcher_section(1)
-    done = next(s for s in _steps(questions) if s.startswith("No open question"))
-    assert "delete" in done
 
 
 def test_R8_8_answers_drive_a_rework_run():
