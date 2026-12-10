@@ -678,6 +678,12 @@ def test_R8_7_the_launcher_meets_the_run_needs_before_dispatch():
     # started checkout.
     stop = paragraph.split("A stop there")[1]
     assert stop.index("`ExitWorktree` and `keep`") < stop.index("end the turn")
+    # Once step 6 has made the ledger, a stop marks it interrupted, so a
+    # relaunch meets the needs again instead of refusing a live run that
+    # has no orchestrator, or dispatching one that skips them.
+    marked = stop.index("`Run: interrupted — run needs`")
+    assert marked < stop.index("`ExitWorktree` and `keep`")
+    assert "when the ledger exists" in stop
     # The commits that met the needs aren't Task 1 half done.
     brief = next(
         line

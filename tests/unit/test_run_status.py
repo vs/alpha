@@ -111,6 +111,22 @@ def test_R8_11_an_interrupted_run_says_where_it_stopped():
     assert "State: interrupted at Task 4 step 2" in lines
 
 
+def test_R8_11_a_run_needs_stop_is_interrupted_though_fresh():
+    """The launcher stops at the run needs after adding a rule: no
+    orchestrator exists, so the fresh ledger must not read as live."""
+    stopped = read_ledger(
+        "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
+        "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json\n"
+        "Run: interrupted — run needs\n"
+    )
+    fresh = replace(
+        RUN, ledger=stopped, heartbeat=None, orchestrator=None, activity=NOW - 60
+    )
+    lines = describe(fresh, NOW).splitlines()
+    assert "Current: Task 1: Tokens" in lines
+    assert "State: interrupted at run needs" in lines
+
+
 def test_R8_11_a_finished_run_has_no_current_task():
     done = LEDGER.replace("Run: interrupted — Task 4 step 2\n", "") + (
         "Task 4: complete (commits c3..d4, tests: uv run pytest → 6 passed)\n"
