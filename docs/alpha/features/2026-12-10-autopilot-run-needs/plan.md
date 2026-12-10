@@ -129,3 +129,16 @@ None.
   3. In `docs/specification.md`, R8.4's acceptance check and the **plan** bullet say the same: where is asked only after Native or Subagents, as its own question, never beside the mode; R8.4's Test cell lists the new test.
   4. Run `uv run pytest tests/unit/test_full_track.py`, `mise run check:markdown` and `mise run check:agent-config`. Expected: all pass, agnix `Found 0 errors, 0 warnings`.
   5. Commit by the commit skill.
+
+## Rework 2
+
+## Task R2: Say where is asked only for Native or Subagents
+
+`docs: Say where is asked only for Native or Subagents`
+
+- Files: change `README.md`.
+- Interfaces: none.
+- Steps:
+  1. In `README.md`'s full-track paragraph, reword the sentence on `/alpha:plan` so it asks where to build only once you have picked native or subagents, as its own question: a new worktree so your checkout stays free, or this checkout. Keep the paragraph's voice and line wrap; leave the other sentences alone.
+  2. No test reads `README.md` (CONTRIBUTING.md names it among the files no test reads), so this task has no test. Run `mise run check:markdown` and `mise run check:typos`. Expected: no issues.
+  3. Commit by the commit skill.
