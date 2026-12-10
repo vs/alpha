@@ -114,3 +114,18 @@ None.
   3. In `docs/specification.md`, R8.8's acceptance check and the **autopilot** bullet name the notification; R8.8's Test cell lists the test.
   4. Run `uv run pytest tests/unit/test_full_track.py` and `mise run check:markdown`. Expected: all pass.
   5. Commit by the commit skill.
+
+## Rework 1
+
+## Task R1: Ask where only after Native or Subagents
+
+`fix(alpha): Ask where to build only for Native or Subagents`
+
+- Files: change `skills/plan/SKILL.md`, `docs/specification.md`; test `tests/unit/test_full_track.py`.
+- Interfaces: none.
+- Steps:
+  1. Write `test_R8_4_where_is_asked_only_after_native_or_subagents`: section 4 of `skills/plan/SKILL.md` says where to build is asked only once the user has picked Native or Subagents, as its own question, never in the same dialog as the mode, so Autopilot never shows it; assert `once the user has picked Native or Subagents`, `its own question`, `never in the same dialog as the mode` and `Autopilot never shows it`, and that `Then where, for Native and Subagents` is gone. Keep `test_R8_4_plan_has_interfaces_expected_output_and_review_focus`'s `a new worktree`, `this checkout`, `Autopilot always`, `trunk-based` checks passing. Run `uv run pytest tests/unit/test_full_track.py -k where_is_asked`. Expected: fails on `once the user has picked Native or Subagents`.
+  2. In `skills/plan/SKILL.md` section 4 step 1, replace the "Then where, for Native and Subagents: …" paragraph: once the user has picked Native or Subagents, ask where as its own question, never in the same dialog as the mode, so Autopilot never shows it: **a new worktree**, recommended (…the reasons as now…), or **this checkout**. Autopilot always gets its own worktree; a session already in a linked worktree builds there, and a trunk-based project builds in this checkout: both without the question. Keep the first sentence's "how and where" accurate.
+  3. In `docs/specification.md`, R8.4's acceptance check and the **plan** bullet say the same: where is asked only after Native or Subagents, as its own question, never beside the mode; R8.4's Test cell lists the new test.
+  4. Run `uv run pytest tests/unit/test_full_track.py`, `mise run check:markdown` and `mise run check:agent-config`. Expected: all pass, agnix `Found 0 errors, 0 warnings`.
+  5. Commit by the commit skill.
