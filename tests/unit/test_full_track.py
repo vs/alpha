@@ -218,6 +218,18 @@ def test_R8_4_run_needs_are_asked_at_approval():
     assert reply.startswith("**Reply:**") and "run needs" in reply
 
 
+def test_R8_4_where_is_asked_only_after_native_or_subagents():
+    approval = _skill("plan").split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "once the user has picked Native or Subagents",
+        "its own question",
+        "never in the same dialog as the mode",
+        "Autopilot never shows it",
+    ):
+        assert part in approval, part
+    assert "Then where, for Native and Subagents" not in approval
+
+
 def test_R8_9_plan_marks_checkpoints():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]

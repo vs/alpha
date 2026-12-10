@@ -116,12 +116,12 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 
 ## 4. Approval and the mode
 
-1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path, its tasks in one line each, its checkpoints with the task each follows and its run needs, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
+1. Get the user's approval of the plan, every time, their choice of how to build it and, for Native or Subagents, where. Show the plan's path, its tasks in one line each, its checkpoints with the task each follows and its run needs, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
    - **Native**: you build every task yourself in this session, test-first, with a ledger. Cheapest and fastest.
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
    - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
 
-   Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
+   Only once the user has picked Native or Subagents, ask where as its own question, never in the same dialog as the mode, so Autopilot never shows it: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
 
    The user can accept the checkpoints, move them or drop them: a move or a drop edits the plan's Checkpoints section, and dropping them all writes `None: dropped by the user.` there. On changes, edit the plan and ask again.
 
