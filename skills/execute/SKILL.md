@@ -102,7 +102,7 @@ The review the merge guard asks for runs here (`docs/alpha/specification.md`, Re
 
 ## 6. Finish
 
-First remove each rule a `Run need: added` line names from its file with the Edit tool, unless the user's answer said to keep it; a rule without such a line is never touched, and in Autopilot the launcher removes them. Write the build log, then delete the ledger's folder: the build log and `git log` are the record, the ledger only the working state. The build log is `build-log.md` beside `plan.md`: a heading, the plan, the mode and the dates, then every `Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked` line of the ledger as a list item, word for word and in ledger order; the `Task <N>: complete`, pre-flight and `Run:` lines stay out, since `git log` has the commits. Commit it as one `docs` commit by the commit skill. A ledger holding
+First remove each rule a `Run need: added` line names from its file with the Edit tool, unless the user's answer said to keep it; a rule without such a line is never touched, and in Autopilot the launcher removes them. Write the build log, then delete the ledger's folder: the build log and `git log` are the record, the ledger only the working state. The build log is `build-log.md` beside `plan.md`: a heading, the plan, the mode and the dates, then every `Ruling:`, `Checkpoint`, `Final:`, `Q<n>:`, `denied` and `blocked` line of the ledger as a list item, word for word and in ledger order; the `Task <N>: complete`, pre-flight and `Run:` lines stay out, since `git log` has the commits. Commit it as one `docs` commit by the commit skill. A ledger holding
 
 ```text
 Task 3: Ruling: one parse error type — the spec names one — a rename later

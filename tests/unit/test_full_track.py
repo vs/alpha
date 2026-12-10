@@ -285,7 +285,7 @@ def test_R8_5_the_build_log_outlives_the_ledger():
     finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
     for part in (
         "`build-log.md` beside `plan.md`",
-        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked`",
+        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:`, `denied` and `blocked`",
         "word for word and in ledger order",
         "one `docs` commit",
         "```markdown\n# Build log: <plan title>",
@@ -727,6 +727,70 @@ def test_R8_7_a_converted_plan_with_needs_hands_back_first():
     for part in ("the commits you made meeting them", "no task's work"):
         assert part in resume, part
         assert resume.index("`SendMessage`") < resume.index(part), part
+
+
+def test_R8_7_a_denied_action_is_final_for_every_agent():
+    """An implementer's denied edit came back as the orchestrator's
+    "ruling" allowing it, denied again: the same outcome another way."""
+    rules = _skill("do").split("## 3. ")[1].split("\n## ")[0]
+    assert rules.index("**Two failures, one premise.**") < rules.index("**Denials.**")
+    denials = rules.split("**Denials.**")[1].split("\n\n")[0]
+    for part in (
+        "never try it another way",
+        "another tool",
+        "a script",
+        "an environment variable",
+        "another path",
+        "another agent",
+        "asking someone else",
+        "ruling, ledger line or brief",
+        "only the user does, in their session",
+        "Recently blocked",
+        "`/permissions`",
+        "a settings rule",
+        "A retry counts",
+        "3 denials in a row or 20 in total",
+        "what was denied",
+        "the reason given",
+        "needs no permission",
+        "keeps every check",
+        "Ruling",
+        "ask the user in your own session",
+        "whoever dispatched",
+    ):
+        assert part in denials, part
+
+
+def test_R8_7_a_denial_is_recorded_and_never_granted():
+    """No line an agent can write carries the user's yes, so a denial
+    reaches the user, who grants a narrow rule or picks the alternative."""
+    mode = _autopilot_mode()
+    stops = mode.index("four stops are never performed")
+    denial = next(line for line in mode.splitlines() if "a subagent reports" in line)
+    assert stops < mode.index(denial)
+    for part in (
+        "`Task <N>: denied — <tool and target> — <reason given>`",
+        "`decision`",
+        "needs no permission",
+        "`Task <N>: blocked — <action> needs the user's session`",
+        "consumes its Interfaces",
+        "never sends a subagent a grant",
+    ):
+        assert part in denial, part
+    assert denial.index("denied —") < denial.index("blocked —")
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    for part in (
+        "`denied`",
+        "narrow rule",
+        "added as `run-needs.md` adds one",
+        "the alternative",
+        "continue the same orchestrator",
+        "denied again",
+        "a fresh one in the same worktree",
+        "section 4 step 2",
+    ):
+        assert part in ask, part
+    assert ask.index("continue the same orchestrator") < ask.index("denied again")
 
 
 def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
