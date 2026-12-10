@@ -96,6 +96,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Proportion.",
         "Paths and references.",
         "Outside facts.",
+        "Run needs.",
     ]
     paths = review.split("**Paths and references.**")[1].split("\n")[0]
     assert "plan check <folder>" in paths and "`ok:`" in paths
@@ -147,6 +148,74 @@ def test_R8_4_a_pinned_value_is_written_before_the_code():
         "a tool already installed",
     ):
         assert part in steps, part
+
+
+def test_R8_4_the_plan_lists_its_run_needs():
+    text = _skill("plan")
+    template = text.split("```markdown")[1].split("```")[0]
+    needs = template.index("## Run needs")
+    assert template.index("## Checkpoints") < needs < template.index("## Task <N>:")
+    block = template[needs:].split("## Task <N>:")[0]
+    line = (
+        "- <kind>: <what> — <tasks> — <cost> — instead: <the alternative, or none>"
+        " — <answer>"
+    )
+    assert line in block
+    assert "None." in block
+    write = text.split("## 2. ")[1].split("\n## ")[0]
+    step = next(s for s in _steps(write) if s.startswith("Write Run needs"))
+    for part in (
+        "`install`",
+        "`dependency`",
+        "`permission`",
+        "`config`",
+        "`asks`",
+        "version",
+        "source",
+        "download size",
+        "package",
+        "reason",
+        "narrow",
+        "`Edit(...)`",
+        "the step that hits it",
+        "never `Write(...)`",
+        "broad rule",
+        "auto mode",
+        ".cargo",
+        ".husky",
+        ".devcontainer",
+        ".vscode",
+        "`instead:`",
+        "`None.`",
+    ):
+        assert part in step, part
+    review = text.split("## 3. Self-review")[1].split("\n## ")[0]
+    check = next(s for s in _steps(review) if s.startswith("**Run needs.**"))
+    for part in ("`missing`", "replaced", "listed", "dependency"):
+        assert part in check, part
+
+
+def test_R8_4_run_needs_are_asked_at_approval():
+    text = _skill("plan")
+    approval = text.split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "Run needs",
+        "same round",
+        "one dialog per line",
+        "`AskUserQuestion`",
+        "the need with its cost",
+        "the recommended option",
+        "`instead:`",
+        "when it has one",
+        '`approved by the user on <date>: "<their words>"`',
+        '`declined by the user on <date>: "<their words>"`',
+        "its alternative",
+        "a change the user agrees",
+        "before the approval completes",
+    ):
+        assert part in approval, part
+    reply = text.strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "run needs" in reply
 
 
 def test_R8_9_plan_marks_checkpoints():

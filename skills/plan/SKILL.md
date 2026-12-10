@@ -50,6 +50,7 @@ Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its sectio
 4. Write Global constraints: the spec's project-wide requirements (versions, limits, naming, copy), one line each, values verbatim. Every task includes them.
 5. Write Review Focus: the five inputs or failure modes the spec implies but no task's tests exercise that are likeliest to bite a user, most likely first, each with what a reasonable user expects. Then add each one's test to the task that owns the code.
 6. Write Checkpoints: the tasks after which `/alpha:execute` runs a principles review, so a violation is caught before later tasks build on it. Place one after the last task that adds a dependency, a public interface or a record format that later tasks consume; after the first task that brings in I/O or side effects at the edges; before a stretch of tasks that all build on one interface. A plan of 6 tasks or fewer has none and writes `None: 6 tasks or fewer.`; a longer one has at least one, about one per 4-6 tasks, and never one after the last task, which the final review covers. Each line is `- After Task <N>: <one-line reason>`, the reason naming what the later tasks build on. When the user drops every checkpoint at approval, the section says `None: dropped by the user.`
+7. Write Run needs: what the build will need from the user, so section 4 asks it at the approval and no task stops on it. One line per need in the template's form, its answer `asks` until the user answers: `install` for a tool step 3 marked missing that its step can't do without (its version, source and download size); `dependency` for a new package a task adds (the package and its reason); `permission` for one narrow `Edit(...)` or command rule and the step that hits it, never `Write(...)` nor a broad rule, which auto mode drops (a step predictably hits one when it writes under a directory Claude Code protects, such as `.cargo`, `.husky`, `.devcontainer` or `.vscode`, or downloads what the session doesn't allow); `config` for a change to the project's config the build needs, with its file. Each line's `instead:` is the plan change that needs nothing from the user, or `none`. With no needs, the section says `None.`
 
 Plan shape:
 
@@ -78,6 +79,12 @@ Spec: specification.md · Research: research.md
 
 <or instead, in a plan of 6 tasks or fewer:> None: 6 tasks or fewer.
 
+## Run needs
+
+- <kind>: <what> — <tasks> — <cost> — instead: <the alternative, or none> — <answer>
+
+<or instead:> None.
+
 ## Task <N>: <name>
 
 `<type>(<scope>): <commit subject>`
@@ -105,10 +112,11 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 6. **Proportion.** A plan several times longer than its spec has written the code instead: replace bodies with signatures and assertions.
 7. **Paths and references.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" plan check <folder>` and fix every problem it prints until it prints `ok:`: a `change` or `test` path that doesn't exist and no earlier task creates, a `create` path that exists, a `Task <N>` that isn't in the plan (left after a reorder), a task consuming from a later task or from one that doesn't name what it consumes, a checkpoint after a missing or the last task.
 8. **Outside facts.** Every fact about an outside tool says `verified: <source>`, `missing: <probe and its output>` or `unverified`, and each unverified one has its spike step.
+9. **Run needs.** Every `missing` tool is replaced in its step or listed as an `install` line, every new dependency is listed as a `dependency` line, and each line has its `instead:`.
 
 ## 4. Approval and the mode
 
-1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path, its tasks in one line each and its checkpoints with the task each follows, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
+1. Get the user's approval of the plan, every time, and their choice of how and where to build it. Show the plan's path, its tasks in one line each, its checkpoints with the task each follows and its run needs, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
    - **Native**: you build every task yourself in this session, test-first, with a ledger. Cheapest and fastest.
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
    - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
@@ -116,7 +124,9 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
    Then where, for Native and Subagents: **a new worktree**, recommended, so the user's checkout stays free while the build runs (the checkout goes back to the default branch and the session moves into a worktree on the plan's branch), or **this checkout**. Autopilot always gets its own worktree. A session already in a linked worktree builds there, and a trunk-based project (CONTRIBUTING.md's Branching) builds in this checkout, since its plan's branch is the default branch: both without the question.
 
    The user can accept the checkpoints, move them or drop them: a move or a drop edits the plan's Checkpoints section, and dropping them all writes `None: dropped by the user.` there. On changes, edit the plan and ask again.
+
+   Ask each Run needs line that says `asks` in the same round as the approval, one dialog per line (`AskUserQuestion` when it's in your tool list): the need with its cost the recommended option, and its `instead:` the other when it has one. Write the answer on the line in place of `asks`: `approved by the user on <date>: "<their words>"` or `declined by the user on <date>: "<their words>"`. A declined line changes the plan to its alternative, or, with none, to a change the user agrees to, before the approval completes.
 2. Set its Status, and commit `plan.md` as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
 3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other. With Autopilot, hand off to `/alpha:autopilot` with the folder instead: invoke the `alpha:autopilot` skill.
 
-**Reply:** the plan's path, its tasks in one line each, the Review Focus, the checkpoints, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.
+**Reply:** the plan's path, its tasks in one line each, the Review Focus, the checkpoints, the run needs with their answers, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.
