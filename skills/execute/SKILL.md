@@ -46,6 +46,8 @@ The ledger is `.claude/alpha/notes/<slug>/progress.md`, `<slug>` the folder's na
 - Before you resume, look for work a stopped run left: uncommitted changes (`git status`), or commits after the head of the last `complete` line. They belong to the first open step by the rules above: a checkpoint with no `complete` line (its fixes, each with a `fixed` line, and its fix check), else the first task without a `complete` line, half done by a subagent that died, else the step of section 4, 5 or the rework the run was at. Never build over them blind and never set them aside outside the repository: rerun that step's tests, keep what fits it, finish it from where the work stops, and write a Ruling naming what you kept. For example, with `Task 6: complete (commits 1a2b3c4..5d6e7f8, …)` last, one commit after 5d6e7f8 and `src/words.rs` modified: when the checkpoint after Task 6 has a `review` line and a `fixed` line but no `complete` line, that commit is its fix, and the checkpoint finishes its fixes and fix check before Task 7 starts; with no checkpoint there, Task 7's implementer died mid-task, and the next implementer's brief gets that diff and finishes Task 7 from it.
 - A ledger whose first line names another plan isn't yours: leave it, tell the user, and stop.
 
+**Run needs.** Native and Subagents read `run-needs.md` beside this file in full and meet the plan's needs by it before task 1; in Autopilot the launcher met them before the dispatch.
+
 Read the plan and the spec once and open a todo per task. The spec is the authority the plan argues from. Then the pre-flight: for each task that consumes what an earlier one produces (their Interfaces), one ledger line naming both and whether they match, or `Pre-flight: no shared interfaces`. Rule on each mismatch before task 1.
 
 ## 2. Rulings, not stalls
@@ -100,7 +102,7 @@ The review the merge guard asks for runs here (`docs/alpha/specification.md`, Re
 
 ## 6. Finish
 
-Write the build log, then delete the ledger's folder: the build log and `git log` are the record, the ledger only the working state. The build log is `build-log.md` beside `plan.md`: a heading, the plan, the mode and the dates, then every `Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked` line of the ledger as a list item, word for word and in ledger order; the `Task <N>: complete`, pre-flight and `Run:` lines stay out, since `git log` has the commits. Commit it as one `docs` commit by the commit skill. A ledger holding
+First remove each rule a `Run need: added` line names from its file with the Edit tool, unless the user's answer said to keep it; a rule without such a line is never touched, and in Autopilot the launcher removes them. Write the build log, then delete the ledger's folder: the build log and `git log` are the record, the ledger only the working state. The build log is `build-log.md` beside `plan.md`: a heading, the plan, the mode and the dates, then every `Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked` line of the ledger as a list item, word for word and in ledger order; the `Task <N>: complete`, pre-flight and `Run:` lines stay out, since `git log` has the commits. Commit it as one `docs` commit by the commit skill. A ledger holding
 
 ```text
 Task 3: Ruling: one parse error type — the spec names one — a rename later

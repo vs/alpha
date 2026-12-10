@@ -299,6 +299,76 @@ def test_R8_5_the_build_log_outlives_the_ledger():
     assert "section 4 step 3" in done
 
 
+def test_R8_5_the_run_needs_are_met_before_the_first_task():
+    """A run stopped 20 minutes in on a tool nobody installed and an edit
+    the permission check denied; both could have been met before task 1."""
+    needs = SKILLS / "execute" / "run-needs.md"
+    assert needs.is_file()
+    text = needs.read_text()
+    assert text.splitlines()[0] == "<!--"
+    assert "# Execute: meet the run needs" in text
+    steps = [
+        "no section counts as `None.`",
+        "`asks`",
+        "another session",
+        "a `dependency` line needs nothing more",
+        "a `chore` commit",
+        "Edit tool",
+        "the answers",
+        "the tool check again",
+        "before any task starts",
+    ]
+    for part in steps:
+        assert part in text, part
+    found = [text.index(part) for part in steps]
+    assert found == sorted(found)
+    for part in (
+        "`.claude/settings.local.json`",
+        "`git rev-parse --show-toplevel` before any `EnterWorktree`",
+        "isn't there already",
+        "missing",
+        "`Run need: added <rule> to <file>`",
+        "valid JSON",
+        "the plan skill's section 4",
+        "`docs` commit",
+        "only words in this session",
+        "the recipe's add command",
+        "from its source",
+        "on the plan's branch",
+        "the exact rule",
+        "the user's yes",
+        "the checkout the session started in",
+        "`# Ledger:`",
+        "stop without writing",
+        "a part alpha writes",
+        "by hand in the build's checkout",
+        "from the build's checkout",
+        "a failed install",
+        "the probe's output",
+    ):
+        assert part in text, part
+    check = _skill("execute").split("## 1. ")[1].split("\n## ")[0]
+    paragraph = check.split("**Run needs.**")[1].split("\n\n")[0]
+    for part in ("`run-needs.md`", "Native and Subagents", "before task 1"):
+        assert part in paragraph, part
+    assert "the launcher" in paragraph and "before the dispatch" in paragraph
+    assert check.index("names another plan") < check.index("**Run needs.**")
+
+
+def test_R8_8_a_builds_permission_rules_end_with_it():
+    """A grant the build added for itself shouldn't outlive it, and a rule
+    the user had before must survive it."""
+    finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
+    for part in (
+        "`Run need: added`",
+        "Edit tool",
+        "unless the user's answer said to keep it",
+        "never touched",
+    ):
+        assert part in finish, part
+    assert finish.index("`Run need: added`") < finish.index("delete the ledger")
+
+
 def test_R8_6_execute_ends_with_one_principles_review():
     text = _skill("execute")
     sync = text.split("## 4. ")[1].split("\n## ")[0]
