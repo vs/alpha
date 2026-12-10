@@ -674,6 +674,10 @@ def test_R8_7_the_launcher_meets_the_run_needs_before_dispatch():
         "after its conversion",
     ):
         assert part in paragraph, part
+    # A stop leaves the worktree first, or the next launch notes it as the
+    # started checkout.
+    stop = paragraph.split("A stop there")[1]
+    assert stop.index("`ExitWorktree` and `keep`") < stop.index("end the turn")
     started = check.index("note `git rev-parse --show-toplevel`, the started checkout")
     assert started < check.index("`git switch <default branch>`")
     assert started < check.index("status <root> --run <slug>")
@@ -703,7 +707,15 @@ def test_R8_7_a_converted_plan_with_needs_hands_back_first():
     for part in ("`run needs`", "`run-needs.md`", "from inside the run's worktree"):
         assert part in resume, part
         assert resume.index(part) < resume.index("`SendMessage`"), part
-    assert "resumes nothing" in resume
+    # After compaction section 1's note may be gone, so the step notes again.
+    noted = resume.index("note `git rev-parse --show-toplevel` first")
+    assert noted < resume.index("`run-needs.md`")
+    stop = resume.split("a stop there resumes nothing")[1]
+    assert stop.index("`ExitWorktree` and `keep`") < stop.index("`SendMessage`")
+    # The launcher's answer and pin commits aren't Task 1 half done.
+    for part in ("the commits you made meeting them", "no task's work"):
+        assert part in resume, part
+        assert resume.index("`SendMessage`") < resume.index(part), part
 
 
 def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
