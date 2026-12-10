@@ -82,7 +82,7 @@ Each answer reshapes the tree: settled decisions push the frontier outward and u
 
 ## Facts are yours, decisions are the user's
 
-Never ask the user for anything you can look up: installed tool versions, `git config user.name`, whether a folder exists, the latest stable version of a tool. Look it up yourself (dispatch a sub-agent for slow lookups). Only the questions downstream of a running lookup wait for it; ask the frontier's other questions meanwhile. Every _decision_ is the user's: put it to them and wait.
+Never ask the user for anything you can look up: installed tool versions, `git config user.name`, whether a folder exists, the latest stable version of a tool. Look it up yourself (dispatch an `alpha:researcher` agent, described `Lookup: <what>`, for slow lookups). Only the questions downstream of a running lookup wait for it; ask the frontier's other questions meanwhile. Every _decision_ is the user's: put it to them and wait.
 
 ## When the user overrides a default
 

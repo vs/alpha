@@ -44,7 +44,9 @@ def test_R8_3_brainstorm_designs_before_anything_is_built():
     for step in ("reproduce", "root cause", "baseline", "pin"):
         assert step in playbook, step
     deep = next(s for s in steps if s.startswith("Deep research."))
-    assert "subagents" in deep and "`research.md`" in deep and "sources" in deep
+    assert (
+        "`alpha:researcher`" in deep and "`research.md`" in deep and "sources" in deep
+    )
     ask = next(s for s in steps if s.startswith("Ask what the user wants"))
     assert "before how" in ask and "one question at a time" in ask
     assert "in a message of their own" in text
@@ -96,6 +98,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Proportion.",
         "Paths and references.",
         "Outside facts.",
+        "Run needs.",
     ]
     paths = review.split("**Paths and references.**")[1].split("\n")[0]
     assert "plan check <folder>" in paths and "`ok:`" in paths
@@ -119,6 +122,114 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     mode = text.split("## 4. ")[1].split("\n## ")[0]
     for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
+
+
+def test_R8_4_every_tool_a_step_runs_is_checked():
+    steps = next(s for s in _steps(_skill("plan")) if s.startswith("Write each step"))
+    for part in (
+        "`missing: <probe and its output>`",
+        "`verified: <probe and its output>`",
+        "`mise install --dry-run-code`",
+        "`mise which <tool>`",
+        "`command -v <tool>`",
+        "`<tool> --version`",
+        "the commands CLAUDE.md lists for a component",
+        "the lockfile or the toolchain file pins",
+        "an `install` line",
+    ):
+        assert part in steps, part
+
+
+def test_R8_4_a_pinned_value_is_written_before_the_code():
+    steps = next(s for s in _steps(_skill("plan")) if s.startswith("Write each step"))
+    for part in (
+        "a value the spec pins",
+        "before the code",
+        "fail against the old value",
+        "the test runner",
+        "a tool already installed",
+    ):
+        assert part in steps, part
+
+
+def test_R8_4_the_plan_lists_its_run_needs():
+    text = _skill("plan")
+    template = text.split("```markdown")[1].split("```")[0]
+    needs = template.index("## Run needs")
+    assert template.index("## Checkpoints") < needs < template.index("## Task <N>:")
+    block = template[needs:].split("## Task <N>:")[0]
+    line = (
+        "- <kind>: <what> — <tasks> — <cost> — instead: <the alternative, or none>"
+        " — <answer>"
+    )
+    assert line in block
+    assert "None." in block
+    write = text.split("## 2. ")[1].split("\n## ")[0]
+    step = next(s for s in _steps(write) if s.startswith("Write Run needs"))
+    for part in (
+        "`install`",
+        "`dependency`",
+        "`permission`",
+        "`config`",
+        "`asks`",
+        "version",
+        "source",
+        "download size",
+        "package",
+        "reason",
+        "narrow",
+        "`Edit(...)`",
+        "the step that hits it",
+        "never `Write(...)`",
+        "broad rule",
+        "auto mode",
+        ".cargo",
+        ".husky",
+        ".devcontainer",
+        ".vscode",
+        "`instead:`",
+        "`None.`",
+    ):
+        assert part in step, part
+    review = text.split("## 3. Self-review")[1].split("\n## ")[0]
+    check = next(s for s in _steps(review) if s.startswith("**Run needs.**"))
+    for part in ("`missing`", "replaced", "listed", "dependency"):
+        assert part in check, part
+
+
+def test_R8_4_run_needs_are_asked_at_approval():
+    text = _skill("plan")
+    approval = text.split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "Run needs",
+        "same round",
+        "one dialog per line",
+        "`AskUserQuestion`",
+        "the need with its cost",
+        "the recommended option",
+        "`instead:`",
+        "when it has one",
+        '`approved by the user on <date>: "<their words>"`',
+        '`declined by the user on <date>: "<their words>"`',
+        "its alternative",
+        "a change the user agrees",
+        "before the approval completes",
+    ):
+        assert part in approval, part
+    reply = text.strip().splitlines()[-1]
+    assert reply.startswith("**Reply:**") and "run needs" in reply
+
+
+def test_R8_4_where_is_asked_only_after_native_or_subagents():
+    approval = _skill("plan").split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "once the user has picked Native or Subagents",
+        "its own question",
+        "never in the same dialog as the mode",
+        "Autopilot never shows it",
+    ):
+        assert part in approval, part
+    assert "Then where, for Native and Subagents" not in approval
 
 
 def test_R8_9_plan_marks_checkpoints():
@@ -188,7 +299,7 @@ def test_R8_5_the_build_log_outlives_the_ledger():
     finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
     for part in (
         "`build-log.md` beside `plan.md`",
-        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:` and `blocked`",
+        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:`, `denied` and `blocked`",
         "word for word and in ledger order",
         "one `docs` commit",
         "```markdown\n# Build log: <plan title>",
@@ -200,6 +311,97 @@ def test_R8_5_the_build_log_outlives_the_ledger():
     assert end.index("write the build log") < end.index("delete the ledger")
     done = next(s for s in _steps(_launcher_section(3)) if s.startswith("No open"))
     assert "section 4 step 3" in done
+
+
+def test_R8_5_the_run_needs_are_met_before_the_first_task():
+    """A run stopped 20 minutes in on a tool nobody installed and an edit
+    the permission check denied; both could have been met before task 1."""
+    needs = SKILLS / "execute" / "run-needs.md"
+    assert needs.is_file()
+    text = needs.read_text()
+    assert text.splitlines()[0] == "<!--"
+    assert "# Execute: meet the run needs" in text
+    steps = [
+        "no section counts as `None.`",
+        "`asks`",
+        "another session",
+        "a `dependency` line needs nothing more",
+        "a `chore` commit",
+        "Edit tool",
+        "the answers",
+        "the tool check again",
+        "before any task starts",
+    ]
+    for part in steps:
+        assert part in text, part
+    found = [text.index(part) for part in steps]
+    assert found == sorted(found)
+    for part in (
+        "`.claude/settings.local.json`",
+        "`git rev-parse --show-toplevel` before any `EnterWorktree`",
+        "isn't there already",
+        "missing",
+        "`Run need: added <rule> to <file>`",
+        "valid JSON",
+        "the plan skill's section 4",
+        "`docs` commit",
+        "only words in this session",
+        "the recipe's add command",
+        "from its source",
+        "on the plan's branch",
+        "the exact rule",
+        "the user's yes",
+        "the checkout the session started in",
+        "`# Ledger:`",
+        "stop without writing",
+        "When it is missing, create it with the Write tool",
+        "`<file>` its absolute path",
+        "the started checkout `SKILL.md` section 1 noted",
+        "uses its own toplevel",
+        "alpha doesn't render",
+        "`alpha update` keeps",
+        "a part alpha writes",
+        "by hand in the build's checkout",
+        "from the build's checkout",
+        "a failed install",
+        "the probe's output",
+    ):
+        assert part in text, part
+    check = _skill("execute").split("## 1. ")[1].split("\n## ")[0]
+    paragraph = check.split("**Run needs.**")[1].split("\n\n")[0]
+    for part in ("`run-needs.md`", "Native and Subagents", "before task 1"):
+        assert part in paragraph, part
+    assert "the launcher" in paragraph and "before the dispatch" in paragraph
+    assert check.index("names another plan") < check.index("**Run needs.**")
+    # The rule goes to the checkout the session started in, so its toplevel
+    # is noted before section 1 moves the session into a worktree.
+    started = check.index("note `git rev-parse --show-toplevel`")
+    assert started < check.index("`EnterWorktree`")
+    assert started < check.index("`git switch <default branch>`")
+
+
+def test_R8_8_a_builds_permission_rules_end_with_it():
+    """A grant the build added for itself shouldn't outlive it, and a rule
+    the user had before must survive it."""
+    finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
+    for part in (
+        "`Run need: added`",
+        "Edit tool",
+        "unless the user's answer said to keep it",
+        "never touched",
+    ):
+        assert part in finish, part
+    assert finish.index("`Run need: added`") < finish.index("delete the ledger")
+    # In Autopilot the launcher ends the run, so it removes them.
+    ends = next(s for s in _steps(_launcher_section(4)) if s.startswith("The loop"))
+    for part in (
+        "`Run need: added`",
+        "Edit tool",
+        "unless the user's answer said to keep it",
+        "never touched",
+    ):
+        assert part in ends, part
+    assert ends.index("`Run need: added`") < ends.index("delete the ledger")
 
 
 def test_R8_6_execute_ends_with_one_principles_review():
@@ -468,6 +670,158 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         assert part in place, part
 
 
+def test_R8_7_the_launcher_meets_the_run_needs_before_dispatch():
+    """The orchestrator can't ask, so what the run needs from the user is
+    met in the launcher's session, inside the run's worktree, before the
+    dispatch; a permission rule goes to the checkout the session started in."""
+    check = _launcher_section(1)
+    meet = check.index("`${CLAUDE_PLUGIN_ROOT}/skills/execute/run-needs.md`")
+    assert check.index("`git worktree add .claude/worktrees/<name> <branch>`") < meet
+    assert meet < check.index("Unless this session runs in auto mode")
+    paragraph = check[meet:].split("\n\n")[0]
+    for part in (
+        "from inside the run's worktree",
+        "`EnterWorktree` and its path",
+        "`ExitWorktree` and `keep`",
+        "the started checkout",
+        "dispatches nothing",
+        "after its conversion",
+    ):
+        assert part in paragraph, part
+    # A stop leaves the worktree first, or the next launch notes it as the
+    # started checkout.
+    stop = paragraph.split("A stop there")[1]
+    assert stop.index("`ExitWorktree` and `keep`") < stop.index("end the turn")
+    # Once step 6 has made the ledger, a stop marks it interrupted, so a
+    # relaunch meets the needs again instead of refusing a live run that
+    # has no orchestrator, or dispatching one that skips them.
+    marked = stop.index("`Run: interrupted — run needs`")
+    assert marked < stop.index("`ExitWorktree` and `keep`")
+    assert "when the ledger exists" in stop
+    # The commits that met the needs aren't Task 1 half done.
+    brief = next(
+        line
+        for line in _launcher_section(2).splitlines()
+        if line.startswith("> You are the orchestrator")
+    )
+    for part in (
+        "<the commits section 1 made meeting them, or none>",
+        "no task's work",
+    ):
+        assert part in brief, part
+    started = check.index("note `git rev-parse --show-toplevel`, the started checkout")
+    assert started < check.index("`git switch <default branch>`")
+    assert started < check.index("status <root> --run <slug>")
+
+
+def test_R8_7_a_converted_plan_with_needs_hands_back_first():
+    """A converted plan's run needs can only be met in the user's session,
+    so the orchestrator hands back before building, and the launcher meets
+    them before the silent resume sends it back to work."""
+    convert = next(
+        line for line in _autopilot_mode().splitlines() if line.startswith("- Convert")
+    )
+    for part in (
+        "`## Run needs`",
+        "`## Run needs` section written by the plan skill's rules",
+        "isn't `None.`",
+        "right after the conversion commit",
+        "`Run: interrupted — run needs`",
+        "`Interrupted: run needs`",
+        "with those lines",
+    ):
+        assert part in convert, part
+    assert convert.index("`## Run needs`") < convert.index("`Interrupted: run needs`")
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted")
+    )
+    for part in ("`run needs`", "`run-needs.md`", "from inside the run's worktree"):
+        assert part in resume, part
+        assert resume.index(part) < resume.index("`SendMessage`"), part
+    # After compaction section 1's note may be gone, so the step notes again.
+    noted = resume.index("note `git rev-parse --show-toplevel` first")
+    assert noted < resume.index("`run-needs.md`")
+    stop = resume.split("a stop there resumes nothing")[1]
+    assert stop.index("`ExitWorktree` and `keep`") < stop.index("`SendMessage`")
+    # The launcher's answer and pin commits aren't Task 1 half done.
+    for part in ("the commits you made meeting them", "no task's work"):
+        assert part in resume, part
+        assert resume.index("`SendMessage`") < resume.index(part), part
+
+
+def test_R8_7_a_denied_action_is_final_for_every_agent():
+    """An implementer's denied edit came back as the orchestrator's
+    "ruling" allowing it, denied again: the same outcome another way."""
+    rules = _skill("do").split("## 3. ")[1].split("\n## ")[0]
+    assert rules.index("**Two failures, one premise.**") < rules.index("**Denials.**")
+    denials = rules.split("**Denials.**")[1].split("\n\n")[0]
+    for part in (
+        "never try it another way",
+        "another tool",
+        "a script",
+        "an environment variable",
+        "another path",
+        "another agent",
+        "asking someone else",
+        "ruling, ledger line or brief",
+        "only the user does, in their session",
+        "Recently blocked",
+        "`/permissions`",
+        "a settings rule",
+        "A retry counts",
+        "3 denials in a row or 20 in total",
+        "what was denied",
+        "the reason given",
+        "needs no permission",
+        "keeps every check",
+        "Ruling",
+        "stop that work",
+        "ask the user in your own session",
+        "whoever dispatched",
+    ):
+        assert part in denials, part
+
+
+def test_R8_7_a_denial_is_recorded_and_never_granted():
+    """No line an agent can write carries the user's yes, so a denial
+    reaches the user, who grants a narrow rule or picks the alternative."""
+    mode = _autopilot_mode()
+    stops = mode.index("four stops are never performed")
+    denial = next(line for line in mode.splitlines() if "a subagent reports" in line)
+    assert stops < mode.index(denial)
+    for part in (
+        "`Task <N>: denied — <tool and target> — <reason given>`",
+        "or one of your own",
+        "`<N>` the task or step in progress",
+        "`decision`",
+        "its `alternatives:` naming the narrow rule",
+        "needs no permission",
+        "`Task <N>: blocked — <action> needs the user's session`",
+        "consumes its Interfaces",
+        "never sends a subagent a grant",
+    ):
+        assert part in denial, part
+    assert denial.index("denied —") < denial.index("blocked —")
+    ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
+    for part in (
+        "A blocked line, or a `Q<n>` decision, that follows its task's `denied` line",
+        "is asked instead as a `decision`",
+        "when the user picks the rule",
+        "before any rework",
+        "noted first, then from inside the run's worktree",
+        "`denied`",
+        "narrow rule",
+        "added as `run-needs.md` adds one",
+        "the alternative",
+        "continue the same orchestrator",
+        "denied again",
+        "a fresh one in the same worktree",
+        "section 4 step 2",
+    ):
+        assert part in ask, part
+    assert ask.index("continue the same orchestrator") < ask.index("denied again")
+
+
 def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
     """A 40-minute task left the ledger untouched while the run worked, and a
     run that died in a laptop's sleep looked the same: the heartbeat, the
@@ -653,6 +1007,35 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     assert steps.index(resume) < asks
 
 
+def test_R8_8_the_launcher_notifies_at_hand_back():
+    """A run blocked 20 minutes in waited for a user away from the terminal,
+    who learned of it only on coming back."""
+    questions = _launcher_section(3)
+    assert questions.index("`PushNotification`") < questions.index("\n1. Interrupted:")
+    paragraph = next(p for p in questions.split("\n\n") if "`PushNotification`" in p)
+    for part in (
+        "an open question",
+        "a blocked task",
+        "a stuck step",
+        "a finished run awaiting its round",
+        "send one `PushNotification`",
+        "when the session has the tool",
+        "the run, tasks done of all, blocked and questions",
+        "`autopilot-run-needs: 9 of 13 done, 1 blocked, 2 questions`",
+        "before the dialogs",
+        "an interrupted run you resume gets none",
+    ):
+        assert part in paragraph, part
+    reply = _skill("autopilot").strip().splitlines()[-1]
+    launch = reply.split("at launch")[1].split("at the end of a round")[0]
+    for part in (
+        "when the session has `PushNotification`, with a push to their phone",
+        "Remote Control",
+        "push turned on in `/config`",
+    ):
+        assert part in launch, part
+
+
 @pytest.mark.parametrize("name", FULL_TRACK)
 def test_full_track_credits_superpowers_with_the_full_license(name: str):
     credit = re.search(r"<!--(.*?)-->", _skill(name), re.S)
@@ -695,3 +1078,38 @@ def test_R8_5_every_agent_is_named_for_its_role():
         front = text.split("---")[1]
         assert f"\nname: {agent}\n" in front, agent
         assert "\nmodel: inherit\n" in front and "tools:" not in front, agent
+
+
+def test_R8_13_every_agent_alpha_starts_is_named():
+    """Research and builder-check agents showed as "general-purpose" in
+    Claude Code's agent list, while the build's roles had names."""
+    names = _skill("do").split("**Agent names.**")[1].split("\n\n")[0]
+    for part in (
+        "`subagent_type`",
+        "`description`",
+        "`alpha:researcher`",
+        "`alpha:implementer`",
+        "never `general-purpose`",
+    ):
+        assert part in names, part
+    for agent in ("researcher", "spec-checker", "auditor"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        front = text.split("---")[1]
+        assert f"\nname: {agent}\n" in front, agent
+        assert "\nmodel: inherit\n" in front, agent
+        assert "\ndisallowedTools: Edit, Write, NotebookEdit\n" in front, agent
+        assert "\ntools:" not in front, agent
+    implementer = (PLUGIN_ROOT / "agents" / "implementer.md").read_text()
+    assert "slice" in implementer.split("---")[1]
+    brainstorm = _steps(_skill("brainstorm"))
+    deep = next(s for s in brainstorm if s.startswith("Deep research."))
+    assert "`alpha:researcher`" in deep
+    check = next(s for s in brainstorm if s.startswith("Builder check."))
+    assert "`alpha:spec-checker`" in check
+    investigation = (SKILLS / "do" / "playbooks" / "investigation.md").read_text()
+    assert "`alpha:researcher`" in investigation
+    assert "`alpha:researcher`" in _skill("grilling")
+    assert "`alpha:auditor`" in (SKILLS / "install" / "adopt.md").read_text()
+    for path in sorted(SKILLS.rglob("*.md")):
+        text = path.read_text().replace("never `general-purpose`", "")
+        assert "general-purpose" not in text, path
