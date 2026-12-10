@@ -1003,12 +1003,16 @@ def test_R8_8_the_launcher_notifies_at_hand_back():
         "the run, tasks done of all, blocked and questions",
         "`autopilot-run-needs: 9 of 13 done, 1 blocked, 2 questions`",
         "before the dialogs",
-        "an interrupted run it resumes gets none",
+        "an interrupted run you resume gets none",
     ):
         assert part in paragraph, part
     reply = _skill("autopilot").strip().splitlines()[-1]
     launch = reply.split("at launch")[1].split("at the end of a round")[0]
-    for part in ("Remote Control", "push turned on in `/config`"):
+    for part in (
+        "when the session has `PushNotification`, with a push to their phone",
+        "Remote Control",
+        "push turned on in `/config`",
+    ):
         assert part in launch, part
 
 
