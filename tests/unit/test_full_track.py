@@ -755,6 +755,7 @@ def test_R8_7_a_denied_action_is_final_for_every_agent():
         "needs no permission",
         "keeps every check",
         "Ruling",
+        "stop that work",
         "ask the user in your own session",
         "whoever dispatched",
     ):
@@ -770,7 +771,10 @@ def test_R8_7_a_denial_is_recorded_and_never_granted():
     assert stops < mode.index(denial)
     for part in (
         "`Task <N>: denied — <tool and target> — <reason given>`",
+        "or one of your own",
+        "`<N>` the task or step in progress",
         "`decision`",
+        "its `alternatives:` naming the narrow rule",
         "needs no permission",
         "`Task <N>: blocked — <action> needs the user's session`",
         "consumes its Interfaces",
@@ -780,6 +784,11 @@ def test_R8_7_a_denial_is_recorded_and_never_granted():
     assert denial.index("denied —") < denial.index("blocked —")
     ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
     for part in (
+        "A blocked line, or a `Q<n>` decision, that follows its task's `denied` line",
+        "is asked instead as a `decision`",
+        "when the user picks the rule",
+        "before any rework",
+        "noted first, then from inside the run's worktree",
         "`denied`",
         "narrow rule",
         "added as `run-needs.md` adds one",
