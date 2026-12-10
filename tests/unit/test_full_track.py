@@ -378,6 +378,16 @@ def test_R8_8_a_builds_permission_rules_end_with_it():
     ):
         assert part in finish, part
     assert finish.index("`Run need: added`") < finish.index("delete the ledger")
+    # In Autopilot the launcher ends the run, so it removes them.
+    ends = next(s for s in _steps(_launcher_section(4)) if s.startswith("The loop"))
+    for part in (
+        "`Run need: added`",
+        "Edit tool",
+        "unless the user's answer said to keep it",
+        "never touched",
+    ):
+        assert part in ends, part
+    assert ends.index("`Run need: added`") < ends.index("delete the ledger")
 
 
 def test_R8_6_execute_ends_with_one_principles_review():
@@ -644,6 +654,56 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "name them and stop",
     ):
         assert part in place, part
+
+
+def test_R8_7_the_launcher_meets_the_run_needs_before_dispatch():
+    """The orchestrator can't ask, so what the run needs from the user is
+    met in the launcher's session, inside the run's worktree, before the
+    dispatch; a permission rule goes to the checkout the session started in."""
+    check = _launcher_section(1)
+    meet = check.index("`${CLAUDE_PLUGIN_ROOT}/skills/execute/run-needs.md`")
+    assert check.index("`git worktree add .claude/worktrees/<name> <branch>`") < meet
+    assert meet < check.index("Unless this session runs in auto mode")
+    paragraph = check[meet:].split("\n\n")[0]
+    for part in (
+        "from inside the run's worktree",
+        "`EnterWorktree` and its path",
+        "`ExitWorktree` and `keep`",
+        "the started checkout",
+        "dispatches nothing",
+        "after its conversion",
+    ):
+        assert part in paragraph, part
+    started = check.index("note `git rev-parse --show-toplevel`, the started checkout")
+    assert started < check.index("`git switch <default branch>`")
+    assert started < check.index("status <root> --run <slug>")
+
+
+def test_R8_7_a_converted_plan_with_needs_hands_back_first():
+    """A converted plan's run needs can only be met in the user's session,
+    so the orchestrator hands back before building, and the launcher meets
+    them before the silent resume sends it back to work."""
+    convert = next(
+        line for line in _autopilot_mode().splitlines() if line.startswith("- Convert")
+    )
+    for part in (
+        "`## Run needs`",
+        "`## Run needs` section written by the plan skill's rules",
+        "isn't `None.`",
+        "right after the conversion commit",
+        "`Run: interrupted — run needs`",
+        "`Interrupted: run needs`",
+        "with those lines",
+    ):
+        assert part in convert, part
+    assert convert.index("`## Run needs`") < convert.index("`Interrupted: run needs`")
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted")
+    )
+    for part in ("`run needs`", "`run-needs.md`", "from inside the run's worktree"):
+        assert part in resume, part
+        assert resume.index(part) < resume.index("`SendMessage`"), part
+    assert "resumes nothing" in resume
 
 
 def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
