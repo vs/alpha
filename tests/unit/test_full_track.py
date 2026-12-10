@@ -987,6 +987,31 @@ def test_R8_8_an_interrupted_run_is_resumed_without_asking():
     assert steps.index(resume) < asks
 
 
+def test_R8_8_the_launcher_notifies_at_hand_back():
+    """A run blocked 20 minutes in waited for a user away from the terminal,
+    who learned of it only on coming back."""
+    questions = _launcher_section(3)
+    assert questions.index("`PushNotification`") < questions.index("\n1. Interrupted:")
+    paragraph = next(p for p in questions.split("\n\n") if "`PushNotification`" in p)
+    for part in (
+        "an open question",
+        "a blocked task",
+        "a stuck step",
+        "a finished run awaiting its round",
+        "send one `PushNotification`",
+        "when the session has the tool",
+        "the run, tasks done of all, blocked and questions",
+        "`autopilot-run-needs: 9 of 13 done, 1 blocked, 2 questions`",
+        "before the dialogs",
+        "an interrupted run it resumes gets none",
+    ):
+        assert part in paragraph, part
+    reply = _skill("autopilot").strip().splitlines()[-1]
+    launch = reply.split("at launch")[1].split("at the end of a round")[0]
+    for part in ("Remote Control", "push turned on in `/config`"):
+        assert part in launch, part
+
+
 @pytest.mark.parametrize("name", FULL_TRACK)
 def test_full_track_credits_superpowers_with_the_full_license(name: str):
     credit = re.search(r"<!--(.*?)-->", _skill(name), re.S)
