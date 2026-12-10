@@ -44,7 +44,9 @@ def test_R8_3_brainstorm_designs_before_anything_is_built():
     for step in ("reproduce", "root cause", "baseline", "pin"):
         assert step in playbook, step
     deep = next(s for s in steps if s.startswith("Deep research."))
-    assert "`alpha:researcher`" in deep and "`research.md`" in deep and "sources" in deep
+    assert (
+        "`alpha:researcher`" in deep and "`research.md`" in deep and "sources" in deep
+    )
     ask = next(s for s in steps if s.startswith("Ask what the user wants"))
     assert "before how" in ask and "one question at a time" in ask
     assert "in a message of their own" in text
