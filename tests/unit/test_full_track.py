@@ -121,6 +121,32 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         assert part in mode, part
 
 
+def test_R8_4_every_tool_a_step_runs_is_checked():
+    steps = next(s for s in _steps(_skill("plan")) if s.startswith("Write each step"))
+    for part in (
+        "`missing: <probe and its output>`",
+        "`verified: <probe and its output>`",
+        "`mise install --dry-run-code`",
+        "`mise which <tool>`",
+        "`command -v <tool>`",
+        "`<tool> --version`",
+        "the commands CLAUDE.md lists for a component",
+        "an `install` line",
+    ):
+        assert part in steps, part
+
+
+def test_R8_4_a_pinned_value_is_written_before_the_code():
+    steps = next(s for s in _steps(_skill("plan")) if s.startswith("Write each step"))
+    for part in (
+        "a value the spec pins",
+        "before the code",
+        "fail against the old value",
+        "the test runner",
+    ):
+        assert part in steps, part
+
+
 def test_R8_9_plan_marks_checkpoints():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]
