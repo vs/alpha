@@ -131,6 +131,7 @@ def test_R8_4_every_tool_a_step_runs_is_checked():
         "`command -v <tool>`",
         "`<tool> --version`",
         "the commands CLAUDE.md lists for a component",
+        "the lockfile or the toolchain file pins",
         "an `install` line",
     ):
         assert part in steps, part
@@ -143,6 +144,7 @@ def test_R8_4_a_pinned_value_is_written_before_the_code():
         "before the code",
         "fail against the old value",
         "the test runner",
+        "a tool already installed",
     ):
         assert part in steps, part
 
