@@ -678,6 +678,17 @@ def test_R8_7_the_launcher_meets_the_run_needs_before_dispatch():
     # started checkout.
     stop = paragraph.split("A stop there")[1]
     assert stop.index("`ExitWorktree` and `keep`") < stop.index("end the turn")
+    # The commits that met the needs aren't Task 1 half done.
+    brief = next(
+        line
+        for line in _launcher_section(2).splitlines()
+        if line.startswith("> You are the orchestrator")
+    )
+    for part in (
+        "<the commits section 1 made meeting them, or none>",
+        "no task's work",
+    ):
+        assert part in brief, part
     started = check.index("note `git rev-parse --show-toplevel`, the started checkout")
     assert started < check.index("`git switch <default branch>`")
     assert started < check.index("status <root> --run <slug>")
