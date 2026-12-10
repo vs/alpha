@@ -44,7 +44,7 @@ def test_R8_3_brainstorm_designs_before_anything_is_built():
     for step in ("reproduce", "root cause", "baseline", "pin"):
         assert step in playbook, step
     deep = next(s for s in steps if s.startswith("Deep research."))
-    assert "subagents" in deep and "`research.md`" in deep and "sources" in deep
+    assert "`alpha:researcher`" in deep and "`research.md`" in deep and "sources" in deep
     ask = next(s for s in steps if s.startswith("Ask what the user wants"))
     assert "before how" in ask and "one question at a time" in ask
     assert "in a message of their own" in text
@@ -1076,3 +1076,38 @@ def test_R8_5_every_agent_is_named_for_its_role():
         front = text.split("---")[1]
         assert f"\nname: {agent}\n" in front, agent
         assert "\nmodel: inherit\n" in front and "tools:" not in front, agent
+
+
+def test_R8_13_every_agent_alpha_starts_is_named():
+    """Research and builder-check agents showed as "general-purpose" in
+    Claude Code's agent list, while the build's roles had names."""
+    names = _skill("do").split("**Agent names.**")[1].split("\n\n")[0]
+    for part in (
+        "`subagent_type`",
+        "`description`",
+        "`alpha:researcher`",
+        "`alpha:implementer`",
+        "never `general-purpose`",
+    ):
+        assert part in names, part
+    for agent in ("researcher", "spec-checker", "auditor"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        front = text.split("---")[1]
+        assert f"\nname: {agent}\n" in front, agent
+        assert "\nmodel: inherit\n" in front, agent
+        assert "\ndisallowedTools: Edit, Write, NotebookEdit\n" in front, agent
+        assert "\ntools:" not in front, agent
+    implementer = (PLUGIN_ROOT / "agents" / "implementer.md").read_text()
+    assert "slice" in implementer.split("---")[1]
+    brainstorm = _steps(_skill("brainstorm"))
+    deep = next(s for s in brainstorm if s.startswith("Deep research."))
+    assert "`alpha:researcher`" in deep
+    check = next(s for s in brainstorm if s.startswith("Builder check."))
+    assert "`alpha:spec-checker`" in check
+    investigation = (SKILLS / "do" / "playbooks" / "investigation.md").read_text()
+    assert "`alpha:researcher`" in investigation
+    assert "`alpha:researcher`" in _skill("grilling")
+    assert "`alpha:auditor`" in (SKILLS / "install" / "adopt.md").read_text()
+    for path in sorted(SKILLS.rglob("*.md")):
+        text = path.read_text().replace("never `general-purpose`", "")
+        assert "general-purpose" not in text, path
