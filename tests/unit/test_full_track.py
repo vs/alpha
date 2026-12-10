@@ -340,6 +340,12 @@ def test_R8_5_the_run_needs_are_met_before_the_first_task():
         "the checkout the session started in",
         "`# Ledger:`",
         "stop without writing",
+        "When it is missing, create it with the Write tool",
+        "`<file>` its absolute path",
+        "the started checkout `SKILL.md` section 1 noted",
+        "uses its own toplevel",
+        "alpha doesn't render",
+        "`alpha update` keeps",
         "a part alpha writes",
         "by hand in the build's checkout",
         "from the build's checkout",
@@ -353,6 +359,11 @@ def test_R8_5_the_run_needs_are_met_before_the_first_task():
         assert part in paragraph, part
     assert "the launcher" in paragraph and "before the dispatch" in paragraph
     assert check.index("names another plan") < check.index("**Run needs.**")
+    # The rule goes to the checkout the session started in, so its toplevel
+    # is noted before section 1 moves the session into a worktree.
+    started = check.index("note `git rev-parse --show-toplevel`")
+    assert started < check.index("`EnterWorktree`")
+    assert started < check.index("`git switch <default branch>`")
 
 
 def test_R8_8_a_builds_permission_rules_end_with_it():
