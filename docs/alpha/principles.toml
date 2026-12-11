@@ -3,7 +3,7 @@
 # hooks and reviewers read this file.
 
 schema = 1
-kit_version = "2.8.0"
+kit_version = "2.9.0"
 dependency_log = "docs/alpha/dependencies.md"
 not_code = []
 

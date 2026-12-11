@@ -74,6 +74,16 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/stop_failure.py"
+          }
+        ]
+      }
+    ],
     "SubagentStart": [
       {
         "hooks": [
