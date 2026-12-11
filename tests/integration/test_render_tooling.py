@@ -10,12 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, TODAY
+from helpers import SCENARIOS, TODAY, place_rust_monorepo
 
 from alpha.answers import Answers, load_answers
+from alpha.apply import locked_versions
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
-from alpha.generate import render_project
+from alpha.generate import GenerateError, render_project
 from alpha.recipes import check_commands
 from alpha.registry import load_registry
 from alpha.render.tooling import render_tooling
@@ -25,6 +26,7 @@ SOURCE = Source(PLUGIN_ROOT, True)
 D = load_defaults(SOURCE)
 REGISTRY = load_registry(SOURCE)
 SECRET_SCAN = PLUGIN_ROOT / "project-files" / "checks" / "secret_scan.py"
+INSTA = "aqua:mitsuhiko/insta"
 
 
 def answers(tmp_path: Path, name: str) -> Answers:
@@ -50,7 +52,13 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
     checks = repo_checks(a, rendered.principles, REGISTRY)
     components = rendered.principles["components"]
     out = render_tooling(
-        checks, REGISTRY, ["target/"], ["Cargo.lock"], components=components, ci=True
+        checks,
+        REGISTRY,
+        ["target/"],
+        ["Cargo.lock"],
+        components=components,
+        ci=True,
+        pins={},
     )
     assert set(out) == {
         "mise.toml",
@@ -76,10 +84,79 @@ def test_mise_pins_registry_versions(tmp_path: Path):
             assert pin is not None
             expected[pin.mise] = pin.version
     assert data["tools"] == expected
+    with_pins = render_tooling(
+        checks,
+        REGISTRY,
+        [],
+        [],
+        components=rendered.principles["components"],
+        ci=True,
+        pins={INSTA: "1.49.0"},
+    )
+    tools = tomllib.loads(with_pins["mise.toml"])["tools"]
+    assert tools == {**expected, INSTA: "1.49.0"}
     typos = REGISTRY.tool("typos").pin
     assert typos is not None
     assert data["tools"]["typos"] == typos.version
     assert "check:typos" in data["tasks"]["ci"]["depends"]
+
+
+def cargo_lock(folder: Path, insta: str | None) -> None:
+    """A Cargo.lock as cargo writes it, locking insta at `insta` if given."""
+    packages = [("demo", "0.1.0"), ("serde", "1.0.228")]
+    if insta is not None:
+        packages.append(("insta", insta))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Cargo.lock").write_text(
+        "version = 4\n"
+        + "".join(
+            f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            for name, version in packages
+        )
+    )
+
+
+def pinned(target: Path, a: Answers) -> dict[str, str]:
+    """mise.toml's tools, rendered from the locks in `target`."""
+    locked = locked_versions(target, a, D)
+    out = render_project(target, a, D, 2026, TODAY, registry=REGISTRY, locked=locked)
+    return tomllib.loads(out.texts["mise.toml"])["tools"]
+
+
+def test_R12_1_insta_in_the_lock_pins_cargo_insta(tmp_path: Path):
+    a = answers(tmp_path, "rust-cli")
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, None)
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, "1.49.0")
+    assert pinned(tmp_path, a)[INSTA] == "1.49.0"
+    (tmp_path / "Cargo.lock").write_text('[[package]\nname = "insta"\n')
+    with pytest.raises(GenerateError) as raised:
+        pinned(tmp_path, a)
+    message = str(raised.value)
+    assert message.startswith(f"{tmp_path / 'Cargo.lock'} isn't valid TOML: ")
+    assert "; fix it or run cargo generate-lockfile, then run alpha update again" in (
+        message
+    )
+
+    # Two crates with locks of their own pin the highest, compared as numbers.
+    project = tmp_path / "two"
+    two = load_answers(place_rust_monorepo(project, workspace=False))
+    for core, cli, highest in (
+        ("1.48.0", "1.49.0", "1.49.0"),
+        ("1.10.0", "1.9.0", "1.10.0"),
+    ):
+        cargo_lock(project / "core", core)
+        cargo_lock(project / "cli", cli)
+        assert pinned(project, two)[INSTA] == highest
+
+
+def test_R12_1_a_workspace_lock_pins_cargo_insta(tmp_path: Path):
+    a = load_answers(place_rust_monorepo(tmp_path, workspace=True))
+    cargo_lock(tmp_path / "cli", "1.40.0")  # a member's folder: not the lock
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, "1.49.0")
+    assert pinned(tmp_path, a)[INSTA] == "1.49.0"
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):

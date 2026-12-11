@@ -396,6 +396,15 @@ rationale = "source-based coverage from LLVM for `cargo test`, with a Cobertura 
 limitations = "alpha's pick that DQG doesn't list (DQG covers tests only through diff-cover). Needs the `llvm-tools-preview` toolchain component; without it, it asks to install it and waits on a terminal. A file outside the module tree isn't compiled, so it is missing from the report rather than uncovered. Verified in alpha: 0.9.1 on Rust 1.99.1, 2026-11-11. Branches: stable Rust records none, so alpha runs only the coverage command as `cargo +nightly-YYYY-MM-DD llvm-cov --branch --cobertura`; on nightly-2026-11-10 the Cobertura report marks a branch line `branch=\"true\" condition-coverage=\"50% (1/2)\"`, which diff-cover 11.0.1 `--branch-coverage` fails (2026-11-14). In a Cargo workspace, run from a member, the report holds only that member's files, with paths from the workspace root."
 last_reviewed = 2026-11-14
 
+[tools.cargo-insta]
+name = "cargo-insta"
+repo = "mitsuhiko/insta"
+category = "Rust"
+stacks = ["rust"]
+rationale = "the CLI of the insta snapshot-testing crate: `cargo insta test` runs the tests and collects new snapshots, `cargo insta review` accepts or rejects them. mise installs it as `aqua:mitsuhiko/insta`, a prebuilt, checksummed binary, where `cargo:cargo-insta` compiles it."
+limitations = "No pin here: alpha pins it in a project's mise.toml only when a component's Cargo.lock holds insta, at that version, since cargo-insta switches behavior on the crate's insta version (1.49.0 pins `insta = \"=1.49.0\"`). `cargo insta test` runs an unfiltered `cargo metadata`, which needs every platform's crates, so offline it fails on a host-only cache. The pin follows the lock only at `alpha update`, not at each Dependabot bump of insta."
+last_reviewed = 2026-12-11
+
 [tools.cargo-deny]
 name = "cargo-deny"
 repo = "EmbarkStudios/cargo-deny"

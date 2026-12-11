@@ -96,6 +96,14 @@ rustfmt = "Formatting (a toolchain component)"
 clippy = "Linting, with the pedantic group (a toolchain component)"
 cargo-llvm-cov = "Coverage of the lines and branches a pull request changes, run on the dated nightly the kit pins (a kit release moves the date, and `alpha update` brings it in)"
 cargo-machete = "Unused dependencies"
+cargo-insta = "Runs and reviews the snapshot tests of the insta crate (`cargo insta test`, `cargo insta review`), at the version the lock holds"
+
+# A crate whose lock holds insta gets cargo-insta in mise.toml at the locked
+# version (the highest, when components lock different ones); `alpha update`
+# moves the pin with the lock. Its [why] line is logged only then.
+[dependency_tools.insta]
+tool = "cargo-insta"
+mise = "aqua:mitsuhiko/insta"
 
 [ci]
 env = {}

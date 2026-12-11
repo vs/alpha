@@ -1,6 +1,6 @@
 """Render the repository checks' toolchain: mise.toml and the tools' configs."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from alpha.recipes import check_commands
@@ -90,6 +90,7 @@ def _mise(
     registry: Registry,
     components: Sequence[dict[str, Any]],
     ci: bool,
+    pins: Mapping[str, str],
 ) -> str:
     tools: dict[str, str] = {}
     for check in checks:
@@ -98,6 +99,7 @@ def _mise(
         pin = registry.tool(check.tool).pin
         assert pin is not None  # repo_checks refuses a tool without one
         tools.setdefault(pin.mise, pin.version)
+    tools.update(pins)
     tasks: dict[str, Any] = {f"check:{c.id}": {"run": c.command} for c in checks}
     for c in components:
         tasks[f"check:component:{c['name']}"] = {
@@ -146,6 +148,7 @@ def render_tooling(
     *,
     components: Sequence[dict[str, Any]],
     ci: bool,
+    pins: Mapping[str, str],
 ) -> dict[str, str]:
     """mise.toml (tools, one task per check, ci/scheduled/check) and the configs
     of typos, rumdl and lychee, which skip what git ignores (`ignored`, the
@@ -153,12 +156,13 @@ def render_tooling(
     lockfiles.
 
     `components` are the principles file's, for the `check:component:*` tasks;
-    `ci` says whether the project has CI, for the tasks' wording.
+    `ci` says whether the project has CI, for the tasks' wording; `pins` are
+    mise tools beyond the checks' own, each mise spec with its version.
     """
     excludes = [g for g in ignored if not g.startswith("!")] + lockfiles
     skip = list(dict.fromkeys(excludes))
     return {
-        MISE: _mise(checks, registry, components, ci),
+        MISE: _mise(checks, registry, components, ci, pins),
         TYPOS: _TYPOS_HEADER
         + "\n"
         + dumps({"files": {"extend-exclude": [*skip, *_TYPOS_ONLY]}}),

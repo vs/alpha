@@ -19,6 +19,7 @@ from typing import Any, cast
 from alpha import VERSION, adopt
 from alpha.answers import (
     PROJECT_JSON,
+    Answers,
     area_of,
     parse_answers,
     read_project_json,
@@ -30,6 +31,8 @@ from alpha.generate import (
     GenerateError,
     Rendered,
     copied_files,
+    highest,
+    numeric_version,
     read_text,
     render_project,
 )
@@ -44,10 +47,11 @@ from alpha.gitops import (
     update_waiting,
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
+from alpha.principles import workspace_members
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
-from alpha.validate import AnswersError
+from alpha.validate import AnswersError, prefixed
 
 GITIGNORE = ".gitignore"
 SETTINGS = ".claude/settings.json"
@@ -127,15 +131,6 @@ def _extra_files(target: Path, license_file: str | None) -> list[str]:
     return sorted(found)
 
 
-def _version(text: object) -> tuple[int, ...] | None:
-    if not isinstance(text, str):
-        return None
-    try:
-        return tuple(int(part) for part in text.split("."))
-    except ValueError:
-        return None
-
-
 def _installed(top: Mapping[str, Any]) -> dict[str, Any]:
     raw: object = top.get("installed", {})
     return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
@@ -143,7 +138,7 @@ def _installed(top: Mapping[str, Any]) -> dict[str, Any]:
 
 def _upgraded_from(target: Path, installed: Mapping[str, Any]) -> str | None:
     old: object = installed.get("kit_version")
-    was, now = _version(old), _version(VERSION)
+    was, now = numeric_version(old), numeric_version(VERSION)
     if was is None or now is None or was == now:
         return None
     if was > now:
@@ -312,6 +307,44 @@ def _change(
     return classify(path, before, after, disk)
 
 
+def locked_versions(
+    target: Path, a: Answers, defaults: dict[str, Any]
+) -> dict[str, dict[str, str]]:
+    """Per component, the version its lockfiles hold of each dependency its
+    recipe's dependency_tools names. A workspace member's lock is the root's."""
+    members = workspace_members(a, defaults)
+    out: dict[str, dict[str, str]] = {}
+    for c in a.components:
+        recipe = a.book().get(c.stack)
+        if not recipe.dependency_tools:
+            continue
+        found: dict[str, list[str]] = {}
+        for lock in recipe.lockfiles:
+            path = target / prefixed("." if c.name in members else c.path, lock)
+            text = read_text(path)
+            if text is None:
+                continue
+            try:
+                packages: object = tomllib.loads(text).get("package", [])
+            except tomllib.TOMLDecodeError as e:
+                raise GenerateError(
+                    f"{path} isn't valid TOML: {e}; fix it or run cargo "
+                    "generate-lockfile, then run alpha update again."
+                ) from None
+            if not isinstance(packages, list):
+                continue
+            for package in cast(list[object], packages):
+                if not isinstance(package, dict):
+                    continue
+                entry = cast(dict[str, object], package)
+                name, version = entry.get("name"), entry.get("version")
+                if name in recipe.dependency_tools and isinstance(version, str):
+                    found.setdefault(cast(str, name), []).append(version)
+        if found:
+            out[c.name] = {name: highest(v) for name, v in found.items()}
+    return out
+
+
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     """What `write` would change, and why. Writes nothing."""
     if not target.is_dir():
@@ -352,8 +385,16 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     on = installed.get("on")
     year = date.fromisoformat(on).year if isinstance(on, str) else today.year
     registry = load_registry(source)
+    defaults = load_defaults(source)
     after = render_project(
-        target, a, load_defaults(source), year, today, dates, registry=registry
+        target,
+        a,
+        defaults,
+        year,
+        today,
+        dates,
+        registry=registry,
+        locked=locked_versions(target, a, defaults),
     )
     copies = copied_files(plugin_root)
     texts: dict[str, str] = dict(after.texts)
