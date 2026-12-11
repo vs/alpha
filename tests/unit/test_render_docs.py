@@ -267,6 +267,26 @@ def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
     assert "next step of `docs/alpha/adoption.md`" in adopted
 
 
+def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
+    def two_crates(data: dict[str, Any]) -> None:
+        for name in ("core", "cli"):
+            clone_component(data, "api", name, name)
+            data["components"][-1]["stack"] = "rust"
+
+    a = load(tmp_path, two_crates)
+    principles = build_principles(D, a, "0.1.0")
+
+    def insta_rows(locked: dict[str, dict[str, str]]) -> list[str]:
+        md = render_docs(a, principles, 2026, TODAY, locked=locked)
+        rows = md["docs/alpha/dependencies.md"].splitlines()
+        return [r for r in rows if r.startswith("| cargo-insta |")]
+
+    assert insta_rows({}) == []
+    (row,) = insta_rows({"core": {"insta": "1.49.0"}})
+    assert row.startswith("| cargo-insta | core | ")
+    assert row.endswith(f" | {TODAY.isoformat()} |")
+
+
 def test_dependencies_md_dates_each_row_in_full(tmp_path: Path):
     md = render(load(tmp_path))["docs/alpha/dependencies.md"]
     assert f"| pytest | api | Test runner | {TODAY.isoformat()} |" in md

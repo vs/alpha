@@ -10,7 +10,7 @@ agents and skills) are always replaced, never proposed for a hand merge.
 
 import difflib
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -19,6 +19,8 @@ from typing import Any, cast
 from alpha import VERSION, adopt
 from alpha.answers import (
     PROJECT_JSON,
+    Answers,
+    DocMapping,
     area_of,
     parse_answers,
     read_project_json,
@@ -30,6 +32,8 @@ from alpha.generate import (
     GenerateError,
     Rendered,
     copied_files,
+    highest,
+    numeric_version,
     read_text,
     render_project,
 )
@@ -44,10 +48,11 @@ from alpha.gitops import (
     update_waiting,
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
+from alpha.principles import workspace_members
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
-from alpha.validate import AnswersError
+from alpha.validate import AnswersError, prefixed
 
 GITIGNORE = ".gitignore"
 SETTINGS = ".claude/settings.json"
@@ -127,15 +132,6 @@ def _extra_files(target: Path, license_file: str | None) -> list[str]:
     return sorted(found)
 
 
-def _version(text: object) -> tuple[int, ...] | None:
-    if not isinstance(text, str):
-        return None
-    try:
-        return tuple(int(part) for part in text.split("."))
-    except ValueError:
-        return None
-
-
 def _installed(top: Mapping[str, Any]) -> dict[str, Any]:
     raw: object = top.get("installed", {})
     return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
@@ -143,7 +139,7 @@ def _installed(top: Mapping[str, Any]) -> dict[str, Any]:
 
 def _upgraded_from(target: Path, installed: Mapping[str, Any]) -> str | None:
     old: object = installed.get("kit_version")
-    was, now = _version(old), _version(VERSION)
+    was, now = numeric_version(old), numeric_version(VERSION)
     if was is None or now is None or was == now:
         return None
     if was > now:
@@ -312,6 +308,153 @@ def _change(
     return classify(path, before, after, disk)
 
 
+def locked_versions(
+    target: Path, a: Answers, defaults: dict[str, Any]
+) -> dict[str, dict[str, str]]:
+    """Per component, the version its lockfiles hold of each dependency its
+    recipe's dependency_tools names. A workspace member's lock is the root's."""
+    members = workspace_members(a, defaults)
+    out: dict[str, dict[str, str]] = {}
+    for c in a.components:
+        recipe = a.book().get(c.stack)
+        if not recipe.dependency_tools:
+            continue
+        found: dict[str, list[str]] = {}
+        for lock in recipe.lockfiles:
+            path = target / prefixed("." if c.name in members else c.path, lock)
+            text = read_text(path)
+            if text is None:
+                continue
+            try:
+                packages: object = tomllib.loads(text).get("package", [])
+            except tomllib.TOMLDecodeError as e:
+                raise GenerateError(
+                    f"{path} isn't valid TOML: {e}; fix it or run cargo "
+                    "generate-lockfile, then run alpha update again."
+                ) from None
+            if not isinstance(packages, list):
+                continue
+            for package in cast(list[object], packages):
+                if not isinstance(package, dict):
+                    continue
+                entry = cast(dict[str, object], package)
+                name, version = entry.get("name"), entry.get("version")
+                if name in recipe.dependency_tools and isinstance(version, str):
+                    found.setdefault(cast(str, name), []).append(version)
+        if found:
+            out[c.name] = {name: highest(v) for name, v in found.items()}
+    return out
+
+
+def principles_missing(
+    principles: Mapping[str, Any], kit_ids: Collection[str], name: str
+) -> list[str]:
+    """The ids of the project's own principles (those the kit doesn't write)
+    that list their components and leave `name` out."""
+    raw: object = principles.get("principles", [])
+    ids: list[str] = []
+    for entry in cast(list[object], raw) if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        p = cast(dict[str, object], entry)
+        pid, components = p.get("id"), p.get("components")
+        if (
+            isinstance(pid, str)
+            and pid not in kit_ids
+            and isinstance(components, list)
+            and name not in components
+        ):
+            ids.append(pid)
+    return ids
+
+
+def _owner(path: str, folders: Mapping[str, str]) -> str | None:
+    """The component whose folder holds `path`, the innermost one; a root
+    component's folder holds every path, so it names none."""
+    holding = [
+        (len(folder), name)
+        for name, folder in folders.items()
+        if folder != "." and path.startswith(f"{folder}/")
+    ]
+    return max(holding)[1] if holding else None
+
+
+def _renamed(doc: str, old: str, new: str) -> str:
+    """`doc` with each folder and the file stem named `old` named `new`."""
+    *folders, file = doc.split("/")
+    if PurePosixPath(file).stem == old:
+        file = PurePosixPath(file).with_stem(new).as_posix()
+    return "/".join([*(new if f == old else f for f in folders), file])
+
+
+def docs_rows(
+    mappings: Sequence[DocMapping], folders: Mapping[str, str], new: Mapping[str, str]
+) -> list[tuple[str, list[str], list[str]]]:
+    """Each new component's copy of a docs-map row of one existing component
+    (`folders`, by name): every path in that component's folder and a doc
+    that names it, as a folder or a file stem. A row whose paths and docs
+    the map already has is left out."""
+    mapped = {(path, doc) for m in mappings for path in m.paths for doc in m.docs}
+    rows: list[tuple[str, list[str], list[str]]] = []
+    for m in mappings:
+        owners = {_owner(path, folders) for path in m.paths}
+        owner = owners.pop() if len(owners) == 1 else None
+        if owner is None:
+            continue
+        cut = len(folders[owner]) + 1
+        for name, folder in new.items():
+            docs = [_renamed(doc, owner, name) for doc in m.docs]
+            paths = [prefixed(folder, path[cut:]) for path in m.paths]
+            row = (name, paths, docs)
+            pairs = {(path, doc) for path in paths for doc in docs}
+            if docs != list(m.docs) and not pairs <= mapped and row not in rows:
+                rows.append(row)
+    return rows
+
+
+def _new_component_notes(
+    target: Path, a: Answers, kit_ids: Collection[str], new: Sequence[str]
+) -> list[str]:
+    """What only the user can settle for the new components: the project's
+    own principles that leave them out, and the docs-map rows to copy."""
+    notes: list[str] = []
+    text = read_text(target / PRINCIPLES_TOML)
+    if text is not None:
+        try:
+            principles = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as e:
+            notes.append(
+                f"{PRINCIPLES_TOML} isn't valid TOML ({e}), so alpha can't name the "
+                f"principles {', '.join(new)} may need: fix it, then run alpha "
+                "update --dry-run again."
+            )
+        else:
+            for name in new:
+                ids = principles_missing(principles, kit_ids, name)
+                if ids:
+                    notes.append(
+                        f"{name} isn't in the components of these principles alpha "
+                        f"doesn't write: {', '.join(ids)}. Add it in "
+                        f"{PRINCIPLES_TOML} to each that applies to it."
+                    )
+    mappings = a.documentation.mappings if a.documentation else ()
+    folders = {c.name: c.path for c in a.components}
+    rows = docs_rows(
+        mappings,
+        {n: f for n, f in folders.items() if n not in new},
+        {n: folders[n] for n in new},
+    )
+    for name, paths, docs in rows:
+        row = f"{', '.join(paths)} → {', '.join(docs)}"
+        missing = [doc for doc in docs if not (target / doc).is_file()]
+        notes.append(
+            f"Docs map for {name}, once {', '.join(missing)} exist: {row}"
+            if missing
+            else f"Docs map for {name}: {row}"
+        )
+    return notes
+
+
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     """What `write` would change, and why. Writes nothing."""
     if not target.is_dir():
@@ -352,8 +495,16 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     on = installed.get("on")
     year = date.fromisoformat(on).year if isinstance(on, str) else today.year
     registry = load_registry(source)
+    defaults = load_defaults(source)
     after = render_project(
-        target, a, load_defaults(source), year, today, dates, registry=registry
+        target,
+        a,
+        defaults,
+        year,
+        today,
+        dates,
+        registry=registry,
+        locked=locked_versions(target, a, defaults),
     )
     copies = copied_files(plugin_root)
     texts: dict[str, str] = dict(after.texts)
@@ -439,6 +590,13 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             notes
             + _moved_lockfiles(target, before_comps, after)
             + _left_dependency_folders(target, before_comps, after)
+            + (
+                _new_component_notes(
+                    target, a, {p["id"] for p in defaults["principles"]}, new_components
+                )
+                if new_components
+                else []
+            )
         ),
         upgraded_from=upgraded_from,
         git_hooks=a.git_hooks or "alpha",

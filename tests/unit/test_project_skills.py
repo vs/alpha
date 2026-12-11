@@ -73,6 +73,14 @@ def test_reviewer_agent_contract():
     assert len(text.splitlines()) <= 100
 
 
+def test_R10_1_the_reviewer_names_the_callers_note_check():
+    """The reviewer can't see whether its report was recorded; the agent
+    that started it checks the note and runs a fresh one when it's missing."""
+    intro = REVIEWER.read_text().split("# Principles reviewer")[1].split("\n## ")[0]
+    assert "`git notes --ref=alpha-review show <tree>`" in intro
+    assert "the agent that started you" in intro
+
+
 REVIEW_CHANGE = PLUGIN_ROOT / "project-files" / "skills" / "review-change" / "SKILL.md"
 
 

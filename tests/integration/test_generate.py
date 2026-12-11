@@ -755,6 +755,22 @@ def test_cli_commit_with_trailers(
     assert body.endswith("\n\nA: b\nC: d")
 
 
+def test_R11_4_an_install_commit_refuses_a_body(
+    tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
+):
+    generate_scenario(tmp_path, "python-ml-single")
+    out = run_cli("commit", str(tmp_path), "--body", "Set the project up.")
+    assert out.returncode == 1
+    assert out.stderr.strip() == (
+        "--body is for an update's one commit; an install or adoption commits in groups"
+    )
+    commits = subprocess.run(
+        ["git", "rev-list", "--all"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert commits.stdout == ""
+    assert (tmp_path / ".claude/alpha/state/update.json").is_file()
+
+
 def test_answers_still_load_after_the_install_record_is_added(
     tmp_path: Path, generate_scenario: GenerateScenario
 ):

@@ -1,13 +1,16 @@
 """The mechanical part of a plan's self-review: every path a task lists exists
-or is new as its verb says, and every task reference names a task the plan
-has, in an order the build can follow. What `alpha plan check` prints."""
+or is new as its verb says, every task reference names a task the plan has,
+in an order the build can follow, and every task's commit subject passes the
+project's commit-msg hook. What `alpha plan check` prints."""
 
 import re
-from collections.abc import Callable
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.shell import git_output
+from alpha.shell import git_output, run_command
 
 _SECTION = re.compile(r"^## (.+)$", re.M)
 _TASK_HEADING = re.compile(r"^Task (R?\d+): ")
@@ -21,6 +24,9 @@ _FROM = re.compile(r"\((Tasks? [^)]*)\)")
 _POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
 _PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
 _CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
+_SUBJECT = re.compile(r"^`([^`\n]+)`[ \t]*$", re.M)
+_HOOK = ".claude/alpha/hooks/commit_msg.py"
+_HOOK_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -208,6 +214,45 @@ def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
     return problems
 
 
+def plan_tasks(plan: str) -> list[tuple[str, str]]:
+    """Each task's id and section text, in plan order."""
+    return [(str(s.task), s.text) for s in _sections(plan) if s.task is not None]
+
+
+def _subject_problem(root: Path, task: str, subject: str) -> str | None:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as message:
+        message.write(subject + "\n")
+        message.flush()
+        argv = [sys.executable, str(root / _HOOK), message.name]
+        ran = run_command(argv, root, _HOOK_SECONDS, merge=False)
+    if ran is None:
+        return (
+            f'Task {task}: commit subject "{subject}": the commit-msg hook timed '
+            f"out after {_HOOK_SECONDS} s"
+        )
+    if ran.code == 0:
+        return None
+    said = ran.err.splitlines() or [f"it exited {ran.code} and printed nothing"]
+    return (
+        f'Task {task}: commit subject "{subject}" fails the commit-msg hook: {said[0]}'
+    )
+
+
+def subject_problems(root: Path, tasks: Sequence[tuple[str, str]]) -> list[str]:
+    """Each task's commit subject line that is missing or that the project's
+    commit-msg hook rejects; the hook runs in `root`, where it reads the
+    project's principles."""
+    hook = (root / _HOOK).is_file()
+    problems = [] if hook else [f"no commit-msg hook at {_HOOK}; run /alpha:update"]
+    for task, text in tasks:
+        subject = _SUBJECT.search(text)
+        if subject is None:
+            problems.append(f"Task {task} has no commit subject line")
+        elif hook and (problem := _subject_problem(root, task, subject.group(1))):
+            problems.append(problem)
+    return problems
+
+
 class PlanError(Exception):
     """The plan can't be read."""
 
@@ -222,4 +267,6 @@ def check_plan_file(given: Path) -> list[str]:
         ) from None
     top = git_output(plan.parent, "rev-parse", "--show-toplevel")
     root = Path(top) if top else plan.parent
-    return check_plan(text, lambda path: (root / path).exists())
+    return check_plan(text, lambda path: (root / path).exists()) + subject_problems(
+        root, plan_tasks(text)
+    )

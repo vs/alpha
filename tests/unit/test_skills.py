@@ -317,9 +317,41 @@ def test_R11_4_update_routes_each_kind_of_request() -> None:
     calls = _calls("update/SKILL.md")
     assert calls.count("update <target>") == 1
     assert [c for c in calls if c.startswith("commit <target>")] == [
-        'commit <target> --trailer "<line>"'
+        'commit <target> --body "<why>" --trailer "<line>"'
     ]
     assert "steps 5 to 9 once" in jobs["Several of these"]
+
+
+def test_R11_4_every_update_commit_passes_a_why() -> None:
+    """alpha commit refuses an update without --body and an install or
+    adoption with one."""
+    for rel in ("install/new-project.md", "install/adopt.md"):
+        installs = [c for c in _calls(rel) if c.startswith("commit <target>")]
+        assert installs and not [c for c in installs if "--body" in c], rel
+    steps = re.findall(r"^\d+\. (.*)$", _section("install/adopt.md", "The plan"), re.M)
+    for step in steps[3:5]:
+        assert "update <target>" in step and '`--body "<why>"`' in step, step[:40]
+
+
+def test_R11_4_update_asks_about_the_new_components_principles() -> None:
+    """alpha update names the project's own principles a new component isn't
+    in and the docs-map rows it could copy; only the skill can act on them."""
+    change = _section("update/SKILL.md", "4. Change a component or an install answer")
+    for part in (
+        "isn't in the components of these principles alpha doesn't write",
+        "one multi-select question",
+        "`Docs map for <name>: <paths> → <docs>`",
+        f"{CLI} answers write <target> --json '{{\"documentation\": …}}'",
+        "the whole `documentation` object",
+        "run the dry run again",
+        "`Docs map for <name>, once <docs> exist: …`",
+        "step 9's report",
+    ):
+        assert part in change, part
+    edit = "`docs/alpha/principles.toml` by hand"
+    assert edit in _section("update/SKILL.md", "6. Apply and merge")
+    text = _text("update/SKILL.md")
+    assert text.index(edit) < text.index(f"{CLI} commit <target>")
 
 
 def test_R11_3_update_skill_merges_proposals() -> None:

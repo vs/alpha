@@ -190,6 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cm = sub.add_parser("commit", help="commit what apply or update wrote")
     cm.add_argument("target", type=Path, help="the project")
+    cm.add_argument(
+        "--body",
+        help="why the update was made: an update is one commit and needs it; "
+        "an install or adoption commits in groups and refuses it",
+    )
     cm.add_argument("--trailer", action="append", default=[], help="commit trailer")
     un = sub.add_parser(
         "uninstall",
@@ -385,7 +390,10 @@ def _adopt_gaps(target: Path, save: bool, source: defaults.Source) -> None:
         print(f"Added {len(steps) - len(before)} steps to adoption.steps.")
 
 
-_RECORD = "Then run alpha update and alpha commit so docs/alpha/adoption.md shows it."
+_RECORD = (
+    "Then run alpha update and alpha commit --body '<why>' so "
+    "docs/alpha/adoption.md shows it."
+)
 
 
 def _adopt_step(args: argparse.Namespace) -> str:
@@ -489,8 +497,8 @@ def _show_commits(target: Path, hashes: list[str]) -> None:
         print(git(target, "show", "-s", "--format=%h %s", *hashes).stdout, end="")
 
 
-def _commit(target: Path, trailers: list[str]) -> None:
-    hashes, notes = commit(target, load_project_principles(target), trailers)
+def _commit(target: Path, trailers: list[str], body: str | None) -> None:
+    hashes, notes = commit(target, load_project_principles(target), trailers, body)
     if hashes:
         _show_commits(target, hashes)
     else:
@@ -523,8 +531,9 @@ def _apply(target: Path, dry_run: bool, updating: bool) -> None:
         print(f'Next: "alpha bootstrap {target}", then "alpha commit {target}".')
     else:
         print(
-            f'Next: "alpha commit {target}" commits these files and records this '
-            "render as the base of the next update; don't commit them by hand."
+            f"Next: \"alpha commit {target} --body '<why>'\" commits these files in "
+            "one commit and records this render as the base of the next update; "
+            "don't commit them by hand."
         )
 
 
@@ -551,7 +560,9 @@ def _plan(given: Path) -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print("ok: every path and task reference in the plan checks out")
+        print(
+            "ok: every path, task reference and commit subject in the plan checks out"
+        )
     return 1 if problems else 0
 
 
@@ -581,7 +592,7 @@ def _project(args: argparse.Namespace) -> int:
         elif args.command in ("uninstall", "hooks"):
             _wiring(target, args.command == "hooks")
         else:
-            _commit(target, args.trailer)
+            _commit(target, args.trailer, args.body)
     except (
         GenerateError,
         answers.AnswersError,

@@ -3,7 +3,7 @@ import shlex
 import shutil
 import sys
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -25,10 +25,16 @@ from alpha.recipes import (
     render_workspace,
 )
 from alpha.registry import Registry, default_registry
-from alpha.render.ci import render_ci, render_dependabot
+from alpha.render.ci import (
+    coverage_run,
+    diff_cover_args,
+    diff_coverage_gated,
+    render_ci,
+    render_dependabot,
+)
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import render_docs
-from alpha.render.tooling import MISE, render_tooling
+from alpha.render.tooling import MISE, DiffCoverage, render_tooling
 from alpha.repo_checks import repo_checks
 from alpha.shell import GitError, git, run_command
 
@@ -53,6 +59,21 @@ def read_text(path: Path) -> str | None:
             "can't merge its changes into it. Convert it to UTF-8 (e.g. iconv -f "
             "latin1 -t utf-8), commit that, then rerun."
         ) from None
+
+
+def numeric_version(text: object) -> tuple[int, ...] | None:
+    """A dotted version as numbers, so 1.10.0 sorts above 1.9.0; None for
+    anything else (a pre-release tag)."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return None
+
+
+def highest(versions: Iterable[str]) -> str:
+    return max(versions, key=lambda v: numeric_version(v) or ())
 
 
 def _ignored(principles: dict[str, Any], book: RecipeBook) -> list[str]:
@@ -132,8 +153,12 @@ def render_project(
     added: Mapping[str, date] | None = None,
     *,
     registry: Registry | None = None,
+    locked: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Rendered:
+    """`locked` holds, per component, the version its lock holds of each
+    dependency its recipe's dependency_tools names (apply.locked_versions)."""
     registry = registry or default_registry()
+    locked = locked or {}
     principles = build_principles(defaults, a, VERSION, registry=registry)
     book = a.book()
     texts: dict[str, str] = {PRINCIPLES_TOML: render_principles(principles)}
@@ -146,8 +171,29 @@ def render_project(
             root=target,
             added=added,
             registry=registry,
+            locked=locked,
         )
     )
+    versions: dict[str, list[str]] = {}
+    for c in a.components:
+        tools = book.get(c.stack).dependency_tools
+        for dependency, version in locked.get(c.name, {}).items():
+            versions.setdefault(tools[dependency].mise, []).append(version)
+    pins = {mise: highest(found) for mise, found in versions.items()}
+    testing = principles["testing"]
+    diff_coverage: list[DiffCoverage] = []
+    for c in principles["components"]:
+        recipe = book.get(c["stack"])
+        if diff_coverage_gated(recipe, testing):
+            run = coverage_run(c, principles, recipe.coverage)
+            args = diff_cover_args(recipe.coverage_report, testing)
+            diff_coverage.append(DiffCoverage(c["name"], c["path"], run, args))
+    if diff_coverage:
+        # mise's pipx backend installs diff-cover with uv, else pipx.
+        for tool in ("uv", "diff-cover"):
+            pin = registry.tool(tool).pin
+            assert pin is not None  # the registry pins every tool alpha generates
+            pins[pin.mise] = pin.version
     component_files: dict[str, tuple[str, str]] = {}
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
@@ -174,6 +220,8 @@ def render_project(
             [lock for c in principles["components"] for lock in c["lockfiles"]],
             components=principles["components"],
             ci=a.build is not None and a.build.ci != "none",
+            pins=pins,
+            diff_coverage=diff_coverage,
         )
     )
     assert a.build is not None

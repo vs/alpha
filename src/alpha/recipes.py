@@ -48,6 +48,15 @@ class Workspace:
 
 
 @dataclass(frozen=True)
+class DependencyTool:
+    """A tool a locked dependency needs, pinned in mise.toml to the version
+    the component's lock holds: `tool` names its [why] line, `mise` its spec."""
+
+    tool: str
+    mise: str
+
+
+@dataclass(frozen=True)
 class Recipe:
     stack: str
     bootstrap: list[str]
@@ -81,6 +90,8 @@ class Recipe:
     # marks one ("" when the name is enough): ignored at any depth, and never
     # read by the Stop checks when git doesn't ignore them.
     dependency_folders: Mapping[str, str] = field(default_factory=lambda: {})
+    # Keyed by the locked dependency's package name.
+    dependency_tools: Mapping[str, DependencyTool] = field(default_factory=lambda: {})
 
 
 class RecipeError(AnswersError):
@@ -102,6 +113,7 @@ _RECIPE_KEYS = frozenset(
         "exclude_globs",
         "ignores",
         "dependency_folders",
+        "dependency_tools",
         "allow",
         "why",
         "ci",
@@ -429,6 +441,32 @@ def _dependency_folders(value: object, where: str) -> dict[str, str]:
     return folders
 
 
+def _dependency_tools(
+    value: object, where: str, why: Mapping[str, str]
+) -> dict[str, DependencyTool]:
+    example = '{"insta": {"tool": "cargo-insta", "mise": "aqua:mitsuhiko/insta"}}'
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", f"Write e.g. {example}")
+    out: dict[str, DependencyTool] = {}
+    for dependency, entry in cast("dict[str, object]", value).items():
+        here = f"{where}.{dependency}"
+        _one_line(dependency, where)
+        data = _mapping(entry, here)
+        _unknown(data, ("tool", "mise"), here)
+        for key in ("tool", "mise"):
+            if not data.get(key, "").strip():
+                raise _fail(f"{here}.{key}", "is missing", f"Write e.g. {example}")
+            _one_line(data[key], f"{here}.{key}")
+        if data["tool"] not in why:
+            raise _fail(
+                f"{here}.tool",
+                f"{data['tool']!r} has no [why] line",
+                f"Add {data['tool']} to [why] with the reason the project needs it",
+            )
+        out[dependency] = DependencyTool(tool=data["tool"], mise=data["mise"])
+    return out
+
+
 def recipe_from_data(
     stack: str,
     data: Mapping[str, Any],
@@ -674,6 +712,9 @@ def recipe_from_data(
         adopted=adopted,
         dependency_folders=_dependency_folders(
             data.get("dependency_folders", {}), f"{where}.dependency_folders"
+        ),
+        dependency_tools=_dependency_tools(
+            data.get("dependency_tools", {}), f"{where}.dependency_tools", why
         ),
     )
 

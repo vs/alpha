@@ -99,9 +99,12 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Paths and references.",
         "Outside facts.",
         "Run needs.",
+        "First reader.",
+        "Text checks.",
     ]
-    paths = review.split("**Paths and references.**")[1].split("\n")[0]
+    paths = _self_review_check("Paths and references.")
     assert "plan check <folder>" in paths and "`ok:`" in paths
+    assert "commit-msg hook" in paths
     steps = next(s for s in _steps(text) if s.startswith("Write each step"))
     for part in (
         "a new test file included",
@@ -122,6 +125,52 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     mode = text.split("## 4. ")[1].split("\n## ")[0]
     for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
+
+
+def _self_review_check(name: str) -> str:
+    review = _skill("plan").split("## 3. Self-review")[1].split("\n## ")[0]
+    return review.split(f"**{name}**")[1].split("\n")[0]
+
+
+def test_R8_4_the_plan_self_review_runs_the_text_checks():
+    check = _self_review_check("Text checks.")
+    for part in (
+        "`[[repo_checks]]`",
+        'id = "typos"',
+        'id = "markdown"',
+        "`mise exec -- typos <folder>/plan.md`",
+        "`mise exec -- rumdl check <folder>/plan.md`",
+        "every finding",
+    ):
+        assert part in check, part
+
+
+def test_R8_4_each_item_lands_with_its_first_reader():
+    check = _self_review_check("First reader.")
+    for part in (
+        "field",
+        "function",
+        "type",
+        "export",
+        "non-test code",
+        "`dead_code`",
+        "first task that reads it",
+        "Files",
+        "run `plan check` again until it prints `ok:`",
+    ):
+        assert part in check, part
+
+
+def test_R8_3_brainstorm_runs_the_text_checks_before_approval():
+    text = _skill("brainstorm")
+    approve = next(s for s in _steps(text) if s.startswith("Get the user's approval"))
+    commit = approve.index("commit")
+    for part in (
+        "`[[repo_checks]]`",
+        "`mise exec -- typos <folder>/research.md <folder>/specification.md`",
+        "`mise exec -- rumdl check <folder>/research.md <folder>/specification.md`",
+    ):
+        assert 0 <= approve.find(part) < commit, part
 
 
 def test_R8_4_every_tool_a_step_runs_is_checked():
@@ -315,6 +364,66 @@ def test_R8_5_checks_never_share_a_build_folder():
         "when the check ends",
     ):
         assert part in worktrees, part
+    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+    brief = subagents.split("fresh task reviewer")[1].split("Send the findings")[0]
+    reviewer = (PLUGIN_ROOT / "agents" / "task-reviewer.md").read_text()
+    for part in (
+        "`mktemp -d`",
+        "`CARGO_TARGET_DIR=<tree>/target`",
+        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+        "`git worktree remove --force`",
+    ):
+        assert part in brief, part
+        assert part in reviewer, part
+
+
+def test_R8_5_the_final_review_confirms_its_note():
+    """Section 5 never checked the final review's note, so a review that
+    didn't record looked done; checkpoints and autopilot already did."""
+    steps = _steps(_skill("execute").split("## 5. ")[1].split("\n## ")[0])
+    for step in (steps[1], steps[3]):
+        for part in (
+            "`git notes --ref=alpha-review show HEAD^{tree}`",
+            "once more",
+            "from the checkout that holds the branch",
+            "`Review: not recorded` with why",
+        ):
+            assert part in step, (step[:40], part)
+
+
+def test_R8_5_execute_commits_alpha_writes_with_a_why():
+    """alpha commit refuses an update without --body, so the route for a
+    part alpha writes stopped at its commit."""
+    step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
+    assert '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`' in step
+    exception = step.split("Never edit that text by hand")[1]
+    for part in (
+        "isn't in the components of these principles alpha doesn't write",
+        "by hand in `docs/alpha/principles.toml`",
+        'after `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update .` and before its commit',
+        "Native and Subagents ask which apply",
+        "Autopilot queues the `decision`",
+    ):
+        assert part in exception, part
+    assert len(_skill("execute").splitlines()) <= 150
+
+
+def test_R8_5_autopilot_queues_the_new_components_principles():
+    """Only the user knows which of the project's own principles bind a new
+    component, so an autopilot run builds a guess and asks."""
+    mode = _autopilot_mode()
+    line = next(s for s in mode.splitlines() if "alpha doesn't write" in s)
+    for part in (
+        "`Q<n>` `decision`",
+        "provisional",
+        "lists every existing component",
+        "`docs/alpha/principles.toml` by hand",
+        "before the update's commit",
+        "`Docs map for <name>: …`",
+        "`answers write`",
+        "Ruling",
+    ):
+        assert part in line, part
 
 
 def test_R8_5_the_build_log_outlives_the_ledger():
@@ -497,6 +606,12 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
         "never rerun",
     ):
         assert part in cp, part
+    launch = next(s for s in _steps(cp) if s.startswith("Check that everything"))
+    assert "section 5 step 2" not in launch
+    assert (
+        "a fresh principles-reviewer from a session started in the checkout"
+        " that holds the branch, since the hook records only such a run"
+    ) in launch
     fix_check = next(
         s for s in _steps(cp) if s.startswith("Run a fresh principles-reviewer as")
     )
@@ -929,7 +1044,7 @@ def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
         "`git ls-tree -r --name-only refs/alpha/rendered`",
         "answers write . --json",
         "update .`",
-        "commit .`",
+        'commit . --body "<why>"`',
         "Never edit that text by hand",
         "`update --dry-run`",
     ):

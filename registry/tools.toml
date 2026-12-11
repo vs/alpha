@@ -138,6 +138,20 @@ rationale = "one tool for the whole project toolchain, configured in `mise.toml`
 limitations = "It is an installer and task runner, not a checker, so it enforces nothing by itself. Tools installed from GitHub releases or language registries still need version pinning and review like any dependency."
 last_reviewed = 2026-10-25
 
+[tools.uv]
+name = "uv"
+repo = "astral-sh/uv"
+category = "Toolchain"
+stacks = []
+rationale = "the installer mise's `pipx:` backend uses for a Python tool: alpha pins it beside `pipx:diff-cover` so `mise install` brings diff-cover on a machine with neither uv nor pipx. mise's registry maps `uv` to `aqua:astral-sh/uv`, a prebuilt, checksummed binary."
+limitations = "alpha runs no check with it; the pin's command only proves the install. The pin's key is `uv`, not `aqua:astral-sh/uv`: the `pipx:` backend finds its uv by that key, so the project's pin overrides a global `uv` one; keyed `aqua:astral-sh/uv`, a global `uv` pin whose version isn't installed fails the install (`requires configured install dependency 'uv@<global>', but its selected version is not installed`). Verified in alpha (2026-12-11, mise 2026.12.3): with neither uv nor pipx on PATH, `mise install pipx:diff-cover@11.0.1` fails (`pipx is required to install pipx:diff-cover but was not found`); with uv pinned in the same mise.toml, `mise install` installs uv first, whatever the order, and diff-cover through it, downloading a managed Python when the machine has none. `uv lock --check` exits 1 on a stale lock. In a project whose Python components run `uv`, mise's tasks use this pin over the uv on PATH."
+last_reviewed = 2026-12-11
+[tools.uv.pin]
+mise = "uv"
+version = "0.13.13"
+command = "uv lock --check"
+fails_with = 1
+
 [tools.hk]
 name = "hk"
 repo = "jdx/hk"
@@ -395,6 +409,15 @@ stacks = ["rust"]
 rationale = "source-based coverage from LLVM for `cargo test`, with a Cobertura report (`--cobertura`) that diff-cover reads; test files (`tests/`, `tests.rs`) stay out of the report."
 limitations = "alpha's pick that DQG doesn't list (DQG covers tests only through diff-cover). Needs the `llvm-tools-preview` toolchain component; without it, it asks to install it and waits on a terminal. A file outside the module tree isn't compiled, so it is missing from the report rather than uncovered. Verified in alpha: 0.9.1 on Rust 1.99.1, 2026-11-11. Branches: stable Rust records none, so alpha runs only the coverage command as `cargo +nightly-YYYY-MM-DD llvm-cov --branch --cobertura`; on nightly-2026-11-10 the Cobertura report marks a branch line `branch=\"true\" condition-coverage=\"50% (1/2)\"`, which diff-cover 11.0.1 `--branch-coverage` fails (2026-11-14). In a Cargo workspace, run from a member, the report holds only that member's files, with paths from the workspace root."
 last_reviewed = 2026-11-14
+
+[tools.cargo-insta]
+name = "cargo-insta"
+repo = "mitsuhiko/insta"
+category = "Rust"
+stacks = ["rust"]
+rationale = "the CLI of the insta snapshot-testing crate: `cargo insta test` runs the tests and collects new snapshots, `cargo insta review` accepts or rejects them. mise installs it as `aqua:mitsuhiko/insta`, a prebuilt, checksummed binary, where `cargo:cargo-insta` compiles it."
+limitations = "No pin here: alpha pins it in a project's mise.toml only when a component's Cargo.lock holds insta, at that version, since cargo-insta switches behavior on the crate's insta version (1.49.0 pins `insta = \"=1.49.0\"`). `cargo insta test` runs an unfiltered `cargo metadata`, which needs every platform's crates, so offline it fails on a host-only cache. The pin follows the lock only at `alpha update`, not at each Dependabot bump of insta."
+last_reviewed = 2026-12-11
 
 [tools.cargo-deny]
 name = "cargo-deny"
@@ -690,7 +713,7 @@ repo = "Bachmann1234/diff_cover"
 category = "Tests and coverage"
 stacks = []
 rationale = "coverage gate for any stack: reads Cobertura, Clover, JaCoCo and lcov reports and fails when the lines changed in a pull request are covered below a threshold."
-limitations = "Needs a coverage report from your test runner (coverage.py, vitest/c8, JaCoCo, llvm-cov, go-cover, and so on). Not a replacement for each ecosystem's own total threshold; set both. The exact flag and exit code were not checked here. Smaller community (849 stars) than the coverage tools it reads. Verified in alpha: Reads a Cobertura XML report (`coverage xml`, or `--cov-report=xml` in pytest-cov) and checks only the lines changed against `--compare-branch` (default origin/main). Exit 1 below `--fail-under`. A Python tool: CI runs it with `pipx run diff-cover==11.0.1`."
+limitations = "Needs a coverage report from your test runner (coverage.py, vitest/c8, JaCoCo, llvm-cov, go-cover, and so on). Not a replacement for each ecosystem's own total threshold; set both. The exact flag and exit code were not checked here. Smaller community (849 stars) than the coverage tools it reads. Verified in alpha: Reads a Cobertura XML report (`coverage xml`, or `--cov-report=xml` in pytest-cov) and checks only the lines changed against `--compare-branch` (default origin/main). Exit 1 below `--fail-under`. A Python tool: CI runs it with `pipx run diff-cover==11.0.1`, and a project's `mise run coverage:diff` with the `pipx:diff-cover` pin, which mise installs with the uv pin beside it (2026-12-11)."
 last_reviewed = 2026-11-09
 [tools.diff-cover.pin]
 mise = "pipx:diff-cover"

@@ -56,10 +56,16 @@ For each area the request names, in the order given (an area that is `done` is r
 Pick the install area: `components` to add, remove, rename or move a component; else the area that owns the answer. Read its guide, `${CLAUDE_PLUGIN_ROOT}/skills/install/areas/<area>.md`, with the Read tool, and follow it with `<target>` as its target. These rules win over the guide's own:
 
 - Use the current answers as the recommendations and ask only what the change affects. Keep every other answer as it is.
-- Keep every existing entry of `overrides` unchanged. `answers write` replaces each top-level key, so send the whole `overrides` array: every existing entry verbatim, plus any new one. An override for a removed or renamed component stops applying; if it should carry over, add a new override for the new name, with its reason. Say why the change was made in the message of the commit step 8 makes.
+- Keep every existing entry of `overrides` unchanged. `answers write` replaces each top-level key, so send the whole `overrides` array: every existing entry verbatim, plus any new one. An override for a removed or renamed component stops applying; if it should carry over, add a new override for the new name, with its reason.
 - Moving a component's folder (e.g. a root CLI moving to `cli/` so a second component can be added) means moving app code, which alpha doesn't do. The user moves it with `git mv` and commits (you can do that as ordinary work), then continues.
 
 Then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run` until it lists the changes with no problem, handling each refusal as "Reading a dry run" says. After a component change, also offer the git area, so the commit scopes cover the component.
+
+For a new component, act on the notes that dry run prints:
+
+- `<name> isn't in the components of these principles alpha doesn't write: <ids>. …`: these are the project's own principles. Read each in `docs/alpha/principles.toml` and ask which apply to the component in one multi-select question, recommending those its code will fall under; step 6 adds it to the ones picked.
+- `Docs map for <name>: <paths> → <docs>`: a row another component's docs have. Offer it; on a yes, save it with `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '{"documentation": …}'`, the whole `documentation` object with every existing mapping kept and the row added, then run the dry run again.
+- `Docs map for <name>, once <docs> exist: …`: leave it out, as the Stop hook would ask for a doc nobody wrote, and name it in step 9's report as a row to add once the doc is written.
 
 ## 5. Preview and confirm
 
@@ -73,6 +79,7 @@ Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run`, and read it a
 Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target>`.
 
 - For each conflict, printed as `<path>: merge by hand; proposal: .claude/alpha/state/update/<path>`, read that proposal: it holds the user's version, the version before, and alpha's. Edit the real file so it keeps both sides: every edit of the user's, and alpha's change added. Never take only alpha's side. Show the user each merged file.
+- Add each new component to the `components` of each principle picked in step 4, editing `docs/alpha/principles.toml` by hand: alpha doesn't write those principles, so the edit is the project's own, step 8's commit takes it with alpha's changes, and later updates keep it.
 - Stale files: ask before deleting any. Step 8's commit takes only alpha's writes, so `git rm` each one the user lets go and commit the deletion yourself after step 8: a conventional message (e.g. `docs: Remove CHANGELOG.md`; description at most 50 chars, imperative, capitalized, no trailing period; body lines at most 72 chars), ending with the same attribution lines as step 8, as trailer lines.
 
 ## 7. Bootstrap
@@ -81,8 +88,8 @@ For each new component the update lists, and each component whose `path` differs
 
 ## 8. Commit
 
-Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
+Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --body "<why>" --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. The update is one commit, so every file it changes lands together and the commit builds; alpha names what it adds in the subject and lists the files under the body. `<why>` is why the change was made, in the user's terms (the request, or the kit upgrade for a sync), in one or two short paragraphs; without it the commit is refused. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
 
 ## 9. Report
 
-Say what changed and which commits were made. Name the product areas still open, each with its `/alpha:update <area>` request. Tell the user to start a new Claude Code session (or run `/clear`) so Claude loads the updated hooks and rules. If a recipe was drafted, offer to save it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`.
+Say what changed and which commits were made. Name the product areas still open, each with its `/alpha:update <area>` request. Name each docs-map row step 4 left out, with the doc it waits for. Tell the user to start a new Claude Code session (or run `/clear`) so Claude loads the updated hooks and rules. If a recipe was drafted, offer to save it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`.

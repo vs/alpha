@@ -7,16 +7,20 @@ from pathlib import Path
 import pytest
 import yaml
 from helpers import (
+    TODAY,
     GenerateScenario,
+    clone_component,
     git,
     install,
     place_answers,
     place_rust_monorepo,
 )
 
+from alpha import apply
+from alpha.answers import write_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
-from alpha.generate import bootstrap, project_book
+from alpha.generate import bootstrap, load_project_principles, project_book
 from alpha.gitops import commit
 from alpha.registry import load_registry
 
@@ -440,6 +444,97 @@ def test_rust_checks_fail_on_their_violations(
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
+_SCRATCH = """\
+//! Scratch files.
+
+/// Opens an anonymous temporary file.
+///
+/// # Errors
+///
+/// Fails when the system has no temporary folder to write to.
+pub fn scratch() -> std::io::Result<std::fs::File> {
+    tempfile::tempfile()
+}
+"""
+
+
+@pytest.mark.slow
+def test_R12_1_rust_checks_run_offline_after_a_build(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    generate_scenario: GenerateScenario,
+    git_env: None,
+):
+    generate_scenario(tmp_path, "rust-cli")
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    (cli,) = principles["components"]
+    cwd = tmp_path / cli["path"]
+    # A cache of its own holds only what this test's build fetches; the cargo
+    # subcommands bootstrap installed stay in the user's cargo home. mise,
+    # where it manages rust, would install rust again into the new cargo home
+    # and point its own install there.
+    cache = tmp_path_factory.mktemp("cargo-home")
+    installed = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
+    env = {
+        **os.environ,
+        "CARGO_HOME": str(cache),
+        "PATH": f"{installed}{os.pathsep}{os.environ['PATH']}",
+        "MISE_DISABLE_TOOLS": "rust",
+    }
+    (cwd / "src").mkdir()
+    (cwd / "src/lib.rs").write_text(_SCRATCH)
+    # tempfile needs windows-sys on Windows only.
+    for command in ("cargo add tempfile@3", "cargo build"):
+        done = _sh(command, cwd, env)
+        assert done.returncode == 0, f"{command}: {done.stdout}{done.stderr}"
+    assert 'name = "windows-sys"' in (cwd / "Cargo.lock").read_text()
+    assert not list(cache.glob("registry/cache/*/windows-sys-*.crate"))
+    offline = {**env, "CARGO_NET_OFFLINE": "true"}
+    full = _sh("cargo fetch", cwd, offline)
+    assert full.returncode != 0 and "windows-sys" in full.stderr, full.stderr
+
+    done = _sh(f"mise run check:component:{cli['name']}", tmp_path, offline)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.slow
+def test_R11_4_an_added_member_builds_at_its_commit(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
+):
+    """An update's commits once split the workspace's root Cargo.toml, which
+    lists the new member, from the member's own files: that commit didn't
+    build alone."""
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    data = json.loads(answers.read_text())
+    clone_component(data, "cli", "vm", "vm")
+    write_answers(
+        tmp_path, json.dumps({k: v for k, v in data.items() if k != "installed"})
+    )
+    apply.write(
+        tmp_path, apply.plan(tmp_path, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
+    )
+    commit(tmp_path, load_project_principles(tmp_path), [], "Add the vm crate.")
+    checkout = tmp_path_factory.mktemp("update-commit")
+    archive = subprocess.run(
+        ["git", "archive", "HEAD"], cwd=tmp_path, capture_output=True, check=True
+    )
+    subprocess.run(["tar", "-x", "-C", str(checkout)], input=archive.stdout, check=True)
+    done = subprocess.run(
+        ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    members = {p["name"] for p in json.loads(done.stdout)["packages"]}
+    assert members == {"tidy-cli", "tidy-core", "tidy-vm"}
+
+
 @pytest.mark.slow
 def test_diff_cover_catches_untested_rust_line(
     tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
@@ -608,7 +703,7 @@ def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     place_rust_monorepo(tmp_path, exhaustive=True)
     install(tmp_path)
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
-    bootstrap(tmp_path, principles)  # every component's commands, from cargo fetch
+    bootstrap(tmp_path, principles)  # every component's commands, from setup on
     commit(tmp_path, principles, [])
     assert git(tmp_path, "status", "--porcelain") == ""
     tracked = git(tmp_path, "ls-files").splitlines()

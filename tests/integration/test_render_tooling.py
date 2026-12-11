@@ -10,14 +10,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, TODAY
+import yaml
+from helpers import SCENARIOS, TODAY, place_rust_monorepo
 
 from alpha.answers import Answers, load_answers
+from alpha.apply import locked_versions
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
-from alpha.generate import render_project
+from alpha.generate import GenerateError, render_project
 from alpha.recipes import check_commands
 from alpha.registry import load_registry
+from alpha.render.ci import WORKFLOW
 from alpha.render.tooling import render_tooling
 from alpha.repo_checks import repo_checks
 
@@ -25,6 +28,7 @@ SOURCE = Source(PLUGIN_ROOT, True)
 D = load_defaults(SOURCE)
 REGISTRY = load_registry(SOURCE)
 SECRET_SCAN = PLUGIN_ROOT / "project-files" / "checks" / "secret_scan.py"
+INSTA = "aqua:mitsuhiko/insta"
 
 
 def answers(tmp_path: Path, name: str) -> Answers:
@@ -50,7 +54,14 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
     checks = repo_checks(a, rendered.principles, REGISTRY)
     components = rendered.principles["components"]
     out = render_tooling(
-        checks, REGISTRY, ["target/"], ["Cargo.lock"], components=components, ci=True
+        checks,
+        REGISTRY,
+        ["target/"],
+        ["Cargo.lock"],
+        components=components,
+        ci=True,
+        pins={},
+        diff_coverage=[],
     )
     assert set(out) == {
         "mise.toml",
@@ -75,11 +86,153 @@ def test_mise_pins_registry_versions(tmp_path: Path):
             pin = REGISTRY.tool(check.tool).pin
             assert pin is not None
             expected[pin.mise] = pin.version
-    assert data["tools"] == expected
+    gate: dict[str, str] = {}  # its components have the diff coverage gate
+    for tool in ("uv", "diff-cover"):
+        pin = REGISTRY.tool(tool).pin
+        assert pin is not None
+        gate[pin.mise] = pin.version
+    assert data["tools"] == {**expected, **gate}
+    with_pins = render_tooling(
+        checks,
+        REGISTRY,
+        [],
+        [],
+        components=rendered.principles["components"],
+        ci=True,
+        pins={INSTA: "1.49.0"},
+        diff_coverage=[],
+    )
+    tools = tomllib.loads(with_pins["mise.toml"])["tools"]
+    assert tools == {**expected, INSTA: "1.49.0"}
     typos = REGISTRY.tool("typos").pin
     assert typos is not None
     assert data["tools"]["typos"] == typos.version
     assert "check:typos" in data["tasks"]["ci"]["depends"]
+
+
+def cargo_lock(folder: Path, insta: str | None) -> None:
+    """A Cargo.lock as cargo writes it, locking insta at `insta` if given."""
+    packages = [("demo", "0.1.0"), ("serde", "1.0.228")]
+    if insta is not None:
+        packages.append(("insta", insta))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Cargo.lock").write_text(
+        "version = 4\n"
+        + "".join(
+            f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            for name, version in packages
+        )
+    )
+
+
+def pinned(target: Path, a: Answers) -> dict[str, str]:
+    """mise.toml's tools, rendered from the locks in `target`."""
+    locked = locked_versions(target, a, D)
+    out = render_project(target, a, D, 2026, TODAY, registry=REGISTRY, locked=locked)
+    return tomllib.loads(out.texts["mise.toml"])["tools"]
+
+
+def test_R12_1_insta_in_the_lock_pins_cargo_insta(tmp_path: Path):
+    a = answers(tmp_path, "rust-cli")
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, None)
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, "1.49.0")
+    assert pinned(tmp_path, a)[INSTA] == "1.49.0"
+    (tmp_path / "Cargo.lock").write_text('[[package]\nname = "insta"\n')
+    with pytest.raises(GenerateError) as raised:
+        pinned(tmp_path, a)
+    message = str(raised.value)
+    assert message.startswith(f"{tmp_path / 'Cargo.lock'} isn't valid TOML: ")
+    assert "; fix it or run cargo generate-lockfile, then run alpha update again" in (
+        message
+    )
+
+    # Two crates with locks of their own pin the highest, compared as numbers.
+    project = tmp_path / "two"
+    two = load_answers(place_rust_monorepo(project, workspace=False))
+    for core, cli, highest in (
+        ("1.48.0", "1.49.0", "1.49.0"),
+        ("1.10.0", "1.9.0", "1.10.0"),
+    ):
+        cargo_lock(project / "core", core)
+        cargo_lock(project / "cli", cli)
+        assert pinned(project, two)[INSTA] == highest
+
+
+def test_R12_1_a_workspace_lock_pins_cargo_insta(tmp_path: Path):
+    a = load_answers(place_rust_monorepo(tmp_path, workspace=True))
+    cargo_lock(tmp_path / "cli", "1.40.0")  # a member's folder: not the lock
+    assert INSTA not in pinned(tmp_path, a)
+    cargo_lock(tmp_path, "1.49.0")
+    assert pinned(tmp_path, a)[INSTA] == "1.49.0"
+
+
+def rendered_with(folder: Path, change: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """web-ts-plus-python-api's files, with `change` merged into its answer
+    areas."""
+    data = json.loads((SCENARIOS / "web-ts-plus-python-api.json").read_text())
+    for area, values in change.items():
+        data[area] = {**data.get(area, {}), **values}
+    path = folder / ".claude" / "alpha" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    return render_project(folder, a, D, 2026, TODAY, registry=REGISTRY).texts
+
+
+def test_R12_2_diff_coverage_runs_from_mise(tmp_path: Path):
+    diff_cover = REGISTRY.tool("diff-cover").pin
+    uv = REGISTRY.tool("uv").pin
+    assert diff_cover is not None and uv is not None
+    out = rendered_with(tmp_path / "gated", {})
+    data = tomllib.loads(out["mise.toml"])
+    # mise's pipx backend installs with uv, or pipx: neither may be there. It
+    # looks uv up by the `uv` key, which also overrides a global `uv` pin.
+    assert data["tools"]["pipx:diff-cover"] == diff_cover.version == "11.0.1"
+    assert data["tools"]["uv"] == uv.version
+    tasks = data["tasks"]
+    jobs = yaml.safe_load(out[WORKFLOW])["jobs"]
+    for name, report in (("api", "coverage.xml"), ("web", "coverage/cobertura")):
+        steps = {s.get("name"): s for s in jobs[name]["steps"]}
+        task = tasks[f"coverage:diff:{name}"]
+        assert task["dir"] == name
+        coverage, diff = task["run"]
+        assert coverage == steps["test with coverage"]["run"]
+        assert diff.startswith(f"diff-cover {report}")
+        assert diff.endswith(" --fail-under=80")
+        # CI adds only its pinned runner and the pull request's base branch.
+        assert steps["diff coverage"]["run"] == (
+            f"pipx run diff-cover=={diff_cover.version} "
+            '--compare-branch="origin/${BASE_REF}" ' + diff.removeprefix("diff-cover ")
+        )
+    assert tasks["coverage:diff"]["depends"] == [
+        "coverage:diff:api",
+        "coverage:diff:web",
+    ]
+    # CI runs diff coverage on a pull request only, so `check` leaves it out.
+    assert not [t for t in tasks["check"]["depends"] if t.startswith("coverage:")]
+
+    exhaustive = rendered_with(
+        tmp_path / "exhaustive", {"testing": {"exhaustive": True}}
+    )
+    api = tomllib.loads(exhaustive["mise.toml"])["tasks"]["coverage:diff:api"]
+    assert api["run"][1] == "diff-cover coverage.xml --fail-under=100 --branch-coverage"
+
+    baselined = rendered_with(
+        tmp_path / "baselined", {"adoption": {"baselines": ["test:api"]}}
+    )
+    tasks = tomllib.loads(baselined["mise.toml"])["tasks"]
+    assert tasks["coverage:diff:api"]["run"][0] == (
+        "python3 ../.claude/alpha/checks/ratchet.py test:api --coverage"
+    )
+    assert not tasks["coverage:diff:web"]["run"][0].startswith("python3")
+
+    off = rendered_with(tmp_path / "off", {"testing": {"diff_coverage": 0}})
+    data = tomllib.loads(off["mise.toml"])
+    assert not [t for t in data["tasks"] if t.startswith("coverage:")]
+    assert "pipx:diff-cover" not in data["tools"]
+    assert "uv" not in data["tools"]
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):

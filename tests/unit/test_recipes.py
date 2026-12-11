@@ -14,6 +14,7 @@ from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.recipes import (
     CHECK_STEPS,
+    DependencyTool,
     RecipeBook,
     RecipeError,
     adopted_data,
@@ -114,6 +115,28 @@ def test_rust_tools_match_between_bootstrap_and_ci():
     }
     (step,) = [s for s in recipe.ci.steps if "install-action" in s["uses"]]
     assert installed == set(step["with"]["tool"].split(","))
+
+
+def test_R12_1_rust_setup_fetches_only_the_hosts_crates():
+    assert load_recipe("rust").commands["setup"] == "cargo fetch --target host-tuple"
+
+
+def test_R12_1_a_dependency_tool_needs_a_why_line():
+    rust = load_recipe("rust")
+    assert rust.dependency_tools == {
+        "insta": DependencyTool(tool="cargo-insta", mise="aqua:mitsuhiko/insta")
+    }
+    assert "cargo-insta" in rust.why
+    insta = {"insta": {"tool": "cargo-insta", "mise": "aqua:mitsuhiko/insta"}}
+    with pytest.raises(
+        RecipeError, match=r"dependency_tools\.insta\.tool: 'cargo-insta' has no"
+    ):
+        recipe_from_data(
+            "shell", drafted(dependency_tools=insta), "recipes.shell", None
+        )
+    data = drafted(dependency_tools=insta, why={"cargo-insta": "Snapshots"})
+    recipe = recipe_from_data("shell", data, "recipes.shell", None)
+    assert recipe.dependency_tools["insta"].mise == "aqua:mitsuhiko/insta"
 
 
 def test_single_layout_path_dot():

@@ -7,6 +7,7 @@ import pytest
 from helpers import PLUGIN_ROOT, run_cli
 
 from alpha.defaults import Source
+from alpha.recipes import RecipeBook
 from alpha.registry import Registry, RegistryError, load_registry
 
 GENERATED = (
@@ -19,6 +20,7 @@ GENERATED = (
     "agnix",
     "squawk",
     "diff-cover",
+    "uv",
 )
 
 
@@ -37,6 +39,20 @@ def test_generated_tools_are_pinned(tool_id: str):
     pin = kit().tool(tool_id).pin
     assert pin is not None
     assert pin.mise and pin.version and pin.command
+
+
+def test_a_dependency_tool_is_reviewed_and_pinned_by_the_lock():
+    book = RecipeBook()
+    found = {
+        (stack, entry.tool)
+        for stack in book.kit_stacks()
+        for entry in book.get(stack).dependency_tools.values()
+    }
+    assert ("rust", "cargo-insta") in found
+    for stack, tool_id in found:
+        tool = kit().tool(tool_id)
+        assert stack in tool.stacks
+        assert tool.pin is None  # the version comes from the project's lock
 
 
 def test_for_stack_lists_the_stack_and_cross_cutting_tools():

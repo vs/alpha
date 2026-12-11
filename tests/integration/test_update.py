@@ -1,5 +1,7 @@
 import hashlib
 import json
+import tomllib
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -12,6 +14,7 @@ from helpers import (
     git,
     install,
     place_answers,
+    place_rust_monorepo,
     prove,
     run_cli,
     shell_recipe,
@@ -19,12 +22,13 @@ from helpers import (
 )
 
 from alpha import apply, gitops
-from alpha.answers import PROJECT_JSON, write_answers
+from alpha.answers import PROJECT_JSON, DocMapping, write_answers
 from alpha.apply import PROPOSALS, UPDATE_STATE, Plan, describe
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
+from alpha.merge import Change
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -426,8 +430,11 @@ def test_update_refuses_while_an_update_awaits_commit(tmp_path: Path, git_env: N
     data["agent_workflow"]["extra_risk_paths"].append("infra/**")
     save(target, data)
     apply.write(target, plan(target))
-    with pytest.raises(GenerateError, match="An update is waiting for alpha commit"):
+    with pytest.raises(
+        GenerateError, match="An update is waiting for alpha commit"
+    ) as e:
         plan(target)
+    assert f"run alpha commit {target} (an update needs --body '<why>')" in str(e.value)
     assert (target / UPDATE_STATE).is_file()
     assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
 
@@ -462,11 +469,40 @@ def add_worker(target: Path) -> None:
     save(target, data)
 
 
+WHY = "Add the vm crate for the VM work."
+TRAILER = "Co-Authored-By: T <t@example.com>"
+
+
 def commit_the_update(target: Path) -> tuple[list[str], list[str]]:
-    return gitops.commit(target, load_project_principles(target), [])
+    return gitops.commit(target, load_project_principles(target), [], WHY)
 
 
-def test_commit_update_commits_only_alphas_files_in_groups(
+def message_of(target: Path) -> tuple[str, str]:
+    subject, body = git(target, "log", "-1", "--format=%B").split("\n\n", 1)
+    return subject, body
+
+
+def group_labels(body: str) -> list[str]:
+    return [line.split(":")[0] for line in body.splitlines() if line.startswith("- ")]
+
+
+def place_rust_workspace(target: Path) -> None:
+    """Answers for a Cargo workspace of the members model and extract."""
+    answers_file = place_rust_monorepo(target)
+    data = json.loads(answers_file.read_text())
+    for name in ("model", "extract"):
+        clone_component(data, "cli", name, name)
+    for name in ("cli", "core", "api"):
+        remove_component(data, name)
+    answers_file.write_text(json.dumps(data))
+
+
+def commit_the_install(target: Path) -> None:
+    (target / "Cargo.lock").write_text("version = 4\n")  # as setup writes it
+    gitops.commit(target, load_project_principles(target), [])
+
+
+def test_commit_update_commits_only_alphas_files_in_one_commit(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -476,29 +512,24 @@ def test_commit_update_commits_only_alphas_files_in_groups(
     apply.write(target, p)
     (target / "notes.txt").write_text("mine\n")
     hashes, notes = commit_the_update(target)
-    subjects = git(target, "log", "--reverse", "--format=%s", f"{base}..HEAD")
-    expected = [
-        "docs: Update the docs",
-        "chore: Update Claude Code rules and settings",
-        "build: Pin the repository's check tools",
-        "build(worker): Set up python toolchain and tests",
-        "ci: Update the CI checks",
-    ]
+    assert hashes == [git(target, "rev-parse", "HEAD")]
+    assert git(target, "rev-list", "--count", f"{base}..HEAD") == "1"
+    subject, body = message_of(target)
+    assert subject == "chore: Add the worker component"
+    expected = ["- docs", "- Claude Code", "- check tools", "- worker", "- CI"]
     if DEPENDABOT in p.groups:
-        expected.append("ci: Update the dependency update schedule")
-    assert subjects.splitlines() == expected
-    assert len(hashes) == len(expected)
+        expected.append("- dependabot")
+    assert group_labels(body) == expected
     assert notes == []
     assert git(target, "status", "--porcelain") == "?? notes.txt"
     assert not (target / UPDATE_STATE).exists()
     assert not (target / PROPOSALS).exists()
 
 
-def test_commit_update_names_an_existing_components_changed_templates(
+def test_commit_update_labels_an_existing_components_files(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
-    base = git(target, "rev-parse", "HEAD")
     (target / UPDATE_STATE).parent.mkdir(parents=True, exist_ok=True)
     (target / "api/extra.txt").write_text("x\n")
     (target / UPDATE_STATE).write_text(
@@ -512,8 +543,203 @@ def test_commit_update_names_an_existing_components_changed_templates(
         )
     )
     commit_the_update(target)
-    subjects = git(target, "log", "--reverse", "--format=%s", f"{base}..HEAD")
-    assert subjects.splitlines() == ["build(api): Update toolchain settings"]
+    assert message_of(target) == (
+        "chore: Update alpha's files",
+        f"{WHY}\n\n- api: api/extra.txt",
+    )
+
+
+def test_R11_4_an_update_is_one_commit_that_builds(tmp_path: Path, git_env: None):
+    place_rust_workspace(tmp_path)
+    install(tmp_path)
+    commit_the_install(tmp_path)
+    base = git(tmp_path, "rev-parse", "HEAD")
+    data = answers(tmp_path)
+    clone_component(data, "model", "vm", "vm")
+    save(tmp_path, data)
+    apply.write(tmp_path, plan(tmp_path))
+    # What alpha bootstrap --component vm leaves: setup rewrote the root lock.
+    (tmp_path / "Cargo.lock").write_text("version = 4\n# vm\n")
+    (tmp_path / "vm/notes.txt").write_text("made by bootstrap\n")
+    done = run_cli("commit", str(tmp_path), "--body", WHY, "--trailer", TRAILER)
+    assert done.returncode == 0, done.stderr
+    assert git(tmp_path, "rev-list", "--count", f"{base}..HEAD") == "1"
+    assert git(tmp_path, "status", "--porcelain") == ""
+    subject, body = message_of(tmp_path)
+    assert subject == "chore: Add the vm component"
+    assert body.startswith(f"{WHY}\n\n- docs: ")
+    assert "- rust workspace: Cargo.toml" in body.splitlines()
+    assert body.endswith(f"\n\n{TRAILER}")
+    changed = git(tmp_path, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert {"Cargo.toml", "Cargo.lock", "vm/Cargo.toml", "vm/notes.txt"} <= set(changed)
+    tracked = git(tmp_path, "ls-tree", "-r", "--name-only", "HEAD").splitlines()
+    root = tomllib.loads(git(tmp_path, "show", "HEAD:Cargo.toml"))
+    members = root["workspace"]["members"]
+    assert sorted(members) == ["extract", "model", "vm"]
+    assert {f"{m}/Cargo.toml" for m in members} <= set(tracked)
+
+
+@pytest.mark.parametrize(
+    ("names", "subject"),
+    [
+        (["vm", "db"], "chore: Add the vm and db components"),
+        (["vm", "db", "ui"], "chore: Add the vm, db and ui components"),
+        (["ingestion", "reporting", "scheduler"], "chore: Add 3 components"),
+        (["inventory-reconciliation-services"], "chore: Add 1 component"),
+        ([], "chore: Update alpha's files"),
+    ],
+)
+def test_R11_4_the_update_subject_names_what_it_adds(
+    tmp_path: Path, git_env: None, names: list[str], subject: str
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    for name in names:
+        clone_component(data, "api", name, name)
+    if not names:
+        add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    commit_the_update(target)
+    assert message_of(target)[0] == subject
+
+
+def test_R11_4_an_update_commit_without_a_why_is_refused(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    head = git(target, "rev-parse", "HEAD")
+    add_worker(target)
+    apply.write(target, plan(target))
+    done = run_cli("commit", str(target))
+    assert done.returncode == 1
+    assert done.stderr.strip() == (
+        "an update's commit needs --body '<why>': say why the change was made"
+    )
+    assert git(target, "rev-parse", "HEAD") == head
+    assert (target / UPDATE_STATE).is_file()
+
+
+def test_R11_4_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
+    place_rust_workspace(tmp_path)
+    installed = plan(tmp_path)
+    older = installed.texts["clippy.toml"] + "# as an older kit wrote it\n"
+    apply.write(
+        tmp_path,
+        replace(
+            installed,
+            texts={**installed.texts, "clippy.toml": older},
+            changes=tuple(
+                Change(c.path, c.kind, older) if c.path == "clippy.toml" else c
+                for c in installed.changes
+            ),
+        ),
+    )
+    commit_the_install(tmp_path)
+    base = git(tmp_path, "rev-parse", "HEAD")
+    sync = plan(tmp_path)
+    assert kinds(sync) == {"clippy.toml": "change"}
+    apply.write(tmp_path, sync)
+    (tmp_path / "Cargo.lock").write_text("version = 4\n# synced\n")  # setup's
+    commit_the_update(tmp_path)
+    assert git(tmp_path, "rev-list", "--count", f"{base}..HEAD") == "1"
+    assert message_of(tmp_path) == (
+        "chore: Update alpha's files",
+        f"{WHY}\n\n- rust workspace: clippy.toml",
+    )
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+
+def test_R11_4_a_new_component_lands_while_the_principles_conflict(
+    tmp_path: Path, git_env: None
+):
+    """With docs/alpha/principles.toml left unmerged, the principles on disk
+    don't list the new component; its files still go in the one commit."""
+    target = generated_repo(tmp_path, SCENARIO)
+    principles = target / "docs/alpha/principles.toml"
+    lines = principles.read_text().splitlines(keepends=True)
+    last = max(i for i, line in enumerate(lines) if line.startswith("[[components]]"))
+    after = next(
+        i
+        for i in range(last + 1, len(lines))
+        if lines[i].startswith("[") and not lines[i].startswith(("[components", "[[c"))
+    )
+    lines[after - 1] = "# mine\n"  # where alpha writes the new component's table
+    principles.write_text("".join(lines))
+    commit(target, "docs: Note the components")
+    data = answers(target)
+    clone_component(data, "api", "vm", "vm")
+    save(target, data)
+    p = plan(target)
+    assert kinds(p)["docs/alpha/principles.toml"] == "conflict"
+    apply.write(target, p)
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1
+    changed = git(target, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "vm/pyproject.toml" in changed
+    assert "- vm" in group_labels(message_of(target)[1])
+    assert notes == [
+        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
+        ".claude/alpha/state/update/docs/alpha/principles.toml)."
+    ]
+    assert git(target, "status", "--porcelain") == ""
+
+
+def test_R11_4_a_path_too_long_to_wrap_still_commits(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    assert git(target, "config", "core.hooksPath") == ".claude/alpha/githooks"
+    data = answers(target)
+    clone_component(
+        data, "web", "ledger", "services/payments/reconciliation-ledger-service"
+    )
+    save(target, data)
+    apply.write(target, plan(target))
+    hashes, _ = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")]
+    long = [line for line in message_of(target)[1].splitlines() if len(line) > 72]
+    assert (
+        "  services/payments/reconciliation-ledger-service/.dependency-cruiser.cjs,"
+        in long
+    )
+
+
+def test_R11_4_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    why = (
+        "Two deploy scripts broke staging:\n"
+        "- the first one\n"
+        "* the second one, whose description runs long enough to need a wrap\n"
+        "  at 72"
+    )
+    gitops.commit(target, load_project_principles(target), [], why)
+    assert message_of(target)[1].split("\n\n")[0] == (
+        "Two deploy scripts broke staging:\n"
+        "- the first one\n"
+        "* the second one, whose description runs long enough to need a wrap at\n"
+        "  72"
+    )
+
+
+def test_R11_4_the_body_keeps_its_paragraphs(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    first = (
+        "Infrastructure code now gets the risk-path review, since a broken "
+        "deploy script took the staging cluster down twice this month."
+    )
+    second = "The second paragraph\nkeeps its own place."
+    gitops.commit(target, load_project_principles(target), [], f"{first}\n\n{second}\n")
+    paragraphs = message_of(target)[1].split("\n\n")
+    assert " ".join(paragraphs[0].splitlines()) == first
+    assert max(len(line) for line in paragraphs[0].splitlines()) <= 72
+    assert len(paragraphs[0].splitlines()) == 2
+    assert paragraphs[1] == "The second paragraph keeps its own place."
+    assert group_labels(paragraphs[2]) == ["- docs"]
 
 
 def test_commit_update_without_an_update_is_explained(tmp_path: Path, git_env: None):
@@ -634,7 +860,7 @@ def test_commit_update_new_root_component_commits_alphas_files_and_the_lockfile(
             }
         )
     )
-    _, notes = gitops.commit(target, principles, [])
+    _, notes = gitops.commit(target, principles, [], WHY)
     assert git(target, "status", "--porcelain") == "?? notes.txt"
     assert notes[0] == (
         f"{name} is at the project root, so only alpha's files and its lockfile "
@@ -655,7 +881,7 @@ def test_commit_update_handles_a_deleted_conflict_file(tmp_path: Path, git_env: 
     apply.write(target, plan(target))
     loaded = load_project_principles(target)
     principles.unlink()
-    _, notes = gitops.commit(target, loaded, [])
+    _, notes = gitops.commit(target, loaded, [], WHY)
     assert not [n for n in notes if "wasn't merged" in n]
     assert not (target / UPDATE_STATE).exists()
 
@@ -741,7 +967,7 @@ def test_R11_1_the_base_survives_a_squash(tmp_path: Path, git_env: None):
     save(target, data)
     apply.write(target, plan(target))
     hashes, _ = commit_the_update(target)
-    assert len(hashes) == 2  # the docs and the chore commit
+    assert len(hashes) == 1
     render = git(target, "rev-parse", "refs/alpha/rendered")
     git(target, "reset", "-q", "--soft", start)
     commit(target, "chore(alpha): Add a risk path")
@@ -804,15 +1030,16 @@ def test_R11_1_an_update_says_alpha_commit_makes_its_commit(
     out = run_cli("update", str(target), env=env)
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[-1] == (
-        f'Next: "alpha commit {target}" commits these files and records this '
-        "render as the base of the next update; don't commit them by hand."
+        f"Next: \"alpha commit {target} --body '<why>'\" commits these files in "
+        "one commit and records this render as the base of the next update; "
+        "don't commit them by hand."
     )
     commit(target, "docs: Commit the update by hand")
     waiting = run_cli("update", str(target), "--dry-run", env=env)
     assert "records the render even when the files are already committed" in (
         waiting.stderr
     )
-    done = run_cli("commit", str(target), env=env)
+    done = run_cli("commit", str(target), "--body", WHY, env=env)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines()[0] == (
         f"Nothing left to commit in {target}: the update's files are already "
@@ -904,6 +1131,146 @@ def test_R4_1_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: 
     assert (target / "worker/pyproject.toml").is_file()
     assert claude.read_text().endswith("Team rule.\n")
     assert describe(plan(target), target) == "alpha update: nothing to change"
+
+
+OWN_PRINCIPLES = """
+[[principles]]
+id = "fixed-crate-graph"
+title = "Fixed crate graph"
+components = ["model", "extract"]
+
+[[principles]]
+id = "no-bloat"
+title = "No bloat"
+
+[[principles]]
+id = "vm-sandbox"
+title = "The VM runs sandboxed"
+components = ["vm"]
+"""
+
+
+def installed_rust_workspace(target: Path, mappings: list[dict[str, Any]]) -> None:
+    """An installed workspace of model and extract with these docs-map rows."""
+    place_rust_workspace(target)
+    answers_file = target / PROJECT_JSON
+    data = json.loads(answers_file.read_text())
+    data["documentation"]["mappings"] = mappings
+    answers_file.write_text(json.dumps(data))
+    install(target)
+    commit_the_install(target)
+
+
+def dry_run_adding_vm(target: Path) -> list[str]:
+    data = answers(target)
+    clone_component(data, "model", "vm", "vm")
+    save(target, data)
+    out = run_cli(
+        "update", str(target), "--dry-run", env={"ALPHA_SOURCE": str(PLUGIN_ROOT)}
+    )
+    assert out.returncode == 0, out.stderr
+    return out.stdout.splitlines()
+
+
+def notes_about(lines: list[str], words: str) -> list[str]:
+    return [line.strip() for line in lines if words in line]
+
+
+def test_R4_1_a_new_component_names_the_project_principles_it_misses(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(tmp_path, [])
+    principles = tmp_path / "docs/alpha/principles.toml"
+    principles.write_text(principles.read_text() + OWN_PRINCIPLES)
+    commit(tmp_path, "docs: Add the project's own principles")
+    lines = dry_run_adding_vm(tmp_path)
+    assert notes_about(lines, "principles alpha doesn't write") == [
+        "vm isn't in the components of these principles alpha doesn't write: "
+        "fixed-crate-graph. Add it in docs/alpha/principles.toml to each that "
+        "applies to it."
+    ]
+
+
+def test_R4_1_an_unreadable_principles_file_is_named_not_fatal(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(tmp_path, [])
+    (tmp_path / "docs/alpha/principles.toml").write_text("[[principles]\n")
+    git(tmp_path, "commit", "-qam", "docs: Break the principles", "--no-verify")
+    lines = dry_run_adding_vm(tmp_path)
+    [note] = notes_about(lines, "can't name the principles")
+    assert note.startswith("docs/alpha/principles.toml isn't valid TOML (")
+    assert note.endswith(
+        "), so alpha can't name the principles vm may need: fix it, then run "
+        "alpha update --dry-run again."
+    )
+
+
+def test_R4_1_a_new_component_gets_its_docs_map_rows_proposed(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(
+        tmp_path,
+        [
+            {"paths": ["model/Cargo.toml"], "docs": ["docs/guidelines/model.md"]},
+            {
+                "paths": ["model/Cargo.toml", "extract/Cargo.toml"],
+                "docs": ["docs/guidelines/model.md"],
+            },
+        ],
+    )
+    head = git(tmp_path, "rev-parse", "HEAD")
+    assert notes_about(dry_run_adding_vm(tmp_path), "Docs map for") == [
+        "Docs map for vm, once docs/guidelines/vm.md exist: "
+        "vm/Cargo.toml → docs/guidelines/vm.md"
+    ]
+    git(tmp_path, "checkout", "-q", head, "--", PROJECT_JSON)
+    (tmp_path / "docs/guidelines").mkdir(parents=True)
+    (tmp_path / "docs/guidelines/vm.md").write_text("# vm\n")
+    commit(tmp_path, "docs: Add the vm guidelines")
+    assert notes_about(dry_run_adding_vm(tmp_path), "Docs map for") == [
+        "Docs map for vm: vm/Cargo.toml → docs/guidelines/vm.md"
+    ]
+
+
+def test_R4_1_only_per_component_rows_are_proposed():
+    mappings = [
+        DocMapping(("model/src/record/**",), ("docs/guidelines/model.md",)),
+        DocMapping(("model/src/record/**",), ("docs/record.md",)),
+        DocMapping(("model/Cargo.toml",), ("docs/specification.md",)),
+        DocMapping(("model/Cargo.toml", "extract/Cargo.toml"), ("docs/model/api.md",)),
+        DocMapping(("model/build.rs",), ("docs/model/build.md", "docs/build.md")),
+        DocMapping(("model/Cargo.toml",), ("docs/guidelines/model.md",)),
+        DocMapping(("extract/Cargo.toml",), ("docs/guidelines/extract.md",)),
+        DocMapping(("vm/Cargo.toml",), ("docs/guidelines/vm.md",)),
+        DocMapping(("core/model/x.rs",), ("docs/model.md",)),
+    ]
+    folders = {"model": "model", "extract": "extract", "core": "core"}
+    assert apply.docs_rows(mappings, folders, {"vm": "crates/vm"}) == [
+        ("vm", ["crates/vm/src/record/**"], ["docs/guidelines/vm.md"]),
+        ("vm", ["crates/vm/build.rs"], ["docs/vm/build.md", "docs/build.md"]),
+        ("vm", ["crates/vm/Cargo.toml"], ["docs/guidelines/vm.md"]),
+    ]
+    assert apply.docs_rows(mappings, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/src/record/**"], ["docs/guidelines/vm.md"]),
+        ("vm", ["vm/build.rs"], ["docs/vm/build.md", "docs/build.md"]),
+    ]
+    same_paths = [
+        DocMapping(("model/Cargo.toml",), ("docs/guidelines/model.md",)),
+        DocMapping(("model/Cargo.toml",), ("docs/model/deps.md",)),
+        DocMapping(("vm/Cargo.toml", "model/Cargo.toml"), ("docs/specification.md",)),
+    ]
+    assert apply.docs_rows(same_paths, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/Cargo.toml"], ["docs/guidelines/vm.md"]),
+        ("vm", ["vm/Cargo.toml"], ["docs/vm/deps.md"]),
+    ]
+    one_saved = [
+        *same_paths,
+        DocMapping(("vm/Cargo.toml",), ("docs/guidelines/vm.md",)),
+    ]
+    assert apply.docs_rows(one_saved, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/Cargo.toml"], ["docs/vm/deps.md"]),
+    ]
 
 
 def test_R7_1_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):

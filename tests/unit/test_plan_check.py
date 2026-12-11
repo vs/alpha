@@ -1,6 +1,12 @@
-"""alpha plan check: a plan's paths and task references (spec, R8.12)."""
+"""alpha plan check: a plan's paths, task references and commit subjects
+(spec, R8.12)."""
 
-from alpha.plan_check import check_plan
+from pathlib import Path
+
+import pytest
+from helpers import place_commit_hook
+
+from alpha.plan_check import check_plan, plan_tasks, subject_problems
 
 TREE = {"src/app.py", "tests/test_app.py", "README.md", "docs/guide.md"}
 
@@ -16,11 +22,15 @@ Task 2 builds on Task 1's `Parser`.
 
 ## Task 1: Parser
 
+`fix(alpha): Do the thing`
+
 - Files: create `src/parser.py` and `tests/test_parser.py`;
   change `src/app.py` (wire it in, as `docs/guide.md` says).
 - Interfaces: produces `Parser`, `parse(text: str) -> Tree`.
 
 ## Task 2: Errors
+
+`fix(alpha): Do the thing`
 
 - Files:
   - change `src/parser.py`, `tests/test_parser.py`;
@@ -28,6 +38,8 @@ Task 2 builds on Task 1's `Parser`.
 - Interfaces: consumes `Parser` (Task 1); produces `ParseError`.
 
 ## Task 3: CLI
+
+`fix(alpha): Do the thing`
 
 - Files: change `src/app.py`, `README.md`.
 - Interfaces: consumes `parse` and `ParseError` (Tasks 1 and 2).
@@ -38,8 +50,19 @@ def problems(plan: str) -> list[str]:
     return check_plan(plan, TREE.__contains__)
 
 
-def test_R8_12_a_sound_plan_has_no_problems():
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    place_commit_hook(tmp_path)
+    return tmp_path
+
+
+def subjects(plan: str, root: Path) -> list[str]:
+    return subject_problems(root, plan_tasks(plan))
+
+
+def test_R8_12_a_sound_plan_has_no_problems(root: Path):
     assert problems(PLAN) == []
+    assert subjects(PLAN, root) == []
 
 
 def test_R8_12_a_changed_path_must_exist_or_be_created_first():
@@ -137,4 +160,70 @@ def test_R8_12_a_qualified_name_matches_its_parts():
     assert problems(plan.replace("`parse(text: str) -> Tree`", "`load`")) == [
         "Task 2 consumes `Parser::parse` from Task 1, which doesn't mention it; "
         "name the task that produces it."
+    ]
+
+
+def test_R8_12_a_subject_the_hook_rejects_is_a_problem(root: Path):
+    long = "feat(alpha): Add " + "x" * 47
+    plan = PLAN.replace(
+        "## Task 2: Errors\n\n`fix(alpha): Do the thing`",
+        f"## Task 2: Errors\n\n`{long}`",
+    )
+    [problem] = subjects(plan, root)
+    assert problem.startswith('Task 2: commit subject "feat(alpha):')
+    assert (
+        "fails the commit-msg hook: commit-msg: the description is 51 chars; "
+        "keep it to 50 or fewer" in problem
+    )
+    assert subjects(plan.replace(long, long[:-1]), root) == []
+
+
+def test_R8_12_a_task_without_a_subject_is_a_problem(root: Path):
+    plan = PLAN.replace(
+        "## Task 3: CLI\n\n`fix(alpha): Do the thing`\n", "## Task 3: CLI\n"
+    )
+    assert subjects(plan, root) == ["Task 3 has no commit subject line"]
+
+
+def test_R8_12_a_missing_hook_is_a_problem(tmp_path: Path):
+    assert subjects(PLAN, tmp_path) == [
+        "no commit-msg hook at .claude/alpha/hooks/commit_msg.py; run /alpha:update"
+    ]
+
+
+def test_R8_12_a_rework_task_subject_is_checked(root: Path):
+    rework = PLAN + (
+        "\n## Rework 1\n\n## Task R1: Retry\n\n`fix(alpha): Retried the parse`\n\n"
+        "- Files: change `src/parser.py`.\n"
+    )
+    [problem] = subjects(rework, root)
+    assert problem.startswith(
+        'Task R1: commit subject "fix(alpha): Retried the parse" fails the '
+        'commit-msg hook: commit-msg: "Retried" is not imperative'
+    )
+
+
+def test_R8_12_a_subject_line_may_end_in_blanks(root: Path):
+    plan = PLAN.replace(
+        "`fix(alpha): Do the thing`\n", "`fix(alpha): Do the thing` \t\n"
+    )
+    assert subjects(plan, root) == []
+
+
+def test_R8_12_a_hook_that_hangs_or_says_nothing_is_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    hook = tmp_path / ".claude/alpha/hooks/commit_msg.py"
+    hook.parent.mkdir(parents=True)
+    task = [("1", "\n`fix(alpha): Do the thing`\n")]
+    hook.write_text("import time\ntime.sleep(5)\n")
+    monkeypatch.setattr("alpha.plan_check._HOOK_SECONDS", 0.2)
+    assert subject_problems(tmp_path, task) == [
+        'Task 1: commit subject "fix(alpha): Do the thing": the commit-msg hook '
+        "timed out after 0.2 s"
+    ]
+    hook.write_text("raise SystemExit(3)\n")
+    assert subject_problems(tmp_path, task) == [
+        'Task 1: commit subject "fix(alpha): Do the thing" fails the commit-msg '
+        "hook: it exited 3 and printed nothing"
     ]
