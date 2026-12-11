@@ -293,6 +293,30 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def test_R8_5_checks_never_share_a_build_folder():
+    """A run checked one commit alone in a temporary worktree that shared
+    the real tree's Cargo target folder; once it was deleted, the real
+    tree's build failed on a build script that kept the deleted path."""
+    checkpoints = _skill("execute").split("**Checkpoints.**")[1].split("\n\n")[0]
+    for part in (
+        "each task's commit was checked when it was made",
+        "doesn't check earlier commits again in a separate tree",
+    ):
+        assert part in checkpoints, part
+    worktrees = _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
+    for part in (
+        "throwaway worktree for checking one commit",
+        "temporary folder",
+        "its own build output",
+        "`CARGO_TARGET_DIR=<tree>/target`",
+        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+        "never shares a build folder with another checkout",
+        "`git worktree remove`",
+        "when the check ends",
+    ):
+        assert part in worktrees, part
+
+
 def test_R8_5_the_build_log_outlives_the_ledger():
     """The ledger is gitignored: deleting it without the build log loses
     every ruling's reason and cost."""
