@@ -150,7 +150,7 @@ def render_project(
     defaults: dict[str, Any],
     year: int,
     today: date,
-    added: Mapping[str, date] | None = None,
+    logged: Mapping[tuple[str, str], date] | None = None,
     *,
     registry: Registry | None = None,
     locked: Mapping[str, Mapping[str, str]] | None = None,
@@ -169,7 +169,7 @@ def render_project(
             year,
             today,
             root=target,
-            added=added,
+            logged=logged,
             registry=registry,
             locked=locked,
         )

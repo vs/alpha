@@ -14,7 +14,7 @@ from alpha.answers import (
 from alpha.recipes import OPTIONAL_STEPS, check_commands
 from alpha.registry import Registry, default_registry
 from alpha.render import area_docs
-from alpha.render.ci import WORKFLOW
+from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
 from alpha.repo_checks import CI_STEPS, RepoCheck, repo_checks
 
@@ -378,6 +378,24 @@ def _check_row(c: RepoCheck) -> str:
     return row(c.id, what, runs)
 
 
+def _coverage_diff(a: Answers, principles: dict[str, Any]) -> list[str]:
+    """How to run `ci:diff-coverage` locally, when a component has the gate."""
+    gated = [
+        f"`{c['name']}`"
+        for c in principles["components"]
+        if diff_coverage_gated(a.book().get(c["stack"]), principles["testing"])
+    ]
+    if not gated:
+        return []
+    return [
+        "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
+        "against origin/main: it runs the coverage of each component the gate "
+        f"covers ({', '.join(gated)}), then diff-cover on the changed lines. "
+        "diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.",
+        "",
+    ]
+
+
 CHAINED_COMMIT_MSG = 'sh .claude/alpha/githooks/commit-msg "$1"'
 CHAIN_BEGIN = "# alpha:begin"
 CHAIN_END = "# alpha:end"
@@ -462,6 +480,7 @@ def _contributing(
         "|---|---|---|",
         *(_check_row(c) for c in checks),
         "",
+        *_coverage_diff(a, principles),
         "## Commit convention",
         "",
         f"{a.git.convention.capitalize()} commits: `type(scope): description`.",
@@ -619,7 +638,7 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
 def _dependencies(
     a: Answers,
     today: date,
-    added: Mapping[str, date],
+    logged: Mapping[tuple[str, str], date],
     locked: Mapping[str, Mapping[str, str]],
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
@@ -647,7 +666,7 @@ def _dependencies(
             if dependency not in locked.get(c.name, {})
         }
         lines += [
-            row(tool, c.name, why, added.get(c.name, today).isoformat())
+            row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
             for tool, why in recipe.why.items()
             if tool not in unlocked
         ]
@@ -687,7 +706,7 @@ def render_docs(
     year: int,
     today: date,
     root: Path = Path(),
-    added: Mapping[str, date] | None = None,
+    logged: Mapping[tuple[str, str], date] | None = None,
     registry: Registry | None = None,
     locked: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, str]:
@@ -699,7 +718,7 @@ def render_docs(
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
         "docs/alpha/dependencies.md": _dependencies(
-            a, today, added or {}, locked or {}
+            a, today, logged or {}, locked or {}
         ),
     }
     optional = {

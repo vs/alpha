@@ -1,6 +1,7 @@
 import copy
 import json
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -285,6 +286,35 @@ def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     (row,) = insta_rows({"core": {"insta": "1.49.0"}})
     assert row.startswith("| cargo-insta | core | ")
     assert row.endswith(f" | {TODAY.isoformat()} |")
+
+
+def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
+    tmp_path: Path,
+):
+    a = load(tmp_path)
+    logged = {("pytest", "api"): date(2026, 1, 5)}
+    md = render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY, logged=logged)
+    rows = md["docs/alpha/dependencies.md"].splitlines()
+    api = [r for r in rows if r.startswith("| ") and " | api | " in r]
+    assert "| pytest | api | Test runner | 2026-01-05 |" in api
+    others = [r for r in api if not r.startswith("| pytest |")]
+    assert others and all(r.endswith(f"| {TODAY.isoformat()} |") for r in others)
+
+
+def test_R12_2_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
+    on = render(load(tmp_path / "on"))["CONTRIBUTING.md"]
+    assert (
+        "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
+        "against origin/main: it runs the coverage of each component the gate "
+        "covers (`api`"
+    ) in on
+    assert "diff-cover is pinned in `mise.toml`, with the uv" in on
+
+    def no_gate(data: dict[str, Any]) -> None:
+        data["testing"]["diff_coverage"] = 0
+
+    off = render(load(tmp_path / "off", no_gate))["CONTRIBUTING.md"]
+    assert "coverage:diff" not in off
 
 
 def test_dependencies_md_dates_each_row_in_full(tmp_path: Path):
