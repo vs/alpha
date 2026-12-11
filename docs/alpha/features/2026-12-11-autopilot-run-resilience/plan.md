@@ -101,6 +101,9 @@ None: 6 tasks or fewer.
      and add both tests to its Test cell. Run `mise run check:markdown`.
      Expected: `Success`.
   7. Commit by the commit skill.
+- Built: the shared `LEDGER` fixture in `tests/unit/test_run_status.py`
+  moves `Q1: answered` above `Task 3: blocked`, and two expected outputs take
+  F2's counts, since F1 lets the old order's answer clear that block.
 
 ## Task 2: Remember component checks only when they pass
 
@@ -143,6 +146,11 @@ None: 6 tasks or fewer.
      cause. Add `test_R13_1_failures_are_not_cached` to R13.1's Test cell. Run
      `mise run check:markdown`. Expected: `Success`.
   6. Commit by the commit skill.
+- Built: a component's cached entry is reused only when it is a pass, so a
+  failure an older kit cached reruns (021d5e9,
+  `test_a_component_failure_cached_by_an_older_kit_reruns`);
+  `test_unchanged_tree_reuses_command_results` now uses a passing marker
+  typecheck, since it asserted the replay of a cached failure.
 
 ## Task 3: Leave a run's worktree to its orchestrator
 
@@ -189,6 +197,13 @@ None: 6 tasks or fewer.
      every file the worktree changed; add the test to R13.1's Test cell. Run
      `mise run check:markdown`. Expected: `Success`.
   6. Commit by the commit skill.
+- Built: `stop_problems` gives the main Stop and the orchestrator's
+  SubagentStop the same checks, component commands and the
+  untracked-dependency-folder problem included (3608e82); after three blocks
+  the orchestrator stops with its own give-up text
+  (`test_R13_1_the_orchestrator_gives_up_without_a_later_check`), and its
+  closing line is "The run's worktree changed <files>. Fix them; you are this
+  run's main session."
 
 ## Task 4: Record an orchestrator's API-error stop
 
@@ -262,6 +277,12 @@ None: 6 tasks or fewer.
      listing gains `stop_failure.py`; add both tests to the Test cells. Run
      `mise run check:markdown`. Expected: `Success`.
   7. Commit by the commit skill.
+- Built: the spike showed `StopFailure` fires for a foreground custom
+  agent's turn (`agent_id`, `agent_type`, the session's `cwd`, `error`), so
+  the task was built; the ledger is read and appended as UTF-8, the details
+  collapse to one line, with no `:` part when both are empty (57a462b); a reset
+  time counts only when it holds a digit; `docs/specification.md` gains a
+  Stop failure bullet.
 
 ## Task 5: Resume autopilot after a usage limit
 
@@ -276,7 +297,7 @@ None: 6 tasks or fewer.
      autopilot skill holds `git -C <worktree>`, `alpha status --run` and
      `never` with `cd`, and says a `cd` stays in the session and its hooks
      follow it.
-  2. Write `test_R8_7_launcher_resumes_after_a_usage_limit`: section 3
+  2. Write `test_R8_8_launcher_resumes_after_a_usage_limit`: section 3
      step 1 holds `usage limit, resets <time>`, `resume at once` (or the
      words the text uses for it) when the time has passed, `CronCreate` with
      `/alpha:autopilot <folder>` and that it fires only while this session is
@@ -305,6 +326,13 @@ None: 6 tasks or fewer.
      scheduling the resume while the session stays open. Run
      `mise run check:markdown`. Expected: `Success`.
   7. Commit by the commit skill.
+- Built: the usage-limit test is
+  `test_R8_8_launcher_resumes_after_a_usage_limit`, in R8.8's Test cell;
+  `skills/execute/autopilot.md` also gives each task blocked before the
+  answers a `complete` or fresh `blocked` line after them; the schedule-or-tell
+  branch runs only on the orchestrator's failed notification, and section 1
+  also resumes a run whose `State:` is `interrupted` (b0fb054); the skill
+  calls the CLI as `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`.
 
 ## Task 6: Keep check trees off the run's build
 
@@ -332,3 +360,6 @@ None: 6 tasks or fewer.
      the test in its Test cell. Run `mise run check:markdown`. Expected:
      `Success`.
   5. Commit by the commit skill.
+- Built: execute's sentence points to "(Native step 3)"; do's names
+  `mktemp -d` for the temporary folder; a check tree is removed with
+  `git worktree remove --force` (cfff103).
