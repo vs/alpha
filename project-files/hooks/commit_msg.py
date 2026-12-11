@@ -26,6 +26,7 @@ PASS_PREFIXES = ("Merge ", 'Revert "', "fixup! ", "squash! ", "amend! ")
 SCISSORS = "# ------------------------ >8 ------------------------"
 HEADER = re.compile(r"^(?P<type>[a-z]+)(\((?P<scope>[a-z0-9-]+)\))?!?: (?P<desc>.+)$")
 TRAILER = re.compile(r"^[A-Za-z-]+: ")
+ONE_WORD_ITEM = re.compile(r"^(?:\s+|\s*[-*] )\S+$")
 MAX_DESC = 50
 MAX_BODY = 72
 NOT_IMPERATIVE = {
@@ -122,7 +123,12 @@ def check(lines: list[str], types: list[str]) -> None:
         if lines[1]:
             fail("a blank line must separate the header from the body")
         for line in lines[2:]:
-            if len(line) > MAX_BODY and "://" not in line and not TRAILER.match(line):
+            if (
+                len(line) > MAX_BODY
+                and "://" not in line
+                and not TRAILER.match(line)
+                and not ONE_WORD_ITEM.match(line)
+            ):
                 fail(f"body lines wrap at {MAX_BODY} chars; rewrap: {line[:30]}...")
 
 

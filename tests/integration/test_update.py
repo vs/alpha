@@ -683,6 +683,24 @@ def test_R11_4_a_new_component_lands_while_the_principles_conflict(
     assert git(target, "status", "--porcelain") == ""
 
 
+def test_R11_4_a_path_too_long_to_wrap_still_commits(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    assert git(target, "config", "core.hooksPath") == ".claude/alpha/githooks"
+    data = answers(target)
+    clone_component(
+        data, "web", "ledger", "services/payments/reconciliation-ledger-service"
+    )
+    save(target, data)
+    apply.write(target, plan(target))
+    hashes, _ = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")]
+    long = [line for line in message_of(target)[1].splitlines() if len(line) > 72]
+    assert (
+        "  services/payments/reconciliation-ledger-service/.dependency-cruiser.cjs,"
+        in long
+    )
+
+
 def test_R11_4_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)

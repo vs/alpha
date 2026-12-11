@@ -81,6 +81,30 @@ def test_invalid_messages_fail(project: Project, message: str, fragment: str) ->
     assert 'Example: "feat(api): Add token refresh"' in out
 
 
+LONG_PATH = "services/payments/reconciliation-ledger-service/.dependency-cruiser.cjs"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [f"  {LONG_PATH},", f"- {LONG_PATH}x", f"* {LONG_PATH}x"],
+)
+def test_R13_2_a_list_line_too_long_to_wrap_passes(project: Project, line: str) -> None:
+    assert len(line) > 72
+    result = run_msg(project, f"chore: Add the ledger component\n\n- web:\n{line}\n")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "line",
+    [f"  {LONG_PATH[:40]} {LONG_PATH[40:]},", f"- web: {LONG_PATH}"],
+)
+def test_R13_2_a_long_line_that_wraps_still_fails(project: Project, line: str) -> None:
+    assert len(line) > 72
+    result = run_msg(project, f"chore: Add the ledger component\n\n{line}\n")
+    assert result.returncode == 1
+    assert "body lines wrap at 72 chars" in result.stderr
+
+
 def test_description_of_exactly_50_chars_passes(project: Project) -> None:
     assert run_msg(project, "feat: " + "A" * 50 + "\n").returncode == 0
 
