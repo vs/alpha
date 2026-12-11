@@ -398,6 +398,24 @@ def test_R8_5_execute_commits_alpha_writes_with_a_why():
     assert '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`' in step
 
 
+def test_R8_5_autopilot_queues_the_new_components_principles():
+    """Only the user knows which of the project's own principles bind a new
+    component, so an autopilot run builds a guess and asks."""
+    mode = _autopilot_mode()
+    line = next(s for s in mode.splitlines() if "alpha doesn't write" in s)
+    for part in (
+        "`Q<n>` `decision`",
+        "provisional",
+        "lists every existing component",
+        "`docs/alpha/principles.toml` by hand",
+        "before the update's commit",
+        "`Docs map for <name>: …`",
+        "`answers write`",
+        "Ruling",
+    ):
+        assert part in line, part
+
+
 def test_R8_5_the_build_log_outlives_the_ledger():
     """The ledger is gitignored: deleting it without the build log loses
     every ruling's reason and cost."""

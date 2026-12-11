@@ -22,7 +22,7 @@ from helpers import (
 )
 
 from alpha import apply, gitops
-from alpha.answers import PROJECT_JSON, write_answers
+from alpha.answers import PROJECT_JSON, DocMapping, write_answers
 from alpha.apply import PROPOSALS, UPDATE_STATE, Plan, describe
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
@@ -1131,6 +1131,130 @@ def test_R4_1_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: 
     assert (target / "worker/pyproject.toml").is_file()
     assert claude.read_text().endswith("Team rule.\n")
     assert describe(plan(target), target) == "alpha update: nothing to change"
+
+
+OWN_PRINCIPLES = """
+[[principles]]
+id = "fixed-crate-graph"
+title = "Fixed crate graph"
+components = ["model", "extract"]
+
+[[principles]]
+id = "no-bloat"
+title = "No bloat"
+
+[[principles]]
+id = "vm-sandbox"
+title = "The VM runs sandboxed"
+components = ["vm"]
+"""
+
+
+def installed_rust_workspace(target: Path, mappings: list[dict[str, Any]]) -> None:
+    """An installed workspace of model and extract with these docs-map rows."""
+    place_rust_workspace(target)
+    answers_file = target / PROJECT_JSON
+    data = json.loads(answers_file.read_text())
+    data["documentation"]["mappings"] = mappings
+    answers_file.write_text(json.dumps(data))
+    install(target)
+    commit_the_install(target)
+
+
+def dry_run_adding_vm(target: Path) -> list[str]:
+    data = answers(target)
+    clone_component(data, "model", "vm", "vm")
+    save(target, data)
+    out = run_cli(
+        "update", str(target), "--dry-run", env={"ALPHA_SOURCE": str(PLUGIN_ROOT)}
+    )
+    assert out.returncode == 0, out.stderr
+    return out.stdout.splitlines()
+
+
+def notes_about(lines: list[str], words: str) -> list[str]:
+    return [line.strip() for line in lines if words in line]
+
+
+def test_R4_1_a_new_component_names_the_project_principles_it_misses(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(tmp_path, [])
+    principles = tmp_path / "docs/alpha/principles.toml"
+    principles.write_text(principles.read_text() + OWN_PRINCIPLES)
+    commit(tmp_path, "docs: Add the project's own principles")
+    lines = dry_run_adding_vm(tmp_path)
+    assert notes_about(lines, "principles alpha doesn't write") == [
+        "vm isn't in the components of these principles alpha doesn't write: "
+        "fixed-crate-graph. Add it in docs/alpha/principles.toml to each that "
+        "applies to it."
+    ]
+
+
+def test_R4_1_an_unreadable_principles_file_is_named_not_fatal(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(tmp_path, [])
+    (tmp_path / "docs/alpha/principles.toml").write_text("[[principles]\n")
+    git(tmp_path, "commit", "-qam", "docs: Break the principles", "--no-verify")
+    lines = dry_run_adding_vm(tmp_path)
+    [note] = notes_about(lines, "can't name the principles")
+    assert note.startswith("docs/alpha/principles.toml isn't valid TOML (")
+    assert note.endswith(
+        "), so alpha can't name the principles vm may need: fix it, then run "
+        "alpha update --dry-run again."
+    )
+
+
+def test_R4_1_a_new_component_gets_its_docs_map_rows_proposed(
+    tmp_path: Path, git_env: None
+):
+    installed_rust_workspace(
+        tmp_path,
+        [
+            {"paths": ["model/Cargo.toml"], "docs": ["docs/guidelines/model.md"]},
+            {
+                "paths": ["model/Cargo.toml", "extract/Cargo.toml"],
+                "docs": ["docs/guidelines/model.md"],
+            },
+        ],
+    )
+    head = git(tmp_path, "rev-parse", "HEAD")
+    assert notes_about(dry_run_adding_vm(tmp_path), "Docs map for") == [
+        "Docs map for vm, once docs/guidelines/vm.md exist: "
+        "vm/Cargo.toml → docs/guidelines/vm.md"
+    ]
+    git(tmp_path, "checkout", "-q", head, "--", PROJECT_JSON)
+    (tmp_path / "docs/guidelines").mkdir(parents=True)
+    (tmp_path / "docs/guidelines/vm.md").write_text("# vm\n")
+    commit(tmp_path, "docs: Add the vm guidelines")
+    assert notes_about(dry_run_adding_vm(tmp_path), "Docs map for") == [
+        "Docs map for vm: vm/Cargo.toml → docs/guidelines/vm.md"
+    ]
+
+
+def test_R4_1_only_per_component_rows_are_proposed():
+    mappings = [
+        DocMapping(("model/src/record/**",), ("docs/guidelines/model.md",)),
+        DocMapping(("model/src/record/**",), ("docs/record.md",)),
+        DocMapping(("model/Cargo.toml",), ("docs/specification.md",)),
+        DocMapping(("model/Cargo.toml", "extract/Cargo.toml"), ("docs/model/api.md",)),
+        DocMapping(("model/build.rs",), ("docs/model/build.md", "docs/build.md")),
+        DocMapping(("model/Cargo.toml",), ("docs/guidelines/model.md",)),
+        DocMapping(("extract/Cargo.toml",), ("docs/guidelines/extract.md",)),
+        DocMapping(("vm/Cargo.toml",), ("docs/guidelines/vm.md",)),
+        DocMapping(("core/model/x.rs",), ("docs/model.md",)),
+    ]
+    folders = {"model": "model", "extract": "extract", "core": "core"}
+    assert apply.docs_rows(mappings, folders, {"vm": "crates/vm"}) == [
+        ("vm", ["crates/vm/src/record/**"], ["docs/guidelines/vm.md"]),
+        ("vm", ["crates/vm/build.rs"], ["docs/vm/build.md", "docs/build.md"]),
+        ("vm", ["crates/vm/Cargo.toml"], ["docs/guidelines/vm.md"]),
+    ]
+    assert apply.docs_rows(mappings, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/src/record/**"], ["docs/guidelines/vm.md"]),
+        ("vm", ["vm/build.rs"], ["docs/vm/build.md", "docs/build.md"]),
+    ]
 
 
 def test_R7_1_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):
