@@ -5,8 +5,9 @@ from typing import Any
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
+from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
-from alpha.render.claude_settings import render_settings
+from alpha.render.claude_settings import alpha_hooks, render_settings
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
 HOOKS_DIR = Path(__file__).resolve().parents[2] / "project-files" / "hooks"
@@ -55,6 +56,7 @@ def test_key_order_is_deterministic():
         "PreToolUse",
         "PostToolUse",
         "Stop",
+        "StopFailure",
         "SubagentStart",
         "SubagentStop",
         "UserPromptSubmit",
@@ -77,6 +79,7 @@ def test_R12_6_settings_wire_each_hook():
         {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("post_edit.py")]}
     ]
     assert entries("Stop") == [{"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]}]
+    assert entries("StopFailure") == [{"hooks": [cmd("stop_failure.py")]}]
     assert entries("SubagentStart") == [{"hooks": [cmd("subagent_start.py")]}]
     assert entries("SubagentStop") == [
         {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
@@ -87,6 +90,15 @@ def test_R12_6_settings_wire_each_hook():
     ]
 
 
+def test_R8_7_stop_failure_hook_registered():
+    [group] = alpha_hooks()["StopFailure"]
+    assert "matcher" not in group
+    assert [h["command"] for h in group["hooks"]] == [
+        'python3 "$CLAUDE_PROJECT_DIR"/.claude/alpha/hooks/stop_failure.py'
+    ]
+    assert "StopFailure" not in strip_alpha_hooks(alpha_hooks())
+
+
 def test_every_hook_command_names_an_existing_script():
     commands = [
         h["command"]
@@ -94,7 +106,7 @@ def test_every_hook_command_names_an_existing_script():
         for entry in group
         for h in entry["hooks"]
     ]
-    assert len(commands) == 9
+    assert len(commands) == 10
     for command in commands:
         match = re.search(r"/([a-z_]+\.py)$", command)
         assert match, command
