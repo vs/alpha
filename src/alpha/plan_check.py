@@ -24,7 +24,7 @@ _FROM = re.compile(r"\((Tasks? [^)]*)\)")
 _POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
 _PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
 _CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
-_SUBJECT = re.compile(r"^`([^`\n]+)`$", re.M)
+_SUBJECT = re.compile(r"^`([^`\n]+)`[ \t]*$", re.M)
 _HOOK = ".claude/alpha/hooks/commit_msg.py"
 _HOOK_SECONDS = 10
 

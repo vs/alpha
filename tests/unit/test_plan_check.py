@@ -201,3 +201,29 @@ def test_R8_12_a_rework_task_subject_is_checked(root: Path):
         'Task R1: commit subject "fix(alpha): Retried the parse" fails the '
         'commit-msg hook: commit-msg: "Retried" is not imperative'
     )
+
+
+def test_R8_12_a_subject_line_may_end_in_blanks(root: Path):
+    plan = PLAN.replace(
+        "`fix(alpha): Do the thing`\n", "`fix(alpha): Do the thing` \t\n"
+    )
+    assert subjects(plan, root) == []
+
+
+def test_R8_12_a_hook_that_hangs_or_says_nothing_is_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    hook = tmp_path / ".claude/alpha/hooks/commit_msg.py"
+    hook.parent.mkdir(parents=True)
+    task = [("1", "\n`fix(alpha): Do the thing`\n")]
+    hook.write_text("import time\ntime.sleep(5)\n")
+    monkeypatch.setattr("alpha.plan_check._HOOK_SECONDS", 0.2)
+    assert subject_problems(tmp_path, task) == [
+        'Task 1: commit subject "fix(alpha): Do the thing": the commit-msg hook '
+        "timed out after 0.2 s"
+    ]
+    hook.write_text("raise SystemExit(3)\n")
+    assert subject_problems(tmp_path, task) == [
+        'Task 1: commit subject "fix(alpha): Do the thing" fails the commit-msg '
+        "hook: it exited 3 and printed nothing"
+    ]
