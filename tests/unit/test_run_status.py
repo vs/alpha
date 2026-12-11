@@ -11,9 +11,9 @@ Task 1: complete (commits a1..b2, tests: uv run pytest → 3 passed)
 Task 2: Ruling: one error type — the spec names one — none
 Q1: Task 2: confirmation: keep the old flag? — provisional: kept — affects: Task 2
 Task 2: complete (commits b2..c3, tests: uv run pytest → 5 passed)
+Q1: answered — Keep it — kept
 Task 3: blocked — the fake server never answers
 Q2: Task 3: decision: retry on 503? — provisional: no retry — affects: Task 3
-Q1: answered — Keep it — kept
 Run: interrupted — Task 4 step 2
 """
 
@@ -74,7 +74,8 @@ def test_R8_11_a_run_with_recent_activity_is_live():
         "Run: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
         "Plan: docs/alpha/features/2026-12-09-parser/plan.md",
-        "Tasks: 2 of 5 complete, 1 blocked",
+        "Tasks: 2 of 4 complete, 1 blocked",
+        "Rework: 0 of 1 complete",
         "Current: Task 4: CLI",
         "Last commit: c3c3c3c feat(parser): Add errors (14 min ago)",
         "Heartbeat: 2 min ago",
@@ -133,8 +134,61 @@ def test_R8_11_a_finished_run_has_no_current_task():
         "Task R1: complete (commits d4..e5, tests: uv run pytest → 7 passed)\n"
     )
     lines = describe(replace(RUN, ledger=read_ledger(done)), NOW).splitlines()
-    assert "Tasks: 4 of 5 complete, 1 blocked" in lines
+    assert "Tasks: 3 of 4 complete, 1 blocked" in lines
+    assert "Rework: 1 of 1 complete" in lines
     assert "Current: none, every task is complete or blocked" in lines
+
+
+THIRTEEN = "# Big: plan\n\n" + "".join(
+    f"## Task {k}: Step {k}\n\n" for k in range(1, 14)
+)
+
+
+def test_R8_11_answered_or_complete_supersedes_blocked():
+    """A run that blocked every task, got its answer and resumed: the old
+    blocked lines stay in the append-only ledger but no longer count."""
+    resumed = (
+        "# Ledger: docs/alpha/features/2026-12-11-big/plan.md\n"
+        + "".join(f"Task {k}: blocked — cargo-insta missing\n" for k in range(1, 14))
+        + "Q1: Task 1: decision: install cargo-insta? — provisional: none — "
+        "affects: Task 1 to 13\n"
+        "Q1: answered — install it once and pin it — rework\n"
+        + "".join(f"Task {k}: complete (commits a..b)\n" for k in range(1, 6))
+    )
+    run = replace(RUN, ledger=read_ledger(resumed), tasks=plan_tasks(THIRTEEN))
+    lines = describe(run, NOW).splitlines()
+    assert "Tasks: 5 of 13 complete" in lines
+    assert "Current: Task 6: Step 6" in lines
+    assert not any(line.startswith("Blocked:") for line in lines), lines
+
+    reblocked = resumed + "Task 6: blocked — the snapshot differs\n"
+    lines = describe(replace(run, ledger=read_ledger(reblocked)), NOW).splitlines()
+    assert "Tasks: 5 of 13 complete, 1 blocked" in lines
+    assert "Current: Task 7: Step 7" in lines
+    assert lines[-2:] == ["Blocked: 1", "  Task 6: the snapshot differs"]
+
+    unblocked = read_ledger(
+        "Task 2: blocked — flaky\nTask 3: blocked — slow\nTask 2: complete\n"
+    )
+    assert unblocked.blocked == {"3": "slow"}
+    assert unblocked.complete == frozenset({"2"})
+
+
+def test_R8_11_rework_tasks_counted_apart():
+    plan = THIRTEEN + "## Rework 1\n\n## Task R1: Fix the label\n"
+    ledger = read_ledger(
+        "# Ledger: docs/alpha/features/2026-12-11-big/plan.md\n"
+        + "".join(f"Task {k}: complete (commits a..b)\n" for k in range(1, 14))
+    )
+    run = replace(RUN, ledger=ledger, tasks=plan_tasks(plan))
+    lines = describe(run, NOW).splitlines()
+    tasks = lines.index("Tasks: 13 of 13 complete")
+    assert lines[tasks + 1 : tasks + 3] == [
+        "Rework: 0 of 1 complete",
+        "Current: Task R1: Fix the label",
+    ]
+    plain = describe(replace(run, tasks=plan_tasks(THIRTEEN)), NOW).splitlines()
+    assert not any(line.startswith("Rework:") for line in plain), plain
 
 
 def test_R8_11_an_unreadable_plan_still_reports_the_rest():
