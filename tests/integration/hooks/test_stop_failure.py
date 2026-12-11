@@ -28,11 +28,14 @@ def run_worktree(project: Project) -> tuple[Path, Path]:
     return heartbeat, ledger
 
 
-def fire(project: Project, **fields: Any) -> None:
+def fire(
+    project: Project, env: dict[str, str | None] | None = None, **fields: Any
+) -> None:
     """The hook as Claude Code runs it from the main checkout."""
     proc = project.run_hook(
         "stop_failure.py",
         {"hook_event_name": "StopFailure", "cwd": str(project.root), **fields},
+        env=env,
     )
     assert proc.returncode == 0, proc.stderr
 
@@ -55,6 +58,16 @@ def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
     )
     assert ledger.read_text() == START + "Run: interrupted — usage limit, resets 3pm\n"
 
+    for words in ("The upstream connection resets.", "It resets the connection"):
+        ledger.write_text(START)
+        fire(project, agent_id="abc", error="server_error", error_details=words)
+        assert ledger.read_text() == (
+            f"{START}Run: interrupted — API error server_error: {words}\n"
+        )
+    ledger.write_text(START)
+    fire(project, agent_id="abc", error="server_error")
+    assert ledger.read_text() == START + "Run: interrupted — API error server_error\n"
+
     ledger.write_text(START)
     fire(project, agent_id="other", error="rate_limit", last_assistant_message=LIMIT)
     fire(project, error="rate_limit", last_assistant_message=LIMIT)
@@ -66,3 +79,16 @@ def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
     ledger.unlink()
     fire(project, agent_id="abc", error="rate_limit", last_assistant_message=LIMIT)
     assert not ledger.exists()
+
+
+def test_R8_7_the_stop_line_is_utf8_in_any_locale(project: Project) -> None:
+    _, ledger = run_worktree(project)
+    latin = "en_US.ISO8859-1"
+    fire(
+        project,
+        env={"LC_ALL": latin, "LANG": latin, "PYTHONUTF8": "0"},
+        agent_id="abc",
+        error="rate_limit",
+        last_assistant_message=LIMIT,
+    )
+    assert ledger.read_text(encoding="utf-8") == START + USAGE

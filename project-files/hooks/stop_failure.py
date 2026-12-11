@@ -49,10 +49,14 @@ def interrupted_line(inp: dict[str, Any]) -> str:
     details = field(inp, "error_details")
     for text in (message, details):
         found = RESETS.search(text)
-        if found and found.group(1).strip():
-            return f"Run: interrupted — usage limit, resets {found.group(1).strip()}"
+        reset = found.group(1).strip() if found else ""
+        # Claude Code's reset times hold a digit (3pm, Mon 12:00am); a
+        # "connection resets." doesn't.
+        if any(c.isdigit() for c in reset):
+            return f"Run: interrupted — usage limit, resets {reset}"
+    line = f"Run: interrupted — API error {field(inp, 'error')}"
     why = " ".join((details or message).split())
-    return f"Run: interrupted — API error {field(inp, 'error')}: {why}"
+    return f"{line}: {why}" if why else line
 
 
 def already_interrupted(ledger: str) -> bool:
@@ -79,11 +83,11 @@ def record(inp: dict[str, Any]) -> None:
     ledger = None if run is None else _common.newest_ledger(run)
     if ledger is None:
         return
-    text = ledger.read_text(errors="replace")
+    text = ledger.read_text(encoding="utf-8", errors="replace")
     if already_interrupted(text):
         return
     gap = "" if not text or text.endswith("\n") else "\n"
-    with ledger.open("a") as f:
+    with ledger.open("a", encoding="utf-8") as f:
         f.write(f"{gap}{interrupted_line(inp)}\n")
 
 
