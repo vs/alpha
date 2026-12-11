@@ -317,9 +317,20 @@ def test_R11_4_update_routes_each_kind_of_request() -> None:
     calls = _calls("update/SKILL.md")
     assert calls.count("update <target>") == 1
     assert [c for c in calls if c.startswith("commit <target>")] == [
-        'commit <target> --trailer "<line>"'
+        'commit <target> --body "<why>" --trailer "<line>"'
     ]
     assert "steps 5 to 9 once" in jobs["Several of these"]
+
+
+def test_R11_4_every_update_commit_passes_a_why() -> None:
+    """alpha commit refuses an update without --body and an install or
+    adoption with one."""
+    for rel in ("install/new-project.md", "install/adopt.md"):
+        installs = [c for c in _calls(rel) if c.startswith("commit <target>")]
+        assert installs and not [c for c in installs if "--body" in c], rel
+    steps = re.findall(r"^\d+\. (.*)$", _section("install/adopt.md", "The plan"), re.M)
+    for step in steps[3:5]:
+        assert "update <target>" in step and '`--body "<why>"`' in step, step[:40]
 
 
 def test_R11_3_update_skill_merges_proposals() -> None:

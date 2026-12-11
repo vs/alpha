@@ -201,6 +201,6 @@ def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env
 
     apply.write(tmp_path, plan)
     (tmp_path / "Cargo.lock").write_text("version = 4\n")  # the setup command's
-    commit(tmp_path, load_project_principles(tmp_path), [])
+    commit(tmp_path, load_project_principles(tmp_path), [], "Join the crates.")
     tracked = git(tmp_path, "ls-files").splitlines()
     assert {*ROOT_FILES, "Cargo.lock"} <= set(tracked)

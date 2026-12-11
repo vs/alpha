@@ -56,7 +56,7 @@ For each area the request names, in the order given (an area that is `done` is r
 Pick the install area: `components` to add, remove, rename or move a component; else the area that owns the answer. Read its guide, `${CLAUDE_PLUGIN_ROOT}/skills/install/areas/<area>.md`, with the Read tool, and follow it with `<target>` as its target. These rules win over the guide's own:
 
 - Use the current answers as the recommendations and ask only what the change affects. Keep every other answer as it is.
-- Keep every existing entry of `overrides` unchanged. `answers write` replaces each top-level key, so send the whole `overrides` array: every existing entry verbatim, plus any new one. An override for a removed or renamed component stops applying; if it should carry over, add a new override for the new name, with its reason. Say why the change was made in the message of the commit step 8 makes.
+- Keep every existing entry of `overrides` unchanged. `answers write` replaces each top-level key, so send the whole `overrides` array: every existing entry verbatim, plus any new one. An override for a removed or renamed component stops applying; if it should carry over, add a new override for the new name, with its reason.
 - Moving a component's folder (e.g. a root CLI moving to `cli/` so a second component can be added) means moving app code, which alpha doesn't do. The user moves it with `git mv` and commits (you can do that as ordinary work), then continues.
 
 Then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run` until it lists the changes with no problem, handling each refusal as "Reading a dry run" says. After a component change, also offer the git area, so the commit scopes cover the component.
@@ -81,7 +81,7 @@ For each new component the update lists, and each component whose `path` differs
 
 ## 8. Commit
 
-Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
+Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --body "<why>" --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. The update is one commit, so every file it changes lands together and the commit builds; alpha names what it adds in the subject and lists the files under the body. `<why>` is why the change was made, in the user's terms (the request, or the kit upgrade for a sync), in one or two short paragraphs; without it the commit is refused. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
 
 ## 9. Report
 

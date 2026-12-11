@@ -7,16 +7,20 @@ from pathlib import Path
 import pytest
 import yaml
 from helpers import (
+    TODAY,
     GenerateScenario,
+    clone_component,
     git,
     install,
     place_answers,
     place_rust_monorepo,
 )
 
+from alpha import apply
+from alpha.answers import write_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
-from alpha.generate import bootstrap, project_book
+from alpha.generate import bootstrap, load_project_principles, project_book
 from alpha.gitops import commit
 from alpha.registry import load_registry
 
@@ -493,6 +497,42 @@ def test_R12_1_rust_checks_run_offline_after_a_build(
 
     done = _sh(f"mise run check:component:{cli['name']}", tmp_path, offline)
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.slow
+def test_R11_4_an_added_member_builds_at_its_commit(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
+):
+    """An update's commits once split the workspace's root Cargo.toml, which
+    lists the new member, from the member's own files: that commit didn't
+    build alone."""
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    data = json.loads(answers.read_text())
+    clone_component(data, "cli", "vm", "vm")
+    write_answers(
+        tmp_path, json.dumps({k: v for k, v in data.items() if k != "installed"})
+    )
+    apply.write(
+        tmp_path, apply.plan(tmp_path, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
+    )
+    commit(tmp_path, load_project_principles(tmp_path), [], "Add the vm crate.")
+    checkout = tmp_path_factory.mktemp("update-commit")
+    archive = subprocess.run(
+        ["git", "archive", "HEAD"], cwd=tmp_path, capture_output=True, check=True
+    )
+    subprocess.run(["tar", "-x", "-C", str(checkout)], input=archive.stdout, check=True)
+    done = subprocess.run(
+        ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    members = {p["name"] for p in json.loads(done.stdout)["packages"]}
+    assert members == {"tidy-cli", "tidy-core", "tidy-vm"}
 
 
 @pytest.mark.slow

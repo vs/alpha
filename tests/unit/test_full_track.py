@@ -391,6 +391,13 @@ def test_R8_5_the_final_review_confirms_its_note():
             assert part in step, (step[:40], part)
 
 
+def test_R8_5_execute_commits_alpha_writes_with_a_why():
+    """alpha commit refuses an update without --body, so the route for a
+    part alpha writes stopped at its commit."""
+    step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
+    assert '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`' in step
+
+
 def test_R8_5_the_build_log_outlives_the_ledger():
     """The ledger is gitignored: deleting it without the build log loses
     every ruling's reason and cost."""
@@ -1009,7 +1016,7 @@ def test_R8_8_an_answer_carries_the_users_authority_into_the_rework():
         "`git ls-tree -r --name-only refs/alpha/rendered`",
         "answers write . --json",
         "update .`",
-        "commit .`",
+        'commit . --body "<why>"`',
         "Never edit that text by hand",
         "`update --dry-run`",
     ):

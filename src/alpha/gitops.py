@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+import textwrap
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -23,6 +25,14 @@ _DEPENDABOT_SUBJECT = "ci: Schedule dependency updates"
 UPDATE_STATE = ".claude/alpha/state/update.json"
 PROPOSALS = ".claude/alpha/state/update"
 _MAX_DESCRIPTION = 50
+_MAX_BODY = 72
+_LABELS = {
+    "docs": "docs",
+    "chore": "Claude Code",
+    "tooling": "check tools",
+    "ci": "CI",
+    "dependabot": "dependabot",
+}
 
 
 def update_waiting(target: Path, then: str) -> str:
@@ -136,14 +146,11 @@ def _commit_groups(
     trailers: list[str],
     command: str,
 ) -> list[str]:
+    """One commit per group: its message, then the trailers."""
     hashes: list[str] = []
-    for subject, paths in groups:
-        present = [
-            p
-            for p in paths
-            if p.startswith(":(") or (target / p).exists() or _tracked(target, p)
-        ]
-        if all(p.startswith(":(") for p in present):
+    for message, paths in groups:
+        present = [p for p in paths if (target / p).exists() or _tracked(target, p)]
+        if not present:
             continue
         _check(target, "add", "-A", "--", *present, command=command)
         staged = git(target, "diff", "--cached", "--quiet", "--", *present)
@@ -153,19 +160,76 @@ def _commit_groups(
             _check(
                 target, "diff", "--cached", "--quiet", "--", *present, command=command
             )
-        message = subject + ("\n\n" + "\n".join(trailers) if trailers else "")
-        _check(target, "commit", "-q", "-m", message, "--", *present, command=command)
+        full = message + ("\n\n" + "\n".join(trailers) if trailers else "")
+        _check(target, "commit", "-q", "-m", full, "--", *present, command=command)
         hashes.append(_check(target, "rev-parse", "HEAD", command=command))
     return hashes
 
 
-def _update_subject(name: str, scopes: list[str]) -> str:
+def _adopted_subject(name: str, scopes: list[str]) -> str:
+    """An adoption's commit of the files alpha adds to a component the repo
+    already had."""
     if not scopes or name in scopes:
         return f"build({name}): Update toolchain settings"
     description = f"Update {name} toolchain settings"
     if len(description) > _MAX_DESCRIPTION:
         description = "Update toolchain settings"
     return f"build: {description}"
+
+
+def _update_subject(new_components: list[str]) -> str:
+    if not new_components:
+        return "chore: Update alpha's files"
+    *earlier, last = new_components
+    names = f"{', '.join(earlier)} and {last}" if earlier else last
+    description = f"Add the {names} component{'s' if earlier else ''}"
+    if len(description) > _MAX_DESCRIPTION:
+        description = f"Add {len(new_components)} components"
+    return f"chore: {description}"
+
+
+def _wrap(text: str, indent: str = "") -> str:
+    return textwrap.fill(
+        text,
+        _MAX_BODY,
+        subsequent_indent=indent,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+
+
+def _update_body(
+    why: str, by_group: Mapping[str, str], principles: dict[str, Any]
+) -> str:
+    """The why, wrapped paragraph by paragraph, then one line per group of
+    the files alpha wrote, in the order an install commits its groups."""
+    components = principles["components"]
+    order = [
+        "docs",
+        "chore",
+        "tooling",
+        *(f"build:{c['name']}" for c in components),
+        "ci",
+        "dependabot",
+    ]
+    workspace = {
+        path: f"{c['stack']} workspace"
+        for c in components
+        for path in c.get("workspace", [])
+    }
+    by_label: dict[str, list[str]] = {}
+    for path, group in sorted(
+        by_group.items(), key=lambda item: (order.index(item[1]), item[0])
+    ):
+        label = (
+            workspace.get(path) or _LABELS.get(group) or group.removeprefix("build:")
+        )
+        by_label.setdefault(label, []).append(path)
+    parts = [_wrap(p) for p in re.split(r"\n\s*\n", why.strip())]
+    if by_label:
+        lines = [_wrap(f"- {k}: {', '.join(v)}", "  ") for k, v in by_label.items()]
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
 
 
 def _remove_proposal(target: Path, path: str) -> None:
@@ -179,9 +243,13 @@ def _remove_proposal(target: Path, path: str) -> None:
 
 
 def commit(
-    target: Path, principles: dict[str, Any], trailers: list[str]
+    target: Path,
+    principles: dict[str, Any],
+    trailers: list[str],
+    body: str | None = None,
 ) -> tuple[list[str], list[str]]:
-    """Commit what `alpha apply` or `alpha update` wrote, in groups, then
+    """Commit what `alpha apply` or `alpha update` wrote, an install or an
+    adoption in groups and an update in one commit whose body is `body`, then
     record the render as alpha's base for the next update."""
     state_file = target / UPDATE_STATE
     if not state_file.is_file():
@@ -197,26 +265,27 @@ def commit(
             f"{state_file} is unreadable. Delete it and {target / PROPOSALS}, "
             f"then run alpha update {target} again."
         ) from None
+    in_groups = state.get("kind") in ("new", "adopt")
+    if in_groups and body is not None:
+        raise GenerateError(
+            "--body is for an update's one commit; an install or adoption commits "
+            "in groups"
+        )
+    if not in_groups and (body is None or not body.strip()):
+        raise GenerateError(
+            "an update's commit needs --body '<why>': say why the change was made"
+        )
     _check_identity(target, "commit")
 
     def paths_of(group: str) -> list[str]:
         return sorted(p for p, g in by_group.items() if g == group)
 
     scopes = [str(s) for s in principles.get("git", {}).get("scopes", [])]
-    adopting = state.get("kind") in ("new", "adopt")
     # Captured or tightened baselines are alpha's writes too.
     baselines = [BASELINE_DIR] if (target / BASELINE_DIR).is_dir() else []
     groups: list[tuple[str, list[str]]] = [
-        (
-            _DOCS_SUBJECT if adopting else "docs: Update the docs",
-            paths_of("docs"),
-        ),
-        (
-            _CLAUDE_SUBJECT
-            if adopting
-            else "chore: Update Claude Code rules and settings",
-            [*paths_of("chore"), *baselines, PROJECT_JSON],
-        ),
+        (_DOCS_SUBJECT, paths_of("docs")),
+        (_CLAUDE_SUBJECT, [*paths_of("chore"), *baselines, PROJECT_JSON]),
         (_TOOLING_SUBJECT, paths_of("tooling")),
     ]
     notes: list[str] = []
@@ -251,16 +320,21 @@ def commit(
         elif c["name"] in new_components:
             groups.append((_build_subject(c, scopes), [c["path"], *own]))
         else:
-            groups.append((_update_subject(c["name"], scopes), own))
+            groups.append((_adopted_subject(c["name"], scopes), own))
     groups += [
-        (_CI_SUBJECT if adopting else "ci: Update the CI checks", paths_of("ci")),
-        (
-            _DEPENDABOT_SUBJECT
-            if adopting
-            else "ci: Update the dependency update schedule",
-            paths_of("dependabot"),
-        ),
+        (_CI_SUBJECT, paths_of("ci")),
+        (_DEPENDABOT_SUBJECT, paths_of("dependabot")),
     ]
+    if not in_groups:
+        assert body is not None  # refused above when missing
+        # One commit: a group alone may not build, such as a workspace's root
+        # Cargo.toml listing a new member before that member's files.
+        message = (
+            f"{_update_subject(new_components)}\n\n"
+            f"{_update_body(body, by_group, principles)}"
+        )
+        staged = list(dict.fromkeys(p for _, paths in groups for p in paths))
+        groups = [(message, staged)]
     hashes = _commit_groups(target, [g for g in groups if g[1]], trailers, "commit")
 
     for path, recorded in sorted(conflicts.items()):
