@@ -551,7 +551,9 @@ def _plan(given: Path) -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
     if not problems:
-        print("ok: every path and task reference in the plan checks out")
+        print(
+            "ok: every path, task reference and commit subject in the plan checks out"
+        )
     return 1 if problems else 0
 
 

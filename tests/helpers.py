@@ -291,6 +291,14 @@ EXISTING: dict[str, str] = {
 }
 
 
+def place_commit_hook(root: Path) -> None:
+    """alpha's commit-msg hook, with what it imports, where a project has it."""
+    hooks = root / ".claude/alpha/hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    for name in ("commit_msg.py", "_common.py"):
+        shutil.copy(PLUGIN_ROOT / "project-files/hooks" / name, hooks / name)
+
+
 def existing_repo(target: Path, files: dict[str, str] | None = None) -> Path:
     """A committed repo alpha didn't make, on main."""
     target.mkdir(parents=True, exist_ok=True)
