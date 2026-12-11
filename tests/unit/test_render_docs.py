@@ -301,6 +301,22 @@ def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
     assert others and all(r.endswith(f"| {TODAY.isoformat()} |") for r in others)
 
 
+def test_R12_2_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
+    on = render(load(tmp_path / "on"))["CONTRIBUTING.md"]
+    assert (
+        "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
+        "against origin/main: it runs the coverage of each component the gate "
+        "covers (`api`"
+    ) in on
+    assert "diff-cover is pinned in `mise.toml`, with the uv" in on
+
+    def no_gate(data: dict[str, Any]) -> None:
+        data["testing"]["diff_coverage"] = 0
+
+    off = render(load(tmp_path / "off", no_gate))["CONTRIBUTING.md"]
+    assert "coverage:diff" not in off
+
+
 def test_dependencies_md_dates_each_row_in_full(tmp_path: Path):
     md = render(load(tmp_path))["docs/alpha/dependencies.md"]
     assert f"| pytest | api | Test runner | {TODAY.isoformat()} |" in md

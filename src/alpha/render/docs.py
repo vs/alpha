@@ -14,7 +14,7 @@ from alpha.answers import (
 from alpha.recipes import OPTIONAL_STEPS, check_commands
 from alpha.registry import Registry, default_registry
 from alpha.render import area_docs
-from alpha.render.ci import WORKFLOW
+from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
 from alpha.repo_checks import CI_STEPS, RepoCheck, repo_checks
 
@@ -378,6 +378,24 @@ def _check_row(c: RepoCheck) -> str:
     return row(c.id, what, runs)
 
 
+def _coverage_diff(a: Answers, principles: dict[str, Any]) -> list[str]:
+    """How to run `ci:diff-coverage` locally, when a component has the gate."""
+    gated = [
+        f"`{c['name']}`"
+        for c in principles["components"]
+        if diff_coverage_gated(a.book().get(c["stack"]), principles["testing"])
+    ]
+    if not gated:
+        return []
+    return [
+        "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
+        "against origin/main: it runs the coverage of each component the gate "
+        f"covers ({', '.join(gated)}), then diff-cover on the changed lines. "
+        "diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.",
+        "",
+    ]
+
+
 CHAINED_COMMIT_MSG = 'sh .claude/alpha/githooks/commit-msg "$1"'
 CHAIN_BEGIN = "# alpha:begin"
 CHAIN_END = "# alpha:end"
@@ -462,6 +480,7 @@ def _contributing(
         "|---|---|---|",
         *(_check_row(c) for c in checks),
         "",
+        *_coverage_diff(a, principles),
         "## Commit convention",
         "",
         f"{a.git.convention.capitalize()} commits: `type(scope): description`.",
