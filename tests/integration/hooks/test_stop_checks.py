@@ -1479,6 +1479,22 @@ def test_R13_1_failures_are_not_cached(project: Project) -> None:
     assert len(calls(project)) == 1
 
 
+def test_a_component_failure_cached_by_an_older_kit_reruns(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    assert run(project).stdout == ""
+    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    data = json.loads(cache.read_text())
+    data["api"]["problems"] = ["api: typecheck failed (old):\nboom"]
+    cache.write_text(json.dumps(data))
+    proc = run(project)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    assert marks(project, "t.marker") == 2
+    assert json.loads(cache.read_text())["api"]["problems"] == []
+
+
 def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
     project.set_commands("api", typecheck=FAIL)
     commit_all(project)

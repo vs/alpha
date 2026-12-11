@@ -411,7 +411,7 @@ def command_problems(
     deadline: float,
     keys: tuple[str, ...],
 ) -> list[str]:
-    """Run the component's steps named by `keys`, reusing the last result
+    """Run the component's steps named by `keys`, reusing the last pass
     while its files and commands are unchanged. The test suite on its own
     (`TESTS`) is remembered apart from the Stop checks. Both remember only a
     pass: a failure can come from outside the files the key hashes (a
@@ -423,9 +423,8 @@ def command_problems(
     name = component_label(comp)
     slot = f"test:{name}" if keys == TESTS else name
     key = steps_key(root, comp, principles, steps)
-    cached = cached_problems(root, slot, key)
-    if cached is not None:
-        return [mark_cached(p) for p in cached]
+    if cached_problems(root, slot, key) == []:
+        return []
     alone = keys == TESTS
     problems, complete = run_steps(
         comp, steps, root, deadline, TESTS_LIMIT if alone else TIMEOUT
