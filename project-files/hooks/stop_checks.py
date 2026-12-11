@@ -928,10 +928,23 @@ def numbered(problems: list[str]) -> str:
     return "\n".join(f"{n}. {p}" for n, p in enumerate(problems, start=1))
 
 
+def stop_problems(
+    root: Path, principles: dict[str, Any], changed: list[str], base: str | None
+) -> tuple[list[str], list[str]]:
+    """The main session's Stop checks on the checkout: the secrets found,
+    which block every time, and every other problem."""
+    secrets = secret_problems(root, principles, changed, base) if changed else []
+    others = [
+        *(find_problems(root, principles, changed, base) if changed else []),
+        *(folder_problem(f) for f in untracked(root, principles)[1]),
+    ]
+    return secrets, others
+
+
 def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoReturn:
     """Check the files the subagent edited. A run's orchestrator gets the
-    checks the main session's Stop leaves to it in the run's worktree: every
-    changed file, the component commands included."""
+    main session's Stop checks, which that Stop leaves to it in the run's
+    worktree."""
     orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
     base = session_base(root)
@@ -939,34 +952,43 @@ def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoRetur
     mine = changed if orchestrator else [f for f in changed if f in files]
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
-    secrets = secret_problems(root, principles, mine, base) if mine else []
-    problems = secrets
-    if mine and orchestrator:
-        problems = secrets + find_problems(root, principles, changed, base)
+    if orchestrator:
+        secrets, others = stop_problems(root, principles, changed, base)
     elif mine:
+        secrets = secret_problems(root, principles, mine, base)
         found = find_problems(root, principles, changed, base, run_commands=False)
-        problems = secrets + [p for p in found if any(f in p for f in mine)]
-        problems += repo_check_problems(
-            root, principles, mine, time.monotonic() + BUDGET
-        )
+        others = [p for p in found if any(f in p for f in mine)]
+        others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
+    else:
+        secrets, others = [], []
+    problems = secrets + others
     if not problems:
         record.unlink(missing_ok=True)
         counter.unlink(missing_ok=True)
         sys.exit(0)
     listing = numbered(problems)
-    listing += f"\nYou edited {', '.join(mine)}. " + (
-        "Fix them; you are this run's main session."
-        if orchestrator
-        else "Fix the problems in those files only; report the rest to the main "
-        "session."
-    )
+    if orchestrator:
+        listing += (
+            f"\nThe run's worktree changed {', '.join(mine)}. " if mine else "\n"
+        ) + "Fix them; you are this run's main session."
+    else:
+        listing += (
+            f"\nYou edited {', '.join(mine)}. Fix the problems in those files "
+            "only; report the rest to the main session."
+        )
     if secrets:
         block(listing)
     count = read_count(counter)
     if count >= MAX_BLOCKS:
         write_count(counter, 0)
         flag(
-            "alpha: a subagent's checks still fail after 3 attempts, so it "
+            "alpha: the run's orchestrator still fails its checks after 3 "
+            "attempts, so it stopped. Nothing checks this worktree at Stop while "
+            "the run's heartbeat is there, and before main the merge guard asks "
+            "only for a review and a test pass, so fix them in this worktree "
+            f"before the run ends:\n{listing}"
+            if orchestrator
+            else "alpha: a subagent's checks still fail after 3 attempts, so it "
             "stopped; the main session's Stop still checks them before the "
             f"turn ends:\n{listing}"
         )
@@ -999,12 +1021,8 @@ def main() -> None:
     base = session_base(root)
     changed = changed_since(root, base, principles)
     counter = _common.state_path(root, "stop-blocks")
-    secrets = secret_problems(root, principles, changed, base) if changed else []
-    problems = [
-        *secrets,
-        *(find_problems(root, principles, changed, base) if changed else []),
-        *(folder_problem(f) for f in untracked(root, principles)[1]),
-    ]
+    secrets, others = stop_problems(root, principles, changed, base)
+    problems = secrets + others
     accepted = _common.state_path(root, "stop-accepted")
     if not problems:
         write_count(counter, 0)

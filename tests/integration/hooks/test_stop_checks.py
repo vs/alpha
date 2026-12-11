@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import _common
@@ -873,13 +874,19 @@ def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
-def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+def run_worktree(project: Project) -> Path:
+    """An autopilot run's worktree whose orchestrator is `abc`: a failing
+    typecheck, a changed source file and test. Returns the heartbeat."""
     project.set_commands("api", typecheck=FAIL)
     project.write(".gitignore", ".claude/alpha/notes/\n")
     commit_all(project)
     project.write("api/src/a.py", "x\n")
     project.write("api/tests/test_a.py", "x\n")
-    heartbeat = project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    return project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+
+
+def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+    heartbeat = run_worktree(project)
     ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
 
     def skip_line(slug: str) -> str:
@@ -902,11 +909,15 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
     text = reason(subagent_stop(project, "abc"))  # the orchestrator edited nothing
     assert "api: typecheck failed" in text
     assert text.endswith(
-        "You edited api/src/a.py, api/tests/test_a.py. Fix them; you are this "
-        "run's main session."
+        "The run's worktree changed api/src/a.py, api/tests/test_a.py. Fix them; "
+        "you are this run's main session."
     )
     proc = subagent_stop(project, "other")
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    project.write("api/.venv/pyvenv.cfg", "home = /usr\n")
+    text = reason(subagent_stop(project, "abc"))
+    assert "untracked dependency folder api/.venv: delete it or ignore it" in text
+    shutil.rmtree(project.root / "api" / ".venv")
 
     heartbeat.write_text("")  # written before the agent ID came back
     assert skipped(run(project), "2026-12-11-demo")
@@ -915,6 +926,26 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
 
     heartbeat.unlink()
     assert "api: typecheck failed" in reason(run(project))
+
+
+def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
+    project: Project,
+) -> None:
+    run_worktree(project)
+    for _ in range(3):
+        reason(subagent_stop(project, "abc"))
+    proc = subagent_stop(project, "abc")
+    out = json.loads(proc.stdout)
+    assert "decision" not in out
+    message = out["systemMessage"]
+    assert message.startswith(
+        "alpha: the run's orchestrator still fails its checks after 3 attempts, "
+        "so it stopped. Nothing checks this worktree at Stop while the run's "
+        "heartbeat is there, and before main the merge guard asks only for a "
+        "review and a test pass, so fix them in this worktree before the run "
+        "ends:\n1. api: typecheck failed"
+    )
+    assert "the main session's Stop still checks them" not in message
 
 
 MIGRATION = "api/migrations/versions/0001_init.sql"
