@@ -187,9 +187,10 @@ def test_R12_2_diff_coverage_runs_from_mise(tmp_path: Path):
     assert diff_cover is not None and uv is not None
     out = rendered_with(tmp_path / "gated", {})
     data = tomllib.loads(out["mise.toml"])
-    # mise's pipx backend installs with uv, or pipx: neither may be there.
+    # mise's pipx backend installs with uv, or pipx: neither may be there. It
+    # looks uv up by the `uv` key, which also overrides a global `uv` pin.
     assert data["tools"]["pipx:diff-cover"] == diff_cover.version == "11.0.1"
-    assert data["tools"][uv.mise] == uv.version
+    assert data["tools"]["uv"] == uv.version
     tasks = data["tasks"]
     jobs = yaml.safe_load(out[WORKFLOW])["jobs"]
     for name, report in (("api", "coverage.xml"), ("web", "coverage/cobertura")):
@@ -231,7 +232,7 @@ def test_R12_2_diff_coverage_runs_from_mise(tmp_path: Path):
     data = tomllib.loads(off["mise.toml"])
     assert not [t for t in data["tasks"] if t.startswith("coverage:")]
     assert "pipx:diff-cover" not in data["tools"]
-    assert uv.mise not in data["tools"]
+    assert "uv" not in data["tools"]
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):
