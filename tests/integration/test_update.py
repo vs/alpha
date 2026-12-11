@@ -430,8 +430,11 @@ def test_update_refuses_while_an_update_awaits_commit(tmp_path: Path, git_env: N
     data["agent_workflow"]["extra_risk_paths"].append("infra/**")
     save(target, data)
     apply.write(target, plan(target))
-    with pytest.raises(GenerateError, match="An update is waiting for alpha commit"):
+    with pytest.raises(
+        GenerateError, match="An update is waiting for alpha commit"
+    ) as e:
         plan(target)
+    assert f"run alpha commit {target} (an update needs --body '<why>')" in str(e.value)
     assert (target / UPDATE_STATE).is_file()
     assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
 
@@ -582,6 +585,7 @@ def test_R11_4_an_update_is_one_commit_that_builds(tmp_path: Path, git_env: None
         (["vm", "db"], "chore: Add the vm and db components"),
         (["vm", "db", "ui"], "chore: Add the vm, db and ui components"),
         (["ingestion", "reporting", "scheduler"], "chore: Add 3 components"),
+        (["inventory-reconciliation-services"], "chore: Add 1 component"),
         ([], "chore: Update alpha's files"),
     ],
 )
@@ -642,6 +646,62 @@ def test_R11_4_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
         f"{WHY}\n\n- rust workspace: clippy.toml",
     )
     assert git(tmp_path, "status", "--porcelain") == ""
+
+
+def test_R11_4_a_new_component_lands_while_the_principles_conflict(
+    tmp_path: Path, git_env: None
+):
+    """With docs/alpha/principles.toml left unmerged, the principles on disk
+    don't list the new component; its files still go in the one commit."""
+    target = generated_repo(tmp_path, SCENARIO)
+    principles = target / "docs/alpha/principles.toml"
+    lines = principles.read_text().splitlines(keepends=True)
+    last = max(i for i, line in enumerate(lines) if line.startswith("[[components]]"))
+    after = next(
+        i
+        for i in range(last + 1, len(lines))
+        if lines[i].startswith("[") and not lines[i].startswith(("[components", "[[c"))
+    )
+    lines[after - 1] = "# mine\n"  # where alpha writes the new component's table
+    principles.write_text("".join(lines))
+    commit(target, "docs: Note the components")
+    data = answers(target)
+    clone_component(data, "api", "vm", "vm")
+    save(target, data)
+    p = plan(target)
+    assert kinds(p)["docs/alpha/principles.toml"] == "conflict"
+    apply.write(target, p)
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1
+    changed = git(target, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert "vm/pyproject.toml" in changed
+    assert "- vm" in group_labels(message_of(target)[1])
+    assert notes == [
+        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
+        ".claude/alpha/state/update/docs/alpha/principles.toml)."
+    ]
+    assert git(target, "status", "--porcelain") == ""
+
+
+def test_R11_4_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    why = (
+        "Two deploy scripts broke staging:\n"
+        "- the first one\n"
+        "* the second one, whose description runs long enough to need a wrap\n"
+        "  at 72"
+    )
+    gitops.commit(target, load_project_principles(target), [], why)
+    assert message_of(target)[1].split("\n\n")[0] == (
+        "Two deploy scripts broke staging:\n"
+        "- the first one\n"
+        "* the second one, whose description runs long enough to need a wrap at\n"
+        "  72"
+    )
 
 
 def test_R11_4_the_body_keeps_its_paragraphs(tmp_path: Path, git_env: None):

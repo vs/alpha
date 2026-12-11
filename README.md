@@ -257,7 +257,8 @@ alpha doesn't upgrade such a project on its own. By hand, in one sitting:
 3. Run `bin/alpha apply <project>`: alpha's own files and hook entries are
    replaced, and every other file of alpha's that differs becomes a proposal
    to merge by hand. Then `bin/alpha bootstrap <project>` and
-   `bin/alpha commit <project>`.
+   `bin/alpha commit <project> --body '<why>'`: with the `installed` record
+   of step 2 this is an update, one commit that needs its why.
 4. In a repo whose own hook manager calls alpha's commit check, put
    `# alpha:begin` and `# alpha:end` lines around that call.
 

@@ -26,6 +26,7 @@ UPDATE_STATE = ".claude/alpha/state/update.json"
 PROPOSALS = ".claude/alpha/state/update"
 _MAX_DESCRIPTION = 50
 _MAX_BODY = 72
+_ITEM = ("- ", "* ")
 _LABELS = {
     "docs": "docs",
     "chore": "Claude Code",
@@ -41,7 +42,8 @@ def update_waiting(target: Path, then: str) -> str:
         "An update is waiting for alpha commit, which commits its files and "
         "records the render the next update merges against; it records the "
         "render even when the files are already committed. Merge any proposals "
-        f"in {PROPOSALS}/, run alpha commit {target}, then {then}."
+        f"in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
+        f"'<why>'), then {then}."
     )
 
 
@@ -184,7 +186,7 @@ def _update_subject(new_components: list[str]) -> str:
     names = f"{', '.join(earlier)} and {last}" if earlier else last
     description = f"Add the {names} component{'s' if earlier else ''}"
     if len(description) > _MAX_DESCRIPTION:
-        description = f"Add {len(new_components)} components"
+        description = f"Add {len(new_components)} component{'s' if earlier else ''}"
     return f"chore: {description}"
 
 
@@ -198,13 +200,25 @@ def _wrap(text: str, indent: str = "") -> str:
     )
 
 
+def _wrap_paragraph(paragraph: str) -> str:
+    """Prose joined and wrapped; a line starting with `- ` or `* ` starts an
+    item of its own, its wrapped lines indented under it."""
+    items: list[str] = []
+    for line in paragraph.splitlines():
+        if not items or line.lstrip().startswith(_ITEM):
+            items.append(line.strip())
+        else:
+            items[-1] += f" {line.strip()}"
+    return "\n".join(_wrap(i, "  " if i.startswith(_ITEM) else "") for i in items)
+
+
 def _update_body(
     why: str, by_group: Mapping[str, str], principles: dict[str, Any]
 ) -> str:
     """The why, wrapped paragraph by paragraph, then one line per group of
     the files alpha wrote, in the order an install commits its groups."""
     components = principles["components"]
-    order = [
+    known = [
         "docs",
         "chore",
         "tooling",
@@ -212,6 +226,9 @@ def _update_body(
         "ci",
         "dependabot",
     ]
+    # A component the principles on disk don't list yet (their merge is left
+    # to the user) comes after the known groups.
+    rank = {group: i for i, group in enumerate(known)}
     workspace = {
         path: f"{c['stack']} workspace"
         for c in components
@@ -219,13 +236,13 @@ def _update_body(
     }
     by_label: dict[str, list[str]] = {}
     for path, group in sorted(
-        by_group.items(), key=lambda item: (order.index(item[1]), item[0])
+        by_group.items(), key=lambda item: (rank.get(item[1], len(rank)), item[0])
     ):
         label = (
             workspace.get(path) or _LABELS.get(group) or group.removeprefix("build:")
         )
         by_label.setdefault(label, []).append(path)
-    parts = [_wrap(p) for p in re.split(r"\n\s*\n", why.strip())]
+    parts = [_wrap_paragraph(p) for p in re.split(r"\n\s*\n", why.strip())]
     if by_label:
         lines = [_wrap(f"- {k}: {', '.join(v)}", "  ") for k, v in by_label.items()]
         parts.append("\n".join(lines))
@@ -333,7 +350,9 @@ def commit(
             f"{_update_subject(new_components)}\n\n"
             f"{_update_body(body, by_group, principles)}"
         )
-        staged = list(dict.fromkeys(p for _, paths in groups for p in paths))
+        staged = list(
+            dict.fromkeys([*by_group, *(p for _, paths in groups for p in paths)])
+        )
         groups = [(message, staged)]
     hashes = _commit_groups(target, [g for g in groups if g[1]], trailers, "commit")
 
