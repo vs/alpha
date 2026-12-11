@@ -1042,7 +1042,7 @@ def test_R8_7_launcher_never_cds_into_the_run():
     progress."""
     rule = next(p for p in _launcher_section(2).split("\n\n") if "`cd`" in p)
     for part in (
-        "`alpha status --run`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
         "`git -C <worktree>`",
         "never by `cd`-ing into it",
         "a `cd` stays in the session",
@@ -1051,7 +1051,7 @@ def test_R8_7_launcher_never_cds_into_the_run():
         assert part in rule, part
 
 
-def test_R8_7_launcher_resumes_after_a_usage_limit():
+def test_R8_8_launcher_resumes_after_a_usage_limit():
     """A run died on a weekly usage limit with nothing on its ledger, and
     waited, looking stuck, until the user came back to it."""
     resume = next(
@@ -1075,8 +1075,21 @@ def test_R8_7_launcher_resumes_after_a_usage_limit():
     fallback = resume.index("no `Run: interrupted` line after it")
     assert fallback < resume.index("one-shot `CronCreate`")
     assert resume.index("one-shot `CronCreate`") < resume.index("`SendMessage`")
+    # Telling the user to run /alpha:autopilot, then taking the same branch
+    # on the run they start, would never resume a stop with no reset time.
+    later = resume.index(
+        "A later `/alpha:autopilot`, the user's or the scheduled one, resumes"
+        " as the rest of this step says, an `API error` line included"
+    )
+    assert resume.index("one-shot `CronCreate`") < later < resume.index("`SendMessage`")
+    assert "whose time hasn't passed schedules again" in resume[later:]
     stuck = resume.split("three resumes in a row")[1]
     assert "Usage-limit and API-error interruptions don't count" in stuck
+    # A stop in the final review leaves no task open, so the State decides.
+    dead = next(
+        line for line in _launcher_section(1).splitlines() if "`stopped`" in line
+    )
+    assert "names a task, or its `State:` is `interrupted`" in dead
 
 
 def test_R8_8_answered_blocks_resume_the_run():
@@ -1102,8 +1115,13 @@ def test_R8_8_answered_blocks_resume_the_run():
         for line in _autopilot_mode().splitlines()
         if line.startswith("- A rework run")
     )
-    fresh = rerun.index("a fresh `Task <N>: blocked — <why>`")
-    assert fresh < rerun.index("With no `rework` line, that commit and those lines")
+    # A task is settled only once the rework is built, never in the first
+    # docs commit.
+    idle = rerun.split("With no `rework` line")[1].split("Otherwise")[0]
+    assert "a fresh `Task <N>: blocked — <why>`" in idle
+    built = rerun.split("Otherwise")[1]
+    assert built.index("build them as above") < built.index("`Task <N>: complete`")
+    assert built.index("`Task <N>: complete`") < built.index("section 5 once")
     check = next(
         line for line in _launcher_section(1).splitlines() if "go straight" in line
     )
