@@ -413,9 +413,10 @@ def command_problems(
 ) -> list[str]:
     """Run the component's steps named by `keys`, reusing the last result
     while its files and commands are unchanged. The test suite on its own
-    (`TESTS`) is remembered apart from the Stop checks, and only when it
-    passed: a failure can come from outside the files (a service that was
-    down), so the next run tries again."""
+    (`TESTS`) is remembered apart from the Stop checks. Both remember only a
+    pass: a failure can come from outside the files the key hashes (a
+    service that was down, a stale build folder), so the next run tries
+    again."""
     steps = step_commands(comp, principles, keys)
     if not steps:
         return []
@@ -429,7 +430,7 @@ def command_problems(
     problems, complete = run_steps(
         comp, steps, root, deadline, TESTS_LIMIT if alone else TIMEOUT
     )
-    if key is not None and complete and not (alone and problems):
+    if key is not None and complete and not problems:
         store_results(root, principles, {slot: {"key": key, "problems": problems}})
     return problems
 

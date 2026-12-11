@@ -737,21 +737,16 @@ def test_fixed_findings_clear_the_accepted_set(project: Project) -> None:
 
 
 def test_unchanged_tree_reuses_command_results(project: Project) -> None:
-    fail_and_mark = (
-        "python3 -c \"open('../t.marker', 'a').write('x'); raise SystemExit(1)\""
-    )
-    project.set_commands("api", typecheck=fail_and_mark)
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
     commit_all(project)
     project.write("api/src/a.py", "x\n")
     project.write("api/tests/test_a.py", "x\n")
-    first = reason(run(project))
-    second = reason(run(project))
-    assert "api: typecheck failed" in first
-    assert second.replace(f" {stop_checks.CACHED}", "").replace("2 of", "1 of") == first
+    assert run(project).stdout == ""
+    assert run(project).stdout == ""
     marker = project.root / "t.marker"
     assert marker.read_text() == "x"
     project.write("api/src/a.py", "y\n")
-    reason(run(project))
+    assert run(project).stdout == ""
     assert marker.read_text() == "xx"
 
 
@@ -1450,6 +1445,40 @@ def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> No
     assert set(json.loads(cache.read_text())) == {"api"}
 
 
+def test_R13_1_failures_are_not_cached(project: Project) -> None:
+    ready = project.root / ".claude" / "alpha" / "state" / "ready"
+    fails_until_ready = (
+        'python3 -c "import os; raise SystemExit(0 if os.path.exists('
+        "'../.claude/alpha/state/ready') else 1)\""
+    )
+    project.set_commands("api", typecheck=fails_until_ready)
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    assert "api: typecheck failed" in reason(run(project))
+    ready.write_text("")  # outside the files the key hashes
+    proc = run(project)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    assert run(project).stdout == ""
+    assert run(project).stdout == ""
+    assert marks(project, "t.marker") == 1
+    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    assert "api" in json.loads(cache.read_text())
+
+    enable_repo_checks(project, "typos")
+    project.write("README.md", "hello\n")
+    env = fake_mise(project, code=2)
+    first = reason(run_with(project, env))
+    second = reason(run_with(project, env))
+    assert "repo check typos failed" in first and "[cached" not in first
+    assert f"repo check typos failed (mise run check:typos) {stop_checks.CACHED}" in (
+        second
+    )
+    assert len(calls(project)) == 1
+
+
 def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
     project.set_commands("api", typecheck=FAIL)
     commit_all(project)
@@ -1460,10 +1489,8 @@ def test_a_repeated_block_says_which_results_are_cached(project: Project) -> Non
     assert "cached" not in first
     second = reason(run(project))
     assert second.startswith("alpha checks before stopping (attempt 2 of 3):\n")
-    assert (
-        "api: typecheck failed (" + FAIL + ") [cached: nothing it reads changed "
-        "since this result; it reruns when a file it reads changes]"
-    ) in second
+    assert "api: typecheck failed (" + FAIL + ")" in second
+    assert "[cached" not in second
 
 
 def test_a_test_pass_recorded_during_a_stop_survives_it(
