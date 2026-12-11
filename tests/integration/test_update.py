@@ -1255,6 +1255,22 @@ def test_R4_1_only_per_component_rows_are_proposed():
         ("vm", ["vm/src/record/**"], ["docs/guidelines/vm.md"]),
         ("vm", ["vm/build.rs"], ["docs/vm/build.md", "docs/build.md"]),
     ]
+    same_paths = [
+        DocMapping(("model/Cargo.toml",), ("docs/guidelines/model.md",)),
+        DocMapping(("model/Cargo.toml",), ("docs/model/deps.md",)),
+        DocMapping(("vm/Cargo.toml", "model/Cargo.toml"), ("docs/specification.md",)),
+    ]
+    assert apply.docs_rows(same_paths, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/Cargo.toml"], ["docs/guidelines/vm.md"]),
+        ("vm", ["vm/Cargo.toml"], ["docs/vm/deps.md"]),
+    ]
+    one_saved = [
+        *same_paths,
+        DocMapping(("vm/Cargo.toml",), ("docs/guidelines/vm.md",)),
+    ]
+    assert apply.docs_rows(one_saved, folders, {"vm": "vm"}) == [
+        ("vm", ["vm/Cargo.toml"], ["docs/vm/deps.md"]),
+    ]
 
 
 def test_R7_1_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):

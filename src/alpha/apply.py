@@ -392,9 +392,9 @@ def docs_rows(
 ) -> list[tuple[str, list[str], list[str]]]:
     """Each new component's copy of a docs-map row of one existing component
     (`folders`, by name): every path in that component's folder and a doc
-    that names it, as a folder or a file stem. A row whose paths the map
-    already has is left out."""
-    mapped = {path for m in mappings for path in m.paths}
+    that names it, as a folder or a file stem. A row whose paths and docs
+    the map already has is left out."""
+    mapped = {(path, doc) for m in mappings for path in m.paths for doc in m.docs}
     rows: list[tuple[str, list[str], list[str]]] = []
     for m in mappings:
         owners = {_owner(path, folders) for path in m.paths}
@@ -406,7 +406,8 @@ def docs_rows(
             docs = [_renamed(doc, owner, name) for doc in m.docs]
             paths = [prefixed(folder, path[cut:]) for path in m.paths]
             row = (name, paths, docs)
-            if docs != list(m.docs) and not set(paths) <= mapped and row not in rows:
+            pairs = {(path, doc) for path in paths for doc in docs}
+            if docs != list(m.docs) and not pairs <= mapped and row not in rows:
                 rows.append(row)
     return rows
 

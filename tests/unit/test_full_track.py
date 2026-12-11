@@ -396,6 +396,16 @@ def test_R8_5_execute_commits_alpha_writes_with_a_why():
     part alpha writes stopped at its commit."""
     step = next(s for s in _steps(_skill("execute")) if s.startswith("Update the docs"))
     assert '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`' in step
+    exception = step.split("Never edit that text by hand")[1]
+    for part in (
+        "isn't in the components of these principles alpha doesn't write",
+        "by hand in `docs/alpha/principles.toml`",
+        'after `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update .` and before its commit',
+        "Native and Subagents ask which apply",
+        "Autopilot queues the `decision`",
+    ):
+        assert part in exception, part
+    assert len(_skill("execute").splitlines()) <= 150
 
 
 def test_R8_5_autopilot_queues_the_new_components_principles():
