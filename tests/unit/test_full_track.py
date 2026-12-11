@@ -384,7 +384,7 @@ def test_R8_5_the_final_review_confirms_its_note():
     for step in (steps[1], steps[3]):
         for part in (
             "`git notes --ref=alpha-review show HEAD^{tree}`",
-            "once",
+            "once more",
             "from the checkout that holds the branch",
             "`Review: not recorded` with why",
         ):
@@ -571,6 +571,12 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
         "never rerun",
     ):
         assert part in cp, part
+    launch = next(s for s in _steps(cp) if s.startswith("Check that everything"))
+    assert "section 5 step 2" not in launch
+    assert (
+        "a fresh principles-reviewer from a session started in the checkout"
+        " that holds the branch, since the hook records only such a run"
+    ) in launch
     fix_check = next(
         s for s in _steps(cp) if s.startswith("Run a fresh principles-reviewer as")
     )
