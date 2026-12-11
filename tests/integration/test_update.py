@@ -293,6 +293,22 @@ def test_added_component_gets_templates_ci_and_dated_rows(
     assert "alpha bootstrap" in describe(p, target)
 
 
+def test_R12_1_a_row_the_kit_adds_later_is_dated_the_day_it_is_logged(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, "rust-cli")
+    (target / "Cargo.lock").write_text(
+        'version = 4\n\n[[package]]\nname = "insta"\nversion = "1.49.0"\n'
+    )
+    commit(target, "build: Lock insta")
+    rows = text_of(plan(target), "docs/alpha/dependencies.md").splitlines()
+    cli = [r for r in rows if r.startswith("| ") and " | cli | " in r]
+    (insta,) = [r for r in cli if r.startswith("| cargo-insta | cli |")]
+    assert insta.endswith(f"| {TODAY.isoformat()} |")
+    others = [r for r in cli if r != insta]
+    assert others and all(r.endswith("| 2026-10-19 |") for r in others)
+
+
 def test_new_component_folder_with_uncommitted_files_is_refused(
     tmp_path: Path, git_env: None
 ):

@@ -619,7 +619,7 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
 def _dependencies(
     a: Answers,
     today: date,
-    added: Mapping[str, date],
+    logged: Mapping[tuple[str, str], date],
     locked: Mapping[str, Mapping[str, str]],
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
@@ -647,7 +647,7 @@ def _dependencies(
             if dependency not in locked.get(c.name, {})
         }
         lines += [
-            row(tool, c.name, why, added.get(c.name, today).isoformat())
+            row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
             for tool, why in recipe.why.items()
             if tool not in unlocked
         ]
@@ -687,7 +687,7 @@ def render_docs(
     year: int,
     today: date,
     root: Path = Path(),
-    added: Mapping[str, date] | None = None,
+    logged: Mapping[tuple[str, str], date] | None = None,
     registry: Registry | None = None,
     locked: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, str]:
@@ -699,7 +699,7 @@ def render_docs(
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
         "docs/alpha/dependencies.md": _dependencies(
-            a, today, added or {}, locked or {}
+            a, today, logged or {}, locked or {}
         ),
     }
     optional = {

@@ -18,6 +18,7 @@ from typing import Any, cast
 
 from alpha import VERSION, adopt
 from alpha.answers import (
+    DEPENDENCY_LOG,
     PROJECT_JSON,
     Answers,
     DocMapping,
@@ -162,6 +163,22 @@ def _dates(
             out[name] = date.fromisoformat(day) if isinstance(day, str) else today
         except ValueError:
             out[name] = today
+    return out
+
+
+def _logged(log: str | None) -> dict[tuple[str, str], date]:
+    """The date the project's dependency log gives each (dependency,
+    component) row, so a row keeps its date and a row the kit adds later gets
+    the day it was logged."""
+    out: dict[tuple[str, str], date] = {}
+    for line in (log or "").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        try:
+            out[(cells[0], cells[1])] = date.fromisoformat(cells[-1])
+        except ValueError:
+            continue
     return out
 
 
@@ -502,7 +519,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         defaults,
         year,
         today,
-        dates,
+        _logged(read_text(target / DEPENDENCY_LOG)),
         registry=registry,
         locked=locked_versions(target, a, defaults),
     )
