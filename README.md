@@ -171,7 +171,9 @@ on any plan, an alpha one or your own, and walk away. A background
 orchestrator builds every task with a subagent and a reviewer each, never
 asks, and keeps the questions only you can answer, each with the choice it
 built on. `alpha status --run` tells how it's going, and whether it's still
-running. When it's done, your session asks them in one round: first what
+running. After a usage limit, the run records why it stopped and your session
+resumes it after the reset, scheduling the resume while the session stays
+open. When it's done, your session asks them in one round: first what
 changed an approved spec, then the real decisions one by one, then the
 choices it only needs you to confirm, all in one list. Your answers drive a
 rework run until the build is what you want.

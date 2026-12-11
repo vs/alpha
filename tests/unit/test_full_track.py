@@ -1036,6 +1036,85 @@ def test_R8_8_the_launcher_notifies_at_hand_back():
         assert part in launch, part
 
 
+def test_R8_7_launcher_never_cds_into_the_run():
+    """A launcher ran `cd <worktree> && git log`, the session stayed there,
+    and its Stop hook blocked the user's turns on the orchestrator's work in
+    progress."""
+    rule = next(p for p in _launcher_section(2).split("\n\n") if "`cd`" in p)
+    for part in (
+        "`alpha status --run`",
+        "`git -C <worktree>`",
+        "never by `cd`-ing into it",
+        "a `cd` stays in the session",
+        "its hooks follow it",
+    ):
+        assert part in rule, part
+
+
+def test_R8_7_launcher_resumes_after_a_usage_limit():
+    """A run died on a weekly usage limit with nothing on its ledger, and
+    waited, looking stuck, until the user came back to it."""
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted")
+    )
+    for part in (
+        "`Run: interrupted — usage limit, resets <time>`",
+        "failed notification",
+        "resume at once when that time has passed",
+        "only after the reset",
+        "one-shot `CronCreate`",
+        "`/alpha:autopilot <folder>`",
+        "fires only while this session is open",
+        "run `/alpha:autopilot` after the reset",
+        "`Run: interrupted — API error <error>: <the message it gives>`",
+        "no `Run: interrupted` line after it",
+    ):
+        assert part in resume, part
+    # The hook can miss the stop (no heartbeat ID yet, a write that failed),
+    # so the launcher records it before it acts on it.
+    fallback = resume.index("no `Run: interrupted` line after it")
+    assert fallback < resume.index("one-shot `CronCreate`")
+    assert resume.index("one-shot `CronCreate`") < resume.index("`SendMessage`")
+    stuck = resume.split("three resumes in a row")[1]
+    assert "Usage-limit and API-error interruptions don't count" in stuck
+
+
+def test_R8_8_answered_blocks_resume_the_run():
+    """`alpha status --run` stops counting a block at the next answer, since
+    the resumed run writes a fresh one; an answered round that left the
+    orchestrator idle made a blocked task look open and the loop look done."""
+    steps = _steps(_launcher_section(4))
+    write = next(s for s in steps if s.startswith("Write"))
+    for part in (
+        "`Q<n>: answered — <instruction> — rework`",
+        "numbered after the ledger's last `Q<n>`",
+    ):
+        assert part in write, part
+    resume = next(s for s in steps if s.startswith("Any `rework` line"))
+    for part in (
+        "while a task was blocked",
+        "a fresh `blocked` line",
+    ):
+        assert part in resume, part
+    assert resume.index("while a task was blocked") < resume.index("`SendMessage`")
+    rerun = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- A rework run")
+    )
+    fresh = rerun.index("a fresh `Task <N>: blocked — <why>`")
+    assert fresh < rerun.index("With no `rework` line, that commit and those lines")
+    check = next(
+        line for line in _launcher_section(1).splitlines() if "go straight" in line
+    )
+    record = next(p for p in _launcher_section(3).split("\n\n") if "Read the" in p)
+    end = next(s for s in steps if s.startswith("The loop ends"))
+    for text in (check, record, end):
+        for part in ("`Open questions:`", "`Blocked:`", "status"):
+            assert part in text, (part, text[:40])
+    assert "with no `Q<n>: answered` line" not in check
+
+
 @pytest.mark.parametrize("name", FULL_TRACK)
 def test_full_track_credits_superpowers_with_the_full_license(name: str):
     credit = re.search(r"<!--(.*?)-->", _skill(name), re.S)
