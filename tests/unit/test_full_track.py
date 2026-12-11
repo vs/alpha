@@ -311,7 +311,7 @@ def test_R8_5_checks_never_share_a_build_folder():
         "`CARGO_TARGET_DIR=<tree>/target`",
         "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
         "never shares a build folder with another checkout",
-        "`git worktree remove`",
+        "`git worktree remove --force`",
         "when the check ends",
     ):
         assert part in worktrees, part
