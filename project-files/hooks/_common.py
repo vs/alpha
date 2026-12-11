@@ -25,6 +25,7 @@ STATE_DIR = ".claude/alpha/state"
 ALPHA_DIR = ".claude/alpha"
 HOOKS_DIR = ".claude/alpha/hooks"
 NOTES_DIR = ".claude/alpha/notes"
+HEARTBEAT = f"{NOTES_DIR}/heartbeat"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 UNINSTALL = "/alpha:uninstall"
@@ -515,6 +516,25 @@ def record_agent_file(root: Path, agent_id: str, rel: str) -> None:
     if rel not in files:
         files.append(rel)
         agent_files_path(root, agent_id).write_text(json.dumps({"files": files}))
+
+
+def heartbeat_orchestrator(root: Path) -> str | None:
+    """The agent ID on the heartbeat's `orchestrator: <id>` line."""
+    try:
+        text = (root / HEARTBEAT).read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in text.splitlines():
+        name, colon, agent = line.partition(":")
+        if colon and name.strip() == "orchestrator" and agent.strip():
+            return agent.strip()
+    return None
+
+
+def newest_ledger(root: Path) -> Path | None:
+    """The newest run's ledger in this checkout, by modification time."""
+    ledgers = list((root / NOTES_DIR).glob("*/progress.md"))
+    return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
 
 
 STATE_GLOB = f"{STATE_DIR}/**"

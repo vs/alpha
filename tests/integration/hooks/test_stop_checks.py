@@ -873,6 +873,50 @@ def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
+def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+    project.set_commands("api", typecheck=FAIL)
+    project.write(".gitignore", ".claude/alpha/notes/\n")
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    heartbeat = project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
+
+    def skip_line(slug: str) -> str:
+        return (
+            f"alpha: {project.root.resolve()} is the worktree of autopilot run "
+            f"{slug}; the run's agents check their own work there. Read it with "
+            "alpha status --run or git -C, not cd."
+        )
+
+    def skipped(proc: subprocess.CompletedProcess[str], slug: str) -> bool:
+        out = json.loads(proc.stdout)
+        return (
+            proc.returncode == 0
+            and "decision" not in out
+            and out["systemMessage"] == skip_line(slug)
+        )
+
+    assert skipped(run(project), "2026-12-11-demo")
+
+    text = reason(subagent_stop(project, "abc"))  # the orchestrator edited nothing
+    assert "api: typecheck failed" in text
+    assert text.endswith(
+        "You edited api/src/a.py, api/tests/test_a.py. Fix them; you are this "
+        "run's main session."
+    )
+    proc = subagent_stop(project, "other")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+    heartbeat.write_text("")  # written before the agent ID came back
+    assert skipped(run(project), "2026-12-11-demo")
+    ledger.unlink()
+    assert skipped(run(project), "unknown")
+
+    heartbeat.unlink()
+    assert "api: typecheck failed" in reason(run(project))
+
+
 MIGRATION = "api/migrations/versions/0001_init.sql"
 
 

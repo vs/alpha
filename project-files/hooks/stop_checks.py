@@ -929,15 +929,21 @@ def numbered(problems: list[str]) -> str:
 
 
 def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoReturn:
+    """Check the files the subagent edited. A run's orchestrator gets the
+    checks the main session's Stop leaves to it in the run's worktree: every
+    changed file, the component commands included."""
+    orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
     base = session_base(root)
     changed = changed_since(root, base, principles)
-    mine = [f for f in changed if f in files] if files else []
+    mine = changed if orchestrator else [f for f in changed if f in files]
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
     secrets = secret_problems(root, principles, mine, base) if mine else []
     problems = secrets
-    if mine:
+    if mine and orchestrator:
+        problems = secrets + find_problems(root, principles, changed, base)
+    elif mine:
         found = find_problems(root, principles, changed, base, run_commands=False)
         problems = secrets + [p for p in found if any(f in p for f in mine)]
         problems += repo_check_problems(
@@ -948,9 +954,11 @@ def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoRetur
         counter.unlink(missing_ok=True)
         sys.exit(0)
     listing = numbered(problems)
-    listing += (
-        f"\nYou edited {', '.join(mine)}. Fix the problems in those files only; "
-        "report the rest to the main session."
+    listing += f"\nYou edited {', '.join(mine)}. " + (
+        "Fix them; you are this run's main session."
+        if orchestrator
+        else "Fix the problems in those files only; report the rest to the main "
+        "session."
     )
     if secrets:
         block(listing)
@@ -980,6 +988,14 @@ def main() -> None:
         if not isinstance(agent, str) or not agent:
             sys.exit(0)
         subagent_stop(root, principles, agent)
+    if (root / _common.HEARTBEAT).is_file():
+        ledger = _common.newest_ledger(root)
+        slug = "unknown" if ledger is None else ledger.parent.name
+        flag(
+            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
+            "agents check their own work there. Read it with alpha status --run "
+            "or git -C, not cd."
+        )
     base = session_base(root)
     changed = changed_since(root, base, principles)
     counter = _common.state_path(root, "stop-blocks")
