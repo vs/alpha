@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import _common
@@ -737,21 +738,16 @@ def test_fixed_findings_clear_the_accepted_set(project: Project) -> None:
 
 
 def test_unchanged_tree_reuses_command_results(project: Project) -> None:
-    fail_and_mark = (
-        "python3 -c \"open('../t.marker', 'a').write('x'); raise SystemExit(1)\""
-    )
-    project.set_commands("api", typecheck=fail_and_mark)
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
     commit_all(project)
     project.write("api/src/a.py", "x\n")
     project.write("api/tests/test_a.py", "x\n")
-    first = reason(run(project))
-    second = reason(run(project))
-    assert "api: typecheck failed" in first
-    assert second.replace(f" {stop_checks.CACHED}", "").replace("2 of", "1 of") == first
+    assert run(project).stdout == ""
+    assert run(project).stdout == ""
     marker = project.root / "t.marker"
     assert marker.read_text() == "x"
     project.write("api/src/a.py", "y\n")
-    reason(run(project))
+    assert run(project).stdout == ""
     assert marker.read_text() == "xx"
 
 
@@ -876,6 +872,80 @@ def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     edited_by(project, "a1", "api/src/x.py", "api/tests/test_x.py")
     proc = subagent_stop(project, "a1")
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+
+def run_worktree(project: Project) -> Path:
+    """An autopilot run's worktree whose orchestrator is `abc`: a failing
+    typecheck, a changed source file and test. Returns the heartbeat."""
+    project.set_commands("api", typecheck=FAIL)
+    project.write(".gitignore", ".claude/alpha/notes/\n")
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    return project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+
+
+def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+    heartbeat = run_worktree(project)
+    ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
+
+    def skip_line(slug: str) -> str:
+        return (
+            f"alpha: {project.root.resolve()} is the worktree of autopilot run "
+            f"{slug}; the run's agents check their own work there. Read it with "
+            "alpha status --run or git -C, not cd."
+        )
+
+    def skipped(proc: subprocess.CompletedProcess[str], slug: str) -> bool:
+        out = json.loads(proc.stdout)
+        return (
+            proc.returncode == 0
+            and "decision" not in out
+            and out["systemMessage"] == skip_line(slug)
+        )
+
+    assert skipped(run(project), "2026-12-11-demo")
+
+    text = reason(subagent_stop(project, "abc"))  # the orchestrator edited nothing
+    assert "api: typecheck failed" in text
+    assert text.endswith(
+        "The run's worktree changed api/src/a.py, api/tests/test_a.py. Fix them; "
+        "you are this run's main session."
+    )
+    proc = subagent_stop(project, "other")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    project.write("api/.venv/pyvenv.cfg", "home = /usr\n")
+    text = reason(subagent_stop(project, "abc"))
+    assert "untracked dependency folder api/.venv: delete it or ignore it" in text
+    shutil.rmtree(project.root / "api" / ".venv")
+
+    heartbeat.write_text("")  # written before the agent ID came back
+    assert skipped(run(project), "2026-12-11-demo")
+    ledger.unlink()
+    assert skipped(run(project), "unknown")
+
+    heartbeat.unlink()
+    assert "api: typecheck failed" in reason(run(project))
+
+
+def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
+    project: Project,
+) -> None:
+    run_worktree(project)
+    for _ in range(3):
+        reason(subagent_stop(project, "abc"))
+    proc = subagent_stop(project, "abc")
+    out = json.loads(proc.stdout)
+    assert "decision" not in out
+    message = out["systemMessage"]
+    assert message.startswith(
+        "alpha: the run's orchestrator still fails its checks after 3 attempts, "
+        "so it stopped. Nothing checks this worktree at Stop while the run's "
+        "heartbeat is there, and before main the merge guard asks only for a "
+        "review and a test pass, so fix them in this worktree before the run "
+        "ends:\n1. api: typecheck failed"
+    )
+    assert "the main session's Stop still checks them" not in message
 
 
 MIGRATION = "api/migrations/versions/0001_init.sql"
@@ -1450,6 +1520,56 @@ def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> No
     assert set(json.loads(cache.read_text())) == {"api"}
 
 
+def test_R13_1_failures_are_not_cached(project: Project) -> None:
+    ready = project.root / ".claude" / "alpha" / "state" / "ready"
+    fails_until_ready = (
+        'python3 -c "import os; raise SystemExit(0 if os.path.exists('
+        "'../.claude/alpha/state/ready') else 1)\""
+    )
+    project.set_commands("api", typecheck=fails_until_ready)
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    assert "api: typecheck failed" in reason(run(project))
+    ready.write_text("")  # outside the files the key hashes
+    proc = run(project)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    assert run(project).stdout == ""
+    assert run(project).stdout == ""
+    assert marks(project, "t.marker") == 1
+    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    assert "api" in json.loads(cache.read_text())
+
+    enable_repo_checks(project, "typos")
+    project.write("README.md", "hello\n")
+    env = fake_mise(project, code=2)
+    first = reason(run_with(project, env))
+    second = reason(run_with(project, env))
+    assert "repo check typos failed" in first and "[cached" not in first
+    assert f"repo check typos failed (mise run check:typos) {stop_checks.CACHED}" in (
+        second
+    )
+    assert len(calls(project)) == 1
+
+
+def test_a_component_failure_cached_by_an_older_kit_reruns(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    assert run(project).stdout == ""
+    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    data = json.loads(cache.read_text())
+    data["api"]["problems"] = ["api: typecheck failed (old):\nboom"]
+    cache.write_text(json.dumps(data))
+    proc = run(project)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    assert marks(project, "t.marker") == 2
+    assert json.loads(cache.read_text())["api"]["problems"] == []
+
+
 def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
     project.set_commands("api", typecheck=FAIL)
     commit_all(project)
@@ -1460,10 +1580,8 @@ def test_a_repeated_block_says_which_results_are_cached(project: Project) -> Non
     assert "cached" not in first
     second = reason(run(project))
     assert second.startswith("alpha checks before stopping (attempt 2 of 3):\n")
-    assert (
-        "api: typecheck failed (" + FAIL + ") [cached: nothing it reads changed "
-        "since this result; it reruns when a file it reads changes]"
-    ) in second
+    assert "api: typecheck failed (" + FAIL + ")" in second
+    assert "[cached" not in second
 
 
 def test_a_test_pass_recorded_during_a_stop_survives_it(

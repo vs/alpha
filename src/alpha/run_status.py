@@ -31,7 +31,7 @@ class RunError(Exception):
 class Ledger:
     plan: str
     complete: frozenset[str]
-    blocked: dict[str, str]
+    blocked: dict[str, str]  # only the tasks blocked now
     questions: list[str]  # the open ones, as written
     interrupted: str | None  # the step, when the last Run: line says interrupted
 
@@ -57,15 +57,27 @@ class Run:
 
 
 def read_ledger(text: str) -> Ledger:
+    """The ledger is append-only, so a line supersedes the ones above it: a
+    task's `complete` line ends its block, and an answer ends every block,
+    since the resumed run writes a fresh `blocked` line for a task still
+    blocked."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     runs = _RUN.findall(text)
+    blocked: dict[str, str] = {}
+    for line in text.splitlines():
+        if complete := _COMPLETE.match(line):
+            blocked.pop(complete[1], None)
+        elif block := _BLOCKED.match(line):
+            blocked[block[1]] = block[2]
+        elif _ANSWERED.match(line):
+            blocked.clear()
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
         else "",
         complete=frozenset(_COMPLETE.findall(text)),
-        blocked=dict(_BLOCKED.findall(text)),
+        blocked=blocked,
         questions=[line for line, n in _QUESTION.findall(text) if n not in answered],
         interrupted=(runs[-1][1] or "a step it didn't name")
         if runs and runs[-1][0] == "interrupted"
@@ -105,16 +117,20 @@ def describe(run: Run, now: float) -> str:
     if run.tasks is None:
         lines += ["Tasks: unknown, the plan can't be read", "Current: unknown"]
     else:
-        ids = [n for n, _ in run.tasks]
-        done = sum(n in ledger.complete for n in ids)
-        blocked = sum(n in ledger.blocked for n in ids)
+        planned = [t for t in run.tasks if not t[0].startswith("R")]
+        rework = [t for t in run.tasks if t[0].startswith("R")]
+        done = sum(n in ledger.complete for n, _ in planned)
+        blocked = sum(n in ledger.blocked for n, _ in planned)
         lines.append(
-            f"Tasks: {done} of {len(ids)} complete"
+            f"Tasks: {done} of {len(planned)} complete"
             + (f", {blocked} blocked" if blocked else "")
         )
+        if rework:
+            redone = sum(n in ledger.complete for n, _ in rework)
+            lines.append(f"Rework: {redone} of {len(rework)} complete")
         left = [
             (n, name)
-            for n, name in run.tasks
+            for n, name in planned + rework
             if n not in ledger.complete and n not in ledger.blocked
         ]
         lines.append(

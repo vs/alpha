@@ -293,6 +293,30 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def test_R8_5_checks_never_share_a_build_folder():
+    """A run checked one commit alone in a temporary worktree that shared
+    the real tree's Cargo target folder; once it was deleted, the real
+    tree's build failed on a build script that kept the deleted path."""
+    checkpoints = _skill("execute").split("**Checkpoints.**")[1].split("\n\n")[0]
+    for part in (
+        "each task's commit was checked when it was made",
+        "doesn't check earlier commits again in a separate tree",
+    ):
+        assert part in checkpoints, part
+    worktrees = _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
+    for part in (
+        "throwaway worktree for checking one commit",
+        "temporary folder",
+        "its own build output",
+        "`CARGO_TARGET_DIR=<tree>/target`",
+        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+        "never shares a build folder with another checkout",
+        "`git worktree remove --force`",
+        "when the check ends",
+    ):
+        assert part in worktrees, part
+
+
 def test_R8_5_the_build_log_outlives_the_ledger():
     """The ledger is gitignored: deleting it without the build log loses
     every ruling's reason and cost."""
@@ -1034,6 +1058,103 @@ def test_R8_8_the_launcher_notifies_at_hand_back():
         "push turned on in `/config`",
     ):
         assert part in launch, part
+
+
+def test_R8_7_launcher_never_cds_into_the_run():
+    """A launcher ran `cd <worktree> && git log`, the session stayed there,
+    and its Stop hook blocked the user's turns on the orchestrator's work in
+    progress."""
+    rule = next(p for p in _launcher_section(2).split("\n\n") if "`cd`" in p)
+    for part in (
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
+        "`git -C <worktree>`",
+        "never by `cd`-ing into it",
+        "a `cd` stays in the session",
+        "its hooks follow it",
+    ):
+        assert part in rule, part
+
+
+def test_R8_8_launcher_resumes_after_a_usage_limit():
+    """A run died on a weekly usage limit with nothing on its ledger, and
+    waited, looking stuck, until the user came back to it."""
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted")
+    )
+    for part in (
+        "`Run: interrupted — usage limit, resets <time>`",
+        "failed notification",
+        "resume at once when that time has passed",
+        "only after the reset",
+        "one-shot `CronCreate`",
+        "`/alpha:autopilot <folder>`",
+        "fires only while this session is open",
+        "run `/alpha:autopilot` after the reset",
+        "`Run: interrupted — API error <error>: <the message it gives>`",
+        "no `Run: interrupted` line after it",
+    ):
+        assert part in resume, part
+    # The hook can miss the stop (no heartbeat ID yet, a write that failed),
+    # so the launcher records it before it acts on it.
+    fallback = resume.index("no `Run: interrupted` line after it")
+    assert fallback < resume.index("one-shot `CronCreate`")
+    assert resume.index("one-shot `CronCreate`") < resume.index("`SendMessage`")
+    # Telling the user to run /alpha:autopilot, then taking the same branch
+    # on the run they start, would never resume a stop with no reset time.
+    later = resume.index(
+        "A later `/alpha:autopilot`, the user's or the scheduled one, resumes"
+        " as the rest of this step says, an `API error` line included"
+    )
+    assert resume.index("one-shot `CronCreate`") < later < resume.index("`SendMessage`")
+    assert "whose time hasn't passed schedules again" in resume[later:]
+    stuck = resume.split("three resumes in a row")[1]
+    assert "Usage-limit and API-error interruptions don't count" in stuck
+    # A stop in the final review leaves no task open, so the State decides.
+    dead = next(
+        line for line in _launcher_section(1).splitlines() if "`stopped`" in line
+    )
+    assert "names a task, or its `State:` is `interrupted`" in dead
+
+
+def test_R8_8_answered_blocks_resume_the_run():
+    """`alpha status --run` stops counting a block at the next answer, since
+    the resumed run writes a fresh one; an answered round that left the
+    orchestrator idle made a blocked task look open and the loop look done."""
+    steps = _steps(_launcher_section(4))
+    write = next(s for s in steps if s.startswith("Write"))
+    for part in (
+        "`Q<n>: answered — <instruction> — rework`",
+        "numbered after the ledger's last `Q<n>`",
+    ):
+        assert part in write, part
+    resume = next(s for s in steps if s.startswith("Any `rework` line"))
+    for part in (
+        "while a task was blocked",
+        "a fresh `blocked` line",
+    ):
+        assert part in resume, part
+    assert resume.index("while a task was blocked") < resume.index("`SendMessage`")
+    rerun = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- A rework run")
+    )
+    # A task is settled only once the rework is built, never in the first
+    # docs commit.
+    idle = rerun.split("With no `rework` line")[1].split("Otherwise")[0]
+    assert "a fresh `Task <N>: blocked — <why>`" in idle
+    built = rerun.split("Otherwise")[1]
+    assert built.index("build them as above") < built.index("`Task <N>: complete`")
+    assert built.index("`Task <N>: complete`") < built.index("section 5 once")
+    check = next(
+        line for line in _launcher_section(1).splitlines() if "go straight" in line
+    )
+    record = next(p for p in _launcher_section(3).split("\n\n") if "Read the" in p)
+    end = next(s for s in steps if s.startswith("The loop ends"))
+    for text in (check, record, end):
+        for part in ("`Open questions:`", "`Blocked:`", "status"):
+            assert part in text, (part, text[:40])
+    assert "with no `Q<n>: answered` line" not in check
 
 
 @pytest.mark.parametrize("name", FULL_TRACK)
