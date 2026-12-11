@@ -99,9 +99,12 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Paths and references.",
         "Outside facts.",
         "Run needs.",
+        "First reader.",
+        "Text checks.",
     ]
     paths = review.split("**Paths and references.**")[1].split("\n")[0]
     assert "plan check <folder>" in paths and "`ok:`" in paths
+    assert "commit-msg hook" in paths
     steps = next(s for s in _steps(text) if s.startswith("Write each step"))
     for part in (
         "a new test file included",
@@ -122,6 +125,51 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     mode = text.split("## 4. ")[1].split("\n## ")[0]
     for part in ("a new worktree", "this checkout", "Autopilot always", "trunk-based"):
         assert part in mode, part
+
+
+def _self_review_check(name: str) -> str:
+    review = _skill("plan").split("## 3. Self-review")[1].split("\n## ")[0]
+    return review.split(f"**{name}**")[1].split("\n")[0]
+
+
+def test_R8_4_the_plan_self_review_runs_the_text_checks():
+    check = _self_review_check("Text checks.")
+    for part in (
+        "`[[repo_checks]]`",
+        'id = "typos"',
+        'id = "markdown"',
+        "`mise exec -- typos <folder>/plan.md`",
+        "`mise exec -- rumdl check <folder>/plan.md`",
+        "every finding",
+    ):
+        assert part in check, part
+
+
+def test_R8_4_each_item_lands_with_its_first_reader():
+    check = _self_review_check("First reader.")
+    for part in (
+        "field",
+        "function",
+        "type",
+        "export",
+        "non-test code",
+        "`dead_code`",
+        "first task that reads it",
+        "Files",
+    ):
+        assert part in check, part
+
+
+def test_R8_3_brainstorm_runs_the_text_checks_before_approval():
+    text = _skill("brainstorm")
+    approve = next(s for s in _steps(text) if s.startswith("Get the user's approval"))
+    commit = approve.index("commit")
+    for part in (
+        "`[[repo_checks]]`",
+        "`mise exec -- typos <folder>/research.md <folder>/specification.md`",
+        "`mise exec -- rumdl check <folder>/research.md <folder>/specification.md`",
+    ):
+        assert 0 <= approve.find(part) < commit, part
 
 
 def test_R8_4_every_tool_a_step_runs_is_checked():
