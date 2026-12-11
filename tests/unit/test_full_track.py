@@ -364,6 +364,31 @@ def test_R8_5_checks_never_share_a_build_folder():
         "when the check ends",
     ):
         assert part in worktrees, part
+    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+    brief = subagents.split("fresh task reviewer")[1].split("Send the findings")[0]
+    reviewer = (PLUGIN_ROOT / "agents" / "task-reviewer.md").read_text()
+    for part in (
+        "`mktemp -d`",
+        "`CARGO_TARGET_DIR=<tree>/target`",
+        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+        "`git worktree remove --force`",
+    ):
+        assert part in brief, part
+        assert part in reviewer, part
+
+
+def test_R8_5_the_final_review_confirms_its_note():
+    """Section 5 never checked the final review's note, so a review that
+    didn't record looked done; checkpoints and autopilot already did."""
+    steps = _steps(_skill("execute").split("## 5. ")[1].split("\n## ")[0])
+    for step in (steps[1], steps[3]):
+        for part in (
+            "`git notes --ref=alpha-review show HEAD^{tree}`",
+            "once",
+            "from the checkout that holds the branch",
+            "`Review: not recorded` with why",
+        ):
+            assert part in step, (step[:40], part)
 
 
 def test_R8_5_the_build_log_outlives_the_ledger():
