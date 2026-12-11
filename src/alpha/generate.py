@@ -25,10 +25,16 @@ from alpha.recipes import (
     render_workspace,
 )
 from alpha.registry import Registry, default_registry
-from alpha.render.ci import render_ci, render_dependabot
+from alpha.render.ci import (
+    coverage_run,
+    diff_cover_args,
+    diff_coverage_gated,
+    render_ci,
+    render_dependabot,
+)
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import render_docs
-from alpha.render.tooling import MISE, render_tooling
+from alpha.render.tooling import MISE, DiffCoverage, render_tooling
 from alpha.repo_checks import repo_checks
 from alpha.shell import GitError, git, run_command
 
@@ -174,6 +180,20 @@ def render_project(
         for dependency, version in locked.get(c.name, {}).items():
             versions.setdefault(tools[dependency].mise, []).append(version)
     pins = {mise: highest(found) for mise, found in versions.items()}
+    testing = principles["testing"]
+    diff_coverage: list[DiffCoverage] = []
+    for c in principles["components"]:
+        recipe = book.get(c["stack"])
+        if diff_coverage_gated(recipe, testing):
+            run = coverage_run(c, principles, recipe.coverage)
+            args = diff_cover_args(recipe.coverage_report, testing)
+            diff_coverage.append(DiffCoverage(c["name"], c["path"], run, args))
+    if diff_coverage:
+        # mise's pipx backend installs diff-cover with uv, else pipx.
+        for tool in ("uv", "diff-cover"):
+            pin = registry.tool(tool).pin
+            assert pin is not None  # the registry pins every tool alpha generates
+            pins[pin.mise] = pin.version
     component_files: dict[str, tuple[str, str]] = {}
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
@@ -201,6 +221,7 @@ def render_project(
             components=principles["components"],
             ci=a.build is not None and a.build.ci != "none",
             pins=pins,
+            diff_coverage=diff_coverage,
         )
     )
     assert a.build is not None

@@ -1,6 +1,7 @@
 """Render the repository checks' toolchain: mise.toml and the tools' configs."""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from alpha.recipes import check_commands
@@ -48,6 +49,17 @@ _BETTERLEAKS_HEADER = """\
 """
 
 
+@dataclass(frozen=True)
+class DiffCoverage:
+    """A component whose pull requests get the diff coverage gate: CI's coverage
+    run in its folder, then diff-cover with these arguments."""
+
+    name: str
+    path: str
+    run: str
+    args: str
+
+
 def _escape(ch: str) -> str:
     return f"\\{ch}" if ch in _REGEX_META else ch
 
@@ -91,6 +103,7 @@ def _mise(
     components: Sequence[dict[str, Any]],
     ci: bool,
     pins: Mapping[str, str],
+    diff_coverage: Sequence[DiffCoverage],
 ) -> str:
     tools: dict[str, str] = {}
     for check in checks:
@@ -129,6 +142,17 @@ def _mise(
         "description": "Run the pull-request checks and every component's checks",
         "depends": ["ci", *(f"check:component:{c['name']}" for c in components)],
     }
+    # Not in `check`: CI runs diff coverage on a pull request only.
+    for d in diff_coverage:
+        tasks[f"coverage:diff:{d.name}"] = {
+            "dir": d.path,
+            "run": [d.run, f"diff-cover {d.args}"],
+        }
+    if diff_coverage:
+        tasks["coverage:diff"] = {
+            "description": "Check the changed lines' coverage against origin/main",
+            "depends": [f"coverage:diff:{d.name}" for d in diff_coverage],
+        }
     # A task otherwise installs every missing tool of the user's global config
     # first. Bootstrap and CI install the project's tools.
     settings = {"task": {"run_auto_install": False}}
@@ -149,6 +173,7 @@ def render_tooling(
     components: Sequence[dict[str, Any]],
     ci: bool,
     pins: Mapping[str, str],
+    diff_coverage: Sequence[DiffCoverage],
 ) -> dict[str, str]:
     """mise.toml (tools, one task per check, ci/scheduled/check) and the configs
     of typos, rumdl and lychee, which skip what git ignores (`ignored`, the
@@ -157,12 +182,13 @@ def render_tooling(
 
     `components` are the principles file's, for the `check:component:*` tasks;
     `ci` says whether the project has CI, for the tasks' wording; `pins` are
-    mise tools beyond the checks' own, each mise spec with its version.
+    mise tools beyond the checks' own, each mise spec with its version;
+    `diff_coverage` are the gated components, for the `coverage:diff` tasks.
     """
     excludes = [g for g in ignored if not g.startswith("!")] + lockfiles
     skip = list(dict.fromkeys(excludes))
     return {
-        MISE: _mise(checks, registry, components, ci, pins),
+        MISE: _mise(checks, registry, components, ci, pins, diff_coverage),
         TYPOS: _TYPOS_HEADER
         + "\n"
         + dumps({"files": {"extend-exclude": [*skip, *_TYPOS_ONLY]}}),

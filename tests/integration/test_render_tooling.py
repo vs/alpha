@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from helpers import SCENARIOS, TODAY, place_rust_monorepo
 
 from alpha.answers import Answers, load_answers
@@ -19,6 +20,7 @@ from alpha.defaults import Source, load_defaults
 from alpha.generate import GenerateError, render_project
 from alpha.recipes import check_commands
 from alpha.registry import load_registry
+from alpha.render.ci import WORKFLOW
 from alpha.render.tooling import render_tooling
 from alpha.repo_checks import repo_checks
 
@@ -59,6 +61,7 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
         components=components,
         ci=True,
         pins={},
+        diff_coverage=[],
     )
     assert set(out) == {
         "mise.toml",
@@ -83,7 +86,12 @@ def test_mise_pins_registry_versions(tmp_path: Path):
             pin = REGISTRY.tool(check.tool).pin
             assert pin is not None
             expected[pin.mise] = pin.version
-    assert data["tools"] == expected
+    gate: dict[str, str] = {}  # its components have the diff coverage gate
+    for tool in ("uv", "diff-cover"):
+        pin = REGISTRY.tool(tool).pin
+        assert pin is not None
+        gate[pin.mise] = pin.version
+    assert data["tools"] == {**expected, **gate}
     with_pins = render_tooling(
         checks,
         REGISTRY,
@@ -92,6 +100,7 @@ def test_mise_pins_registry_versions(tmp_path: Path):
         components=rendered.principles["components"],
         ci=True,
         pins={INSTA: "1.49.0"},
+        diff_coverage=[],
     )
     tools = tomllib.loads(with_pins["mise.toml"])["tools"]
     assert tools == {**expected, INSTA: "1.49.0"}
@@ -157,6 +166,72 @@ def test_R12_1_a_workspace_lock_pins_cargo_insta(tmp_path: Path):
     assert INSTA not in pinned(tmp_path, a)
     cargo_lock(tmp_path, "1.49.0")
     assert pinned(tmp_path, a)[INSTA] == "1.49.0"
+
+
+def rendered_with(folder: Path, change: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """web-ts-plus-python-api's files, with `change` merged into its answer
+    areas."""
+    data = json.loads((SCENARIOS / "web-ts-plus-python-api.json").read_text())
+    for area, values in change.items():
+        data[area] = {**data.get(area, {}), **values}
+    path = folder / ".claude" / "alpha" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    return render_project(folder, a, D, 2026, TODAY, registry=REGISTRY).texts
+
+
+def test_R12_2_diff_coverage_runs_from_mise(tmp_path: Path):
+    diff_cover = REGISTRY.tool("diff-cover").pin
+    uv = REGISTRY.tool("uv").pin
+    assert diff_cover is not None and uv is not None
+    out = rendered_with(tmp_path / "gated", {})
+    data = tomllib.loads(out["mise.toml"])
+    # mise's pipx backend installs with uv, or pipx: neither may be there.
+    assert data["tools"]["pipx:diff-cover"] == diff_cover.version == "11.0.1"
+    assert data["tools"][uv.mise] == uv.version
+    tasks = data["tasks"]
+    jobs = yaml.safe_load(out[WORKFLOW])["jobs"]
+    for name, report in (("api", "coverage.xml"), ("web", "coverage/cobertura")):
+        steps = {s.get("name"): s for s in jobs[name]["steps"]}
+        task = tasks[f"coverage:diff:{name}"]
+        assert task["dir"] == name
+        coverage, diff = task["run"]
+        assert coverage == steps["test with coverage"]["run"]
+        assert diff.startswith(f"diff-cover {report}")
+        assert diff.endswith(" --fail-under=80")
+        # CI adds only its pinned runner and the pull request's base branch.
+        assert steps["diff coverage"]["run"] == (
+            f"pipx run diff-cover=={diff_cover.version} "
+            '--compare-branch="origin/${BASE_REF}" ' + diff.removeprefix("diff-cover ")
+        )
+    assert tasks["coverage:diff"]["depends"] == [
+        "coverage:diff:api",
+        "coverage:diff:web",
+    ]
+    # CI runs diff coverage on a pull request only, so `check` leaves it out.
+    assert not [t for t in tasks["check"]["depends"] if t.startswith("coverage:")]
+
+    exhaustive = rendered_with(
+        tmp_path / "exhaustive", {"testing": {"exhaustive": True}}
+    )
+    api = tomllib.loads(exhaustive["mise.toml"])["tasks"]["coverage:diff:api"]
+    assert api["run"][1] == "diff-cover coverage.xml --fail-under=100 --branch-coverage"
+
+    baselined = rendered_with(
+        tmp_path / "baselined", {"adoption": {"baselines": ["test:api"]}}
+    )
+    tasks = tomllib.loads(baselined["mise.toml"])["tasks"]
+    assert tasks["coverage:diff:api"]["run"][0] == (
+        "python3 ../.claude/alpha/checks/ratchet.py test:api --coverage"
+    )
+    assert not tasks["coverage:diff:web"]["run"][0].startswith("python3")
+
+    off = rendered_with(tmp_path / "off", {"testing": {"diff_coverage": 0}})
+    data = tomllib.loads(off["mise.toml"])
+    assert not [t for t in data["tasks"] if t.startswith("coverage:")]
+    assert "pipx:diff-cover" not in data["tools"]
+    assert uv.mise not in data["tools"]
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):

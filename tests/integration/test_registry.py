@@ -20,6 +20,7 @@ GENERATED = (
     "agnix",
     "squawk",
     "diff-cover",
+    "uv",
 )
 
 

@@ -1,8 +1,9 @@
 import re
+from collections.abc import Mapping
 from typing import Any, cast
 
 from alpha.baseline import ratchet_command
-from alpha.recipes import RecipeBook, check_commands
+from alpha.recipes import Recipe, RecipeBook, check_commands
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import TOOLCHAIN
 from alpha.yaml_write import Commented, dumps
@@ -78,8 +79,7 @@ def _job(
     if recipe.ci.env:
         job["env"] = dict(recipe.ci.env)
     testing = principles.get("testing", {})
-    threshold = testing.get("diff_coverage", 0)
-    gated = bool(recipe.coverage) and threshold > 0
+    gated = diff_coverage_gated(recipe, testing)
     # The jobs only read the repository, so the token isn't left on disk.
     # diff-cover compares against the base branch, so it needs the history.
     steps: list[object] = [_checkout(registry, full_history=gated)]
@@ -96,7 +96,7 @@ def _job(
             {
                 "name": "test with coverage",
                 "if": _PULL_REQUEST,
-                "run": _coverage_run(component, principles, recipe.coverage),
+                "run": coverage_run(component, principles, recipe.coverage),
             },
             {
                 "name": "diff coverage",
@@ -106,10 +106,8 @@ def _job(
                 "env": {"BASE_REF": "${{ github.base_ref }}"},
                 "run": (
                     f"pipx run diff-cover=={diff_cover.version} "
-                    f"{recipe.coverage_report} "
                     '--compare-branch="origin/${BASE_REF}" '
-                    f"--fail-under={threshold}"
-                    + (" --branch-coverage" if testing.get("exhaustive") else "")
+                    + diff_cover_args(recipe.coverage_report, testing)
                 ),
             },
         ]
@@ -118,7 +116,21 @@ def _job(
     return job
 
 
-def _coverage_run(
+def diff_coverage_gated(recipe: Recipe, testing: Mapping[str, Any]) -> bool:
+    """Whether a pull request's changed lines must be covered: the stack
+    writes a coverage report and the threshold isn't 0."""
+    return bool(recipe.coverage) and testing.get("diff_coverage", 0) > 0
+
+
+def diff_cover_args(report: str, testing: Mapping[str, Any]) -> str:
+    """The diff-cover arguments CI and the local task share: all but the compare
+    branch, which CI sets to the pull request's base and the task leaves at
+    diff-cover's default, origin/main."""
+    args = f"{report} --fail-under={testing['diff_coverage']}"
+    return args + (" --branch-coverage" if testing.get("exhaustive") else "")
+
+
+def coverage_run(
     component: dict[str, Any], principles: dict[str, Any], coverage: str
 ) -> str:
     """The coverage run, through the ratchet when the tests are baselined, so
