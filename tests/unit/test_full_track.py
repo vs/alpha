@@ -102,7 +102,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "First reader.",
         "Text checks.",
     ]
-    paths = review.split("**Paths and references.**")[1].split("\n")[0]
+    paths = _self_review_check("Paths and references.")
     assert "plan check <folder>" in paths and "`ok:`" in paths
     assert "commit-msg hook" in paths
     steps = next(s for s in _steps(text) if s.startswith("Write each step"))
@@ -156,6 +156,7 @@ def test_R8_4_each_item_lands_with_its_first_reader():
         "`dead_code`",
         "first task that reads it",
         "Files",
+        "run `plan check` again until it prints `ok:`",
     ):
         assert part in check, part
 
