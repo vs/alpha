@@ -116,6 +116,10 @@ def test_rust_tools_match_between_bootstrap_and_ci():
     assert installed == set(step["with"]["tool"].split(","))
 
 
+def test_R12_1_rust_setup_fetches_only_the_hosts_crates():
+    assert load_recipe("rust").commands["setup"] == "cargo fetch --target host-tuple"
+
+
 def test_single_layout_path_dot():
     files = render_component(py_component(path="."), "pico")
     assert set(files) == {"pyproject.toml", "tests/test_setup.py", ".python-version"}

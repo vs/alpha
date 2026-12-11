@@ -48,12 +48,15 @@ coverage_toolchain = "nightly-2026-11-10"
 markers = ["Cargo.toml"]
 
 # cargo fetch writes Cargo.lock if it's missing and never updates a current
-# one; in CI a stale lockfile changes and the unchanged-tree step fails.
+# one; in CI a stale lockfile changes and the unchanged-tree step fails. It
+# fetches the host's crates only, as a build does: a full fetch would ask the
+# network for every platform's, so the checks would fail offline after a
+# build had fetched a new dependency.
 # Clippy can't lint a single file, so lint_file is empty. In a workspace each
 # command covers the member it runs in; clippy also lints the sibling members
 # that member depends on unless told `--no-deps`.
 [commands]
-setup = "cargo fetch"
+setup = "cargo fetch --target host-tuple"
 test = "cargo test"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
 format = "cargo fmt"

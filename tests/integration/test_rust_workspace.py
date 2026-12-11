@@ -164,7 +164,7 @@ def test_single_layout_keeps_the_single_crate_files(tmp_path: Path):
 
 def test_skeleton_commits_a_workspace_with_its_members(tmp_path: Path, git_env: None):
     principles = generated(tmp_path)
-    (tmp_path / "Cargo.lock").write_text("version = 4\n")  # as cargo fetch writes
+    (tmp_path / "Cargo.lock").write_text("version = 4\n")  # as setup writes
     commit(tmp_path, principles, [])
     assert git(tmp_path, "status", "--porcelain") == ""
     subject = "build: Set up the rust workspace and tests"
@@ -196,7 +196,7 @@ def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env
         assert (
             f"stale     {member}/Cargo.lock ({member} now locks its dependencies in "
             "Cargo.lock: delete this file and the build output beside it; "
-            "`cargo fetch` writes Cargo.lock)"
+            "`cargo fetch --target host-tuple` writes Cargo.lock)"
         ) in text
 
     apply.write(tmp_path, plan)

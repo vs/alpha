@@ -440,6 +440,61 @@ def test_rust_checks_fail_on_their_violations(
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
+_SCRATCH = """\
+//! Scratch files.
+
+/// Opens an anonymous temporary file.
+///
+/// # Errors
+///
+/// Fails when the system has no temporary folder to write to.
+pub fn scratch() -> std::io::Result<std::fs::File> {
+    tempfile::tempfile()
+}
+"""
+
+
+@pytest.mark.slow
+def test_R12_1_rust_checks_run_offline_after_a_build(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    generate_scenario: GenerateScenario,
+    git_env: None,
+):
+    generate_scenario(tmp_path, "rust-cli")
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    (cli,) = principles["components"]
+    cwd = tmp_path / cli["path"]
+    # A cache of its own holds only what this test's build fetches; the cargo
+    # subcommands bootstrap installed stay in the user's cargo home. mise,
+    # where it manages rust, would install rust again into the new cargo home
+    # and point its own install there.
+    cache = tmp_path_factory.mktemp("cargo-home")
+    installed = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "bin"
+    env = {
+        **os.environ,
+        "CARGO_HOME": str(cache),
+        "PATH": f"{installed}{os.pathsep}{os.environ['PATH']}",
+        "MISE_DISABLE_TOOLS": "rust",
+    }
+    (cwd / "src").mkdir()
+    (cwd / "src/lib.rs").write_text(_SCRATCH)
+    # tempfile needs windows-sys on Windows only.
+    for command in ("cargo add tempfile@3", "cargo build"):
+        done = _sh(command, cwd, env)
+        assert done.returncode == 0, f"{command}: {done.stdout}{done.stderr}"
+    assert 'name = "windows-sys"' in (cwd / "Cargo.lock").read_text()
+    assert not list(cache.glob("registry/cache/*/windows-sys-*.crate"))
+    offline = {**env, "CARGO_NET_OFFLINE": "true"}
+    full = _sh("cargo fetch", cwd, offline)
+    assert full.returncode != 0 and "windows-sys" in full.stderr, full.stderr
+
+    done = _sh(f"mise run check:component:{cli['name']}", tmp_path, offline)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 @pytest.mark.slow
 def test_diff_cover_catches_untested_rust_line(
     tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
@@ -608,7 +663,7 @@ def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     place_rust_monorepo(tmp_path, exhaustive=True)
     install(tmp_path)
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
-    bootstrap(tmp_path, principles)  # every component's commands, from cargo fetch
+    bootstrap(tmp_path, principles)  # every component's commands, from setup on
     commit(tmp_path, principles, [])
     assert git(tmp_path, "status", "--porcelain") == ""
     tracked = git(tmp_path, "ls-files").splitlines()

@@ -410,7 +410,7 @@ def test_commit_adoption_commits_each_new_skeleton_whole(docs_only: Path):
             mine = (docs_only / c.path).read_text()
             alphas = (docs_only / PROPOSALS / c.path).read_text()
             (docs_only / c.path).write_text(mine + "\n" + alphas)
-    (docs_only / "Cargo.lock").write_text("version = 4\n")  # as cargo fetch writes
+    (docs_only / "Cargo.lock").write_text("version = 4\n")  # as setup writes
     (docs_only / "api/uv.lock").write_text("version = 1\n")  # as uv sync writes
     start = git(docs_only, "rev-parse", "HEAD")
     commit(docs_only, load_project_principles(docs_only), [])
