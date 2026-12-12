@@ -121,7 +121,7 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 
 ## 4. Approval and the mode
 
-1. Get the user's approval of the plan, every time, and their choice of how to build it and, for Native or Subagents, where. Show the plan's path, its tasks in one line each, its checkpoints with the task each follows and its run needs, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
+1. Get the user's approval of the plan, every time, and their choice of how to build it and, for Native or Subagents, where. Show the plan's path, its tasks in one line each, its checkpoints with the task each follows, its run needs and each spec row the plan changed, then ask for the approval and the mode, with your recommendation and one sentence of why (how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost):
    - **Native**: you build every task yourself in this session, test-first, with a ledger. Cheapest and fastest.
    - **Subagents**: a fresh subagent builds each task, one at a time, and a fresh reviewer checks it against the spec before the next starts. More thorough; costs a fresh context per task and per review.
    - **Autopilot**: a background orchestrator builds every task with a subagent and a reviewer each, never asks, and asks the questions it queued only when it's done; the user's session stays free. The thorough mode's cost, without the waiting.
@@ -131,7 +131,7 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
    The user can accept the checkpoints, move them or drop them: a move or a drop edits the plan's Checkpoints section, and dropping them all writes `None: dropped by the user.` there. On changes, edit the plan and ask again.
 
    Ask each Run needs line that says `asks` in the same round as the approval, one dialog per line (`AskUserQuestion` when it's in your tool list): the need with its cost the recommended option, and its `instead:` the other when it has one. Write the answer on the line in place of `asks`: `approved by the user on <date>: "<their words>"` or `declined by the user on <date>: "<their words>"`. A declined line changes the plan to its alternative, or, with none, to a change the user agrees to, before the approval completes.
-2. Set its Status, and commit `plan.md` as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
+2. Set its Status, and commit `plan.md`, with `specification.md` when the plan changed a row of it, as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
 3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other. With Autopilot, hand off to `/alpha:autopilot` with the folder instead: invoke the `alpha:autopilot` skill.
 
 **Reply:** the plan's path, its tasks in one line each, the Review Focus, the checkpoints, the run needs with their answers, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.

@@ -87,10 +87,21 @@ def test_R8_3_the_builder_check_runs_each_check_through_the_design():
         "a loop",
         "unreachable code",
         "a cap reached",
+        "report each check the Design contradicts",
+        "Fix the spec for each check it reports",
     ):
         assert part in check, part
     spec = next(s for s in steps if s.startswith("Write `specification.md`"))
     assert "never a line number" in spec
+    agent = (PLUGIN_ROOT / "agents" / "spec-checker.md").read_text()
+    assert "only the questions" not in agent
+    body = agent.split("---", 2)[2]
+    for part in (
+        "run each acceptance check through the Design",
+        "report each check the Design contradicts or that fails",
+        "then the questions",
+    ):
+        assert part in body, part
 
 
 def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
@@ -305,12 +316,25 @@ def _plan_step(start: str) -> str:
 
 def test_R8_4_the_plan_traces_each_requirements_test():
     check = _self_review_check("Spec trace.")
-    for part in ("Test column", "level", "changes the spec's row"):
+    for part in (
+        "Test column",
+        "level",
+        "with a test step for it and the file in its Files",
+        "changes the spec's row",
+        "shows the change at the approval",
+    ):
         assert part in check, part
+    approval = _skill("plan").split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "each spec row the plan changed",
+        "with `specification.md` when the plan changed a row of it",
+    ):
+        assert part in approval, part
 
 
 def test_R8_4_a_risky_algorithm_gets_a_spike_step():
     step = _plan_step("Write each step")
+    risky = step.split("A risky algorithm gets a spike too")[1].split(". ")[0]
     for part in (
         "a cap",
         "by construction",
@@ -319,9 +343,10 @@ def test_R8_4_a_risky_algorithm_gets_a_spike_step():
         "time limit",
         "Ruling",
     ):
-        assert part in step, part
+        assert part in risky, part
     check = _self_review_check("Risky algorithms.")
-    assert "spike" in check
+    for part in ("spike", "time limit"):
+        assert part in check, part
 
 
 def test_R8_4_the_task_that_builds_a_behavior_pins_it():
@@ -346,7 +371,14 @@ def test_R8_4_the_self_review_catches_widths_estimates_and_hand_made_files():
 
 def test_R8_4_a_new_variant_names_every_list_it_grows():
     step = _plan_step("Map the files first")
-    for part in ("enum variant", "exhaustive match", "snapshot", "names each file"):
+    for part in (
+        "enum variant",
+        "a code, a kind or a role",
+        "searches for every list",
+        "exhaustive match",
+        "snapshot",
+        "names each file",
+    ):
         assert part in step, part
 
 
