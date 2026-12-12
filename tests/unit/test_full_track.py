@@ -422,7 +422,7 @@ def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
     stops = text.split("Four things stop you")[1].split("\n\n")[0]
     for stop in ("irreversible", "security", "outside the checkout", "a guess"):
         assert stop in stops, stop
-    subagents = text.split("**Subagents.**")[1].split("\n\n")[0]
+    subagents = _subagents()
     assert "one task at a time" in subagents
     assert "`review-change`" in subagents and "five fix rounds" in subagents
     assert "`/alpha:plan`" in text.split("## 1. ")[1].split("\n## ")[0]
@@ -520,18 +520,24 @@ def test_R8_5_the_reviewer_mutates_each_new_rule():
             "finding",
         ):
             assert part in text, part
+    reviewer = _agent("task-reviewer")
+    assert "change no file outside `<scratch>`" in reviewer
+    assert "outside your check tree" not in reviewer
 
 
 def test_R8_5_test_first_is_shown_and_checked():
     """Test-first rested on the implementer's word: a test written after
     its code, passing on BASE, went through review unseen."""
-    for text in (_implementer_brief(), _agent("implementer")):
-        for part in ("failing run", "expects it to fail"):
-            assert part in text, part
+    brief = _implementer_brief()
+    assert "failing run" in brief and "expects it to fail" in brief
+    implementer = _agent("implementer")
+    assert "failing run" in implementer
+    assert "each test the brief or plan step expects to fail" in implementer
     for text in (_reviewer_brief(), _agent("task-reviewer")):
         for part in (
             "on BASE's code",
-            "taken from HEAD",
+            "the fixtures and helpers it reads, taken from HEAD",
+            "not on a missing fixture",
             "`#[cfg(test)]`",
             "slow",
             "never a ruling",
@@ -1288,7 +1294,7 @@ def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
 def test_R8_7_no_subagent_leaves_background_work():
     """A child that stops with background work running reads as finished to
     its parent; an orchestrator then waiting on it is made to hand back."""
-    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+    subagents = _subagents()
     for part in ("`run_in_background`", "`Monitor`", "background agents", "600000"):
         assert part in subagents, part
     assert "in the foreground" in subagents
