@@ -1438,18 +1438,28 @@ def test_R8_5_the_ledger_has_forms_for_amendments_and_orchestrator_fixes():
     assert "`Q<n> amended: <the question as it now stands>`" in stops
 
 
+_RUN_CLEAN = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug>`'
+
+
+def _assert_cleans_up_with_run_clean(text: str) -> None:
+    assert _RUN_CLEAN in text
+    assert text.index("commit it") < text.index(_RUN_CLEAN)
+    for part in ("exits 1", "already clean", "report what is left"):
+        assert part in text, part
+    assert "run it again" not in text
+
+
 def test_R8_5_the_ledger_goes_with_run_clean():
     """The skills deleted the ledger by hand and left the heartbeat, the
     agent records and the check trees behind."""
-    clean = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug>`'
-    finish = _execute_section(6)
+    _assert_cleans_up_with_run_clean(_execute_section(6))
+
+
+def test_R8_8_the_launcher_cleans_up_with_run_clean():
+    """The skills deleted the ledger by hand and left the heartbeat, the
+    agent records and the check trees behind."""
     end = next(s for s in _steps(_launcher_section(4)) if s.startswith("The loop"))
-    for text in (finish, end):
-        assert clean in text
-        assert text.index("commit it") < text.index(clean)
-        for part in ("exits 1", "already clean", "report what is left"):
-            assert part in text, part
-        assert "run it again" not in text
+    _assert_cleans_up_with_run_clean(end)
 
 
 def test_R8_8_an_interrupted_run_is_resumed_without_asking():
