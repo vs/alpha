@@ -288,32 +288,36 @@ user (standing instruction of 2026-12-12: make every call, never ask).
   older plans don't fail for their style.
 
 Calls made during the build (autopilot, 2026-12-12). Each changes what this
-spec said or settles what it left open, and waits for the user's yes on the
-question named with it:
+spec said or settles what it left open; the user approved each, with the
+question named with it, on 2026-12-12, in advance, by standing instruction:
 
 - **F17 covers `project-files/agents/committer.md` too.** It carries a
   word-for-word copy of the commit skill's rules, so it misstated the
   hook's limits the same way; both get the same bullets and one test reads
-  both (build ruling, Q1; waits for the user's yes).
+  both (build ruling, Q1; approved by the user on 2026-12-12, in advance,
+  by standing instruction).
 - **A quote of a leading run of a what's ` — ` parts clears a ruling.** A
   what can hold ` — ` itself, and the split can't tell its end from the
   why's start, so a question quoting the whole what, or any leading run of
   its parts, clears it; exactly three parts would hide rulings whose why
-  holds a dash (build ruling, Q2; waits for the user's yes).
+  holds a dash (build ruling, Q2; approved by the user on 2026-12-12, in
+  advance, by standing instruction).
 - **`Scratch: unknown`** when git can't give the git dir, as the status's
-  other lines print `unknown` or `none` (build ruling, Q3; waits for the
-  user's yes).
+  other lines print `unknown` or `none` (build ruling, Q3; approved by the
+  user on 2026-12-12, in advance, by standing instruction).
 - **`alpha run clean` refuses an ambiguous slug**, and keeps a shared
   heartbeat and agents folder. An exact folder name wins; several
   `-<slug>` matches are an error naming them, since the newest, as
   `status --run` takes it, deleted a live run's ledger in a review probe.
   The agents folder and the heartbeat go only with the worktree's last
   ledger, since the hooks write them for the whole checkout (build ruling,
-  Q4; waits for the user's yes).
+  Q4; approved by the user on 2026-12-12, in advance, by standing
+  instruction).
 - **An orchestrator told to hand back while its subagent or a moved command
   runs ends only its turn**, with no `Run:` line, and the notification
   wakes it: the launcher's answer in this run, which F10 now states (build
-  ruling, Q5; waits for the user's yes).
+  ruling, Q5; approved by the user on 2026-12-12, in advance, by standing
+  instruction).
 
 ## Out of scope
 
