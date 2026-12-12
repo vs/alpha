@@ -781,6 +781,7 @@ def main() -> None:
     principles = _common.load_principles(root) or {}
     if inp.get("tool_name") != "Bash":
         sys.exit(0)
+    _common.beat(root)
     tool_input: object = inp.get("tool_input")
     command: object = None
     if isinstance(tool_input, dict):

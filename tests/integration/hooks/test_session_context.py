@@ -1,4 +1,5 @@
 import json
+import subprocess
 
 import _common
 
@@ -113,3 +114,70 @@ def test_a_dropped_writing_principle_is_not_injected(project: Project) -> None:
     text = _common.context_text(project.root, project.principles())
     assert "- Lean structure: " not in text
     assert "- Smallest complete change: " in text
+
+
+AGENTS = ".claude/alpha/notes/agents"
+LEDGER = ".claude/alpha/notes/2026-12-12-x/progress.md"
+
+
+def subagent_start(
+    project: Project, agent: str, kind: str
+) -> subprocess.CompletedProcess[str]:
+    return project.run_hook(
+        "subagent_start.py",
+        {"hook_event_name": "SubagentStart", "agent_id": agent, "agent_type": kind},
+    )
+
+
+def subagent_stop(project: Project, agent: str) -> subprocess.CompletedProcess[str]:
+    return project.run_hook(
+        "stop_checks.py", {"hook_event_name": "SubagentStop", "agent_id": agent}
+    )
+
+
+def test_R8_11_subagents_are_recorded_while_they_run(project: Project) -> None:
+    """`alpha status --run` names the agents a run is waiting on."""
+    agents = project.root / AGENTS
+    project.write(".gitignore", ".claude/alpha/state/\n.claude/alpha/notes/\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Start")
+    assert subagent_start(project, "a1", "alpha:task-reviewer").returncode == 0
+    assert not agents.exists()  # no run, no ledger
+    project.write(LEDGER)
+    assert subagent_start(project, "a2", "").returncode == 0
+    assert not agents.exists()  # Claude Code's internal agents
+    assert subagent_start(project, "a1", "alpha:task-reviewer").returncode == 0
+    assert (agents / "a1").read_text() == "alpha:task-reviewer"
+    stop = subagent_stop(project, "a1")
+    assert stop.returncode == 0 and stop.stdout == "", stop.stdout
+    assert not (agents / "a1").exists()
+
+
+def test_R8_11_a_blocked_subagent_stays_recorded_until_it_gives_up(
+    project: Project,
+) -> None:
+    """A subagent its checks block goes on working; the third block stops it."""
+    project.set_commands("api", typecheck='python3 -c "import sys; sys.exit(1)"')
+    project.write(".gitignore", ".claude/alpha/notes/\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Start")
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    project.write(LEDGER)
+    assert subagent_start(project, "abc", "alpha:orchestrator").returncode == 0
+    recorded = project.root / AGENTS / "abc"
+    for _ in range(3):
+        assert json.loads(subagent_stop(project, "abc").stdout)["decision"] == "block"
+        assert recorded.read_text() == "alpha:orchestrator"
+    assert "decision" not in json.loads(subagent_stop(project, "abc").stdout)
+    assert not recorded.exists()
+
+
+def test_R8_11_an_agent_id_never_leaves_the_agents_folder(project: Project) -> None:
+    project.write(LEDGER)
+    assert subagent_start(project, "../x", "alpha:implementer").returncode == 0
+    written = list((project.root / AGENTS).iterdir())
+    assert len(written) == 1 and written[0].read_text() == "alpha:implementer"
+    notes = project.root / ".claude" / "alpha" / "notes"
+    assert sorted(p.name for p in notes.iterdir()) == ["2026-12-12-x", "agents"]
