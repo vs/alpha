@@ -176,8 +176,9 @@ the CLI section's helper list (`run clean`). Each Test cell names the
 tests of this spec; `test_R8_7_no_subagent_leaves_background_work` is
 rewritten as `test_R8_7_the_brief_matches_the_harness`, and the two
 `test_plan_check.py` tests that assert "doesn't mention it" take the new
-message. CLAUDE.md's dev commands, a part alpha writes, get `bin/alpha run
-clean <folder> <slug>` through the answers, as execute's Native step 3 says.
+message. CLAUDE.md's dev commands, the project's own text (alpha's render
+of CLAUDE.md doesn't hold them), get `bin/alpha run clean <folder> <slug>`
+by hand, as ed47e57 added `bin/alpha plan check`.
 
 ### Failure paths
 
