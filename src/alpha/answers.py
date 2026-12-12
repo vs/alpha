@@ -59,6 +59,10 @@ from alpha.validate import (
 from alpha.validate import AnswersError as AnswersError
 
 PROJECT_JSON = ".claude/alpha/project.json"
+UPGRADE_SECTION = "Upgrading a project an alpha before 1.0 set up"
+OLD_KIT_STEPS = (
+    f"the by-hand steps in alpha's docs/specification.md ({UPGRADE_SECTION})"
+)
 PRINCIPLES_FILE = "docs/alpha/principles.toml"
 DEPENDENCY_LOG = "docs/alpha/dependencies.md"
 DESIGN_LANGUAGE_DOC = "docs/alpha/design-language.md"
@@ -872,8 +876,7 @@ def _old_manifest() -> AnswersError:
     return fail(
         "manifest",
         "is from an alpha before 1.0, which this alpha doesn't upgrade on its own",
-        "Follow the by-hand steps in alpha's README (Projects an older alpha set "
-        "up): they replace it with an installed record",
+        f"Follow {OLD_KIT_STEPS}: they replace it with an installed record",
     )
 
 

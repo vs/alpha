@@ -5,7 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from alpha.answers import AnswersError, next_step, parse_answers, read_project_json
+from alpha.answers import (
+    OLD_KIT_STEPS,
+    AnswersError,
+    next_step,
+    parse_answers,
+    read_project_json,
+)
 from alpha.merge import is_alpha_hook
 from alpha.shell import git_output
 
@@ -124,7 +130,7 @@ def status(target: Path) -> Status:
     if answers is not None and "manifest" in answers:
         return Status(
             "old-kit",
-            "an older alpha set it up; follow the by-hand steps in alpha's README",
+            f"an older alpha set it up; follow {OLD_KIT_STEPS}",
         )
     if answers is not None:
         return Status("interview", "an interview is under way; it resumes")

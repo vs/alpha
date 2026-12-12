@@ -19,6 +19,7 @@ from typing import Any, cast
 from alpha import VERSION, adopt
 from alpha.answers import (
     DEPENDENCY_LOG,
+    OLD_KIT_STEPS,
     PROJECT_JSON,
     Answers,
     DocMapping,
@@ -103,8 +104,8 @@ def _project_json(target: Path) -> dict[str, Any]:
     if "manifest" in top and "installed" not in top:
         raise GenerateError(
             f"An older alpha set {target} up (its {PROJECT_JSON} has a manifest). "
-            "This alpha doesn't upgrade it on its own: follow the by-hand steps in "
-            "alpha's README (Projects an older alpha set up), then run alpha apply."
+            "This alpha doesn't upgrade it on its own: follow "
+            f"{OLD_KIT_STEPS}, then run alpha apply."
         )
     return top
 
