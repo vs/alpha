@@ -18,6 +18,7 @@ def build_in_a_worktree(tmp_path: Path) -> tuple[Path, Path]:
     plan = tree / PLAN
     plan.parent.mkdir(parents=True)
     plan.write_text("# Parser: plan\n\n## Task 1: Tokens\n\n## Task 2: Errors\n")
+    (tree / ".gitignore").write_text(".claude/alpha/notes/\n")  # as alpha writes it
     git(tree, "add", "-A")
     git(tree, "commit", "-q", "-m", "docs: Plan the parser")
     notes = tree / ".claude/alpha/notes"
@@ -82,6 +83,10 @@ def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
     age([notes / "heartbeat", notes / "2026-12-09-parser/progress.md"], 3600)
     out = run_cli("status", str(repo), "--run")
     assert "State: stopped, no activity for 1 h 0 min" in out.stdout.splitlines()
+    (notes / "agents").mkdir()
+    (notes / "agents/a1").write_text("alpha:implementer")  # left by a dead session
+    out = run_cli("status", str(repo), "--run")
+    assert "State: stopped, no activity for 1 h 0 min" in out.stdout.splitlines()
     (tree / "src.py").write_text("x = 1\n")  # an implementer's edit, uncommitted
     out = run_cli("status", str(repo), "--run")
     assert any(line.startswith("State: live") for line in out.stdout.splitlines())
@@ -108,6 +113,18 @@ def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         out = run_cli("status", str(repo), "--run")
         assert out.returncode == 0, out.stderr
         assert current in out.stdout.splitlines(), out.stdout
+
+    with (tree / PLAN).open("a") as plan:
+        plan.write("\n## Task 3: CLI\n")
+    git(tree, "commit", "-q", "-am", "docs: Plan the CLI")
+    head = git(tree, "rev-parse", "--short", "HEAD")
+    ledger.write_text(
+        f"# Ledger: {PLAN}\n"
+        f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n"
+        "Task 2: complete (commits deadbee..deadbee, tests: pytest → ok)\n"
+    )
+    out = run_cli("status", str(repo), "--run")
+    assert "Current: Task 3: CLI" in out.stdout.splitlines(), out.stdout
 
 
 def test_R8_11_no_build_is_an_error_that_says_where_it_looked(
