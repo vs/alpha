@@ -490,3 +490,52 @@ None.
      harness wording), with the tests in the Test cells. Run `uv run pytest
      tests/unit/test_full_track.py`. Expected: all pass.
   4. Commit by the commit skill.
+
+## Rework 1
+
+From `Q7: answered — … — rework`: `mise run check` fails `check:agent-config`
+(`agnix --strict`): `skills/execute/SKILL.md:4:4 warning: SKILL.md body is
+about 6099 tokens; the Agent Skills spec recommends instructions under 5000
+tokens`. Tasks 7 to 9 grew the skill from about 3400 to 4183 words. The fix
+keeps the check as it is (no agnix config change, no exception) and drops no
+rule the build added.
+
+## Task R1: Move execute's Subagents mode into a side file
+
+`refactor(alpha): Move execute's Subagents mode out`
+
+- Files: create `skills/execute/subagents.md`; change
+  `skills/execute/SKILL.md`; change `skills/execute/autopilot.md`; change
+  `skills/autopilot/SKILL.md`; change `docs/specification.md`; test
+  `tests/unit/test_full_track.py`.
+- Interfaces: consumes nothing new. Produces `skills/execute/subagents.md`,
+  named from execute section 3 as `${CLAUDE_PLUGIN_ROOT}/skills/execute/subagents.md`,
+  the way `autopilot.md` and `run-needs.md` are named.
+- Steps:
+  1. Write: point `_subagents()` and every test that reads the Subagents
+     paragraph, its review list or **Agent names.** at
+     `skills/execute/subagents.md`. Add
+     `test_R8_5_execute_names_its_subagents_file` (section 3 of `SKILL.md`
+     names `${CLAUDE_PLUGIN_ROOT}/skills/execute/subagents.md`, the file
+     exists, and `SKILL.md` no longer holds `**Subagents.** You are the
+     controller`). Run `uv run pytest tests/unit/test_full_track.py`.
+     Expected: the tests that read the new file fail on its absence.
+  2. Move the **Subagents.** paragraph, the `-` list of review checks under
+     it and the **Agent names.** paragraph out of section 3, word for word,
+     into `subagents.md`, under a heading and one line that says which mode
+     it belongs to. Section 3 keeps a short **Subagents.** entry that names
+     the file and says to read it in full before the first task. If
+     `SKILL.md`'s body is still above 3100 words, also move the
+     **Checkpoints.** part, with its steps and the paragraph on a review the
+     user asks for, into `skills/execute/checkpoints.md` the same way.
+     Every other text that points at "execute's Subagents" or "section 3's
+     Subagents" (`autopilot.md`, the autopilot skill's brief, agents,
+     `skills/do/SKILL.md`) points at the file instead.
+  3. Update the spec rows that name where each rule lives (R8.5 names
+     execute's Subagents paragraph; R8.6/R8.7 and the Design's execute
+     bullet), with the new test in R8.5's Test cell. Run `uv run pytest
+     tests/unit/test_full_track.py tests/unit/test_skills.py
+     tests/unit/test_specification.py` and `mise run check:agent-config`.
+     Expected: all pass, and agnix prints no warning for
+     `skills/execute/SKILL.md`.
+  4. Commit by the commit skill.
