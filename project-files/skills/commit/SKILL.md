@@ -84,7 +84,7 @@ Use this format if no project-specific style is found:
 
 - Separate from subject with a blank line
 - Wrap at 72 characters. The commit-msg hook lets a longer line through only
-  when it holds a URL (`://`), is a trailer (`Name: value`, such as
-  `Co-Authored-By:`), or is a one-word list item: one word after an indent or
+  when it holds a URL (`://`), is a trailer (`Name: value`, such as the
+  attribution lines), or is a one-word list item: one word after an indent or
   a `-` or `*` marker, such as a long path no wrap can split
 - Explain WHAT and WHY, not HOW
