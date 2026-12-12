@@ -20,6 +20,11 @@ _COMPLETE = re.compile(r"^(?:- )?Task (R?\d+): complete\b", re.M)
 _BLOCKED = re.compile(r"^(?:- )?Task (R?\d+): blocked — (.*)$", re.M)
 _QUESTION = re.compile(r"^(?:- )?(Q(\d+): .*)$", re.M)
 _ANSWERED = re.compile(r"^(?:- )?Q(\d+): answered\b", re.M)
+_AMENDED = re.compile(r"^(?:- )?Q(\d+) amended: (.*)$", re.M)
+_RULING = re.compile(r"^(?:- )?Task (R?\d+): Ruling: (.*)$", re.M)
+_SPEC_COST = re.compile(
+    r"\b[FR]\d+(\.\d+)?\b|\bspec(ification)?\b|\bowner\b|\bthe user\b", re.I
+)
 _RUN = re.compile(r"^(?:- )?Run: (interrupted|resumed)(?: — (.*))?$", re.M)
 
 
@@ -32,7 +37,8 @@ class Ledger:
     plan: str
     complete: frozenset[str]
     blocked: dict[str, str]  # only the tasks blocked now
-    questions: list[str]  # the open ones, as written
+    questions: list[str]  # the open ones, as written or as last amended
+    spec_rulings: list[str]  # cost touches the spec, no later question quotes it
     interrupted: str | None  # the step, when the last Run: line says interrupted
 
 
@@ -60,11 +66,14 @@ def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
     task's `complete` line ends its block, and an answer ends every block,
     since the resumed run writes a fresh `blocked` line for a task still
-    blocked."""
+    blocked. A ruling `<what> — <why> — <cost>` whose cost touches the spec
+    waits for the user until a later question quotes its what."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
+    amended = dict(_AMENDED.findall(text))
     runs = _RUN.findall(text)
     blocked: dict[str, str] = {}
+    rulings: list[tuple[str, str]] = []
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
@@ -72,13 +81,24 @@ def read_ledger(text: str) -> Ledger:
             blocked[block[1]] = block[2]
         elif _ANSWERED.match(line):
             blocked.clear()
+        if ruling := _RULING.match(line):
+            parts = ruling[2].split(" — ")
+            if len(parts) >= 3 and _SPEC_COST.search(parts[-1]):
+                rulings.append((parts[0], f"Task {ruling[1]}: Ruling: {ruling[2]}"))
+        elif _QUESTION.match(line) or _AMENDED.match(line):
+            rulings = [(w, r) for w, r in rulings if f'"{w}"' not in line]
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
         else "",
         complete=frozenset(_COMPLETE.findall(text)),
         blocked=blocked,
-        questions=[line for line, n in _QUESTION.findall(text) if n not in answered],
+        questions=[
+            f"Q{n}: {amended[n]}" if n in amended else line
+            for line, n in _QUESTION.findall(text)
+            if n not in answered
+        ],
+        spec_rulings=[r for _, r in rulings],
         interrupted=(runs[-1][1] or "a step it didn't name")
         if runs and runs[-1][0] == "interrupted"
         else None,
@@ -152,6 +172,9 @@ def describe(run: Run, now: float) -> str:
     if ledger.questions:
         lines.append(f"Open questions: {len(ledger.questions)}")
         lines += [f"  {q}" for q in ledger.questions]
+    if ledger.spec_rulings:
+        lines.append(f"Rulings for the user: {len(ledger.spec_rulings)}")
+        lines += [f"  {r}" for r in ledger.spec_rulings]
     if ledger.blocked:
         lines.append(f"Blocked: {len(ledger.blocked)}")
         lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]

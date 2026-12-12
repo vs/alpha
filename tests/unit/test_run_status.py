@@ -191,6 +191,69 @@ def test_R8_11_rework_tasks_counted_apart():
     assert not any(line.startswith("Rework:") for line in plain), plain
 
 
+SPEC_RULINGS = (
+    "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
+    "Q1: Task 2: decision: retry on 503? — provisional: no retry — affects: Task 2\n"
+    "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
+    "the owner may read it otherwise\n"
+    "Task 4: Ruling: one error type — the spec names one — none\n"
+    "Task 5: Ruling: kept the old flag\n"
+)
+
+
+def test_R8_11_rulings_that_touch_the_spec_are_listed_until_asked():
+    ledger = read_ledger(SPEC_RULINGS)
+    ruling = (
+        "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
+        "the owner may read it otherwise"
+    )
+    assert ledger.spec_rulings == [ruling]
+    lines = describe(replace(RUN, ledger=ledger), NOW).splitlines()
+    assert lines[-4:] == [
+        "Open questions: 1",
+        "  Q1: Task 2: decision: retry on 503? — provisional: no retry — "
+        "affects: Task 2",
+        "Rulings for the user: 1",
+        f"  {ruling}",
+    ]
+
+    asked = read_ledger(
+        SPEC_RULINGS + 'Q2: Task 3: confirmation: are rest states "rest states are '
+        'idle and done"? — provisional: yes — affects: Task 3\n'
+    )
+    assert asked.spec_rulings == []
+    lines = describe(replace(RUN, ledger=asked), NOW).splitlines()
+    assert not any(line.startswith("Rulings for the user:") for line in lines)
+    amended = read_ledger(
+        SPEC_RULINGS + "Q1 amended: Task 2: decision: retry on 503, and are rest "
+        'states "rest states are idle and done"? — provisional: no retry, yes\n'
+    )
+    assert amended.spec_rulings == []
+
+
+def test_R8_11_a_ruling_without_a_cost_is_never_listed():
+    ledger = read_ledger(
+        "Task 6: Ruling: the spec — F2\n"
+        "Task 7: Ruling: owner\n"
+        "- Task 8: Ruling: what — why — F9 changes\n"
+    )
+    assert ledger.spec_rulings == ["Task 8: Ruling: what — why — F9 changes"]
+
+
+def test_R8_11_an_amended_question_replaces_its_text():
+    asked = (
+        "Q7: Task 5: decision: retry? — provisional: no\n"
+        "Q8: Task 6: decision: log it? — provisional: yes\n"
+        "Q7 amended: Task 5: decision: retry twice? — provisional: once\n"
+    )
+    assert read_ledger(asked).questions == [
+        "Q7: Task 5: decision: retry twice? — provisional: once",
+        "Q8: Task 6: decision: log it? — provisional: yes",
+    ]
+    answered = read_ledger(asked + "Q7: answered — Retry twice — kept\n")
+    assert answered.questions == ["Q8: Task 6: decision: log it? — provisional: yes"]
+
+
 def test_R8_11_an_unreadable_plan_still_reports_the_rest():
     lines = describe(replace(RUN, tasks=None, last_commit=None), NOW).splitlines()
     assert "Tasks: unknown, the plan can't be read" in lines
