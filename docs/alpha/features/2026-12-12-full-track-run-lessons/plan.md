@@ -502,15 +502,21 @@ rule the build added.
 
 ## Task R1: Move execute's Subagents mode into a side file
 
-`refactor(alpha): Move execute's Subagents mode out`
+`refactor(alpha): Move execute's Subagents and checkpoints out`
 
-- Files: create `skills/execute/subagents.md`; change
-  `skills/execute/SKILL.md`; change `skills/execute/autopilot.md`; change
-  `skills/autopilot/SKILL.md`; change `docs/specification.md`; test
-  `tests/unit/test_full_track.py`.
-- Interfaces: consumes nothing new. Produces `skills/execute/subagents.md`,
-  named from execute section 3 as `${CLAUDE_PLUGIN_ROOT}/skills/execute/subagents.md`,
-  the way `autopilot.md` and `run-needs.md` are named.
+- Files: change `skills/execute/subagents.md`; change
+  `skills/execute/checkpoints.md`; change `skills/execute/SKILL.md`; change
+  `skills/execute/autopilot.md`; change `skills/autopilot/SKILL.md`; change
+  `skills/do/SKILL.md`; change `docs/specification.md`; change
+  `docs/alpha/features/2026-12-12-full-track-run-lessons/specification.md`;
+  test `tests/unit/test_full_track.py`; test `tests/unit/test_skills.py`.
+  Built in e977c29 and 48090d7, which created the two side files; the body
+  fell from about 4100 to 2800 words, so the Checkpoints part moved too, as
+  step 2 allows.
+- Interfaces: consumes nothing new. Produces `skills/execute/subagents.md`
+  and `skills/execute/checkpoints.md`, named from execute section 3 as
+  `${CLAUDE_PLUGIN_ROOT}/skills/execute/<file>.md`, the way `autopilot.md`
+  and `run-needs.md` are named.
 - Steps:
   1. Write: point `_subagents()` and every test that reads the Subagents
      paragraph, its review list or **Agent names.** at
