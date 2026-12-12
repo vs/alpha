@@ -13,6 +13,7 @@ from .conftest import HOOKS, OLD_PYTHON, REPO, Project
 SCRIPT = HOOKS / "commit_msg.py"
 SHIM = REPO / "project-files" / "githooks" / "commit-msg"
 SKILL = REPO / "project-files" / "skills" / "commit" / "SKILL.md"
+AGENT = REPO / "project-files" / "agents" / "committer.md"
 
 
 def run_msg(
@@ -107,15 +108,14 @@ def test_R13_2_a_long_line_that_wraps_still_fails(project: Project, line: str) -
     assert "body lines wrap at 72 chars" in result.stderr
 
 
-def test_R13_2_the_commit_skill_states_the_hooks_limits() -> None:
-    text = " ".join(SKILL.read_text().split())
-    assert commit_msg.MAX_DESC == 50
-    assert commit_msg.MAX_BODY == 72
+@pytest.mark.parametrize("path", [SKILL, AGENT], ids=["skill", "agent"])
+def test_R13_2_the_commit_skill_states_the_hooks_limits(path: Path) -> None:
+    text = " ".join(path.read_text().split())
     for phrase in (
-        "50 characters",
+        f"{commit_msg.MAX_DESC} characters",
         "the description after the `type(scope):` prefix",
         "not the whole subject",
-        "72",
+        f"Wrap at {commit_msg.MAX_BODY} characters",
         "a URL",
         "a trailer",
         "a one-word list item",
