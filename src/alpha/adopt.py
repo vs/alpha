@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from alpha.answers import (
     FINISHED,
+    OLD_KIT_STEPS,
     PROJECT_JSON,
     Answers,
     AnswersError,
@@ -50,8 +51,8 @@ def _refuse_alpha(target: Path) -> None:
     if "manifest" in top and "installed" not in top:
         raise AdoptError(
             f"An older alpha set {target} up (its {PROJECT_JSON} has a manifest). "
-            "This alpha doesn't upgrade it on its own: follow the by-hand steps in "
-            "alpha's README (Projects an older alpha set up)."
+            "This alpha doesn't upgrade it on its own: follow "
+            f"{OLD_KIT_STEPS}."
         )
     if "installed" in top:
         raise AdoptError(

@@ -1,7 +1,9 @@
-"""The spec's Requirements table names tests that exist."""
+"""The spec's Requirements table names tests that exist, and the sections
+alpha's messages point to are there."""
 
 import re
 
+from alpha.answers import UPGRADE_SECTION
 from alpha.cli import PLUGIN_ROOT
 
 SPEC = PLUGIN_ROOT / "docs" / "specification.md"
@@ -27,3 +29,8 @@ def test_each_requirement_names_tests_that_exist():
             elif not re.search(rf"^def {name}\(", file.read_text("utf-8"), re.M):
                 problems.append(f"{rid}: {path} has no {name}")
     assert problems == []
+
+
+def test_the_old_kit_messages_point_to_a_section_the_spec_has():
+    headings = re.findall(r"^#+ (.+)$", SPEC.read_text("utf-8"), re.MULTILINE)
+    assert UPGRADE_SECTION in headings
