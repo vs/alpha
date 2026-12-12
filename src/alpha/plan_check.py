@@ -23,6 +23,7 @@ _NAME = re.compile(r"`([^`]+)`")
 _FROM = re.compile(r"\((Tasks? [^)]*)\)")
 _POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
 _PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
+_CONSUMES = re.compile(r"\bconsumes\b", re.I)
 _CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
 _SUBJECT = re.compile(r"^`([^`\n]+)`[ \t]*$", re.M)
 _HOOK = ".claude/alpha/hooks/commit_msg.py"
@@ -157,8 +158,21 @@ def _consumed(interfaces: str) -> list[tuple[list[str], list[str]]]:
     return groups
 
 
+def _produced(section: _Section) -> str:
+    """The part of a task's section that produces names: its Interfaces from
+    `produces` or `defines` up to a following `consumes`, or, with neither
+    `produces` nor `defines` there, the section without the Interfaces'
+    consumes clause."""
+    interfaces = _field(section, "Interfaces")
+    produces = _PRODUCES.search(interfaces)
+    if produces is None:
+        kept = _CONSUMES.split(interfaces, maxsplit=1)[0]
+        return section.text.replace(interfaces, kept, 1)
+    return _CONSUMES.split(interfaces[produces.start() :], maxsplit=1)[0]
+
+
 def _interface_problems(
-    section: _Section, order: dict[str, int], text: dict[str, str]
+    section: _Section, order: dict[str, int], produced: dict[str, str]
 ) -> list[str]:
     problems: list[str] = []
     for names, ids in _consumed(_field(section, "Interfaces")):
@@ -171,10 +185,10 @@ def _interface_problems(
                     f"{section.where} consumes `{name}` from {sources}, which comes "
                     "after it; reorder the tasks or fix the reference."
                 )
-            if known and not any(_mentions(text[i], name) for i in known):
+            if known and not any(_mentions(produced[i], name) for i in known):
                 problems.append(
                     f"{section.where} consumes `{name}` from {sources}, which doesn't "
-                    "mention it; name the task that produces it."
+                    "produce it; name the task that produces it."
                 )
     return problems
 
@@ -185,7 +199,7 @@ def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
     sections = _sections(plan)
     tasks = [s for s in sections if s.task is not None]
     order = {str(s.task): i for i, s in enumerate(tasks)}
-    text = {str(s.task): s.text for s in tasks}
+    produced = {str(s.task): _produced(s) for s in tasks}
     paths = _path_problems(tasks, exists)
     problems: list[str] = []
     for section in sections:
@@ -198,7 +212,7 @@ def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
                 if i not in order
             ]
         if section.task is not None:
-            problems += _interface_problems(section, order, text)
+            problems += _interface_problems(section, order, produced)
         if section.where == "Checkpoints":
             for i in _CHECKPOINT.findall(section.text):
                 if i not in order:
