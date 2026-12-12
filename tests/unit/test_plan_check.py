@@ -101,7 +101,7 @@ def test_R8_12_task_references_name_tasks_the_plan_has():
     assert problems(late) == [
         "Task 2 consumes `Parser` from Task 3, which comes after it; reorder "
         "the tasks or fix the reference.",
-        "Task 2 consumes `Parser` from Task 3, which doesn't mention it; name "
+        "Task 2 consumes `Parser` from Task 3, which doesn't produce it; name "
         "the task that produces it.",
     ]
     stale = PLAN.replace("Task 2 builds on Task 1's", "Task 2 builds on Task 9's")
@@ -115,9 +115,78 @@ def test_R8_12_a_consumed_name_must_come_from_the_named_task():
         "`parse` and `ParseError` (Tasks 1 and 2)", "`ParseError` (Task 1)"
     )
     assert problems(wrong) == [
-        "Task 3 consumes `ParseError` from Task 1, which doesn't mention it; "
+        "Task 3 consumes `ParseError` from Task 1, which doesn't produce it; "
         "name the task that produces it."
     ]
+
+
+def test_R8_12_a_consumed_name_must_be_produced_by_the_named_task():
+    plan = """# App: plan
+
+## Task 1: Bar
+
+- Interfaces: produces `Bar`.
+- Steps: build `Bar` on the `Foo` shape.
+
+## Task 2: Foo
+
+- Interfaces: produces `Foo`.
+
+## Task 3: Use
+
+- Interfaces: consumes `Foo` (Task 1).
+"""
+    assert problems(plan) == [
+        "Task 3 consumes `Foo` from Task 1, which doesn't produce it; name the "
+        "task that produces it."
+    ]
+    assert problems(plan.replace("`Foo` (Task 1)", "`Foo` (Task 2)")) == []
+
+
+def test_R8_12_the_producing_part_ends_where_consumes_starts():
+    plan = """# App: plan
+
+## Task 1: Foo
+
+- Interfaces: produces `Foo`.
+
+## Task 2: Bar
+
+- Interfaces: produces `Bar`; consumes `Foo` (Task 1).
+
+## Task 3: Use
+
+- Interfaces: consumes `Foo` (Task 2).
+"""
+    message = (
+        "Task 3 consumes `Foo` from Task 2, which doesn't produce it; name the "
+        "task that produces it."
+    )
+    assert problems(plan) == [message]
+    unproduced = plan.replace("produces `Bar`; consumes", "Consumes")
+    assert problems(unproduced) == [message]
+    built = unproduced.replace("(Task 1).\n", "(Task 1).\n- Steps: wrap `Foo`.\n")
+    assert problems(built) == []
+    wrapper = plan.replace("produces `Bar`; consumes `Foo` (Task 1)", "a `Foo` wrapper")
+    assert problems(wrapper) == []
+
+
+def test_R8_12_every_producing_clause_counts():
+    plan = """# App: plan
+
+## Task 1: X
+
+- Interfaces: produces `X`.
+
+## Task 2: A and B
+
+- Interfaces: produces `A`; consumes `X` (Task 1); defines `B`.
+
+## Task 3: Use
+
+- Interfaces: consumes `B` (Task 2).
+"""
+    assert problems(plan) == []
 
 
 def test_R8_12_checkpoints_follow_a_task_that_isnt_the_last():
@@ -158,8 +227,10 @@ def test_R8_12_a_qualified_name_matches_its_parts():
     )
     assert problems(plan) == []
     assert problems(plan.replace("`parse(text: str) -> Tree`", "`load`")) == [
-        "Task 2 consumes `Parser::parse` from Task 1, which doesn't mention it; "
-        "name the task that produces it."
+        "Task 2 consumes `Parser::parse` from Task 1, which doesn't produce it; "
+        "name the task that produces it.",
+        "Task 3 consumes `parse` from Task 1 and Task 2, which doesn't produce it; "
+        "name the task that produces it.",
     ]
 
 

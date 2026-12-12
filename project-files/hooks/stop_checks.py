@@ -965,6 +965,7 @@ def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoRetur
     if not problems:
         record.unlink(missing_ok=True)
         counter.unlink(missing_ok=True)
+        _common.agent_done(root, agent)
         sys.exit(0)
     listing = numbered(problems)
     if orchestrator:
@@ -981,6 +982,7 @@ def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoRetur
     count = read_count(counter)
     if count >= MAX_BLOCKS:
         write_count(counter, 0)
+        _common.agent_done(root, agent)
         flag(
             "alpha: the run's orchestrator still fails its checks after 3 "
             "attempts, so it stopped. Nothing checks this worktree at Stop while "

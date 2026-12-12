@@ -29,7 +29,8 @@ INSTALL_PATHS = ["install/new-project.md", "install/adopt.md"]
 INSTALL_GUIDES = [f"install/areas/{a}.md" for a in areas.INSTALL_AREAS]
 PRODUCT_GUIDES = [f"install/areas/{a}.md" for a in areas.PRODUCT_AREAS]
 GUIDES = INSTALL_GUIDES + PRODUCT_GUIDES
-DOCS = [f"{s}/SKILL.md" for s in ALL_SKILLS] + INSTALL_PATHS + GUIDES
+EXECUTE_PARTS = ["execute/subagents.md", "execute/checkpoints.md"]
+DOCS = [f"{s}/SKILL.md" for s in ALL_SKILLS] + EXECUTE_PARTS + INSTALL_PATHS + GUIDES
 # The answers each guide owns, beyond its area's own status.
 OWNED: dict[str, tuple[str, ...]] = {
     "components": ("layout", "components_talk", "components[]", "not_code"),

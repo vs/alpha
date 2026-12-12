@@ -5,12 +5,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import commit_msg
 import pytest
 
 from .conftest import HOOKS, OLD_PYTHON, REPO, Project
 
 SCRIPT = HOOKS / "commit_msg.py"
 SHIM = REPO / "project-files" / "githooks" / "commit-msg"
+SKILL = REPO / "project-files" / "skills" / "commit" / "SKILL.md"
+AGENT = REPO / "project-files" / "agents" / "committer.md"
 
 
 def run_msg(
@@ -103,6 +106,21 @@ def test_R13_2_a_long_line_that_wraps_still_fails(project: Project, line: str) -
     result = run_msg(project, f"chore: Add the ledger component\n\n{line}\n")
     assert result.returncode == 1
     assert "body lines wrap at 72 chars" in result.stderr
+
+
+@pytest.mark.parametrize("path", [SKILL, AGENT], ids=["skill", "agent"])
+def test_R13_2_the_commit_skill_states_the_hooks_limits(path: Path) -> None:
+    text = " ".join(path.read_text().split())
+    for phrase in (
+        f"{commit_msg.MAX_DESC} characters",
+        "the description after the `type(scope):` prefix",
+        "not the whole subject",
+        f"Wrap at {commit_msg.MAX_BODY} characters",
+        "a URL",
+        "a trailer",
+        "a one-word list item",
+    ):
+        assert phrase in text, phrase
 
 
 def test_description_of_exactly_50_chars_passes(project: Project) -> None:

@@ -1,4 +1,6 @@
+import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -725,3 +727,18 @@ def test_main_gets_only_the_head_its_gates_judged(project: Project) -> None:
 def test_fetching_every_note_is_blocked(project: Project) -> None:
     proc = bash(project, "git fetch origin 'refs/notes/*:refs/notes/*'")
     assert proc.returncode == 2 and NOTES in proc.stderr
+
+
+def test_R8_11_a_bash_call_touches_the_heartbeat(project: Project) -> None:
+    """Every agent's Bash call keeps a run live, so a reviewer at work for 20
+    minutes doesn't read as stopped; a call the guard blocks counts too."""
+    heartbeat = project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    for command, code in (("ls", 0), ("git push --force", 2)):
+        an_hour_ago = time.time() - 3600
+        os.utime(heartbeat, (an_hour_ago, an_hour_ago))
+        assert bash(project, command).returncode == code
+        assert abs(heartbeat.stat().st_mtime - time.time()) < 5, command
+        assert heartbeat.read_text() == "orchestrator: abc\n"
+    heartbeat.unlink()
+    assert bash(project, "ls").returncode == 0
+    assert not heartbeat.exists()

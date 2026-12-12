@@ -78,6 +78,32 @@ def test_R8_3_the_folder_is_named_by_the_playbook():
         assert mode in back.lower(), mode
 
 
+def test_R8_3_the_builder_check_runs_each_check_through_the_design():
+    steps = _steps(_skill("brainstorm"))
+    check = next(s for s in steps if s.startswith("Builder check."))
+    for part in (
+        "run each acceptance check through the Design's rules",
+        "an empty input",
+        "a loop",
+        "unreachable code",
+        "a cap reached",
+        "report each check the Design contradicts",
+        "Fix the spec for each check it reports",
+    ):
+        assert part in check, part
+    spec = next(s for s in steps if s.startswith("Write `specification.md`"))
+    assert "never a line number" in spec
+    agent = (PLUGIN_ROOT / "agents" / "spec-checker.md").read_text()
+    assert "only the questions" not in agent
+    body = agent.split("---", 2)[2]
+    for part in (
+        "run each acceptance check through the Design",
+        "report each check the Design contradicts or that fails",
+        "then the questions",
+    ):
+        assert part in body, part
+
+
 def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]
@@ -91,6 +117,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     checks = re.findall(r"^\d+\. \*\*(.+?)\*\*", review, re.M)
     assert checks == [
         "Spec coverage.",
+        "Spec trace.",
         "Step scan.",
         "Consistency.",
         "Review Focus.",
@@ -98,7 +125,9 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Proportion.",
         "Paths and references.",
         "Outside facts.",
+        "Risky algorithms.",
         "Run needs.",
+        "Generated files.",
         "First reader.",
         "Text checks.",
     ]
@@ -281,6 +310,78 @@ def test_R8_4_where_is_asked_only_after_native_or_subagents():
     assert "Then where, for Native and Subagents" not in approval
 
 
+def _plan_step(start: str) -> str:
+    return next(s for s in _steps(_skill("plan")) if s.startswith(start))
+
+
+def test_R8_4_the_plan_traces_each_requirements_test():
+    check = _self_review_check("Spec trace.")
+    for part in (
+        "Test column",
+        "level",
+        "with a test step for it and the file in its Files",
+        "changes the spec's row",
+        "shows the change at the approval",
+    ):
+        assert part in check, part
+    approval = _skill("plan").split("## 4. ")[1].split("\n## ")[0]
+    for part in (
+        "each spec row the plan changed",
+        "with `specification.md` when the plan changed a row of it",
+    ):
+        assert part in approval, part
+
+
+def test_R8_4_a_risky_algorithm_gets_a_spike_step():
+    step = _plan_step("Write each step")
+    risky = step.split("A risky algorithm gets a spike too")[1].split(". ")[0]
+    for part in (
+        "a cap",
+        "by construction",
+        "a walk whose cost grows",
+        "worst input",
+        "time limit",
+        "Ruling",
+    ):
+        assert part in risky, part
+    check = _self_review_check("Risky algorithms.")
+    for part in ("spike", "time limit"):
+        assert part in check, part
+
+
+def test_R8_4_the_task_that_builds_a_behavior_pins_it():
+    step = _plan_step("Write each step")
+    for part in (
+        "slow test",
+        "the task that builds the behavior",
+        "never a later one",
+        "time limit",
+        "instead of hanging",
+    ):
+        assert part in step, part
+
+
+def test_R8_4_the_self_review_catches_widths_estimates_and_hand_made_files():
+    assert "width" in _self_review_check("Consistency.")
+    assert "estimate" in _self_review_check("Step scan.")
+    check = _self_review_check("Generated files.")
+    for part in ("generator", "`generate`", "by hand"):
+        assert part in check, part
+
+
+def test_R8_4_a_new_variant_names_every_list_it_grows():
+    step = _plan_step("Map the files first")
+    for part in (
+        "enum variant",
+        "a code, a kind or a role",
+        "searches for every list",
+        "exhaustive match",
+        "snapshot",
+        "names each file",
+    ):
+        assert part in step, part
+
+
 def test_R8_9_plan_marks_checkpoints():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]
@@ -321,7 +422,7 @@ def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
     stops = text.split("Four things stop you")[1].split("\n\n")[0]
     for stop in ("irreversible", "security", "outside the checkout", "a guess"):
         assert stop in stops, stop
-    subagents = text.split("**Subagents.**")[1].split("\n\n")[0]
+    subagents = _subagents()
     assert "one task at a time" in subagents
     assert "`review-change`" in subagents and "five fix rounds" in subagents
     assert "`/alpha:plan`" in text.split("## 1. ")[1].split("\n## ")[0]
@@ -342,11 +443,56 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def _execute_file(name: str) -> str:
+    """A part of the execute skill kept beside SKILL.md to hold its size."""
+    return (SKILLS / "execute" / f"{name}.md").read_text()
+
+
+def _subagents() -> str:
+    """The Subagents paragraph and the list of review rules under it."""
+    return _execute_file("subagents").split("**Subagents.**")[1].split("\n\n**")[0]
+
+
+def test_R8_5_execute_names_its_subagents_file():
+    """agnix --strict failed the execute skill at about 6099 tokens, over
+    the Agent Skills spec's 5000, so Subagents mode moved beside it."""
+    each_task = _execute_section(3)
+    for name in ("subagents", "checkpoints"):
+        path = f"`${{CLAUDE_PLUGIN_ROOT}}/skills/execute/{name}.md`"
+        assert path in each_task, name
+        text = _execute_file(name)
+        assert text.splitlines()[0] == "<!--", name
+        assert "Copyright (c) 2025 Jesse Vincent" in text, name
+    assert "# Execute: Subagents mode" in _execute_file("subagents")
+    assert "# Execute: checkpoints" in _execute_file("checkpoints")
+    assert "**Subagents.** You are the controller" not in _skill("execute")
+    assert "**Agent names.** Every agent" not in _skill("execute")
+    assert "`- After Task <N>:`" not in _skill("execute")
+    assert "`subagents.md`" in _autopilot_mode()
+    do_names = _skill("do").split("**Agent names.**")[1].split("\n\n")[0]
+    assert "`subagents.md`" in do_names
+
+
+def _reviewer_brief() -> str:
+    return _subagents().split("fresh task reviewer")[1].split("Send the findings")[0]
+
+
+def _implementer_brief() -> str:
+    return _subagents().split("fresh task reviewer")[0]
+
+
+def _agent(name: str) -> str:
+    return (PLUGIN_ROOT / "agents" / f"{name}.md").read_text().split("---", 2)[2]
+
+
 def test_R8_5_checks_never_share_a_build_folder():
     """A run checked one commit alone in a temporary worktree that shared
     the real tree's Cargo target folder; once it was deleted, the real
-    tree's build failed on a build script that kept the deleted path."""
-    checkpoints = _skill("execute").split("**Checkpoints.**")[1].split("\n\n")[0]
+    tree's build failed on a build script that kept the deleted path. The
+    system temp folder can differ between processes, so check trees live
+    in the checkout's git dir, where `alpha status --run` names them."""
+    checkpoints = _execute_file("checkpoints").split("**Checkpoints.**")[1]
+    checkpoints = checkpoints.split("\n\n")[0]
     for part in (
         "each task's commit was checked when it was made",
         "doesn't check earlier commits again in a separate tree",
@@ -355,26 +501,106 @@ def test_R8_5_checks_never_share_a_build_folder():
     worktrees = _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
     for part in (
         "throwaway worktree for checking one commit",
-        "temporary folder",
         "its own build output",
         "`CARGO_TARGET_DIR=<tree>/target`",
         "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
         "never shares a build folder with another checkout",
         "`git worktree remove --force`",
         "when the check ends",
+        "`mkdir -p`",
+        "`<git dir>/alpha/tmp/<slug>/`",
+        "Every temporary file an agent makes",
     ):
         assert part in worktrees, part
-    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
-    brief = subagents.split("fresh task reviewer")[1].split("Send the findings")[0]
-    reviewer = (PLUGIN_ROOT / "agents" / "task-reviewer.md").read_text()
-    for part in (
-        "`mktemp -d`",
-        "`CARGO_TARGET_DIR=<tree>/target`",
-        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
-        "`git worktree remove --force`",
-    ):
-        assert part in brief, part
-        assert part in reviewer, part
+    scratch = (
+        "`<git dir>/alpha/tmp/`",
+        "`git rev-parse --absolute-git-dir`",
+        '`mktemp -d "<scratch>/check-XXXXXX"`',
+        "`Scratch:`",
+    )
+    for text in (worktrees, _reviewer_brief(), _agent("task-reviewer")):
+        assert "temporary folder" not in text
+        assert "`mktemp -d`" not in text
+        for part in scratch:
+            assert part in text, part
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "`CARGO_TARGET_DIR=<tree>/target`",
+            "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+            "`git worktree remove --force`",
+        ):
+            assert part in text, part
+    suites = next(s for s in _subagents().split(". ") if "slow and release" in s)
+    for part in ("in the build's checkout", "never in a reviewer's check tree"):
+        assert part in suites, part
+
+
+def test_R8_5_the_reviewer_mutates_each_new_rule():
+    """Tests that passed review caught none of a rule's flipped conditions:
+    the reviewer read them but never broke the code they guard."""
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "key branch",
+            "each rule the task adds",
+            "a flipped condition",
+            "undo",
+            "finding",
+        ):
+            assert part in text, part
+    reviewer = _agent("task-reviewer")
+    assert "change no file outside `<scratch>`" in reviewer
+    assert "outside your check tree" not in reviewer
+
+
+def test_R8_5_test_first_is_shown_and_checked():
+    """Test-first rested on the implementer's word: a test written after
+    its code, passing on BASE, went through review unseen."""
+    brief = _implementer_brief()
+    assert "failing run" in brief and "expects it to fail" in brief
+    implementer = _agent("implementer")
+    assert "failing run" in implementer
+    assert "each test the brief or plan step expects to fail" in implementer
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "on BASE's code",
+            "the fixtures and helpers it reads, taken from HEAD",
+            "not on a missing fixture",
+            "`#[cfg(test)]`",
+            "slow",
+            "never a ruling",
+        ):
+            assert part in text, part
+
+
+def test_R8_5_every_report_names_its_round():
+    """A late report from an earlier fix round read as the newest, and the
+    controller acted on findings already fixed."""
+    for text in (_subagents(), _agent("implementer"), _agent("task-reviewer")):
+        for part in (
+            "`Task <N>, round <r>:`",
+            "`Checkpoint after Task <N>, round <r>:`",
+            "`Final, round <r>:`",
+            "newest round",
+        ):
+            assert part in text, part
+    implementer = _agent("implementer")
+    assert "In a full-track build" in implementer
+    assert "a `/alpha:do` slice's report" in implementer
+
+
+def test_R8_5_reviewers_never_stash():
+    """A reviewer stashed in its check tree; the stash is the repository's,
+    so it landed in every worktree's `git stash list`."""
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in ("never `git stash`", "every worktree", "`git checkout -- <path>`"):
+            assert part in text, part
+
+
+def test_R8_5_diff_coverage_runs_from_mise():
+    """Agents wrote coverage runs of their own while the project's
+    `coverage:diff` task checks what CI checks."""
+    for part in ("`mise run coverage:diff`", "never a coverage run of their own"):
+        assert part in _subagents(), part
 
 
 def test_R8_5_the_final_review_confirms_its_note():
@@ -576,7 +802,7 @@ def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
 
 def test_R8_9_execute_reviews_at_each_checkpoint():
     text = _skill("execute")
-    cp = text.split("**Checkpoints.**")[1].split("**Autopilot.**")[0]
+    cp = _execute_file("checkpoints").split("**Checkpoints.**")[1]
     for part in (
         "`- After Task <N>:`",
         "`None:`",
@@ -636,7 +862,7 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
 def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
     """A review asked for after task 11 paused task 13's implementer and kept
     its work in /tmp/task13-wip.patch, outside the repository."""
-    text = _skill("execute")
+    text = _execute_file("checkpoints")
     rule = next(
         line for line in text.splitlines() if line.startswith("A review the user asks")
     )
@@ -654,6 +880,7 @@ def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
 
 def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     text = _skill("execute")
+    checkpoints = _execute_file("checkpoints")
     for line in (
         "`Checkpoint after Task <N>: review — <finding ids, or none>"
         " — recorded | not recorded`",
@@ -662,13 +889,13 @@ def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
         " — fix commits: <shas or none>"
         " — open: <id → Ruling or Q<n>, or none>`",
     ):
-        assert line in text, line
+        assert line in checkpoints, line
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "never run again" in check and "no `fixed` line" in check
     assert "whose `review` line names findings" in check
     assert (
         "says `not recorded`, whatever findings it names,"
-        " goes on from section 3's step 2" in check
+        " goes on from `checkpoints.md`'s step 2" in check
     )
     assert "counting toward its three reruns, so with four" in check
     assert "says `none — recorded` writes its `complete` line" in check
@@ -786,6 +1013,7 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "`alpha:orchestrator`",
         "`Orchestrator: <name>`",
         "`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`",
+        "`autopilot.md`, `subagents.md` and `checkpoints.md` beside it",
         "Autopilot mode",
         "can't ask the user",
         "completion",
@@ -976,6 +1204,9 @@ def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
         "ledger line",
         "every brief",
         "Never rewrite it",
+        "every Bash call",
+        "`Running:`",
+        "backstop",
     ):
         assert part in beat, part
     assert "heartbeat" in _launcher_section(4)
@@ -1092,20 +1323,171 @@ def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
     assert ask.index("each `deviation`") < ask.index("every `confirmation`")
 
 
-def test_R8_7_no_subagent_leaves_background_work():
-    """A child that stops with background work running reads as finished to
-    its parent; an orchestrator then waiting on it is made to hand back."""
-    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
-    for part in ("`run_in_background`", "`Monitor`", "background agents", "600000"):
-        assert part in subagents, part
-    assert "in the foreground" in subagents
-    assert "in the foreground" in _autopilot_mode()
+def test_R8_7_the_brief_matches_the_harness():
+    """The brief asked for a foreground the harness doesn't give: a subagent
+    always runs in the background, and a command past its timeout moves
+    there too, so agents took an interim notification for a report and
+    started a moved command a second time."""
     brief = next(
         line
         for line in _launcher_section(2).splitlines()
         if line.startswith("> You are the orchestrator")
     )
-    assert "`run_in_background`" in brief and "in the foreground" in brief
+    for text in (brief, _subagents(), _autopilot_mode()):
+        assert "background agents" not in text
+        assert "in the foreground" not in text
+        for part in (
+            "in the background",
+            "a notification",
+            "before you go on",
+            "hasn't reported yet",
+            "its own background work",
+            "interim",
+            "moved to the background",
+            "never started again",
+            "600000",
+            "never set `run_in_background` or use `Monitor` yourself",
+        ):
+            assert part in text, (part, text[:40])
+    # A hand-back demand while a subagent or a moved command still runs
+    # ends only the orchestrator's turn.
+    for part in (
+        "or a command the harness moved to the background, still runs",
+        "end the turn",
+        "`Run: interrupted`",
+    ):
+        assert part in brief, part
+
+
+def test_R8_8_an_interim_notification_is_no_hand_back():
+    """The launcher read an orchestrator's interim notification as its
+    hand-back, and a resume asked a live run to restart its commands."""
+    questions = _launcher_section(3)
+    interim = next(p for p in questions.split("\n\n") if "`Folder:`" in p)
+    for part in (
+        "Of the orchestrator's notifications, only its report starts this section",
+        "`Interrupted:`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
+        "ends the turn",
+        "only on the report",
+    ):
+        assert part in interim, part
+    assert questions.index("`Folder:`") < questions.index("Read the ledger")
+    resume = next(s for s in _steps(questions) if s.startswith("Interrupted"))
+    assert "every command in the foreground" not in resume
+    for part in ("`still running`", "changing nothing"):
+        assert part in resume, part
+    live = resume.split("On `still running`")[1].split(". ")[0]
+    for part in ("the run is still working", "end the turn"):
+        assert part in live, part
+    dead = next(
+        line for line in _launcher_section(1).splitlines() if "`stopped`" in line
+    )
+    for part in ("Bash call", "moved to the background", "healthy run"):
+        assert part in dead, part
+    # The harness may ask the orchestrator to hand back while its subagent
+    # works: only its turn ends, and the subagent's notification wakes it.
+    end = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- When the run is made to end")
+    )
+    for part in (
+        "or a command the harness moved to the background, still runs",
+        "end the turn",
+        "no `Run:` line",
+        "ended without its report (a failed notification, not an interim one)",
+    ):
+        assert part in end, part
+    assert "stopped early" not in end
+
+
+def _execute_section(n: int) -> str:
+    return _skill("execute").split(f"## {n}. ")[1].split("\n## ")[0]
+
+
+def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
+    """Rulings whose cost was a spec change reached the user only in the
+    build log: the ledger said a ruling where only a question would ask."""
+    rulings = _execute_section(2)
+    for part in (
+        "cost names a requirement ID, the spec, the owner or the user",
+        "in every mode",
+        "double quotes",
+        "word for word",
+        "`deviation`",
+        "`confirmation`",
+        "in its why",
+        "`Q<n>: Task <N>: <kind>: <question> — provisional: <what was built>"
+        " — affects: <tasks and commits>`",
+    ):
+        assert part in rulings, part
+    assert "the form `autopilot.md` gives" not in rulings
+    docs = _execute_section(4)
+    assert "give each ruling that `Rulings for the user:` lists its `Q<n>` line" in docs
+    assert docs.index("`Rulings for the user:`") < docs.index("Bring the spec")
+    stops = next(
+        line for line in _autopilot_mode().splitlines() if "four stops" in line
+    )
+    assert "cost names a requirement ID" in stops
+
+
+def test_R8_5_mechanical_follow_ons_are_not_rulings():
+    """A sibling list that grew with a new variant cost a ruling each time,
+    burying the rulings that mattered."""
+    step = next(s for s in _steps(_execute_section(3)) if s.startswith("Complete it"))
+    for part in ("`also: <paths>`", "not as a Ruling", "mechanical follow-on"):
+        assert part in step, part
+
+
+def test_R8_5_the_ledger_has_forms_for_amendments_and_orchestrator_fixes():
+    """A changed question and the orchestrator's own commits had no ledger
+    form, so they were written as rulings of a paragraph each."""
+    rulings = _execute_section(2)
+    for part in (
+        "`Q<n> amended: <the question as it now stands>`",
+        "`Task <N>: orchestrator fix <commit> — <why>`",
+        "code still goes to an implementer",
+        "one line",
+        "one clause",
+        "`none` when nothing is at stake",
+    ):
+        assert part in rulings, part
+    log = next(
+        s
+        for s in _execute_section(6).split(". ")
+        if "word for word and in ledger order" in s
+    )
+    for part in ("`amended`", "`orchestrator fix`"):
+        assert part in log, part
+    mode = _autopilot_mode()
+    assert "`Task <N>: orchestrator fix <commit> — <why>`" in mode
+    stops = next(line for line in mode.splitlines() if "four stops" in line)
+    assert "`Q<n> amended: <the question as it now stands>`" in stops
+
+
+_RUN_CLEAN = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug>`'
+
+
+def _assert_cleans_up_with_run_clean(text: str) -> None:
+    assert _RUN_CLEAN in text
+    assert text.index("commit it") < text.index(_RUN_CLEAN)
+    for part in ("exits 1", "already clean", "report what is left"):
+        assert part in text, part
+    assert "run it again" not in text
+
+
+def test_R8_5_the_ledger_goes_with_run_clean():
+    """The skills deleted the ledger by hand and left the heartbeat, the
+    agent records and the check trees behind."""
+    _assert_cleans_up_with_run_clean(_execute_section(6))
+
+
+def test_R8_8_the_launcher_cleans_up_with_run_clean():
+    """The skills deleted the ledger by hand and left the heartbeat, the
+    agent records and the check trees behind."""
+    end = next(s for s in _steps(_launcher_section(4)) if s.startswith("The loop"))
+    _assert_cleans_up_with_run_clean(end)
 
 
 def test_R8_8_an_interrupted_run_is_resumed_without_asking():
@@ -1290,7 +1672,7 @@ def test_principles_the_full_track_names_exist_in_the_kit():
 
 
 def test_R8_5_every_agent_is_named_for_its_role():
-    names = _skill("execute").split("**Agent names.**")[1].split("\n\n")[0]
+    names = _execute_file("subagents").split("**Agent names.**")[1].split("\n\n")[0]
     for part in (
         "`subagent_type`",
         "`description`",
@@ -1307,6 +1689,8 @@ def test_R8_5_every_agent_is_named_for_its_role():
     ):
         assert part in names, part
     assert "`Fix Task <N>`" not in names
+    pointer = _execute_section(3).split("**Subagents.**")[1].split("\n\n")[0]
+    assert "**Agent names.**" in pointer and "Native" in pointer
     for skill in ("execute", "autopilot"):
         assert "general-purpose subagent" not in _skill(skill), skill
     for agent in ("orchestrator", "implementer", "task-reviewer"):
