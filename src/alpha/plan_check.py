@@ -24,6 +24,9 @@ _FROM = re.compile(r"\((Tasks? [^)]*)\)")
 _POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
 _PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
 _CONSUMES = re.compile(r"\bconsumes\b", re.I)
+_PRODUCING = re.compile(
+    rf"{_PRODUCES.pattern}.*?(?={_CONSUMES.pattern}|\Z)", re.I | re.S
+)
 _CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
 _SUBJECT = re.compile(r"^`([^`\n]+)`[ \t]*$", re.M)
 _HOOK = ".claude/alpha/hooks/commit_msg.py"
@@ -159,16 +162,12 @@ def _consumed(interfaces: str) -> list[tuple[list[str], list[str]]]:
 
 
 def _produced(section: _Section) -> str:
-    """The part of a task's section that produces names: its Interfaces from
-    `produces` or `defines` up to a following `consumes`, or, with neither
-    `produces` nor `defines` there, the section without the Interfaces'
-    consumes clause."""
+    """The part of a task's section that produces names."""
     interfaces = _field(section, "Interfaces")
-    produces = _PRODUCES.search(interfaces)
-    if produces is None:
+    if _PRODUCES.search(interfaces) is None:
         kept = _CONSUMES.split(interfaces, maxsplit=1)[0]
         return section.text.replace(interfaces, kept, 1)
-    return _CONSUMES.split(interfaces[produces.start() :], maxsplit=1)[0]
+    return "".join(_PRODUCING.findall(interfaces))
 
 
 def _interface_problems(

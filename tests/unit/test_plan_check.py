@@ -163,10 +163,30 @@ def test_R8_12_the_producing_part_ends_where_consumes_starts():
         "task that produces it."
     )
     assert problems(plan) == [message]
-    unproduced = plan.replace("produces `Bar`; consumes", "consumes")
+    unproduced = plan.replace("produces `Bar`; consumes", "Consumes")
     assert problems(unproduced) == [message]
     built = unproduced.replace("(Task 1).\n", "(Task 1).\n- Steps: wrap `Foo`.\n")
     assert problems(built) == []
+    wrapper = plan.replace("produces `Bar`; consumes `Foo` (Task 1)", "a `Foo` wrapper")
+    assert problems(wrapper) == []
+
+
+def test_R8_12_every_producing_clause_counts():
+    plan = """# App: plan
+
+## Task 1: X
+
+- Interfaces: produces `X`.
+
+## Task 2: A and B
+
+- Interfaces: produces `A`; consumes `X` (Task 1); defines `B`.
+
+## Task 3: Use
+
+- Interfaces: consumes `B` (Task 2).
+"""
+    assert problems(plan) == []
 
 
 def test_R8_12_checkpoints_follow_a_task_that_isnt_the_last():
