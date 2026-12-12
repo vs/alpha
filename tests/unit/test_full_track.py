@@ -468,6 +468,9 @@ def test_R8_5_execute_names_its_subagents_file():
     assert "**Subagents.** You are the controller" not in _skill("execute")
     assert "**Agent names.** Every agent" not in _skill("execute")
     assert "`- After Task <N>:`" not in _skill("execute")
+    assert "`subagents.md`" in _autopilot_mode()
+    do_names = _skill("do").split("**Agent names.**")[1].split("\n\n")[0]
+    assert "`subagents.md`" in do_names
 
 
 def _reviewer_brief() -> str:
@@ -1686,7 +1689,6 @@ def test_R8_5_every_agent_is_named_for_its_role():
     ):
         assert part in names, part
     assert "`Fix Task <N>`" not in names
-    # Native starts principles reviews too, so it reads the names as well.
     pointer = _execute_section(3).split("**Subagents.**")[1].split("\n\n")[0]
     assert "**Agent names.**" in pointer and "Native" in pointer
     for skill in ("execute", "autopilot"):
