@@ -11,10 +11,20 @@ import _common
 def main() -> None:
     if _common.python_problem():
         sys.exit(0)
-    root = _common.project_root(_common.read_input())
+    inp = _common.read_input()
+    root = _common.project_root(inp)
     principles = _common.load_principles(root)
     if principles is None:
         sys.exit(0)
+    agent, kind = inp.get("agent_id"), inp.get("agent_type")
+    if (
+        isinstance(agent, str)
+        and agent
+        and isinstance(kind, str)
+        and kind
+        and _common.newest_ledger(root) is not None
+    ):
+        _common.agent_running(root, agent, kind)
     print(
         json.dumps(
             {

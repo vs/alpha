@@ -26,6 +26,7 @@ ALPHA_DIR = ".claude/alpha"
 HOOKS_DIR = ".claude/alpha/hooks"
 NOTES_DIR = ".claude/alpha/notes"
 HEARTBEAT = f"{NOTES_DIR}/heartbeat"
+AGENTS_DIR = f"{NOTES_DIR}/agents"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 UNINSTALL = "/alpha:uninstall"
@@ -495,9 +496,12 @@ def context_text(root: Path, principles: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _safe_id(agent_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", agent_id)
+
+
 def agent_files_path(root: Path, agent_id: str) -> Path:
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", agent_id)
-    return state_path(root, f"agent-{safe}.json")
+    return state_path(root, f"agent-{_safe_id(agent_id)}.json")
 
 
 def agent_files(root: Path, agent_id: str) -> list[str]:
@@ -529,6 +533,27 @@ def heartbeat_orchestrator(root: Path) -> str | None:
         if colon and name.strip() == "orchestrator" and agent.strip():
             return agent.strip()
     return None
+
+
+def beat(root: Path) -> None:
+    """Move a run's heartbeat to now; a checkout without one gets none."""
+    with contextlib.suppress(OSError):
+        os.utime(root / HEARTBEAT)
+
+
+def agent_running(root: Path, agent: str, kind: str) -> None:
+    """Record a run's subagent while it works: the file's text is its type,
+    its modification time when it started or was resumed. A record that
+    can't be written is skipped: it only feeds `alpha status --run`."""
+    folder = root / AGENTS_DIR
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / _safe_id(agent)).write_text(kind)
+
+
+def agent_done(root: Path, agent: str) -> None:
+    with contextlib.suppress(OSError):
+        (root / AGENTS_DIR / _safe_id(agent)).unlink()
 
 
 def newest_ledger(root: Path) -> Path | None:

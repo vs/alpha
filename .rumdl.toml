@@ -6,6 +6,7 @@
 exclude = [
   ".superpowers",      # git-ignored session scratch
   ".claude/worktrees", # other sessions' checkouts
+  ".git/",             # full-track runs' check trees (<git dir>/alpha/tmp/)
   ".venv",
   "uv.lock",
   # alpha's generated excludes
