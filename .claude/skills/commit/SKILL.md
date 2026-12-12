@@ -74,7 +74,8 @@ Use this format if no project-specific style is found:
 
 ### Subject Line Rules
 
-- Limit to 50 characters
+- Keep the description after the `type(scope):` prefix to 50 characters or
+  fewer; the commit-msg hook counts the description, not the whole subject
 - No period at the end
 - Use imperative mood ("Add feature" not "Added feature")
 - Complete this sentence: "If applied, this commit will ___"
@@ -82,5 +83,8 @@ Use this format if no project-specific style is found:
 ### Body Rules (if needed)
 
 - Separate from subject with a blank line
-- Wrap at 72 characters
+- Wrap at 72 characters. The commit-msg hook lets a longer line through only
+  when it holds a URL (`://`), is a trailer (`Name: value`, such as the
+  attribution lines), or is a one-word list item: one word after an indent or
+  a `-` or `*` marker, such as a long path no wrap can split
 - Explain WHAT and WHY, not HOW

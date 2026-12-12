@@ -426,6 +426,13 @@ def test_root_component_excludes_match_any_depth(tmp_path: Path):
     assert not any(re.search(rx, "./venv.md") for rx in lychee)
 
 
+def test_rumdl_skips_the_git_dir(tmp_path: Path):
+    # rumdl 0.3.2 reads Markdown under .git/, where a full-track run keeps
+    # its check trees (<git dir>/alpha/tmp/<slug>/); typos and lychee don't.
+    out = texts(tmp_path, "rust-cli")
+    assert ".git/" in tomllib.loads(out[".rumdl.toml"])["global"]["exclude"]
+
+
 def test_rumdl_leaves_paragraph_length_alone(tmp_path: Path):
     # alpha writes one line per paragraph on purpose; headings and code
     # blocks keep the 80-column limit.
