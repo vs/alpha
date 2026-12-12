@@ -56,9 +56,11 @@ names the CLI lines Tasks 3, 5 and 6 add). Each task updates the rows of
 
 ## Review Focus
 
-1. A ruling with fewer than three ` — ` parts, or whose what holds ` — `
-   itself: never listed, no crash. Test: Task 3,
-   `test_R8_11_a_ruling_without_a_cost_is_never_listed`.
+1. A ruling with fewer than three ` — ` parts: never listed, no crash; one
+   whose what holds ` — ` itself: listed, and cleared by a quote of any
+   leading run of its parts. Tests: Task 3,
+   `test_R8_11_a_ruling_without_a_cost_is_never_listed` and
+   `test_R8_11_a_ruling_whose_what_holds_a_dash_is_cleared_by_its_quote`.
 2. An `agent_id` with a path in it (`../x`): its file stays inside
    `.claude/alpha/notes/agents/`. Test: Task 4,
    `test_R8_11_an_agent_id_never_leaves_the_agents_folder`.
@@ -87,8 +89,9 @@ None.
 
 `fix(alpha): Want consumed names from their producer`
 
-- Files: change `src/alpha/plan_check.py`; change `docs/specification.md`;
-  change `CLAUDE.md`; test `tests/unit/test_plan_check.py`.
+- Files: change `src/alpha/plan_check.py`; change `skills/plan/SKILL.md`;
+  change `docs/specification.md`; change `CLAUDE.md`; test
+  `tests/unit/test_plan_check.py`.
 - Interfaces: produces `alpha plan check`'s message `Task <N> consumes
   `<name>` from Task <M>, which doesn't produce it; name the task that
   produces it.`
@@ -102,17 +105,26 @@ None.
      `test_R8_12_the_producing_part_ends_where_consumes_starts`: Task 1
      produces `Foo`, Task 2's Interfaces read "produces `Bar`; consumes
      `Foo` (Task 1)", and Task 3 consumes `` `Foo` (Task 2) ``; `problems()`
-     is the same message for Task 3 from Task 2. Change the two tests that assert "which
-     doesn't mention it" (`test_R8_12_a_consumed_name_must_come_from_the_named_task`,
-     `test_R8_12_a_qualified_name_matches_its_parts`) to "which doesn't
-     produce it". Run `uv run pytest tests/unit/test_plan_check.py`.
+     is the same message for Task 3 from Task 2. Write
+     `test_R8_12_every_producing_clause_counts`: Task 2's Interfaces read
+     "produces `A`; consumes `X` (Task 1); defines `B`", and Task 3 consumes
+     `` `B` (Task 2) ``; `problems()` is `[]`. Change the three tests that
+     assert "which doesn't mention it"
+     (`test_R8_12_task_references_name_tasks_the_plan_has`,
+     `test_R8_12_a_consumed_name_must_come_from_the_named_task`,
+     `test_R8_12_a_qualified_name_matches_its_parts`, which also gets Task
+     3's problem for `parse`) to "which doesn't produce it". Run `uv run
+     pytest tests/unit/test_plan_check.py`.
      Expected: the new and changed tests fail on the old message and the
      looser match.
   2. Write `_produced(section: _Section) -> str` in `src/alpha/plan_check.py`:
-     the Interfaces text from `produces` or `defines` (`_PRODUCES`) up to a
-     following `consumes`, or, with no such word in the Interfaces, the
-     section's text without the Interfaces' consumes clause; use it in
-     `_interface_problems` in place of `text[i]`, and change the message.
+     every `produces` or `defines` clause (`_PRODUCES`) of the Interfaces,
+     each up to its following `consumes`, or, with no such word in the
+     Interfaces, the section's text without the Interfaces' consumes clause;
+     use it in `_interface_problems` in place of `text[i]`, and change the
+     message. In `skills/plan/SKILL.md`, the self-review's **Paths and
+     references** item's "one that doesn't name what it consumes" becomes
+     "one that doesn't produce what it consumes".
   3. Update R8.12 in `docs/specification.md` ("a task whose section doesn't
      mention it" becomes "a task that doesn't produce it", the producing part
      as step 2 says, the new tests in its Test cell) and CLAUDE.md's dev
@@ -127,19 +139,23 @@ None.
 `fix(alpha): State the commit hook's limits in /commit`
 
 - Files: change `project-files/skills/commit/SKILL.md`; change
-  `docs/specification.md`; test `tests/integration/hooks/test_commit_msg.py`.
+  `project-files/agents/committer.md`; change `docs/specification.md`; test
+  `tests/integration/hooks/test_commit_msg.py`.
 - Interfaces: produces nothing other tasks use.
 - Steps:
-  1. Write `test_R13_2_the_commit_skill_states_the_hooks_limits`: the skill's
-     text contains "50 characters", "the description after the
-     `type(scope):` prefix", "not the whole subject", "72", and names the
-     exceptions "a URL", "a trailer" and "a one-word list item"; and the
-     values match `commit_msg.MAX_DESC == 50` and `MAX_BODY == 72` (import
-     the hook module as the file's other tests do). Run `uv run pytest
+  1. Write `test_R13_2_the_commit_skill_states_the_hooks_limits` over the
+     skill and `project-files/agents/committer.md`, which carries the same
+     rules: each text contains "<`commit_msg.MAX_DESC`> characters", "the
+     description after the `type(scope):` prefix", "not the whole subject",
+     "Wrap at <`commit_msg.MAX_BODY`> characters", and names the exceptions
+     "a URL", "a trailer" and "a one-word list item" (`import commit_msg`:
+     pytest's `pythonpath` holds `project-files/hooks`). Run `uv run pytest
      tests/integration/hooks/test_commit_msg.py -k skill_states`. Expected:
      fails, the skill says "Limit to 50 characters" for the subject.
-  2. Rewrite the skill's "Subject Line Rules" and "Body Rules" bullets to
-     say those limits.
+  2. Rewrite the "Subject Line Rules" and "Body Rules" bullets of both
+     files to say those limits. Name no co-author: the trailer exception
+     reads "such as the attribution lines", since
+     `tests/unit/test_ported_commit_tools.py` forbids a hard-coded one.
   3. Add to R13.2's acceptance check that the commit skill states the
      hook's limits, and the test to its Test cell. Run the test. Expected:
      passes.
@@ -163,7 +179,11 @@ None.
      `spec_rulings == []` and no such line is printed. Write
      `test_R8_11_a_ruling_without_a_cost_is_never_listed`: `Task 6: Ruling:
      the spec — F2` (two parts) and `Task 7: Ruling: owner` (one part) are
-     not listed. Write `test_R8_11_an_amended_question_replaces_its_text`
+     not listed. Write
+     `test_R8_11_a_ruling_whose_what_holds_a_dash_is_cleared_by_its_quote`:
+     a ruling whose what holds ` — ` is listed, and a later question quoting
+     its whole what, or a leading run of its ` — ` parts, clears it. Write
+     `test_R8_11_an_amended_question_replaces_its_text`
      with the spec's F16 ledger: `questions` holds `Q7: Task 5: decision:
      retry twice? — provisional: once` in Q7's place, and after `Q7:
      answered — … — kept`, nothing. Run `uv run pytest
@@ -173,9 +193,10 @@ None.
      re.compile(r"^(?:- )?Task (R?\d+): Ruling: (.*)$", re.M)`, `_AMENDED =
      re.compile(r"^(?:- )?Q(\d+) amended: (.*)$", re.M)`, a module-level
      `_SPEC_COST` built from the Global constraints' regexes, and
-     `Ledger.spec_rulings` filled in `read_ledger` (the split on ` — `, the
-     quoted-what clearing, as the spec's Design says); `describe` prints the
-     block.
+     `Ledger.spec_rulings` filled in `read_ledger` (the split on ` — `; a
+     later `Q<n>:` or `Q<n> amended:` line clears a ruling by quoting its
+     whole what or a leading run of its ` — ` parts, as the spec's Design
+     says); `describe` prints the block.
   3. Update R8.11 (the rulings line and the amended question, the tests in
      its Test cell). Run `uv run pytest tests/unit/test_run_status.py
      tests/integration/test_status_run.py`. Expected: all pass.
@@ -214,14 +235,17 @@ None.
      "../x"` writes one file inside `.claude/alpha/notes/agents/` and none
      outside it. Run `uv run pytest tests/integration/hooks/test_guard_bash.py
      tests/integration/hooks/test_session_context.py -k R8_11`. Expected: the
-     tests fail (no touch, no file).
-  2. Write the four names in `_common.py` (the safe id as
-     `agent_files_path` makes it; `beat` sets the time with `os.utime` and
-     ignores an `OSError`); call `beat(root)` in `guard_bash.py`'s `main`
-     before its checks; call `agent_running` in `subagent_start.py` when
-     `newest_ledger(root)` finds one and `agent_type` is a non-empty
-     string; call `agent_done` in `subagent_stop` where it exits without a
-     block (the no-problems exit and the third block's message).
+     tests fail (no touch, no file). Also write
+     `test_R8_11_a_blocked_subagent_stays_recorded_until_it_gives_up` and
+     `test_R8_11_an_agent_record_that_cant_be_written_fails_no_hook`.
+  2. Write the four names in `_common.py` (the safe id from `_safe_id`,
+     which `agent_files_path` now shares; `beat` sets the time with
+     `os.utime`, and `beat`, `agent_running` and `agent_done` each ignore an
+     `OSError`); call `beat(root)` in `guard_bash.py`'s `main` before its
+     checks; call `agent_running` in `subagent_start.py` when
+     `newest_ledger(root)` finds one and `agent_id` and `agent_type` are
+     non-empty strings; call `agent_done` in `subagent_stop` where it exits
+     without a block (the no-problems exit and the third block's message).
   3. Update R8.11 and R12.6, and the Hooks and checks section's command
      guard and session and subagent context lines, with the tests in the
      Test cells. Run `uv run pytest tests/integration/hooks`. Expected: all
@@ -239,7 +263,8 @@ None.
   `.claude/alpha/notes/agents/<safe id>`); produces `scratch_dir(tree: Path,
   slug: str) -> Path | None`, `Run.running: list[tuple[str, float]]`,
   `Run.task_start: tuple[str, float] | None`, `Run.scratch: Path | None`,
-  and the `Running:`, `Scratch:` and age-bearing `Current:` lines.
+  and the `Running:`, `Scratch:` (`<path>/`, or `unknown`) and age-bearing
+  `Current:` lines.
 - Steps:
   1. Write `test_R8_11_status_names_the_running_agents_and_the_tasks_age`
      (unit, on `describe`): a `Run` with `running=[("alpha:task-reviewer",
@@ -247,13 +272,18 @@ None.
      whose current task is `Task 7: CLI` prints `Running:
      alpha:task-reviewer for 20 min` and `Current: Task 7: CLI, 1 h 52 min
      since Task 6 completed`; with `running=[]`, `Running: none`; with
-     `scratch=Path("/g/alpha/tmp/s")`, `Scratch: /g/alpha/tmp/s`. Write
+     `scratch=Path("/g/alpha/tmp/s")`, `Scratch: /g/alpha/tmp/s/`, and with
+     `scratch=None`, `Scratch: unknown`. Write
      `test_R8_11_an_unknown_head_gives_no_age` (integration, in
      `test_status_run.py`): a ledger whose last `complete` line names a head
      sha the repository doesn't have prints `Current: Task <N>: <name>` with
-     no age and exits 0. Add to an existing integration test that `Scratch:`
-     is `<git rev-parse --absolute-git-dir>/alpha/tmp/<slug>`. Change the
-     fixture `RUN` for the new fields. Run `uv run pytest
+     no age and exits 0, also when only the last of two `complete` lines
+     names an unknown head. Add to an existing integration test that
+     `Scratch:` is `<git rev-parse --absolute-git-dir>/alpha/tmp/<slug>/`,
+     and that an agent record in a quiet build leaves it `stopped`. Change
+     the fixture `RUN` for the new fields, and have the fixture
+     `build_in_a_worktree` commit a `.gitignore` of `.claude/alpha/notes/`,
+     as alpha's projects have. Run `uv run pytest
      tests/unit/test_run_status.py tests/integration/test_status_run.py`.
      Expected: the new tests fail (no such lines).
   2. In `src/alpha/run_status.py`: `AGENTS = f"{NOTES}/agents"`;
@@ -276,8 +306,8 @@ None.
   change `docs/specification.md`; change `CLAUDE.md`; test
   `tests/integration/test_status_run.py`.
 - Interfaces: consumes `scratch_dir` (Task 5); produces `clean_run(target:
-  Path, slug: str) -> list[Path]` and the command `alpha run clean <folder>
-  <slug>`.
+  Path, slug: str) -> tuple[list[Path], list[str]]` (what it removed, what
+  it couldn't) and the command `alpha run clean <folder> <slug>`.
 - Steps:
   1. Write `test_R8_11_run_clean_removes_the_builds_notes_and_scratch` (in
      `test_status_run.py`, running `bin/alpha` as its other tests do) with
@@ -290,19 +320,30 @@ None.
      stays. Write `test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand`:
      the inside tree's folder deleted before the clean; exit 0 and `git
      worktree list` doesn't name it. Add to it that with no such ledger the
-     command prints the `RunError` message and exits 1. Run `uv run pytest
+     command prints the `RunError` message and exits 1. Write
+     `test_R8_11_run_clean_cleans_only_the_run_it_names`,
+     `test_R8_11_run_clean_names_what_it_cant_remove` and
+     `test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove`
+     with the spec's F14 cases. Run `uv run pytest
      tests/integration/test_status_run.py -k run_clean`. Expected: fails,
      `run` isn't a command.
   2. Write `clean_run` in `src/alpha/run_status.py` as the spec's Design
-     says (`git worktree remove --force` per tree under the scratch, then
-     `git worktree prune`, then `shutil.rmtree` and `unlink`, skipping what
-     isn't there) and the `run` parser with its `clean` subcommand in
-     `src/alpha/cli.py`, printing each removed path.
+     says: `_one_ledger` picks the ledger from the `_ledgers` that
+     `find_run` also reads (an exact folder name wins, several `-<slug>`
+     matches are a `RunError` naming them); `git worktree remove --force
+     --force` per tree under the scratch; then the scratch, the agents
+     folder and the heartbeat (those two only with the worktree's last
+     ledger) and the ledger's folder through `_remove` (`shutil.rmtree` or
+     `unlink`), skipping what isn't there, the ledger's folder kept while
+     anything failed; then `git worktree prune`. Add the `run` parser with
+     its `clean` subcommand in `src/alpha/cli.py`, printing each removed
+     path, each problem on stderr, and exiting 1 when there is one.
   3. Add `run clean` to the CLI section's helpers and R8.11's acceptance
      check in `docs/specification.md`, and a dev-command line for `bin/alpha
      run clean <folder> <slug>` beside `bin/alpha status` in CLAUDE.md (the
      project's own text: alpha's render of CLAUDE.md doesn't hold the dev
-     commands, `git show refs/alpha/rendered:CLAUDE.md`). Run `uv run pytest
+     commands, `git show refs/alpha/rendered:CLAUDE.md`), and bring its
+     `status --run` line up to Tasks 3 and 5's lines. Run `uv run pytest
      tests/integration/test_status_run.py tests/end-to-end/test_cli.py`.
      Expected: all pass, the startup budget included.
   4. Commit by the commit skill.
@@ -312,7 +353,8 @@ None.
 `feat(alpha): Catch spec and plan slips before the build`
 
 - Files: change `skills/brainstorm/SKILL.md`; change `skills/plan/SKILL.md`;
-  change `docs/specification.md`; test `tests/unit/test_full_track.py`.
+  change `agents/spec-checker.md`; change `docs/specification.md`; test
+  `tests/unit/test_full_track.py`.
 - Interfaces: produces nothing other tasks use.
 - Steps:
   1. Write, each asserting the phrases in quotes:
@@ -338,6 +380,9 @@ None.
      Expected: the six new tests fail on the missing text.
   2. Write the text into the two skills where the spec's Design (Text)
      says; keep each sentence in the skills' plain style.
+     `agents/spec-checker.md`, the checker's system prompt, says to report
+     each failing check as the brief does. The plan skill's section 4 shows each spec row the plan
+     changed at the approval and commits `specification.md` with `plan.md`.
   3. Update R8.3 and R8.4 (acceptance checks and Test cells) and the
      brainstorm and plan bullets of the Design's "update, do and the full
      track". Run `uv run pytest tests/unit/test_full_track.py`. Expected:
@@ -358,7 +403,8 @@ None.
      agent: "key branch", "each rule the task adds", "a flipped condition",
      "undo", "finding"); `test_R8_5_test_first_is_shown_and_checked`
      (Subagents and implementer agent: "failing run", "expects it to fail";
-     brief and reviewer agent: "on BASE's code", "taken from HEAD",
+     brief and reviewer agent: "on BASE's code", "the fixtures and helpers
+     it reads, taken from HEAD", "not on a missing fixture",
      "`#[cfg(test)]`", "slow", "never a ruling");
      `test_R8_5_every_report_names_its_round` (Subagents and both agents:
      "`Task <N>, round <r>:`", "`Checkpoint after Task <N>, round <r>:`",
@@ -378,6 +424,9 @@ None.
      tests fail on the missing text.
   2. Write the text: execute's Subagents paragraph, `do`'s **Worktrees.**,
      and the two agent files, as the spec's F5, F6, F12, F13 and F15 say.
+     The BASE run takes the test's file and the fixtures and helpers it
+     reads from HEAD, and checks the test fails on the missing behavior;
+     the reviewer agent changes no file outside `<scratch>`.
   3. Update R8.5 (its check tree's place replaces the "temporary folder"
      approved on 2026-12-11, approved again by this spec; the other rules;
      the tests) and the execute bullet of the Design. Run `uv run pytest
@@ -405,12 +454,16 @@ None.
      log list naming "`amended`" and "`orchestrator fix`");
      `test_R8_5_the_ledger_goes_with_run_clean` (execute section 6 and
      autopilot section 4 step 3: "`alpha\" run clean`" or "run clean
-     <root> <slug>");
+     <root> <slug>", after "commit it", and "exits 1", "already clean",
+     "report what is left");
      `test_R8_7_the_brief_matches_the_harness`, rewriting
      `test_R8_7_no_subagent_leaves_background_work` (the brief, Subagents
      and `autopilot.md` hold no "background agents" and say "in the
      background", "hasn't reported yet", "interim", "moved to the
-     background", "never started again", "600000");
+     background", "never started again", "600000", "never set
+     `run_in_background` or use `Monitor` yourself", and the brief that a
+     hand-back demand while a subagent or a moved command still runs ends
+     the turn without `Run: interrupted`);
      `test_R8_8_an_interim_notification_is_no_hand_back` (autopilot section
      3: "`Folder:`", "`Interrupted:`", "ends the turn"; step 1: "`still
      running`", no "every command in the foreground"; section 1: "Bash
@@ -419,8 +472,16 @@ None.
      R8_8"`. Expected: the new and rewritten tests fail on the missing text.
   2. Write the text, as the spec's F8 to F11, F14 and F16 say, in execute
      sections 2, 3 (Native step 4, Subagents), 4 and 6, `autopilot.md`'s
-     heartbeat, four-stops and orchestrator-commits paragraphs, and the
-     autopilot skill's brief and sections 1, 3 and 4.
+     heartbeat, four-stops, hand-back and orchestrator-commits paragraphs,
+     and the autopilot skill's brief and sections 1, 3 and 4. The
+     Subagents paragraph's review checks become a `-` list under it. The
+     brief, Subagents and `autopilot.md` keep "never set `run_in_background`
+     or use `Monitor` yourself" beside the harness wording. An orchestrator
+     told to hand back while its subagent, or a command the harness moved to
+     the background, still runs ends only its turn, with no `Run:` line. When
+     `run clean` exits 1, the skill does what it names and calls it once
+     more; with no such ledger then, the run is clean, else it reports what
+     is left.
   3. Update R8.5, R8.7, R8.8 and R8.11 and the execute and autopilot
      bullets of the Design (the foreground sentences replaced by the
      harness wording), with the tests in the Test cells. Run `uv run pytest
