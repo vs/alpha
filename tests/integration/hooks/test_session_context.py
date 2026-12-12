@@ -146,6 +146,8 @@ def test_R8_11_subagents_are_recorded_while_they_run(project: Project) -> None:
     project.write(LEDGER)
     assert subagent_start(project, "a2", "").returncode == 0
     assert not agents.exists()  # Claude Code's internal agents
+    assert subagent_start(project, "", "alpha:task-reviewer").returncode == 0
+    assert not agents.exists()
     assert subagent_start(project, "a1", "alpha:task-reviewer").returncode == 0
     assert (agents / "a1").read_text() == "alpha:task-reviewer"
     stop = subagent_stop(project, "a1")
@@ -181,3 +183,22 @@ def test_R8_11_an_agent_id_never_leaves_the_agents_folder(project: Project) -> N
     assert len(written) == 1 and written[0].read_text() == "alpha:implementer"
     notes = project.root / ".claude" / "alpha" / "notes"
     assert sorted(p.name for p in notes.iterdir()) == ["2026-12-12-x", "agents"]
+    sentinel = project.write(".claude/alpha/notes/x", "not an agent's\n")
+    stop = subagent_stop(project, "../x")
+    assert stop.returncode == 0 and stop.stdout == "", stop.stdout
+    assert list((project.root / AGENTS).iterdir()) == []
+    assert sentinel.read_text() == "not an agent's\n"
+
+
+def test_R8_11_an_agent_record_that_cant_be_written_fails_no_hook(
+    project: Project,
+) -> None:
+    """The record only feeds `alpha status --run`; the subagent still gets
+    alpha's context and its stop."""
+    project.write(LEDGER)
+    project.write(AGENTS, "a file where the folder goes\n")
+    start = subagent_start(project, "a1", "alpha:task-reviewer")
+    assert start.returncode == 0, start.stderr
+    assert json.loads(start.stdout)["hookSpecificOutput"]["additionalContext"]
+    stop = subagent_stop(project, "a1")
+    assert stop.returncode == 0 and stop.stdout == "", stop.stderr

@@ -543,14 +543,17 @@ def beat(root: Path) -> None:
 
 def agent_running(root: Path, agent: str, kind: str) -> None:
     """Record a run's subagent while it works: the file's text is its type,
-    its modification time when it started or was resumed."""
+    its modification time when it started or was resumed. A record that
+    can't be written is skipped: it only feeds `alpha status --run`."""
     folder = root / AGENTS_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / _safe_id(agent)).write_text(kind)
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / _safe_id(agent)).write_text(kind)
 
 
 def agent_done(root: Path, agent: str) -> None:
-    (root / AGENTS_DIR / _safe_id(agent)).unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        (root / AGENTS_DIR / _safe_id(agent)).unlink()
 
 
 def newest_ledger(root: Path) -> Path | None:
