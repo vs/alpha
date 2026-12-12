@@ -26,9 +26,9 @@ Every task takes one of two tracks, and the same checks hold both.
 
 **Light track: `/alpha:do <task>`.** Claude picks a playbook (investigation,
 feature, bug fix, refactoring, perf, prototype, session pickup or pause) and
-follows it step by step: a short design in chat, tests written first and seen
-failing, the smallest code that passes them, the docs in the same commit. No
-spec files.
+follows it step by step. For a feature or bug fix that is a short design in
+chat, tests written first and seen failing, the smallest code that passes
+them, and the docs in the same commit. No spec files.
 
 **Full track: `/alpha:brainstorm <task>`**, for work you want thought through
 first. It researches the code and how other projects solve the problem, asks
