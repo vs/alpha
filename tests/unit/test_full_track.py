@@ -1318,8 +1318,17 @@ def test_R8_7_the_brief_matches_the_harness():
             "moved to the background",
             "never started again",
             "600000",
+            "never set `run_in_background` or use `Monitor` yourself",
         ):
             assert part in text, (part, text[:40])
+    # A hand-back demand while a subagent or a moved command still runs
+    # ends only the orchestrator's turn.
+    for part in (
+        "or a command the harness moved to the background, still runs",
+        "end the turn",
+        "`Run: interrupted`",
+    ):
+        assert part in brief, part
 
 
 def test_R8_8_an_interim_notification_is_no_hand_back():
@@ -1328,6 +1337,7 @@ def test_R8_8_an_interim_notification_is_no_hand_back():
     questions = _launcher_section(3)
     interim = next(p for p in questions.split("\n\n") if "`Folder:`" in p)
     for part in (
+        "Of the orchestrator's notifications, only its report starts this section",
         "`Interrupted:`",
         '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
         "ends the turn",
@@ -1337,8 +1347,11 @@ def test_R8_8_an_interim_notification_is_no_hand_back():
     assert questions.index("`Folder:`") < questions.index("Read the ledger")
     resume = next(s for s in _steps(questions) if s.startswith("Interrupted"))
     assert "every command in the foreground" not in resume
-    for part in ("`still running`", "changing nothing", "tell the user"):
+    for part in ("`still running`", "changing nothing"):
         assert part in resume, part
+    live = resume.split("On `still running`")[1].split(". ")[0]
+    for part in ("the run is still working", "end the turn"):
+        assert part in live, part
     dead = next(
         line for line in _launcher_section(1).splitlines() if "`stopped`" in line
     )
@@ -1351,8 +1364,14 @@ def test_R8_8_an_interim_notification_is_no_hand_back():
         for line in _autopilot_mode().splitlines()
         if line.startswith("- When the run is made to end")
     )
-    for part in ("still runs", "end the turn", "no `Run:` line"):
+    for part in (
+        "or a command the harness moved to the background, still runs",
+        "end the turn",
+        "no `Run:` line",
+        "ended without its report (a failed notification, not an interim one)",
+    ):
         assert part in end, part
+    assert "stopped early" not in end
 
 
 def _execute_section(n: int) -> str:
@@ -1371,10 +1390,13 @@ def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
         "`deviation`",
         "`confirmation`",
         "in its why",
+        "`Q<n>: Task <N>: <kind>: <question> — provisional: <what was built>"
+        " — affects: <tasks and commits>`",
     ):
         assert part in rulings, part
+    assert "the form `autopilot.md` gives" not in rulings
     docs = _execute_section(4)
-    assert "`Rulings for the user:`" in docs
+    assert "give each ruling that `Rulings for the user:` lists its `Q<n>` line" in docs
     assert docs.index("`Rulings for the user:`") < docs.index("Bring the spec")
     stops = next(
         line for line in _autopilot_mode().splitlines() if "four stops" in line
@@ -1425,7 +1447,9 @@ def test_R8_5_the_ledger_goes_with_run_clean():
     for text in (finish, end):
         assert clean in text
         assert text.index("commit it") < text.index(clean)
-        assert "exits 1" in text
+        for part in ("exits 1", "already clean", "report what is left"):
+            assert part in text, part
+        assert "run it again" not in text
 
 
 def test_R8_8_an_interrupted_run_is_resumed_without_asking():
