@@ -78,6 +78,21 @@ def test_R8_3_the_folder_is_named_by_the_playbook():
         assert mode in back.lower(), mode
 
 
+def test_R8_3_the_builder_check_runs_each_check_through_the_design():
+    steps = _steps(_skill("brainstorm"))
+    check = next(s for s in steps if s.startswith("Builder check."))
+    for part in (
+        "run each acceptance check through the Design's rules",
+        "an empty input",
+        "a loop",
+        "unreachable code",
+        "a cap reached",
+    ):
+        assert part in check, part
+    spec = next(s for s in steps if s.startswith("Write `specification.md`"))
+    assert "never a line number" in spec
+
+
 def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]
@@ -91,6 +106,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     checks = re.findall(r"^\d+\. \*\*(.+?)\*\*", review, re.M)
     assert checks == [
         "Spec coverage.",
+        "Spec trace.",
         "Step scan.",
         "Consistency.",
         "Review Focus.",
@@ -98,7 +114,9 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Proportion.",
         "Paths and references.",
         "Outside facts.",
+        "Risky algorithms.",
         "Run needs.",
+        "Generated files.",
         "First reader.",
         "Text checks.",
     ]
@@ -279,6 +297,57 @@ def test_R8_4_where_is_asked_only_after_native_or_subagents():
     ):
         assert part in approval, part
     assert "Then where, for Native and Subagents" not in approval
+
+
+def _plan_step(start: str) -> str:
+    return next(s for s in _steps(_skill("plan")) if s.startswith(start))
+
+
+def test_R8_4_the_plan_traces_each_requirements_test():
+    check = _self_review_check("Spec trace.")
+    for part in ("Test column", "level", "changes the spec's row"):
+        assert part in check, part
+
+
+def test_R8_4_a_risky_algorithm_gets_a_spike_step():
+    step = _plan_step("Write each step")
+    for part in (
+        "a cap",
+        "by construction",
+        "a walk whose cost grows",
+        "worst input",
+        "time limit",
+        "Ruling",
+    ):
+        assert part in step, part
+    check = _self_review_check("Risky algorithms.")
+    assert "spike" in check
+
+
+def test_R8_4_the_task_that_builds_a_behavior_pins_it():
+    step = _plan_step("Write each step")
+    for part in (
+        "slow test",
+        "the task that builds the behavior",
+        "never a later one",
+        "time limit",
+        "instead of hanging",
+    ):
+        assert part in step, part
+
+
+def test_R8_4_the_self_review_catches_widths_estimates_and_hand_made_files():
+    assert "width" in _self_review_check("Consistency.")
+    assert "estimate" in _self_review_check("Step scan.")
+    check = _self_review_check("Generated files.")
+    for part in ("generator", "`generate`", "by hand"):
+        assert part in check, part
+
+
+def test_R8_4_a_new_variant_names_every_list_it_grows():
+    step = _plan_step("Map the files first")
+    for part in ("enum variant", "exhaustive match", "snapshot", "names each file"):
+        assert part in step, part
 
 
 def test_R8_9_plan_marks_checkpoints():
