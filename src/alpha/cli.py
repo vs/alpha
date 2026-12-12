@@ -167,8 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
     rusub = ru.add_subparsers(dest="run_command", required=True)
     rclean = rusub.add_parser(
         "clean",
-        help="remove a finished build's ledger, agent records, heartbeat and "
-        "check trees; other notes, the worktree and its branch stay",
+        help="remove a finished build's ledger, agent records, heartbeat, and "
+        "its scratch folder under the git dir with the check trees in it; other "
+        "notes, the worktree and its branch stay",
     )
     rclean.add_argument("target", type=Path, help="any worktree of the repository")
     rclean.add_argument("slug", help="the build's notes folder, or its end")
@@ -590,13 +591,15 @@ def _status(target: Path, run: str | None) -> int:
 
 def _clean_run(target: Path, slug: str) -> int:
     try:
-        removed = clean_run(target, slug)
+        removed, problems = clean_run(target, slug)
     except RunError as e:
         print(e, file=sys.stderr)
         return 1
     for path in removed:
         print(path)
-    return 0
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
 
 
 def _project(args: argparse.Namespace) -> int:

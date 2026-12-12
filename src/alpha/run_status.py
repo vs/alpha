@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.shell import git_output
+from alpha.shell import git, git_output
 
 NOTES = ".claude/alpha/notes"
 HEARTBEAT = f"{NOTES}/heartbeat"
@@ -280,9 +280,9 @@ def _edits(tree: Path) -> list[float]:
     return [t for t in times if t is not None]
 
 
-def _find_ledger(target: Path, slug: str | None) -> tuple[Path, Path, str]:
-    """The newest ledger in any worktree of `target`'s repository, or the one
-    whose folder is `slug` or ends in `-<slug>`, with its worktree and branch."""
+def _ledgers(target: Path, slug: str | None) -> list[tuple[Path, Path, str]]:
+    """Every ledger in any worktree of `target`'s repository, or those whose
+    folder is `slug` or ends in `-<slug>`, each with its worktree and branch."""
     found = [
         (ledger, tree, branch)
         for tree, branch in _worktrees(target)
@@ -298,11 +298,13 @@ def _find_ledger(target: Path, slug: str | None) -> tuple[Path, Path, str]:
             f"list` names from {target}. Start a build with /alpha:execute or "
             "/alpha:autopilot, or name the folder of one that is running."
         )
-    return max(found, key=lambda f: _mtime(f[0]) or 0.0)
+    return found
 
 
 def find_run(target: Path, slug: str | None) -> Run:
-    ledger_path, tree, branch = _find_ledger(target, slug)
+    """The newest of the ledgers `slug` matches."""
+    found = _ledgers(target, slug)
+    ledger_path, tree, branch = max(found, key=lambda f: _mtime(f[0]) or 0.0)
     text = _read(ledger_path)
     if text is None:
         raise RunError(
@@ -335,25 +337,65 @@ def run_status(target: Path, slug: str | None) -> str:
     return describe(find_run(target, slug), time.time())
 
 
-def clean_run(target: Path, slug: str) -> list[Path]:
-    """Remove a finished build's check trees, scratch, ledger folder, agent
-    records and heartbeat, and return what was there; every other note, the
-    worktree and its branch stay."""
-    ledger_path, tree, _ = _find_ledger(target, slug)
-    scratch = scratch_dir(tree, ledger_path.parent.name)
+def _one_ledger(target: Path, slug: str) -> tuple[Path, Path]:
+    """The ledger whose folder is `slug`, else the only one ending in
+    `-<slug>`: the newest of several could be another, live run."""
+    found = _ledgers(target, slug)
+    matches = [f for f in found if f[0].parent.name == slug] or found
+    if len(matches) > 1:
+        folders = ", ".join(str(ledger.parent) for ledger, _, _ in matches)
+        raise RunError(
+            f"{len(matches)} build ledgers match {slug}: {folders}. Pass the full "
+            "folder name of the one to clean."
+        )
+    ledger, tree, _ = matches[0]
+    return ledger, tree
+
+
+def _remove(path: Path) -> OSError | None:
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError as e:
+        return e
+    return None
+
+
+def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
+    """Remove a finished build's check trees, scratch, agent records,
+    heartbeat and ledger folder; return what it removed and what it couldn't.
+    The scratch stays while a check tree in it does, and the ledger while
+    anything does, so a rerun finds the run. Every other note, the worktree
+    and its branch stay."""
+    ledger, tree = _one_ledger(target, slug)
+    scratch = scratch_dir(tree, ledger.parent.name)
+    rerun = f"remove it by hand, then rerun `alpha run clean {target} {slug}`"
     removed: list[Path] = []
+    problems: list[str] = []
     if scratch is not None:
         for check, _ in _worktrees(tree):
-            inside = check.resolve().is_relative_to(scratch.resolve())
-            remove = ("worktree", "remove", "--force", str(check))
-            if inside and git_output(tree, *remove) is not None:
+            if not check.resolve().is_relative_to(scratch.resolve()):
+                continue
+            # git wants --force twice for a locked tree; this one is the run's.
+            done = git(tree, "worktree", "remove", "--force", "--force", str(check))
+            if done.returncode == 0:
                 removed.append(check)
-        git_output(tree, "worktree", "prune")
-    for folder in (scratch, ledger_path.parent, tree / AGENTS):
-        if folder is not None and folder.is_dir():
-            shutil.rmtree(folder)
-            removed.append(folder)
-    if (tree / HEARTBEAT).is_file():
-        (tree / HEARTBEAT).unlink()
-        removed.append(tree / HEARTBEAT)
-    return removed
+            else:
+                why = done.stderr.strip()
+                problems.append(f"can't remove the check tree {check}: {why}; {rerun}")
+    paths = [tree / AGENTS, tree / HEARTBEAT]
+    if scratch is not None and not problems:
+        paths.insert(0, scratch)
+    for path in [*paths, ledger.parent]:
+        if path == ledger.parent and problems:
+            break
+        if not path.exists():
+            continue
+        if (error := _remove(path)) is None:
+            removed.append(path)
+        else:
+            problems.append(f"can't remove {path}: {error}; {rerun}")
+    git_output(tree, "worktree", "prune")
+    return removed, problems

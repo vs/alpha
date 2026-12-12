@@ -140,15 +140,20 @@ def test_R8_11_no_build_is_an_error_that_says_where_it_looked(
     assert out.returncode == 1 and "lexer" in out.stderr
 
 
-def add_check_trees(tree: Path) -> tuple[Path, Path, Path]:
-    """The run's scratch, a check tree in it, and one in the scratch's parent,
-    as a light-track check or another session leaves it."""
+def add_check_trees(tree: Path) -> tuple[Path, list[Path], list[Path]]:
+    """The run's scratch; the check trees in it, one with an untracked file
+    and one locked; and those outside it, one in the scratch's parent, as a
+    light-track check or another session leaves it, and one whose name only
+    starts with the scratch's."""
     tmp = Path(git(tree, "rev-parse", "--absolute-git-dir")) / "alpha/tmp"
     scratch = tmp / "2026-12-09-parser"
-    inside, outside = scratch / "check-in", tmp / "check-out"
-    for check in (inside, outside):
+    inside = [scratch / "check-in", scratch / "check-locked"]
+    outside = [tmp / "check-out", tmp / "2026-12-09-parser-x"]
+    for check in inside + outside:
         check.parent.mkdir(parents=True, exist_ok=True)
-        git(tree, "worktree", "add", "-q", "--detach", str(check))
+        lock = ["--lock"] if check.name == "check-locked" else []
+        git(tree, "worktree", "add", "-q", "--detach", *lock, str(check))
+    (inside[0] / "mutant.py").write_text("x = 2\n")
     return scratch, inside, outside
 
 
@@ -167,16 +172,19 @@ def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
     assert sorted(out.stdout.splitlines()) == sorted(
         str(p)
         for p in (
-            inside,
+            *inside,
             scratch,
             notes / "2026-12-09-parser",
             notes / "agents",
             notes / "heartbeat",
         )
     )
-    listed = git(repo, "worktree", "list", "--porcelain")
-    assert f"worktree {outside}" in listed and str(inside) not in listed
-    assert outside.is_dir() and not scratch.exists()
+    listed = git(repo, "worktree", "list", "--porcelain").splitlines()
+    for check in outside:
+        assert f"worktree {check}" in listed and check.is_dir()
+    for check in inside:
+        assert f"worktree {check}" not in listed
+    assert not scratch.exists()
     assert not (notes / "2026-12-09-parser").exists()
     assert not (notes / "agents").exists() and not (notes / "heartbeat").exists()
     assert (notes / "resume-main.md").read_text() == "Resume: the parser build\n"
@@ -188,14 +196,81 @@ def test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand(
 ):
     repo, tree = build_in_a_worktree(tmp_path)
     _, inside, _ = add_check_trees(tree)
-    shutil.rmtree(inside)
+    shutil.rmtree(inside[0])
 
     out = run_cli("run", "clean", str(repo), "parser")
     assert out.returncode == 0, out.stderr
-    assert str(inside) not in git(repo, "worktree", "list", "--porcelain")
+    assert str(inside[0]) not in git(repo, "worktree", "list", "--porcelain")
     assert not (tree / ".claude/alpha/notes/2026-12-09-parser").exists()
 
     out = run_cli("run", "clean", str(repo), "parser")
     assert out.returncode == 1
     assert "No build ledger for parser" in out.stderr
     assert "git worktree list" in out.stderr
+
+
+def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: None):
+    """`status --run` takes the newest match; clean wants one run, so an old
+    build's slug never reaches a newer, live one."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    notes = tree / ".claude/alpha/notes"
+    (notes / "2026-12-09-parser").rename(notes / "2026-12-01-parser")
+    (notes / "2026-12-12-json-parser").mkdir()
+    (notes / "2026-12-12-json-parser/progress.md").write_text(f"# Ledger: {PLAN}\n")
+
+    out = run_cli("run", "clean", str(repo), "parser")
+    assert out.returncode == 1 and out.stdout == ""
+    assert "2026-12-01-parser" in out.stderr
+    assert "2026-12-12-json-parser" in out.stderr
+    assert "full folder name" in out.stderr
+    assert (notes / "2026-12-01-parser/progress.md").is_file()
+    assert (notes / "2026-12-12-json-parser/progress.md").is_file()
+    assert (notes / "heartbeat").is_file()
+
+    out = run_cli("run", "clean", str(repo), "2026-12-01-parser")
+    assert out.returncode == 0, out.stderr
+    assert not (notes / "2026-12-01-parser").exists()
+    assert (notes / "2026-12-12-json-parser/progress.md").is_file()
+
+
+def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):
+    """A path it can't remove is named with how to proceed, the others go,
+    and the ledger stays so the rerun finds the run."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    notes = tree / ".claude/alpha/notes"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_text("not the run's\n")
+    (notes / "agents").symlink_to(elsewhere, target_is_directory=True)
+    scratch, _, _ = add_check_trees(tree)
+
+    out = run_cli("run", "clean", str(repo), "parser")
+    assert out.returncode == 1
+    assert "Traceback" not in out.stderr
+    assert f"can't remove {tree.resolve()}/.claude/alpha/notes/agents:" in out.stderr
+    assert "rerun `alpha run clean" in out.stderr
+    assert (elsewhere / "keep.txt").read_text() == "not the run's\n"
+    assert not scratch.exists() and not (notes / "heartbeat").exists()
+    assert (notes / "2026-12-09-parser/progress.md").is_file()
+
+
+def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
+    tmp_path: Path, git_env: None
+):
+    """git drops the tree's registration even when its files won't go, so
+    what's left of it stays in the scratch for the user to remove."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    scratch, inside, _ = add_check_trees(tree)
+    stuck = inside[0] / "stuck"
+    stuck.mkdir()
+    (stuck / "file").write_text("x\n")
+    stuck.chmod(0o500)
+    try:
+        out = run_cli("run", "clean", str(repo), "parser")
+    finally:
+        stuck.chmod(0o700)
+    assert out.returncode == 1
+    assert f"can't remove the check tree {inside[0]}" in out.stderr
+    assert "Permission denied" in out.stderr
+    assert (stuck / "file").is_file() and scratch.is_dir()
+    assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
