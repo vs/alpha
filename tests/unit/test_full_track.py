@@ -444,7 +444,8 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
 
 
 def _subagents() -> str:
-    return _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+    """The Subagents paragraph and the list of review rules under it."""
+    return _skill("execute").split("**Subagents.**")[1].split("\n\n**")[0]
 
 
 def _reviewer_brief() -> str:
@@ -1175,6 +1176,9 @@ def test_R8_11_the_heartbeat_tells_a_live_run_from_a_dead_one():
         "ledger line",
         "every brief",
         "Never rewrite it",
+        "every Bash call",
+        "`Running:`",
+        "backstop",
     ):
         assert part in beat, part
     assert "heartbeat" in _launcher_section(4)
@@ -1291,20 +1295,137 @@ def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
     assert ask.index("each `deviation`") < ask.index("every `confirmation`")
 
 
-def test_R8_7_no_subagent_leaves_background_work():
-    """A child that stops with background work running reads as finished to
-    its parent; an orchestrator then waiting on it is made to hand back."""
-    subagents = _subagents()
-    for part in ("`run_in_background`", "`Monitor`", "background agents", "600000"):
-        assert part in subagents, part
-    assert "in the foreground" in subagents
-    assert "in the foreground" in _autopilot_mode()
+def test_R8_7_the_brief_matches_the_harness():
+    """The brief asked for a foreground the harness doesn't give: a subagent
+    always runs in the background, and a command past its timeout moves
+    there too, so agents took an interim notification for a report and
+    started a moved command a second time."""
     brief = next(
         line
         for line in _launcher_section(2).splitlines()
         if line.startswith("> You are the orchestrator")
     )
-    assert "`run_in_background`" in brief and "in the foreground" in brief
+    for text in (brief, _subagents(), _autopilot_mode()):
+        assert "background agents" not in text
+        assert "in the foreground" not in text
+        for part in (
+            "in the background",
+            "a notification",
+            "before you go on",
+            "hasn't reported yet",
+            "its own background work",
+            "interim",
+            "moved to the background",
+            "never started again",
+            "600000",
+        ):
+            assert part in text, (part, text[:40])
+
+
+def test_R8_8_an_interim_notification_is_no_hand_back():
+    """The launcher read an orchestrator's interim notification as its
+    hand-back, and a resume asked a live run to restart its commands."""
+    questions = _launcher_section(3)
+    interim = next(p for p in questions.split("\n\n") if "`Folder:`" in p)
+    for part in (
+        "`Interrupted:`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
+        "ends the turn",
+        "only on the report",
+    ):
+        assert part in interim, part
+    assert questions.index("`Folder:`") < questions.index("Read the ledger")
+    resume = next(s for s in _steps(questions) if s.startswith("Interrupted"))
+    assert "every command in the foreground" not in resume
+    for part in ("`still running`", "changing nothing", "tell the user"):
+        assert part in resume, part
+    dead = next(
+        line for line in _launcher_section(1).splitlines() if "`stopped`" in line
+    )
+    for part in ("Bash call", "moved to the background", "healthy run"):
+        assert part in dead, part
+    # The harness may ask the orchestrator to hand back while its subagent
+    # works: only its turn ends, and the subagent's notification wakes it.
+    end = next(
+        line
+        for line in _autopilot_mode().splitlines()
+        if line.startswith("- When the run is made to end")
+    )
+    for part in ("still runs", "end the turn", "no `Run:` line"):
+        assert part in end, part
+
+
+def _execute_section(n: int) -> str:
+    return _skill("execute").split(f"## {n}. ")[1].split("\n## ")[0]
+
+
+def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
+    """Rulings whose cost was a spec change reached the user only in the
+    build log: the ledger said a ruling where only a question would ask."""
+    rulings = _execute_section(2)
+    for part in (
+        "cost names a requirement ID, the spec, the owner or the user",
+        "in every mode",
+        "double quotes",
+        "word for word",
+        "`deviation`",
+        "`confirmation`",
+        "in its why",
+    ):
+        assert part in rulings, part
+    docs = _execute_section(4)
+    assert "`Rulings for the user:`" in docs
+    assert docs.index("`Rulings for the user:`") < docs.index("Bring the spec")
+    stops = next(
+        line for line in _autopilot_mode().splitlines() if "four stops" in line
+    )
+    assert "cost names a requirement ID" in stops
+
+
+def test_R8_5_mechanical_follow_ons_are_not_rulings():
+    """A sibling list that grew with a new variant cost a ruling each time,
+    burying the rulings that mattered."""
+    step = next(s for s in _steps(_execute_section(3)) if s.startswith("Complete it"))
+    for part in ("`also: <paths>`", "not as a Ruling", "mechanical follow-on"):
+        assert part in step, part
+
+
+def test_R8_5_the_ledger_has_forms_for_amendments_and_orchestrator_fixes():
+    """A changed question and the orchestrator's own commits had no ledger
+    form, so they were written as rulings of a paragraph each."""
+    rulings = _execute_section(2)
+    for part in (
+        "`Q<n> amended: <the question as it now stands>`",
+        "`Task <N>: orchestrator fix <commit> — <why>`",
+        "code still goes to an implementer",
+        "one line",
+        "one clause",
+        "`none` when nothing is at stake",
+    ):
+        assert part in rulings, part
+    log = next(
+        s
+        for s in _execute_section(6).split(". ")
+        if "word for word and in ledger order" in s
+    )
+    for part in ("`amended`", "`orchestrator fix`"):
+        assert part in log, part
+    mode = _autopilot_mode()
+    assert "`Task <N>: orchestrator fix <commit> — <why>`" in mode
+    stops = next(line for line in mode.splitlines() if "four stops" in line)
+    assert "`Q<n> amended: <the question as it now stands>`" in stops
+
+
+def test_R8_5_the_ledger_goes_with_run_clean():
+    """The skills deleted the ledger by hand and left the heartbeat, the
+    agent records and the check trees behind."""
+    clean = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug>`'
+    finish = _execute_section(6)
+    end = next(s for s in _steps(_launcher_section(4)) if s.startswith("The loop"))
+    for text in (finish, end):
+        assert clean in text
+        assert text.index("commit it") < text.index(clean)
+        assert "exits 1" in text
 
 
 def test_R8_8_an_interrupted_run_is_resumed_without_asking():
