@@ -44,6 +44,9 @@ RUN = Run(
     heartbeat=NOW - 2 * 60,
     orchestrator="a1b2c3d4",
     activity=NOW - 2 * 60,
+    running=[],
+    task_start=None,
+    scratch=Path("/repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser"),
 )
 
 
@@ -73,6 +76,7 @@ def test_R8_11_a_run_with_recent_activity_is_live():
     assert describe(replace(RUN, ledger=RESUMED), NOW).splitlines() == [
         "Run: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
+        "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/",
         "Plan: docs/alpha/features/2026-12-09-parser/plan.md",
         "Tasks: 2 of 4 complete, 1 blocked",
         "Rework: 0 of 1 complete",
@@ -80,6 +84,7 @@ def test_R8_11_a_run_with_recent_activity_is_live():
         "Last commit: c3c3c3c feat(parser): Add errors (14 min ago)",
         "Heartbeat: 2 min ago",
         "Orchestrator: a1b2c3d4",
+        "Running: none",
         "State: live, last activity 2 min ago",
         "Open questions: 1",
         "  Q2: Task 3: decision: retry on 503? — provisional: no retry — "
@@ -87,6 +92,41 @@ def test_R8_11_a_run_with_recent_activity_is_live():
         "Blocked: 1",
         "  Task 3: the fake server never answers",
     ]
+
+
+def test_R8_11_status_names_the_running_agents_and_the_tasks_age():
+    """A reviewer 20 minutes in and a task nearly two hours old: the status
+    tells a slow run from a stuck one."""
+    seven = "".join(f"## Task {k}: Step {k}\n" for k in range(1, 7))
+    busy = replace(
+        RUN,
+        ledger=read_ledger("".join(f"Task {k}: complete\n" for k in range(1, 7))),
+        tasks=plan_tasks(seven + "## Task 7: CLI\n"),
+        running=[
+            ("alpha:task-reviewer", NOW - 20 * 60),
+            ("alpha:implementer", NOW - 95 * 60),
+        ],
+        task_start=("Task 6 completed", NOW - 112 * 60),
+        scratch=Path("/g/alpha/tmp/s"),
+    )
+    lines = describe(busy, NOW).splitlines()
+    assert "Current: Task 7: CLI, 1 h 52 min since Task 6 completed" in lines
+    assert "Scratch: /g/alpha/tmp/s/" in lines
+    orchestrator = lines.index("Orchestrator: a1b2c3d4")
+    assert lines[orchestrator + 1 : orchestrator + 3] == [
+        "Running: alpha:task-reviewer for 20 min",
+        "Running: alpha:implementer for 1 h 35 min",
+    ]
+    planned = replace(busy, running=[], task_start=("the plan was committed", NOW))
+    lines = describe(planned, NOW).splitlines()
+    assert "Running: none" in lines
+    assert "Current: Task 7: CLI, under a minute since the plan was committed" in lines
+    done = replace(planned, tasks=plan_tasks(seven))
+    lines = describe(done, NOW).splitlines()
+    assert "Current: none, every task is complete or blocked" in lines
+    lines = describe(replace(RUN, scratch=None), NOW).splitlines()
+    assert "Current: Task 4: CLI" in lines
+    assert "Scratch: unknown" in lines
 
 
 def test_R8_11_a_run_quiet_for_20_minutes_is_stopped():

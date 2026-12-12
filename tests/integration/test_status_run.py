@@ -39,6 +39,13 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
+    git_dir = git(tree, "rev-parse", "--absolute-git-dir")
+    agents = tree / ".claude/alpha/notes/agents"
+    agents.mkdir()
+    (agents / "a1").write_text("alpha:implementer")
+    (agents / "a2").write_text("alpha:task-reviewer")
+    age([agents / "a1"], 30 * 60)
+    age([agents / "a2"], 5 * 60)
     for target, extra in (
         (repo, []),
         (tree, ["parser"]),
@@ -52,6 +59,11 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
         assert "Tasks: 1 of 2 complete" in lines
         assert "Current: Task 2: Errors" in lines
         assert "Orchestrator: a1b2c3d4" in lines
+        assert f"Scratch: {git_dir}/alpha/tmp/2026-12-09-parser/" in lines
+        assert [line for line in lines if line.startswith("Running:")] == [
+            "Running: alpha:task-reviewer for 5 min",
+            "Running: alpha:implementer for 30 min",
+        ]
         assert any(line.startswith("State: live") for line in lines), lines
         assert any(
             line.startswith("Last commit: ") and "docs: Plan the parser" in line
@@ -73,6 +85,29 @@ def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
     (tree / "src.py").write_text("x = 1\n")  # an implementer's edit, uncommitted
     out = run_cli("status", str(repo), "--run")
     assert any(line.startswith("State: live") for line in out.stdout.splitlines())
+
+
+def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
+    """A rebase moved the commit a `complete` line names: the status still
+    reports, only without the task's age."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    head = git(tree, "rev-parse", "--short", "HEAD")
+    for complete, current in (
+        (
+            f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n",
+            "Current: Task 2: Errors, under a minute since Task 1 completed",
+        ),
+        ("", "Current: Task 1: Tokens, under a minute since the plan was committed"),
+        (
+            "Task 1: complete (commits deadbee..deadbee, tests: pytest → ok)\n",
+            "Current: Task 2: Errors",
+        ),
+    ):
+        ledger.write_text(f"# Ledger: {PLAN}\n{complete}")
+        out = run_cli("status", str(repo), "--run")
+        assert out.returncode == 0, out.stderr
+        assert current in out.stdout.splitlines(), out.stdout
 
 
 def test_R8_11_no_build_is_an_error_that_says_where_it_looked(

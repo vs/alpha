@@ -10,13 +10,18 @@ from alpha.shell import git_output
 
 NOTES = ".claude/alpha/notes"
 HEARTBEAT = f"{NOTES}/heartbeat"
-# The orchestrator beats at every dispatch, completion and ledger line, a
-# subagent's foreground command ends within Bash's 10-minute limit, and its
-# edits and commits count too: 20 quiet minutes means nothing is running.
+AGENTS = f"{NOTES}/agents"
+# The hooks beat on every agent's Bash call, and edits, commits and ledger
+# lines count too. A command the harness moves to the background after
+# 180 s runs on with no hook event, so a healthy run can read `stopped`;
+# the launcher's resume message makes that harmless.
 STOPPED_AFTER = 20 * 60
 
 _TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
 _COMPLETE = re.compile(r"^(?:- )?Task (R?\d+): complete\b", re.M)
+_COMPLETE_HEAD = re.compile(
+    r"^(?:- )?Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b", re.M
+)
 _BLOCKED = re.compile(r"^(?:- )?Task (R?\d+): blocked — (.*)$", re.M)
 _QUESTION = re.compile(r"^(?:- )?(Q(\d+): .*)$", re.M)
 _ANSWERED = re.compile(r"^(?:- )?Q(\d+): answered\b", re.M)
@@ -60,6 +65,9 @@ class Run:
     heartbeat: float | None
     orchestrator: str | None
     activity: float  # the newest of the heartbeat, ledger, commit and edits
+    running: list[tuple[str, float]]  # agent type, start time; newest first
+    task_start: tuple[str, float] | None  # what the current task's age counts from
+    scratch: Path | None
 
 
 def read_ledger(text: str) -> Ledger:
@@ -140,6 +148,7 @@ def describe(run: Run, now: float) -> str:
     lines = [
         f"Run: {run.slug}",
         f"Worktree: {run.worktree} (branch {run.branch})",
+        f"Scratch: {run.scratch}/" if run.scratch else "Scratch: unknown",
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
     if run.tasks is None:
@@ -161,8 +170,13 @@ def describe(run: Run, now: float) -> str:
             for n, name in planned + rework
             if n not in ledger.complete and n not in ledger.blocked
         ]
+        since = (
+            f", {_age(now - run.task_start[1])} since {run.task_start[0]}"
+            if run.task_start
+            else ""
+        )
         lines.append(
-            f"Current: Task {left[0][0]}: {left[0][1]}"
+            f"Current: Task {left[0][0]}: {left[0][1]}{since}"
             if left
             else "Current: none, every task is complete or blocked"
         )
@@ -175,6 +189,10 @@ def describe(run: Run, now: float) -> str:
         if run.heartbeat is not None
         else "Heartbeat: none",
         f"Orchestrator: {run.orchestrator or 'not recorded'}",
+        *(
+            [f"Running: {kind} for {_age(now - start)}" for kind, start in run.running]
+            or ["Running: none"]
+        ),
         f"State: {_state(run, now)}",
     ]
     if ledger.questions:
@@ -220,6 +238,38 @@ def _last_commit(tree: Path) -> Commit | None:
         return None
     sha, subject, when = out.split("\0")
     return Commit(sha, subject, float(when))
+
+
+def scratch_dir(tree: Path, slug: str) -> Path | None:
+    """Where a run's check trees and temporary files go: under the git dir of
+    the worktree holding its ledger, out of `git status` and every test glob."""
+    git_dir = git_output(tree, "rev-parse", "--absolute-git-dir")
+    return Path(git_dir) / "alpha" / "tmp" / slug if git_dir else None
+
+
+def _running(tree: Path) -> list[tuple[str, float]]:
+    """The agents the hooks recorded in the worktree, newest first."""
+    agents: list[tuple[str, float]] = []
+    for path in (tree / AGENTS).glob("*"):
+        kind, start = _read(path), _mtime(path)
+        if kind is not None and start is not None:
+            agents.append((kind.strip(), start))
+    return sorted(agents, key=lambda agent: agent[1], reverse=True)
+
+
+def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | None:
+    """The head commit of the last `complete` line, else the plan's last
+    commit; none when git can't read it (a rebase moved the head)."""
+    heads = _COMPLETE_HEAD.findall(ledger_text)
+    if heads:
+        task, head = heads[-1]
+        label, args = f"Task {task} completed", (head, "--")
+    elif plan:
+        label, args = "the plan was committed", ("--", plan)
+    else:
+        return None
+    when = git_output(tree, "log", "-1", "--format=%ct", *args)
+    return (label, float(when)) if when else None
 
 
 def _edits(tree: Path) -> list[float]:
@@ -270,6 +320,9 @@ def find_run(target: Path, slug: str | None) -> Run:
         heartbeat=beat,
         orchestrator=agent,
         activity=max([t for t in times if t is not None] + _edits(tree)),
+        running=_running(tree),
+        task_start=_task_start(tree, text, ledger.plan),
+        scratch=scratch_dir(tree, ledger_path.parent.name),
     )
 
 
