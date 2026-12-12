@@ -198,6 +198,7 @@ SPEC_RULINGS = (
     "the owner may read it otherwise\n"
     "Task 4: Ruling: one error type — the spec names one — none\n"
     "Task 5: Ruling: kept the old flag\n"
+    "Task 4: blocked — the fake server never answers\n"
 )
 
 
@@ -209,16 +210,23 @@ def test_R8_11_rulings_that_touch_the_spec_are_listed_until_asked():
     )
     assert ledger.spec_rulings == [ruling]
     lines = describe(replace(RUN, ledger=ledger), NOW).splitlines()
-    assert lines[-4:] == [
+    assert lines[-6:] == [
         "Open questions: 1",
         "  Q1: Task 2: decision: retry on 503? — provisional: no retry — "
         "affects: Task 2",
         "Rulings for the user: 1",
         f"  {ruling}",
+        "Blocked: 1",
+        "  Task 4: the fake server never answers",
     ]
 
+    unquoted = SPEC_RULINGS + (
+        "Q2: Task 3: confirmation: rest states are idle and done? — "
+        "provisional: yes — affects: Task 3\n"
+    )
+    assert read_ledger(unquoted).spec_rulings == [ruling]
     asked = read_ledger(
-        SPEC_RULINGS + 'Q2: Task 3: confirmation: are rest states "rest states are '
+        unquoted + 'Q3: Task 3: confirmation: are rest states "rest states are '
         'idle and done"? — provisional: yes — affects: Task 3\n'
     )
     assert asked.spec_rulings == []
@@ -229,6 +237,28 @@ def test_R8_11_rulings_that_touch_the_spec_are_listed_until_asked():
         'states "rest states are idle and done"? — provisional: no retry, yes\n'
     )
     assert amended.spec_rulings == []
+
+    costs = read_ledger(
+        "Task 1: Ruling: a — b — the spec says c\n"
+        "Task 2: Ruling: d — e — the user may want f\n"
+    )
+    assert costs.spec_rulings == [
+        "Task 1: Ruling: a — b — the spec says c",
+        "Task 2: Ruling: d — e — the user may want f",
+    ]
+
+
+def test_R8_11_a_ruling_whose_what_holds_a_dash_is_cleared_by_its_quote():
+    ruling = (
+        "Task 9: Ruling: retry once — then give up — F7 is silent — "
+        "the owner may differ"
+    )
+    assert read_ledger(ruling + "\n").spec_rulings == [ruling]
+    asked = read_ledger(
+        ruling + '\nQ3: Task 9: deviation: "retry once — then give up"? — '
+        "provisional: retry once — affects: Task 9\n"
+    )
+    assert asked.spec_rulings == []
 
 
 def test_R8_11_a_ruling_without_a_cost_is_never_listed():
@@ -244,6 +274,7 @@ def test_R8_11_an_amended_question_replaces_its_text():
     asked = (
         "Q7: Task 5: decision: retry? — provisional: no\n"
         "Q8: Task 6: decision: log it? — provisional: yes\n"
+        "Q7 amended: Task 5: decision: retry three times? — provisional: twice\n"
         "Q7 amended: Task 5: decision: retry twice? — provisional: once\n"
     )
     assert read_ledger(asked).questions == [

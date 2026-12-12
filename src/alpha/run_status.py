@@ -67,13 +67,14 @@ def read_ledger(text: str) -> Ledger:
     task's `complete` line ends its block, and an answer ends every block,
     since the resumed run writes a fresh `blocked` line for a task still
     blocked. A ruling `<what> — <why> — <cost>` whose cost touches the spec
-    waits for the user until a later question quotes its what."""
+    waits for the user until a later question quotes its what, which may
+    hold ` — ` itself: a quote of any leading run of its parts clears it."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
     runs = _RUN.findall(text)
     blocked: dict[str, str] = {}
-    rulings: list[tuple[str, str]] = []
+    rulings: list[tuple[list[str], str]] = []
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
@@ -84,9 +85,16 @@ def read_ledger(text: str) -> Ledger:
         if ruling := _RULING.match(line):
             parts = ruling[2].split(" — ")
             if len(parts) >= 3 and _SPEC_COST.search(parts[-1]):
-                rulings.append((parts[0], f"Task {ruling[1]}: Ruling: {ruling[2]}"))
+                rulings.append((parts, f"Task {ruling[1]}: Ruling: {ruling[2]}"))
         elif _QUESTION.match(line) or _AMENDED.match(line):
-            rulings = [(w, r) for w, r in rulings if f'"{w}"' not in line]
+            rulings = [
+                (parts, r)
+                for parts, r in rulings
+                if not any(
+                    f'"{" — ".join(parts[:k])}"' in line
+                    for k in range(1, len(parts) - 1)
+                )
+            ]
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
