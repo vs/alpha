@@ -443,9 +443,31 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def _execute_file(name: str) -> str:
+    """A part of the execute skill kept beside SKILL.md to hold its size."""
+    return (SKILLS / "execute" / f"{name}.md").read_text()
+
+
 def _subagents() -> str:
     """The Subagents paragraph and the list of review rules under it."""
-    return _skill("execute").split("**Subagents.**")[1].split("\n\n**")[0]
+    return _execute_file("subagents").split("**Subagents.**")[1].split("\n\n**")[0]
+
+
+def test_R8_5_execute_names_its_subagents_file():
+    """agnix --strict failed the execute skill at about 6099 tokens, over
+    the Agent Skills spec's 5000, so Subagents mode moved beside it."""
+    each_task = _execute_section(3)
+    for name in ("subagents", "checkpoints"):
+        path = f"`${{CLAUDE_PLUGIN_ROOT}}/skills/execute/{name}.md`"
+        assert path in each_task, name
+        text = _execute_file(name)
+        assert text.splitlines()[0] == "<!--", name
+        assert "Copyright (c) 2025 Jesse Vincent" in text, name
+    assert "# Execute: Subagents mode" in _execute_file("subagents")
+    assert "# Execute: checkpoints" in _execute_file("checkpoints")
+    assert "**Subagents.** You are the controller" not in _skill("execute")
+    assert "**Agent names.** Every agent" not in _skill("execute")
+    assert "`- After Task <N>:`" not in _skill("execute")
 
 
 def _reviewer_brief() -> str:
@@ -466,7 +488,8 @@ def test_R8_5_checks_never_share_a_build_folder():
     tree's build failed on a build script that kept the deleted path. The
     system temp folder can differ between processes, so check trees live
     in the checkout's git dir, where `alpha status --run` names them."""
-    checkpoints = _skill("execute").split("**Checkpoints.**")[1].split("\n\n")[0]
+    checkpoints = _execute_file("checkpoints").split("**Checkpoints.**")[1]
+    checkpoints = checkpoints.split("\n\n")[0]
     for part in (
         "each task's commit was checked when it was made",
         "doesn't check earlier commits again in a separate tree",
@@ -776,7 +799,7 @@ def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
 
 def test_R8_9_execute_reviews_at_each_checkpoint():
     text = _skill("execute")
-    cp = text.split("**Checkpoints.**")[1].split("**Autopilot.**")[0]
+    cp = _execute_file("checkpoints").split("**Checkpoints.**")[1]
     for part in (
         "`- After Task <N>:`",
         "`None:`",
@@ -836,7 +859,7 @@ def test_R8_9_execute_reviews_at_each_checkpoint():
 def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
     """A review asked for after task 11 paused task 13's implementer and kept
     its work in /tmp/task13-wip.patch, outside the repository."""
-    text = _skill("execute")
+    text = _execute_file("checkpoints")
     rule = next(
         line for line in text.splitlines() if line.startswith("A review the user asks")
     )
@@ -854,6 +877,7 @@ def test_R8_9_a_review_asked_mid_task_waits_for_the_task_boundary():
 
 def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
     text = _skill("execute")
+    checkpoints = _execute_file("checkpoints")
     for line in (
         "`Checkpoint after Task <N>: review — <finding ids, or none>"
         " — recorded | not recorded`",
@@ -862,13 +886,13 @@ def test_R8_9_a_resumed_run_skips_a_finished_checkpoint():
         " — fix commits: <shas or none>"
         " — open: <id → Ruling or Q<n>, or none>`",
     ):
-        assert line in text, line
+        assert line in checkpoints, line
     check = text.split("## 1. ")[1].split("\n## ")[0]
     assert "never run again" in check and "no `fixed` line" in check
     assert "whose `review` line names findings" in check
     assert (
         "says `not recorded`, whatever findings it names,"
-        " goes on from section 3's step 2" in check
+        " goes on from `checkpoints.md`'s step 2" in check
     )
     assert "counting toward its three reruns, so with four" in check
     assert "says `none — recorded` writes its `complete` line" in check
@@ -986,6 +1010,7 @@ def test_R8_7_autopilot_launches_one_background_orchestrator():
         "`alpha:orchestrator`",
         "`Orchestrator: <name>`",
         "`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`",
+        "`autopilot.md`, `subagents.md` and `checkpoints.md` beside it",
         "Autopilot mode",
         "can't ask the user",
         "completion",
@@ -1644,7 +1669,7 @@ def test_principles_the_full_track_names_exist_in_the_kit():
 
 
 def test_R8_5_every_agent_is_named_for_its_role():
-    names = _skill("execute").split("**Agent names.**")[1].split("\n\n")[0]
+    names = _execute_file("subagents").split("**Agent names.**")[1].split("\n\n")[0]
     for part in (
         "`subagent_type`",
         "`description`",
@@ -1661,6 +1686,9 @@ def test_R8_5_every_agent_is_named_for_its_role():
     ):
         assert part in names, part
     assert "`Fix Task <N>`" not in names
+    # Native starts principles reviews too, so it reads the names as well.
+    pointer = _execute_section(3).split("**Subagents.**")[1].split("\n\n")[0]
+    assert "**Agent names.**" in pointer and "Native" in pointer
     for skill in ("execute", "autopilot"):
         assert "general-purpose subagent" not in _skill(skill), skill
     for agent in ("orchestrator", "implementer", "task-reviewer"):
