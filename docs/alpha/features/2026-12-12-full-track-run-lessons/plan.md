@@ -455,7 +455,10 @@ None.
      `test_R8_5_the_ledger_goes_with_run_clean` (execute section 6 and
      autopilot section 4 step 3: "`alpha\" run clean`" or "run clean
      <root> <slug>", after "commit it", and "exits 1", "already clean",
-     "report what is left");
+     "report what is left"; the final review's F-bee02b split it into
+     this test for execute and
+     `test_R8_8_the_launcher_cleans_up_with_run_clean` for the autopilot
+     step, eaa8b06);
      `test_R8_7_the_brief_matches_the_harness`, rewriting
      `test_R8_7_no_subagent_leaves_background_work` (the brief, Subagents
      and `autopilot.md` hold no "background agents" and say "in the
