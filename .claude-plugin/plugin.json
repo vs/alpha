@@ -1,6 +1,6 @@
 {
   "name": "alpha",
   "version": "2.10.0",
-  "description": "A development process for new and existing projects: principles, docs, hooks, CI and checks that agents follow",
+  "description": "Puts a development process into a project: principles that hooks, CI and a reviewer agent hold every change to before it reaches main",
   "author": {"name": "Semyon Vadishev"}
 }
