@@ -443,10 +443,28 @@ def test_R8_5_execute_builds_in_the_worktree_the_plan_names():
     assert check.index("already names") < check.index("The folder is")
 
 
+def _subagents() -> str:
+    return _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
+
+
+def _reviewer_brief() -> str:
+    return _subagents().split("fresh task reviewer")[1].split("Send the findings")[0]
+
+
+def _implementer_brief() -> str:
+    return _subagents().split("fresh task reviewer")[0]
+
+
+def _agent(name: str) -> str:
+    return (PLUGIN_ROOT / "agents" / f"{name}.md").read_text().split("---", 2)[2]
+
+
 def test_R8_5_checks_never_share_a_build_folder():
     """A run checked one commit alone in a temporary worktree that shared
     the real tree's Cargo target folder; once it was deleted, the real
-    tree's build failed on a build script that kept the deleted path."""
+    tree's build failed on a build script that kept the deleted path. The
+    system temp folder can differ between processes, so check trees live
+    in the checkout's git dir, where `alpha status --run` names them."""
     checkpoints = _skill("execute").split("**Checkpoints.**")[1].split("\n\n")[0]
     for part in (
         "each task's commit was checked when it was made",
@@ -456,26 +474,100 @@ def test_R8_5_checks_never_share_a_build_folder():
     worktrees = _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
     for part in (
         "throwaway worktree for checking one commit",
-        "temporary folder",
         "its own build output",
         "`CARGO_TARGET_DIR=<tree>/target`",
         "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
         "never shares a build folder with another checkout",
         "`git worktree remove --force`",
         "when the check ends",
+        "`mkdir -p`",
+        "`<git dir>/alpha/tmp/<slug>/`",
+        "Every temporary file an agent makes",
     ):
         assert part in worktrees, part
-    subagents = _skill("execute").split("**Subagents.**")[1].split("\n\n")[0]
-    brief = subagents.split("fresh task reviewer")[1].split("Send the findings")[0]
-    reviewer = (PLUGIN_ROOT / "agents" / "task-reviewer.md").read_text()
-    for part in (
-        "`mktemp -d`",
-        "`CARGO_TARGET_DIR=<tree>/target`",
-        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
-        "`git worktree remove --force`",
-    ):
-        assert part in brief, part
-        assert part in reviewer, part
+    scratch = (
+        "`<git dir>/alpha/tmp/`",
+        "`git rev-parse --absolute-git-dir`",
+        '`mktemp -d "<scratch>/check-XXXXXX"`',
+        "`Scratch:`",
+    )
+    for text in (worktrees, _reviewer_brief(), _agent("task-reviewer")):
+        assert "temporary folder" not in text
+        assert "`mktemp -d`" not in text
+        for part in scratch:
+            assert part in text, part
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "`CARGO_TARGET_DIR=<tree>/target`",
+            "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
+            "`git worktree remove --force`",
+        ):
+            assert part in text, part
+    suites = next(s for s in _subagents().split(". ") if "slow and release" in s)
+    for part in ("in the build's checkout", "never in a reviewer's check tree"):
+        assert part in suites, part
+
+
+def test_R8_5_the_reviewer_mutates_each_new_rule():
+    """Tests that passed review caught none of a rule's flipped conditions:
+    the reviewer read them but never broke the code they guard."""
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "key branch",
+            "each rule the task adds",
+            "a flipped condition",
+            "undo",
+            "finding",
+        ):
+            assert part in text, part
+
+
+def test_R8_5_test_first_is_shown_and_checked():
+    """Test-first rested on the implementer's word: a test written after
+    its code, passing on BASE, went through review unseen."""
+    for text in (_implementer_brief(), _agent("implementer")):
+        for part in ("failing run", "expects it to fail"):
+            assert part in text, part
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in (
+            "on BASE's code",
+            "taken from HEAD",
+            "`#[cfg(test)]`",
+            "slow",
+            "never a ruling",
+        ):
+            assert part in text, part
+
+
+def test_R8_5_every_report_names_its_round():
+    """A late report from an earlier fix round read as the newest, and the
+    controller acted on findings already fixed."""
+    for text in (_subagents(), _agent("implementer"), _agent("task-reviewer")):
+        for part in (
+            "`Task <N>, round <r>:`",
+            "`Checkpoint after Task <N>, round <r>:`",
+            "`Final, round <r>:`",
+            "newest round",
+        ):
+            assert part in text, part
+    implementer = _agent("implementer")
+    assert "In a full-track build" in implementer
+    assert "a `/alpha:do` slice's report" in implementer
+
+
+def test_R8_5_reviewers_never_stash():
+    """A reviewer stashed in its check tree; the stash is the repository's,
+    so it landed in every worktree's `git stash list`."""
+    for text in (_reviewer_brief(), _agent("task-reviewer")):
+        for part in ("never `git stash`", "every worktree", "`git checkout -- <path>`"):
+            assert part in text, part
+
+
+def test_R8_5_diff_coverage_runs_from_mise():
+    """Agents wrote coverage runs of their own while the project's
+    `coverage:diff` task checks what CI checks."""
+    for part in ("`mise run coverage:diff`", "never a coverage run of their own"):
+        assert part in _subagents(), part
 
 
 def test_R8_5_the_final_review_confirms_its_note():
