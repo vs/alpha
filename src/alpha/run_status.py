@@ -364,11 +364,12 @@ def _remove(path: Path) -> OSError | None:
 
 
 def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
-    """Remove a finished build's check trees, scratch, agent records,
-    heartbeat and ledger folder; return what it removed and what it couldn't.
-    The scratch stays while a check tree in it does, and the ledger while
-    anything does, so a rerun finds the run. Every other note, the worktree
-    and its branch stay."""
+    """Remove a finished build's check trees, scratch and ledger folder, and
+    the worktree's agent records and heartbeat when no other ledger there
+    owns them; return what it removed and what it couldn't. The scratch
+    stays while a check tree in it does, and the ledger while anything does,
+    so a rerun finds the run. Every other note, the worktree and its branch
+    stay."""
     ledger, tree = _one_ledger(target, slug)
     scratch = scratch_dir(tree, ledger.parent.name)
     rerun = f"remove it by hand, then rerun `alpha run clean {target} {slug}`"
@@ -385,7 +386,8 @@ def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
             else:
                 why = done.stderr.strip()
                 problems.append(f"can't remove the check tree {check}: {why}; {rerun}")
-    paths = [tree / AGENTS, tree / HEARTBEAT]
+    others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
+    paths = [] if others else [tree / AGENTS, tree / HEARTBEAT]
     if scratch is not None and not problems:
         paths.insert(0, scratch)
     for path in [*paths, ledger.parent]:

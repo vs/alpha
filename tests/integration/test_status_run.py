@@ -217,6 +217,8 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     (notes / "2026-12-09-parser").rename(notes / "2026-12-01-parser")
     (notes / "2026-12-12-json-parser").mkdir()
     (notes / "2026-12-12-json-parser/progress.md").write_text(f"# Ledger: {PLAN}\n")
+    (notes / "agents").mkdir()
+    (notes / "agents/a1").write_text("alpha:implementer")
 
     out = run_cli("run", "clean", str(repo), "parser")
     assert out.returncode == 1 and out.stdout == ""
@@ -231,6 +233,8 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     assert out.returncode == 0, out.stderr
     assert not (notes / "2026-12-01-parser").exists()
     assert (notes / "2026-12-12-json-parser/progress.md").is_file()
+    assert (notes / "heartbeat").read_text() == "orchestrator: a1b2c3d4\n"
+    assert (notes / "agents/a1").is_file()
 
 
 def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):

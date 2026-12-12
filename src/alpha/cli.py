@@ -167,9 +167,10 @@ def build_parser() -> argparse.ArgumentParser:
     rusub = ru.add_subparsers(dest="run_command", required=True)
     rclean = rusub.add_parser(
         "clean",
-        help="remove a finished build's ledger, agent records, heartbeat, and "
-        "its scratch folder under the git dir with the check trees in it; other "
-        "notes, the worktree and its branch stay",
+        help="remove a finished build's ledger and its scratch folder under the "
+        "git dir with the check trees in it, and the agent records and heartbeat "
+        "once no other ledger is in its worktree; other notes, the worktree and "
+        "its branch stay",
     )
     rclean.add_argument("target", type=Path, help="any worktree of the repository")
     rclean.add_argument("slug", help="the build's notes folder, or its end")
