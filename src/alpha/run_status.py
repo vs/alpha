@@ -2,6 +2,7 @@
 holds it: what `alpha status --run` prints."""
 
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -279,9 +280,9 @@ def _edits(tree: Path) -> list[float]:
     return [t for t in times if t is not None]
 
 
-def find_run(target: Path, slug: str | None) -> Run:
+def _find_ledger(target: Path, slug: str | None) -> tuple[Path, Path, str]:
     """The newest ledger in any worktree of `target`'s repository, or the one
-    whose folder is `slug` or ends in `-<slug>`."""
+    whose folder is `slug` or ends in `-<slug>`, with its worktree and branch."""
     found = [
         (ledger, tree, branch)
         for tree, branch in _worktrees(target)
@@ -297,7 +298,11 @@ def find_run(target: Path, slug: str | None) -> Run:
             f"list` names from {target}. Start a build with /alpha:execute or "
             "/alpha:autopilot, or name the folder of one that is running."
         )
-    ledger_path, tree, branch = max(found, key=lambda f: _mtime(f[0]) or 0.0)
+    return max(found, key=lambda f: _mtime(f[0]) or 0.0)
+
+
+def find_run(target: Path, slug: str | None) -> Run:
+    ledger_path, tree, branch = _find_ledger(target, slug)
     text = _read(ledger_path)
     if text is None:
         raise RunError(
@@ -328,3 +333,27 @@ def find_run(target: Path, slug: str | None) -> Run:
 
 def run_status(target: Path, slug: str | None) -> str:
     return describe(find_run(target, slug), time.time())
+
+
+def clean_run(target: Path, slug: str) -> list[Path]:
+    """Remove a finished build's check trees, scratch, ledger folder, agent
+    records and heartbeat, and return what was there; every other note, the
+    worktree and its branch stay."""
+    ledger_path, tree, _ = _find_ledger(target, slug)
+    scratch = scratch_dir(tree, ledger_path.parent.name)
+    removed: list[Path] = []
+    if scratch is not None:
+        for check, _ in _worktrees(tree):
+            inside = check.resolve().is_relative_to(scratch.resolve())
+            remove = ("worktree", "remove", "--force", str(check))
+            if inside and git_output(tree, *remove) is not None:
+                removed.append(check)
+        git_output(tree, "worktree", "prune")
+    for folder in (scratch, ledger_path.parent, tree / AGENTS):
+        if folder is not None and folder.is_dir():
+            shutil.rmtree(folder)
+            removed.append(folder)
+    if (tree / HEARTBEAT).is_file():
+        (tree / HEARTBEAT).unlink()
+        removed.append(tree / HEARTBEAT)
+    return removed

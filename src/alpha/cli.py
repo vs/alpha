@@ -27,7 +27,7 @@ from alpha.generate import (
 )
 from alpha.gitops import commit
 from alpha.plan_check import PlanError, check_plan_file
-from alpha.run_status import RunError, run_status
+from alpha.run_status import RunError, clean_run, run_status
 from alpha.shell import GitError, git
 from alpha.status import status
 
@@ -163,6 +163,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="instead, the state of the newest full-track build in any of the "
         "repository's worktrees, or of the one whose folder ends in SLUG",
     )
+    ru = sub.add_parser("run", help="a full-track build's notes")
+    rusub = ru.add_subparsers(dest="run_command", required=True)
+    rclean = rusub.add_parser(
+        "clean",
+        help="remove a finished build's ledger, agent records, heartbeat and "
+        "check trees; other notes, the worktree and its branch stay",
+    )
+    rclean.add_argument("target", type=Path, help="any worktree of the repository")
+    rclean.add_argument("slug", help="the build's notes folder, or its end")
     ap = sub.add_parser(
         "apply",
         help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
@@ -579,6 +588,17 @@ def _status(target: Path, run: str | None) -> int:
     return 0
 
 
+def _clean_run(target: Path, slug: str) -> int:
+    try:
+        removed = clean_run(target, slug)
+    except RunError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for path in removed:
+        print(path)
+    return 0
+
+
 def _project(args: argparse.Namespace) -> int:
     target: Path = args.target
     rerun = f'"alpha {args.command} {target}"'
@@ -640,6 +660,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _plan(args.plan)
     if args.command == "status":
         return _status(args.target, args.run)
+    if args.command == "run":
+        return _clean_run(args.target, args.slug)
     if args.command in _PROJECT_COMMANDS:
         return _project(args)
     return 2  # unreachable: argparse rejects unknown commands

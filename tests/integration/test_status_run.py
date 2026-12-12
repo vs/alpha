@@ -1,6 +1,7 @@
 """alpha status --run on a real repo whose build runs in a worktree (spec, R8.11)."""
 
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -137,3 +138,64 @@ def test_R8_11_no_build_is_an_error_that_says_where_it_looked(
     _, tree = build_in_a_worktree(tmp_path / "other")
     out = run_cli("status", str(tree), "--run", "lexer")
     assert out.returncode == 1 and "lexer" in out.stderr
+
+
+def add_check_trees(tree: Path) -> tuple[Path, Path, Path]:
+    """The run's scratch, a check tree in it, and one in the scratch's parent,
+    as a light-track check or another session leaves it."""
+    tmp = Path(git(tree, "rev-parse", "--absolute-git-dir")) / "alpha/tmp"
+    scratch = tmp / "2026-12-09-parser"
+    inside, outside = scratch / "check-in", tmp / "check-out"
+    for check in (inside, outside):
+        check.parent.mkdir(parents=True, exist_ok=True)
+        git(tree, "worktree", "add", "-q", "--detach", str(check))
+    return scratch, inside, outside
+
+
+def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
+    tmp_path: Path, git_env: None
+):
+    repo, tree = build_in_a_worktree(tmp_path)
+    notes = tree.resolve() / ".claude/alpha/notes"  # as git names the worktree
+    (notes / "agents").mkdir()
+    (notes / "agents/a1").write_text("alpha:task-reviewer")
+    (notes / "resume-main.md").write_text("Resume: the parser build\n")
+    scratch, inside, outside = add_check_trees(tree)
+
+    out = run_cli("run", "clean", str(tree), "parser")
+    assert out.returncode == 0, out.stderr
+    assert sorted(out.stdout.splitlines()) == sorted(
+        str(p)
+        for p in (
+            inside,
+            scratch,
+            notes / "2026-12-09-parser",
+            notes / "agents",
+            notes / "heartbeat",
+        )
+    )
+    listed = git(repo, "worktree", "list", "--porcelain")
+    assert f"worktree {outside}" in listed and str(inside) not in listed
+    assert outside.is_dir() and not scratch.exists()
+    assert not (notes / "2026-12-09-parser").exists()
+    assert not (notes / "agents").exists() and not (notes / "heartbeat").exists()
+    assert (notes / "resume-main.md").read_text() == "Resume: the parser build\n"
+    assert tree.is_dir() and git(tree, "branch", "--show-current") == "feat/parser"
+
+
+def test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand(
+    tmp_path: Path, git_env: None
+):
+    repo, tree = build_in_a_worktree(tmp_path)
+    _, inside, _ = add_check_trees(tree)
+    shutil.rmtree(inside)
+
+    out = run_cli("run", "clean", str(repo), "parser")
+    assert out.returncode == 0, out.stderr
+    assert str(inside) not in git(repo, "worktree", "list", "--porcelain")
+    assert not (tree / ".claude/alpha/notes/2026-12-09-parser").exists()
+
+    out = run_cli("run", "clean", str(repo), "parser")
+    assert out.returncode == 1
+    assert "No build ledger for parser" in out.stderr
+    assert "git worktree list" in out.stderr
