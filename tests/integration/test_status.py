@@ -337,6 +337,14 @@ def answer(target: Path) -> str:
     return out
 
 
+def applied_update(target: Path) -> Path:
+    """The state alpha update leaves while its update waits for alpha commit."""
+    state = target / ".claude/alpha/state/update.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("{}")
+    return state
+
+
 def commit_on(target: Path, branch: str, path: str) -> None:
     git(target, "switch", "-q", branch)
     (target / path).write_text(f"{branch}\n")
@@ -350,6 +358,8 @@ def test_R11_6_update_branch_says_where_an_update_commits(
     trunk = generated_repo(tmp_path / "trunk", "python-ml-single", branching("trunk"))
     assert answer(trunk) == "here"
     git(trunk, "switch", "-q", "--detach")
+    assert answer(trunk) == "here"
+    applied_update(trunk)
     assert answer(trunk) == "here"
     old = generated_repo(tmp_path / "old", "python-ml-single")
     path = old / ".claude/alpha/project.json"
@@ -375,6 +385,8 @@ def test_R11_6_update_branch_says_where_an_update_commits(
     git(target, "switch", "-q", "feat/x")
     assert answer(target) == "renew main"
     git(target, "switch", "-q", "chore/update-alpha")
+    assert answer(target) == "here"
+    applied_update(target)
     assert answer(target) == "here"
 
     pick = generated_repo(
@@ -407,6 +419,12 @@ def test_R11_6_update_branch_refuses_what_would_bury_work(
     target = generated_repo(
         tmp_path / "p", "python-ml-single", branching("feature-branches")
     )
+    state = applied_update(target)
+    code, _, err = update_branch(target)
+    assert code == 1 and "waits for its commit" in err
+    assert ".claude/alpha/state/update.json" in err
+    state.unlink()
+
     git(target, "switch", "-q", "--detach")
     code, _, err = update_branch(target)
     assert code == 1 and "HEAD is detached" in err

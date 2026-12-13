@@ -70,6 +70,7 @@ def _branch_exists(target: Path, name: str) -> bool:
 def update_branch_plan(
     branching: str | None,
     current: str | None,
+    pending: bool,
     mains: list[str],
     exists: bool,
     merged: bool,
@@ -78,13 +79,20 @@ def update_branch_plan(
 ) -> str:
     """Where an update commits: `here`, or `new`/`renew` UPDATE_BRANCH from a
     main branch; refuses what would reset, bury or sit beside another update.
-    `current` is None on a detached HEAD, `merged` says UPDATE_BRANCH's tip is
+    `current` is None on a detached HEAD, `pending` says an applied update
+    waits for its commit (UPDATE_STATE), `merged` says UPDATE_BRANCH's tip is
     in one of `mains`, and `checked_out_at` is another worktree that has it
     checked out, never the current one: on it, `current` is UPDATE_BRANCH and
     the answer is `here`."""
     if branching in (None, "trunk") or current == UPDATE_BRANCH:
         return "here"
     again = "then run /alpha:update again."
+    if pending:
+        raise GenerateError(
+            f"An update is applied and waits for its commit ({UPDATE_STATE}): "
+            "finish it on the branch it was applied on (merge its proposals, then "
+            f"commit it as /alpha:update's step 8 says), {again}"
+        )
     if current is None:
         raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
     if checked_out_at is not None:
@@ -146,6 +154,7 @@ def update_branch(target: Path) -> str:
     return update_branch_plan(
         branching if isinstance(branching, str) else None,
         current,
+        (target / UPDATE_STATE).exists(),
         mains,
         exists,
         merged,
