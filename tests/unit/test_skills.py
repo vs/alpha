@@ -355,6 +355,39 @@ def test_R11_4_update_asks_about_the_new_components_principles() -> None:
     assert text.index(edit) < text.index(f"{CLI} commit <target>")
 
 
+def test_R11_6_update_commits_on_its_own_branch_from_main() -> None:
+    """In a project with feature branches the update builds on
+    chore/update-alpha from main, and every exit returns to the branch it
+    started on without deleting a commit."""
+    calls = _calls("update/SKILL.md")
+    assert "update-branch <target>" in calls
+    assert calls.index("update-branch <target>") < calls.index(
+        "update <target> --dry-run"
+    )
+    start = _section("update/SKILL.md", "1. Target and checks")
+    for part in (
+        f"{CLI} update-branch <target>",
+        "`git switch -c chore/update-alpha <main>`",
+        "`git branch -D chore/update-alpha`",
+        "`here`",
+        "the branch it started on",
+    ):
+        assert part in start, part
+    text = _text("update/SKILL.md")
+    assert "`git rev-list <main>..chore/update-alpha`" in text
+    assert "`git switch <the branch it started on>`" in text
+    report = _section("update/SKILL.md", "9. Report")
+    for part in (
+        "needs a pull request",
+        "push it and open one",
+        "once it is merged and main is pulled",
+    ):
+        assert part in report, part
+    after = _section("update/SKILL.md", "8. Commit") + report
+    assert "proposal still to merge" in after
+    assert "stays on chore/update-alpha" in after
+
+
 def test_R11_3_update_skill_merges_proposals() -> None:
     text = _text("update/SKILL.md")
     order = ["update <target> --dry-run", "update <target>`.", "commit <target>"]
