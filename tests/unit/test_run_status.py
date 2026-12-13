@@ -69,6 +69,10 @@ def test_R8_11_stamped_lines_read_as_unstamped():
         "Q2 amended: Task 3: decision: retry on 503 twice? — provisional: once\n"
         "Task 4: Ruling 1 [product medium]: rest states are idle — F7 is silent — "
         "the owner may differ\n"
+        "Task 4: Ruling 2 [product low]: idle shows a dash — F7 is silent — "
+        "a relabel\n"
+        "Q3: Task 4: confirmation: a dash? — provisional: a dash — affects: Task 4 "
+        "— covers: Task 4 ruling 2\n"
         "- Task 4: blocked — the snapshot differs\n"
     )
     first, *rest = plain.splitlines()
@@ -84,7 +88,9 @@ def test_R8_11_stamped_lines_read_as_unstamped():
         "4": "the snapshot differs",
     }
     assert expected.questions == [
-        "Q2: Task 3: decision: retry on 503 twice? — provisional: once"
+        "Q2: Task 3: decision: retry on 503 twice? — provisional: once",
+        "Q3: Task 4: confirmation: a dash? — provisional: a dash — affects: Task 4 "
+        "— covers: Task 4 ruling 2",
     ]
     assert expected.interrupted == "Task 4 step 2"
     assert len(expected.user_rulings) == 1
@@ -288,10 +294,23 @@ def test_R8_11_product_rulings_are_listed_until_covered():
         "Task 4: Ruling 1 [product low]: a list keeps two cursors — simpler "
         "paging — a reorder later"
     )
-    ledger = read_ledger(F7_RULINGS)
-    assert ledger.user_rulings == [high, low]
+    assert read_ledger(F7_RULINGS).user_rulings == [high, low]
+    question = (
+        "Q1: Task 2: decision: retry on 503? — provisional: no retry — affects: Task 2"
+    )
+    ledger = read_ledger(
+        F7_RULINGS + f"{question}\nTask 4: blocked — the fake server never answers\n"
+    )
     lines = describe(replace(RUN, ledger=ledger), NOW).splitlines()
-    assert lines[-3:] == ["Rulings for the user: 2", f"  {high}", f"  {low}"]
+    assert lines[-7:] == [
+        "Open questions: 1",
+        f"  {question}",
+        "Rulings for the user: 2",
+        f"  {high}",
+        f"  {low}",
+        "Blocked: 1",
+        "  Task 4: the fake server never answers",
+    ]
     head, *rest = F7_RULINGS.splitlines()
     reordered = "\n".join([head, *reversed(rest)]) + "\n"
     assert read_ledger(reordered).user_rulings == [high, low]
@@ -310,6 +329,10 @@ def test_R8_11_product_rulings_are_listed_until_covered():
         "affects: Task 3 — covers: Task 3 ruling 1\n"
     )
     assert partly.user_rulings == [low]
+    not_a_question = F7_RULINGS + (
+        "Task 4: blocked — the fake server never answers — covers: Task 4 ruling 1\n"
+    )
+    assert read_ledger(not_a_question).user_rulings == [high, low]
     amended = read_ledger(
         F7_RULINGS + "Q2: Task 3: confirmation: ok? — provisional: as built — "
         "affects: Task 3 — covers: Task 3 ruling 1\n"
@@ -317,6 +340,17 @@ def test_R8_11_product_rulings_are_listed_until_covered():
         "affects: Task 4 — covers: Task 4 ruling 1\n"
     )
     assert amended.user_rulings == []
+
+    rework = (
+        "Task R1: Ruling 1 [product medium]: retry twice — Q2's answer — "
+        "a slower client\n"
+    )
+    assert read_ledger(rework).user_rulings == [rework.strip()]
+    covered = rework + (
+        "Q3: Task R1: confirmation: twice? — provisional: twice — affects: Task R1 "
+        "— covers: Task R1 ruling 1\n"
+    )
+    assert read_ledger(covered).user_rulings == []
 
 
 def test_R8_11_an_amended_question_replaces_its_text():
