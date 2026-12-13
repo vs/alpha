@@ -1,6 +1,6 @@
 {
   "name": "alpha",
   "version": "2.10.0",
-  "description": "Puts a development process into a project: principles that hooks, CI and a reviewer agent hold every change to before it reaches main",
+  "description": "Adds a development process to your project. Hooks, CI and a reviewer agent check every change against its principles before it reaches main.",
   "author": {"name": "Semyon Vadishev"}
 }
