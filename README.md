@@ -111,8 +111,8 @@ every check.
 Run `/alpha:install` in the repo. alpha works on a new branch,
 `chore/adopt-alpha`. It keeps the repo's own tools when they meet the
 principles. It never overwrites a file the repo already has: it writes a
-proposal for you to merge. It records the repo's current lint, type, test and
-docs problems as a baseline, so only new problems fail the checks. alpha also writes a plan for the rest in
+proposal for you to merge. It records the problems the repo's checks find
+today as a baseline, so only new problems fail the checks. alpha also writes a plan for the rest in
 `docs/alpha/adoption.md`. Run `/alpha:install` again to work through it one
 step at a time.
 
