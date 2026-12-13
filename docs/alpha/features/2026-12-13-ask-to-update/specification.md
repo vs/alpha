@@ -87,7 +87,7 @@ The texts for each state are pure functions next to it, taking the gap and the p
   - In a project with feature branches every update, from any branch, goes on `chore/update-alpha` from main, so one never lands on a feature branch beside another on main.
   - The branch step runs first in step 1, before any answer is saved or any dry run, so a request's answers are written on the update branch.
   - An unmerged update branch of any version shows the waiting line instead of the question, since a yes could only be refused until it merges.
-- Two calls the build made from the Task 4 review, accepted as built by the autopilot launcher on 2026-12-13 under the user's standing instruction (given before they went to sleep, to approve the plan, build it and merge it); the user hasn't seen them:
+- Two calls the build made from the Task 4 review, approved by the user on 2026-12-13 ("yes to both", to Q1 and Q2 as asked in the autopilot launcher's reply):
   - `update-branch` refuses while an applied update waits for its commit (`.claude/alpha/state/update.json`), before its detached-HEAD check: otherwise the update switches that pending update onto a branch made from main, and `alpha commit` records its render as the next base over files main lacks, so the next update would read main's older files as user edits.
   - The way back runs only on exits before step 6's apply, and stays when its switch fails; an exit after the apply stays on `chore/update-alpha`: switching then would carry the applied, uncommitted update onto the feature branch, beside the feature's work.
 - Only the local `chore/update-alpha` counts; an update branch another clone pushed is out of scope (my call).
