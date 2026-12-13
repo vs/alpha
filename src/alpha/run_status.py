@@ -19,19 +19,21 @@ AGENTS = f"{NOTES}/agents"
 STOPPED_AFTER = 20 * 60
 
 _TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
-_COMPLETE = re.compile(r"^(?:- )?Task (R?\d+): complete\b", re.M)
+_STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
+_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): complete\b", re.M)
 _COMPLETE_HEAD = re.compile(
-    r"^(?:- )?Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b", re.M
+    rf"^(?:- )?{_STAMP}Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
+    re.M,
 )
-_BLOCKED = re.compile(r"^(?:- )?Task (R?\d+): blocked — (.*)$", re.M)
-_QUESTION = re.compile(r"^(?:- )?(Q(\d+): .*)$", re.M)
-_ANSWERED = re.compile(r"^(?:- )?Q(\d+): answered\b", re.M)
-_AMENDED = re.compile(r"^(?:- )?Q(\d+) amended: (.*)$", re.M)
-_RULING = re.compile(r"^(?:- )?Task (R?\d+): Ruling: (.*)$", re.M)
+_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): blocked — (.*)$", re.M)
+_QUESTION = re.compile(rf"^(?:- )?{_STAMP}(Q(\d+): .*)$", re.M)
+_ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
+_AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
+_RULING = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling: (.*)$", re.M)
 _SPEC_COST = re.compile(
     r"\b[FR]\d+(\.\d+)?\b|\bspec(ification)?\b|\bowner\b|\bthe user\b", re.I
 )
-_RUN = re.compile(r"^(?:- )?Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+_RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
 
 
 class RunError(Exception):

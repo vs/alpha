@@ -1,5 +1,6 @@
 """StopFailure records why an autopilot run's orchestrator stopped (spec R8.7)."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ START = "Task 1: complete\n"
 LIMIT = "You've hit your weekly limit · resets Mon 12:00am · /upgrade to keep going"
 USAGE = "Run: interrupted — usage limit, resets Mon 12:00am\n"
 SERVER = "Run: interrupted — API error server_error: 529 Overloaded\n"
+STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\dZ ", re.M)
 
 
 def run_worktree(project: Project) -> tuple[Path, Path]:
@@ -40,33 +42,38 @@ def fire(
     assert proc.returncode == 0, proc.stderr
 
 
+def unstamped(ledger: Path) -> str:
+    """The ledger with the hook's time stamps taken out."""
+    return STAMP.sub("", ledger.read_text(encoding="utf-8"))
+
+
 def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
     heartbeat, ledger = run_worktree(project)
 
     fire(project, agent_id="abc", error="rate_limit", last_assistant_message=LIMIT)
-    assert ledger.read_text() == START + USAGE
+    assert unstamped(ledger) == START + USAGE
     fire(project, agent_id="abc", error="server_error", error_details="529 Overloaded")
-    assert ledger.read_text() == START + USAGE  # the stop is already recorded
+    assert unstamped(ledger) == START + USAGE  # the stop is already recorded
 
     ledger.write_text(START + USAGE + "Run: resumed\n")
     fire(project, agent_id="abc", error="server_error", error_details="529 Overloaded")
-    assert ledger.read_text() == START + USAGE + "Run: resumed\n" + SERVER
+    assert unstamped(ledger) == START + USAGE + "Run: resumed\n" + SERVER
 
     ledger.write_text(START)
     fire(
         project, agent_id="abc", error="rate_limit", error_details="Limit · resets 3pm"
     )
-    assert ledger.read_text() == START + "Run: interrupted — usage limit, resets 3pm\n"
+    assert unstamped(ledger) == START + "Run: interrupted — usage limit, resets 3pm\n"
 
     for words in ("The upstream connection resets.", "It resets the connection"):
         ledger.write_text(START)
         fire(project, agent_id="abc", error="server_error", error_details=words)
-        assert ledger.read_text() == (
+        assert unstamped(ledger) == (
             f"{START}Run: interrupted — API error server_error: {words}\n"
         )
     ledger.write_text(START)
     fire(project, agent_id="abc", error="server_error")
-    assert ledger.read_text() == START + "Run: interrupted — API error server_error\n"
+    assert unstamped(ledger) == START + "Run: interrupted — API error server_error\n"
 
     ledger.write_text(START)
     fire(project, agent_id="other", error="rate_limit", last_assistant_message=LIMIT)
@@ -81,6 +88,29 @@ def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
     assert not ledger.exists()
 
 
+def test_R8_7_the_stop_line_is_stamped(project: Project) -> None:
+    _, ledger = run_worktree(project)
+    stop = re.compile(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\dZ Run: interrupted — usage limit, resets 3pm\n"
+    )
+    resets = "Limit · resets 3pm"
+
+    fire(project, agent_id="abc", error="rate_limit", error_details=resets)
+    added = ledger.read_text().removeprefix(START)
+    assert stop.fullmatch(added), added
+
+    stopped = f"{START}2026-12-13T10:22Z {SERVER}"
+    ledger.write_text(stopped)
+    fire(project, agent_id="abc", error="rate_limit", error_details=resets)
+    assert ledger.read_text() == stopped
+
+    resumed = f"{START}{SERVER}2026-12-13T10:40Z Run: resumed\n"
+    ledger.write_text(resumed)
+    fire(project, agent_id="abc", error="rate_limit", error_details=resets)
+    added = ledger.read_text().removeprefix(resumed)
+    assert stop.fullmatch(added), added
+
+
 def test_R8_7_the_stop_line_is_utf8_in_any_locale(project: Project) -> None:
     _, ledger = run_worktree(project)
     latin = "en_US.ISO8859-1"
@@ -91,4 +121,4 @@ def test_R8_7_the_stop_line_is_utf8_in_any_locale(project: Project) -> None:
         error="rate_limit",
         last_assistant_message=LIMIT,
     )
-    assert ledger.read_text(encoding="utf-8") == START + USAGE
+    assert unstamped(ledger) == START + USAGE

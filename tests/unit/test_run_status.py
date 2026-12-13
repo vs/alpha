@@ -62,6 +62,38 @@ def test_R8_11_the_ledger_names_what_is_done_blocked_and_open():
     assert RESUMED.interrupted is None
 
 
+def test_R8_11_stamped_lines_read_as_unstamped():
+    """`alpha run record` stamps each line; ledgers from before it, and the
+    build log's list items, carry none."""
+    plain = LEDGER + (
+        "Q2 amended: Task 3: decision: retry on 503 twice? — provisional: once\n"
+        "Task 4: Ruling: rest states are idle — F7 is silent — the owner may differ\n"
+        "- Task 4: blocked — the snapshot differs\n"
+    )
+    first, *rest = plain.splitlines()
+    stamp = "2026-12-13T10:22Z "
+    stamped = [
+        f"- {stamp}{line[2:]}" if line.startswith("- ") else stamp + line
+        for line in rest
+    ]
+    expected = read_ledger(plain)
+    assert expected.complete == frozenset({"1", "2"})
+    assert expected.blocked == {
+        "3": "the fake server never answers",
+        "4": "the snapshot differs",
+    }
+    assert expected.questions == [
+        "Q2: Task 3: decision: retry on 503 twice? — provisional: once"
+    ]
+    assert expected.interrupted == "Task 4 step 2"
+    assert len(expected.spec_rulings) == 1
+    assert read_ledger("\n".join([first, *stamped]) + "\n") == expected
+    mixed = [stamped[k] if k % 2 else line for k, line in enumerate(rest)]
+    assert read_ledger("\n".join([first, *mixed]) + "\n") == expected
+    resumed = read_ledger("\n".join([first, *stamped, stamp + "Run: resumed"]))
+    assert resumed.interrupted is None
+
+
 def test_R8_11_plan_tasks_include_rework_tasks():
     assert plan_tasks(PLAN) == [
         ("1", "Tokens"),
