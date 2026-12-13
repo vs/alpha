@@ -157,3 +157,4 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 | Path | Check | Reason |
 |---|---|---|
 | `src/alpha/cli.py` | ruff PLC0415 (import outside the top level) | `registry outdated` imports `alpha.github` only when it runs: its urllib, ssl and http.client imports cost about 14 ms, and every other command would pay it against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_startup_budget_bin_alpha_help_under_200_ms` holds. |
+| `src/alpha/status.py` | ruff PLC0415 (import outside the top level) | `status` imports `alpha.answers` only to name an adopted repo's next step: with its recipes, core areas and CI rendering it costs about 30 ms, which `alpha session-start` would pay before every session against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_startup_budget_session_start_under_200_ms` holds. |

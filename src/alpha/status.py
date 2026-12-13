@@ -6,23 +6,16 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.answers import (
-    OLD_KIT_STEPS,
-    PROJECT_JSON,
-    AnswersError,
-    next_step,
-    parse_answers,
-    read_project_json,
-)
-from alpha.generate import numeric_version
-from alpha.gitops import UPDATE_BRANCH
-from alpha.merge import is_alpha_hook
+from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.shell import git_output
+from alpha.validate import AnswersError
 
 HOOKS_PATH = ".claude/alpha/githooks"
 SETTINGS = ".claude/settings.json"
 CHAIN_STATE = ".claude/alpha/state/chain.json"
 ADOPT_BRANCH = "chore/adopt-alpha"
+UPDATE_BRANCH = "chore/update-alpha"
+ALPHA_HOOKS = ".claude/alpha/hooks/"
 # What an empty folder may hold: macOS litter and Claude Code's local settings.
 _IGNORED = frozenset({".DS_Store", ".git", ".claude/settings.local.json"})
 
@@ -48,6 +41,13 @@ def _entries(target: Path) -> list[str]:
             continue
         found.append(rel)
     return sorted(found)
+
+
+def is_alpha_hook(entry: object) -> bool:
+    """Whether a Claude Code hook entry runs one of alpha's hook scripts."""
+    return isinstance(entry, dict) and ALPHA_HOOKS in str(
+        cast("dict[str, object]", entry).get("command", "")
+    )
 
 
 def _hooks_wired(target: Path) -> bool:
@@ -82,10 +82,11 @@ def alphas_hooks_path(target: Path) -> bool:
     value = git_output(target, "config", "--get", "core.hooksPath")
     if not value:
         return False
-    common = git_output(target, "rev-parse", "--git-common-dir") or ".git"
-    checkouts = {target, (target / common).resolve().parent}
     configured = (target / Path(value).expanduser()).resolve()
-    return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
+    if configured == (target / HOOKS_PATH).resolve():
+        return True
+    common = git_output(target, "rev-parse", "--git-common-dir") or ".git"
+    return configured == ((target / common).resolve().parent / HOOKS_PATH).resolve()
 
 
 def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
@@ -111,6 +112,8 @@ def _next_step(target: Path, answers: dict[str, Any]) -> str:
     next names, or why the plan can't be read."""
     if "adoption" not in answers:
         return ""  # a new project: there is no plan
+    from alpha.answers import next_step, parse_answers  # noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)
+
     try:
         steps = parse_answers(answers, target, proven=False).steps
     except AnswersError as e:
@@ -165,6 +168,17 @@ def status(target: Path) -> Status:
             "adopting", f"switch to it (git switch {ADOPT_BRANCH}) and install again"
         )
     return Status("existing")
+
+
+def numeric_version(text: object) -> tuple[int, ...] | None:
+    """A dotted version as numbers, so 1.10.0 sorts above 1.9.0; None for
+    anything else (a pre-release tag)."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -254,12 +268,13 @@ def _waiting_version(target: Path) -> object:
 def session_start_output(target: Path) -> dict[str, Any] | None:
     """The plugin's SessionStart hook output for a project behind or ahead of
     the installed plugin; None when there is nothing to say."""
-    if status(target).name != "installed":
-        return None
     try:
-        project = _kit_version(read_project_json(target))
+        answers = read_project_json(target)
     except AnswersError:
         return None
+    if answers is None or "installed" not in answers or hooks_off(target, answers):
+        return None
+    project = _kit_version(answers)
     gap = kit_gap(project, VERSION, None)
     if gap is not None and gap.state == "behind":
         gap = kit_gap(project, VERSION, _waiting_version(target))
@@ -273,3 +288,11 @@ def session_start_output(target: Path) -> dict[str, Any] | None:
             "additionalContext": claude,
         },
     }
+
+
+def print_session_start(target: Path) -> int:
+    """alpha session-start: the hook output as one JSON line, or nothing."""
+    output = session_start_output(target)
+    if output is not None:
+        print(json.dumps(output))
+    return 0

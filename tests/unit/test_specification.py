@@ -3,8 +3,8 @@ alpha's messages point to are there."""
 
 import re
 
-from alpha.answers import UPGRADE_SECTION
 from alpha.cli import PLUGIN_ROOT
+from alpha.project_json import UPGRADE_SECTION
 
 SPEC = PLUGIN_ROOT / "docs" / "specification.md"
 ROW = re.compile(r"^\| (R\d+\.\d+) \|(.*)$", re.MULTILINE)

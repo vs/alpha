@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from alpha.answers import read_project_json
 from alpha.generate import GenerateError, read_text
 from alpha.gitops import set_hooks_path, unset_hooks_path
 from alpha.merge import merge_settings, strip_alpha_hooks
+from alpha.project_json import read_project_json
 from alpha.render.claude_settings import alpha_hooks
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git_output

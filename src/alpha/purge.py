@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from alpha import rendered, toml_write
-from alpha.answers import Answers, parse_answers, read_project_json
+from alpha.answers import Answers, parse_answers
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
     GenerateError,
@@ -40,6 +40,7 @@ from alpha.hooks_wiring import (
 )
 from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
+from alpha.project_json import read_project_json
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END

@@ -18,7 +18,6 @@ from alpha import (
     registry,
     toml_write,
 )
-from alpha.answers import PROJECT_JSON
 from alpha.areas import AREAS
 from alpha.generate import (
     GenerateError,
@@ -27,9 +26,10 @@ from alpha.generate import (
 )
 from alpha.gitops import commit, update_branch
 from alpha.plan_check import PlanError, check_plan_file
+from alpha.project_json import PROJECT_JSON
 from alpha.run_status import RunError, clean_run, run_status
 from alpha.shell import GitError, git
-from alpha.status import session_start_output, status
+from alpha.status import print_session_start, status
 
 PLUGIN_ROOT: Path = Path(__file__).resolve().parents[2]
 _PROJECT_COMMANDS = (
@@ -602,13 +602,6 @@ def _status(target: Path, run: str | None) -> int:
     return 0
 
 
-def _session_start(target: Path) -> int:
-    output = session_start_output(target)
-    if output is not None:
-        print(json.dumps(output))
-    return 0
-
-
 def _update_branch(target: Path) -> int:
     try:
         print(update_branch(target))
@@ -693,7 +686,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "status":
         return _status(args.target, args.run)
     if args.command == "session-start":
-        return _session_start(args.target)
+        return print_session_start(args.target)
     if args.command == "update-branch":
         return _update_branch(args.target)
     if args.command == "run":

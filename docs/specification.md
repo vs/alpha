@@ -129,7 +129,7 @@ docs/alpha/
 
 `.claude/alpha/project.json`, parsed at the boundary into frozen dataclasses, with a message per error naming the field and the fix.
 
-Code that needs the file as it is, rather than finished answers (an interview under way, the `installed` record, an older kit's `manifest`), reads it through `answers.read_project_json`, the only other reader: it says which file can't be read and how to restore it.
+Code that needs the file as it is, rather than finished answers (an interview under way, the `installed` record, an older kit's `manifest`), reads it through `project_json.read_project_json`, the only other reader: it says which file can't be read and how to restore it.
 
 - **Install areas:** `identity` (name, slug, one-line purpose, license or license file, copyright holder), `components` (with `not_code`, the folders that hold no code of the project), `testing` (levels, diff coverage, exhaustive), `documentation` (where user docs live, docs map, existing docs per area), `build`, `security` (secret store, extra protected paths), `dependencies`, `releases`, `git`, `agent_workflow` (extra risk paths only).
 - **Product areas** (start `open`; only `update`, or `install` when the user picks one, settles them): `requirements` (target users, requirements with acceptance checks, domain jargon), `architecture` (with the glossary), `errors`, `design_language`, `ui`, `accessibility`, `observability`, `data`, `performance`, `auth`.
@@ -231,7 +231,7 @@ In an adopted repo with baselines, the checks that ran through the ratchet run p
 
 ### CLI
 
-alpha runs on Python 3.11 or newer as `python3`; on an older one the shim prints which Python it needs and stops. The tests cover 3.11 (the default run checks that every module imports and the CLI runs on it) and the Python `mise.toml` pins for development and CI.
+alpha runs on Python 3.11 or newer as `python3`; on an older one the shim prints which Python it needs and stops. `alpha --help` and `alpha session-start` each finish within 200 ms; `session-start`, which runs before every session in a project, goes from the shim straight to `status.py` without loading the other commands' modules. The tests cover 3.11 (the default run checks that every module imports and the CLI runs on it) and the Python `mise.toml` pins for development and CI.
 
 `bin/alpha` subcommands:
 
@@ -245,6 +245,7 @@ src/alpha/
   cli.py, recipe_cli.py  argparse and exit codes
   answers.py, core_areas.py, areas.py  the answers: dataclasses, parsing, areas
   validate.py            the answers' field checks and their error messages
+  project_json.py        where project.json is, read as it is
   defaults.py, registry.py  the kit defaults with the user layer, the registry
   github.py              the GitHub API calls `registry outdated` makes
   recipes.py             recipe model, templates, drafted recipes, local proofs

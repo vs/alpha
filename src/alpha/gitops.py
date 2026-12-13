@@ -8,16 +8,16 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from alpha.answers import PROJECT_JSON, read_project_json
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
 from alpha.shell import git, git_output
+from alpha.status import UPDATE_BRANCH
 
 HOOKS_PATH = ".claude/alpha/githooks"
-UPDATE_BRANCH = "chore/update-alpha"
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
 _TOOLING_SUBJECT = "build: Pin the repository's check tools"
 _DOCS_SUBJECT = "docs: Add the specification, principles and process"

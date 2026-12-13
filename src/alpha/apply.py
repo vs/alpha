@@ -19,13 +19,10 @@ from typing import Any, cast
 from alpha import VERSION, adopt
 from alpha.answers import (
     DEPENDENCY_LOG,
-    OLD_KIT_STEPS,
-    PROJECT_JSON,
     Answers,
     DocMapping,
     area_of,
     parse_answers,
-    read_project_json,
     write_json,
 )
 from alpha.defaults import Source, load_defaults
@@ -35,7 +32,6 @@ from alpha.generate import (
     Rendered,
     copied_files,
     highest,
-    numeric_version,
     read_text,
     render_project,
 )
@@ -51,9 +47,11 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.principles import workspace_members
+from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
+from alpha.status import numeric_version
 from alpha.validate import AnswersError, prefixed
 
 GITIGNORE = ".gitignore"

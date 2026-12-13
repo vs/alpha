@@ -22,13 +22,14 @@ from helpers import (
 )
 
 from alpha import apply, gitops
-from alpha.answers import PROJECT_JSON, DocMapping, write_answers
+from alpha.answers import DocMapping, write_answers
 from alpha.apply import PROPOSALS, UPDATE_STATE, Plan, describe
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
+from alpha.project_json import PROJECT_JSON
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
