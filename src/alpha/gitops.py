@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import shlex
 import textwrap
 from collections import Counter
 from collections.abc import Mapping
@@ -78,17 +79,19 @@ def update_branch_plan(
     """Where an update commits: `here`, or `new`/`renew` UPDATE_BRANCH from a
     main branch; refuses what would reset, bury or sit beside another update.
     `current` is None on a detached HEAD, `merged` says UPDATE_BRANCH's tip is
-    in one of `mains`, and `checked_out_at` is a worktree that has it
-    checked out."""
+    in one of `mains`, and `checked_out_at` is another worktree that has it
+    checked out, never the current one: on it, `current` is UPDATE_BRANCH and
+    the answer is `here`."""
     if branching in (None, "trunk") or current == UPDATE_BRANCH:
         return "here"
     again = "then run /alpha:update again."
     if current is None:
         raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
     if checked_out_at is not None:
+        remove = f"git worktree remove {shlex.quote(str(checked_out_at))}"
         raise GenerateError(
             f"{UPDATE_BRANCH} is checked out in {checked_out_at}: finish or remove "
-            f"the update there (git worktree remove {checked_out_at}), {again}"
+            f"the update there ({remove}), {again}"
         )
     main = mains[0] if mains else "main"
     if exists and not merged:

@@ -3,6 +3,7 @@ alpha session-start: what the plugin's SessionStart hook says (R11.5), and
 alpha update-branch: where an update commits (R11.6)."""
 
 import json
+import shlex
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -400,10 +401,10 @@ def test_R11_6_update_branch_refuses_what_would_bury_work(
         ):
             assert text in err
     git(target, "switch", "-q", "main")
-    tree = tmp_path / "wt"
+    tree = tmp_path / "w t"
     git(target, "worktree", "add", "-q", str(tree), "chore/update-alpha")
     code, _, err = update_branch(target)
-    assert code == 1 and str(tree) in err
+    assert code == 1 and f"git worktree remove {shlex.quote(str(tree))})" in err
     git(target, "worktree", "remove", str(tree))
     git(target, "branch", "-D", "chore/update-alpha")
 
