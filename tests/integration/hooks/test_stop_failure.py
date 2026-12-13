@@ -1,6 +1,7 @@
 """StopFailure records why an autopilot run's orchestrator stopped (spec R8.7)."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -95,14 +96,28 @@ def test_R8_7_the_stop_line_is_stamped(project: Project) -> None:
     )
     resets = "Limit · resets 3pm"
 
-    fire(project, agent_id="abc", error="rate_limit", error_details=resets)
+    minute = "%Y-%m-%dT%H:%MZ"
+    before = datetime.now(UTC).strftime(minute)
+    fire(
+        project,
+        env={"TZ": "America/Los_Angeles"},
+        agent_id="abc",
+        error="rate_limit",
+        error_details=resets,
+    )
+    after = datetime.now(UTC).strftime(minute)
     added = ledger.read_text().removeprefix(START)
     assert stop.fullmatch(added), added
+    assert added.split(" ", 1)[0] in {before, after}, added
 
-    stopped = f"{START}2026-12-13T10:22Z {SERVER}"
-    ledger.write_text(stopped)
-    fire(project, agent_id="abc", error="rate_limit", error_details=resets)
-    assert ledger.read_text() == stopped
+    for stopped in (
+        f"{START}2026-12-13T10:22Z {SERVER}",
+        START + SERVER,
+        f"{START}- {SERVER}",
+    ):
+        ledger.write_text(stopped)
+        fire(project, agent_id="abc", error="rate_limit", error_details=resets)
+        assert ledger.read_text() == stopped
 
     resumed = f"{START}{SERVER}2026-12-13T10:40Z Run: resumed\n"
     ledger.write_text(resumed)

@@ -104,6 +104,11 @@ def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
             f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n",
             "Current: Task 2: Errors, under a minute since Task 1 completed",
         ),
+        (
+            f"2026-12-13T10:22Z Task 1: complete (commits {head}..{head}, "
+            "tests: pytest → ok)\n",
+            "Current: Task 2: Errors, under a minute since Task 1 completed",
+        ),
         ("", "Current: Task 1: Tokens, under a minute since the plan was committed"),
         (
             "Task 1: complete (commits deadbee..deadbee, tests: pytest → ok)\n",
