@@ -28,14 +28,13 @@ def run_hook(cwd: Path, env: dict[str, str] | None = None):
 
 
 def stub_path(tmp_path: Path) -> dict[str, str]:
-    """A PATH whose python3 only leaves a marker and fails; it writes the
-    marker by redirection, since touch isn't on that PATH."""
+    """A PATH whose python3 only leaves a marker and fails noisily."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     python = bin_dir / "python3"
-    python.write_text('#!/bin/sh\n: > "$MARKER"\nexit 1\n')
+    python.write_text('#!/bin/sh\ntouch "$MARKER"\necho failed >&2\nexit 1\n')
     python.chmod(0o755)
-    for tool in ("git", "dirname", "sh"):
+    for tool in ("git", "dirname", "sh", "touch"):
         found = shutil.which(tool)
         assert found is not None, tool
         (bin_dir / tool).symlink_to(found)
