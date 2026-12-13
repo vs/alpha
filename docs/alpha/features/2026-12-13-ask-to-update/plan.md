@@ -116,3 +116,20 @@ What the build changed from the tasks above; the rulings and their reasons are i
 - Task 2: the stub `PATH` also holds `touch`, and the stub writes to stderr, so dropping `2>/dev/null` fails a test. `hooks/` joins the specification's source tree.
 - Task 3: `checked_out_at` takes the first worktree on the branch, check (2) answering `here` for the current one; `update-branch` also exits 1 on a `project.json` that doesn't parse; the worktree command in check (5)'s message quotes the path. A fix round pins the main branch picked and F8's order.
 - Task 4: `update_branch_plan` takes `pending: bool` after `current`, and refuses while `.claude/alpha/state/update.json` exists (F8's new check (3), accepted by the launcher; the spec's Decisions). The way back covers exits before step 6's apply and stays when its switch fails (F9, accepted by the launcher); step 9's pull-request line covers a `here` update on `chore/update-alpha`; step 8 names "the commit's notes", since the skill test refuses a bare `alpha commit`. The skill test asserts each rule in its own section.
+
+## Rework 1
+
+CI on PR #132 fails `tests/end-to-end/test_cli.py::test_startup_budget_session_start_under_200_ms` at 204 ms on the GitHub runner, about twice as slow as a local run (about 95 ms). The budget stays at 200 ms (`never-weaken-a-check`); `session-start` gets faster.
+
+## Task R1: Start session-start under budget on CI
+
+`perf(alpha): Start session-start in less time`
+
+- Files: change `src/alpha/status.py`; change `src/alpha/gitops.py`; change `src/alpha/cli.py` and `bin/alpha` as the measurement needs; change `docs/specification.md` (CONTRIBUTING.md, Documentation) and `CONTRIBUTING.md`'s Exceptions table when a new exception is needed; test `tests/end-to-end/test_cli.py`, `tests/integration/test_status.py`, `tests/integration/test_plugin_hook.py`, `tests/unit/test_kit_gap.py`.
+- Interfaces: consumes `session_start_output`, `kit_gap`, `UPDATE_BRANCH`; keeps `alpha session-start <folder>`'s output byte for byte and every R11.5 test unchanged.
+- Steps:
+  1. Measure the baseline: `python3 -X importtime bin/alpha session-start <behind project with chore/update-alpha> 2>&1 >/dev/null | sort -t'|' -k2 -n | tail -25`, and the fastest of five wall-clock runs. Record both.
+  2. Cut import cost: `alpha.status` imports nothing heavy for the session-start path (no `alpha.gitops`, `alpha.generate`, render or rendered modules): `UPDATE_BRANCH` and `numeric_version` move to, or are imported from, a module that is cheap to import, the old homes importing them from there (no copy, no compatibility layer). A `session-start` path that doesn't import every CLI module, when that is the remaining cost: a function-level import in `bin/alpha` or `cli.py` gets `# noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)` and a row in CONTRIBUTING.md's Exceptions table naming the path and rule, as `registry outdated`'s row does.
+  3. Cut run cost where it is cheap and keeps behavior: `project.json` read once on the session-start path; no git call that the answer doesn't need.
+  4. Measure again as in step 1. Expected: the fastest of five well under 70 ms locally; `uv run pytest tests/end-to-end/test_cli.py tests/integration/test_status.py tests/integration/test_plugin_hook.py tests/unit/test_kit_gap.py -q` all pass; ruff, ruff format --check, pyright clean; `uv run pytest -q` passes.
+  5. Commit by the commit skill.
