@@ -171,11 +171,15 @@ def test_a_new_project_has_no_adoption_plan_to_report(tmp_path: Path, git_env: N
 def test_R1_2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
     tmp_path: Path, git_env: None
 ):
-    """Claude Code's agent worktrees name the main checkout's githooks folder
-    by absolute path; those hooks exist and run, so they count as on."""
+    """A worktree under alpha's relative core.hooksPath runs its own copy of
+    the hooks, and Claude Code's agent worktrees name the main checkout's
+    githooks folder by absolute path; those hooks exist and run, so they
+    count as on."""
     main = generated_repo(tmp_path / "main", "python-ml-single")
     tree = main / ".claude/worktrees/parser"
     git(main, "worktree", "add", "-q", str(tree), "-b", "feat/parser")
+    assert git(main, "config", "core.hooksPath") == ".claude/alpha/githooks"
+    assert name(tree) == "installed"
     git(main, "config", "core.hooksPath", str(main / ".claude/alpha/githooks"))
     assert name(tree) == "installed"
     assert name(main) == "installed"

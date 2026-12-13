@@ -93,3 +93,20 @@ def test_startup_budget_session_start_under_200_ms(tmp_path: Path, git_env: None
     assert min(times) < 0.2, (
         f"bin/alpha session-start took {min(times) * 1000:.0f} ms at best"
     )
+
+
+def test_session_start_runs_without_the_other_commands(tmp_path: Path):
+    """The shim runs exactly `session-start <folder>` without loading the CLI,
+    which holds its startup budget; any other form gets argparse's answer."""
+    done = run("session-start", "--help")
+    assert done.returncode == 0 and "usage" in done.stdout, done.stderr
+    assert run("session-start", str(tmp_path), "extra").returncode == 2
+    done = subprocess.run(
+        [sys.executable, "-X", "importtime", str(SHIM), "session-start", str(tmp_path)],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    imported = {line.rsplit("|", 1)[-1].strip() for line in done.stderr.splitlines()}
+    assert "alpha.status" in imported
+    assert not imported & {"alpha.cli", "alpha.answers"}
