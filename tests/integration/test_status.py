@@ -349,6 +349,8 @@ def test_R11_6_update_branch_says_where_an_update_commits(
 ):
     trunk = generated_repo(tmp_path / "trunk", "python-ml-single", branching("trunk"))
     assert answer(trunk) == "here"
+    git(trunk, "switch", "-q", "--detach")
+    assert answer(trunk) == "here"
     old = generated_repo(tmp_path / "old", "python-ml-single")
     path = old / ".claude/alpha/project.json"
     data = json.loads(path.read_text())
@@ -374,6 +376,29 @@ def test_R11_6_update_branch_says_where_an_update_commits(
     assert answer(target) == "renew main"
     git(target, "switch", "-q", "chore/update-alpha")
     assert answer(target) == "here"
+
+    pick = generated_repo(
+        tmp_path / "pick", "python-ml-single", branching("feature-branches")
+    )
+    git(pick, "branch", "-m", "main", "master")
+    assert answer(pick) == "new master"
+    git(pick, "branch", "main")
+    assert answer(pick) == "new main"
+    git(pick, "branch", "chore/update-alpha")
+    commit_on(pick, "chore/update-alpha", "update.txt")
+    git(pick, "switch", "-q", "master")
+    git(pick, "merge", "-q", "--no-ff", "-m", "Merge the update", "chore/update-alpha")
+    assert answer(pick) == "renew main"
+    git(pick, "branch", "-D", "chore/update-alpha", "main")
+    git(pick, "update-ref", "refs/remotes/origin/release/v2", "master")
+    git(
+        pick,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/release/v2",
+    )
+    git(pick, "branch", "-m", "master", "release/v2")
+    assert answer(pick) == "new release/v2"
 
 
 def test_R11_6_update_branch_refuses_what_would_bury_work(
@@ -401,6 +426,14 @@ def test_R11_6_update_branch_refuses_what_would_bury_work(
         ):
             assert text in err
     git(target, "switch", "-q", "main")
+    (target / "CLAUDE.md").write_text("edited\n")
+    code, _, err = update_branch(target)
+    assert code == 1 and "An update waits" in err and "Commit or stash" not in err
+    git(target, "checkout", "--", "CLAUDE.md")
+    git(target, "branch", "-m", "main", "trunk-line")
+    code, _, err = update_branch(target)
+    assert code == 1 and "An update waits" in err
+    git(target, "branch", "-m", "trunk-line", "main")
     tree = tmp_path / "w t"
     git(target, "worktree", "add", "-q", str(tree), "chore/update-alpha")
     code, _, err = update_branch(target)
