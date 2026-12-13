@@ -225,6 +225,9 @@ def test_R11_5_session_start_asks_when_the_project_is_behind(
         "don't update",
     ):
         assert text in claude
+    link = tmp_path / "link"
+    link.symlink_to(target)
+    assert f"/alpha:update {root}" in said(session_start(link))[1]
 
 
 def test_R11_5_session_start_names_a_plugin_older_than_the_project(
@@ -258,6 +261,7 @@ def test_R11_5_session_start_waits_on_the_update_branch(tmp_path: Path, git_env:
         user, claude = said(session_start(target))
         assert "waits on branch chore/update-alpha" in user
         assert "merge its pull request and pull main" in user
+        assert "Then /alpha:update" not in user
         assert "Don't ask" in claude
         assert "AskUserQuestion" not in claude
 
