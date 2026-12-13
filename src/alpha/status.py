@@ -3,15 +3,19 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
+from alpha import VERSION
 from alpha.answers import (
     OLD_KIT_STEPS,
+    PROJECT_JSON,
     AnswersError,
     next_step,
     parse_answers,
     read_project_json,
 )
+from alpha.generate import numeric_version
+from alpha.gitops import UPDATE_BRANCH
 from alpha.merge import is_alpha_hook
 from alpha.shell import git_output
 
@@ -161,3 +165,111 @@ def status(target: Path) -> Status:
             "adopting", f"switch to it (git switch {ADOPT_BRANCH}) and install again"
         )
     return Status("existing")
+
+
+@dataclass(frozen=True)
+class KitGap:
+    state: Literal["behind", "waiting", "ahead"]
+    project: str
+    kit: str
+    waiting: str | None
+
+
+def kit_gap(project: object, kit: str, waiting: object) -> KitGap | None:
+    """How a project's kit_version stands to the installed plugin's, given the
+    kit_version an update waiting on UPDATE_BRANCH carries; None when they
+    match or either isn't a plain dotted number."""
+    have, want = numeric_version(project), numeric_version(kit)
+    if not isinstance(project, str) or have is None or want is None or have == want:
+        return None
+    if have > want:
+        return KitGap("ahead", project, kit, None)
+    pending = numeric_version(waiting)
+    if isinstance(waiting, str) and pending is not None and pending > have:
+        return KitGap("waiting", project, kit, waiting)
+    return KitGap("behind", project, kit, None)
+
+
+def gap_messages(gap: KitGap, root: Path) -> tuple[str, str]:
+    """What the SessionStart hook tells the user, then Claude, about a gap."""
+    update = f"/alpha:update {root}"
+    if gap.state == "behind":
+        return (
+            f"alpha {gap.kit} is installed; this project is on {gap.project}. "
+            "Claude asks before your first request whether to update it "
+            "(/alpha:update).",
+            f"alpha: this project is on alpha {gap.project}; the installed alpha "
+            f"plugin is {gap.kit}. Before you work on the user's first request, "
+            "ask once with AskUserQuestion whether to update the project now "
+            f"with {update} (recommended) or later; skip the question when that "
+            "request is /alpha:update or /alpha:install. On yes, invoke the "
+            f"alpha:update skill with {root} as its argument, then go on with the "
+            "request. On later, don't ask again in this session. When you can't "
+            "ask the user (no AskUserQuestion, a non-interactive session), don't "
+            f"update; say in your reply that {update} brings the project to "
+            f"{gap.kit}.",
+        )
+    if gap.state == "waiting":
+        user = (
+            f"The update to alpha {gap.waiting} waits on branch {UPDATE_BRANCH}: "
+            "merge its pull request and pull main."
+        )
+        if (numeric_version(gap.waiting) or ()) < (numeric_version(gap.kit) or ()):
+            user += f" Then {update} brings the project to {gap.kit}."
+        return user, (
+            f"alpha: {user} Don't ask to update and don't run /alpha:update for it."
+        )
+    user = (
+        f"This project was set up by alpha {gap.project}, newer than the "
+        f"installed {gap.kit}. Update the plugin (claude plugin update "
+        "alpha@alpha), then start a new session."
+    )
+    return user, f"alpha: {user} Don't update the project."
+
+
+def _kit_version(answers: object) -> object:
+    installed: object = (
+        cast(dict[str, object], answers).get("installed")
+        if isinstance(answers, dict)
+        else None
+    )
+    return (
+        cast(dict[str, object], installed).get("kit_version")
+        if isinstance(installed, dict)
+        else None
+    )
+
+
+def _waiting_version(target: Path) -> object:
+    """The kit_version of the update waiting on UPDATE_BRANCH, if any."""
+    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{PROJECT_JSON}")
+    if shown is None:
+        return None
+    try:
+        return _kit_version(json.loads(shown))
+    except ValueError:
+        return None
+
+
+def session_start_output(target: Path) -> dict[str, Any] | None:
+    """The plugin's SessionStart hook output for a project behind or ahead of
+    the installed plugin; None when there is nothing to say."""
+    if status(target).name != "installed":
+        return None
+    try:
+        project = _kit_version(read_project_json(target))
+    except AnswersError:
+        return None
+    gap = kit_gap(project, VERSION, None)
+    if gap is not None and gap.state == "behind":
+        gap = kit_gap(project, VERSION, _waiting_version(target))
+    if gap is None:
+        return None
+    user, claude = gap_messages(gap, target.resolve())
+    return {
+        "systemMessage": user,
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": claude,
+        },
+    }

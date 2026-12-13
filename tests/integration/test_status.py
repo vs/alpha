@@ -1,7 +1,10 @@
-"""alpha status: the state /alpha:install reads (spec, R1.2 and R1.5)."""
+"""alpha status: the state /alpha:install reads (spec, R1.2 and R1.5), and
+alpha session-start: what the plugin's SessionStart hook says (R11.5)."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from helpers import (
     adoption_answers,
@@ -12,6 +15,7 @@ from helpers import (
     run_cli,
 )
 
+from alpha import VERSION
 from alpha.status import status
 
 
@@ -178,3 +182,119 @@ def test_R1_2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
     git(main, "config", "core.hooksPath", str(tmp_path / "elsewhere"))
     off = status(tree)
     assert off.name == "hooks-off" and "core.hooksPath" in off.detail
+
+
+def set_kit_version(target: Path, version: str) -> None:
+    path = target / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["installed"]["kit_version"] = version
+    path.write_text(json.dumps(data))
+
+
+def session_start(target: Path) -> dict[str, Any]:
+    done = run_cli("session-start", str(target))
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def said(output: dict[str, Any]) -> tuple[str, str]:
+    """The user's message, then Claude's."""
+    hook = output["hookSpecificOutput"]
+    assert hook["hookEventName"] == "SessionStart"
+    return output["systemMessage"], hook["additionalContext"]
+
+
+def test_R11_5_session_start_asks_when_the_project_is_behind(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path / "p", "python-ml-single")
+    set_kit_version(target, "0.0.1")
+    user, claude = said(session_start(target))
+    for text in ("0.0.1", VERSION, "/alpha:update"):
+        assert text in user
+    root = str(target.resolve())
+    for text in (
+        "0.0.1",
+        VERSION,
+        "AskUserQuestion",
+        "first request",
+        "/alpha:update or /alpha:install",
+        "invoke the alpha:update skill",
+        f"/alpha:update {root}",
+        "don't ask again",
+        "don't update",
+    ):
+        assert text in claude
+
+
+def test_R11_5_session_start_names_a_plugin_older_than_the_project(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path / "p", "python-ml-single")
+    set_kit_version(target, "99.0.0")
+    user, claude = said(session_start(target))
+    for text in ("99.0.0", VERSION, "claude plugin update alpha@alpha"):
+        assert text in user
+    assert "Don't update the project" in claude
+
+
+def commit_on_update_branch(target: Path, write: Callable[[], object]) -> None:
+    back = git(target, "branch", "--show-current")
+    git(target, "switch", "-q", "chore/update-alpha")
+    write()
+    git(target, "commit", "-qam", "chore: Update alpha's files")
+    git(target, "switch", "-q", back)
+
+
+def test_R11_5_session_start_waits_on_the_update_branch(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path / "p", "python-ml-single")
+    root = str(target.resolve())
+    set_kit_version(target, "0.0.1")
+    git(target, "commit", "-qam", "chore: Pin an old kit")
+    git(target, "branch", "chore/update-alpha")
+    commit_on_update_branch(target, lambda: set_kit_version(target, VERSION))
+
+    def waits() -> None:
+        user, claude = said(session_start(target))
+        assert "waits on branch chore/update-alpha" in user
+        assert "merge its pull request and pull main" in user
+        assert "Don't ask" in claude
+        assert "AskUserQuestion" not in claude
+
+    waits()
+    git(target, "switch", "-qc", "feat/x", "main")
+    waits()
+    commit_on_update_branch(target, lambda: set_kit_version(target, "0.0.2"))
+    user, claude = said(session_start(target))
+    assert "0.0.2" in user
+    assert f"/alpha:update {root} brings the project to {VERSION}" in user
+    assert "AskUserQuestion" not in claude
+    commit_on_update_branch(target, lambda: set_kit_version(target, "0.0.1"))
+    assert "AskUserQuestion" in said(session_start(target))[1]
+    broken = target / ".claude/alpha/project.json"
+    commit_on_update_branch(target, lambda: broken.write_text("{"))
+    assert "AskUserQuestion" in said(session_start(target))[1]
+
+
+def test_R11_5_session_start_is_silent_otherwise(tmp_path: Path, git_env: None):
+    def silent(target: Path) -> None:
+        done = run_cli("session-start", str(target))
+        assert (done.returncode, done.stdout) == (0, ""), done.stderr
+
+    current = generated_repo(tmp_path / "current", "python-ml-single")
+    set_kit_version(current, VERSION)
+    silent(current)
+    off = generated_repo(tmp_path / "off", "python-ml-single")
+    set_kit_version(off, "0.0.1")
+    assert run_cli("uninstall", str(off)).returncode == 0
+    silent(off)
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    git(bare, "init", "-q")
+    silent(bare)
+    broken = generated_repo(tmp_path / "broken", "python-ml-single")
+    (broken / ".claude/alpha/project.json").write_text("{")
+    silent(broken)
+    tagged = generated_repo(tmp_path / "tagged", "python-ml-single")
+    set_kit_version(tagged, "2.10.0-rc1")
+    silent(tagged)

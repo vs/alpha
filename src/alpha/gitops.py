@@ -16,6 +16,7 @@ from alpha.rendered import record
 from alpha.shell import git
 
 HOOKS_PATH = ".claude/alpha/githooks"
+UPDATE_BRANCH = "chore/update-alpha"
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
 _TOOLING_SUBJECT = "build: Pin the repository's check tools"
 _DOCS_SUBJECT = "docs: Add the specification, principles and process"
