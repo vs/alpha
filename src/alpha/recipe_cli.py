@@ -7,14 +7,10 @@ from pathlib import Path
 from typing import Any, cast
 
 from alpha import toml_write
-from alpha.answers import (
-    PROJECT_JSON,
-    AnswersError,
-    drafted_recipes,
-    read_project_json,
-)
+from alpha.answers import AnswersError, drafted_recipes
 from alpha.baseline import Baseline, findings
 from alpha.defaults import USER_RECIPES, DefaultsError, Source
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,

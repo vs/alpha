@@ -18,18 +18,18 @@ from alpha import (
     registry,
     toml_write,
 )
-from alpha.answers import PROJECT_JSON
 from alpha.areas import AREAS
 from alpha.generate import (
     GenerateError,
     bootstrap,
     load_project_principles,
 )
-from alpha.gitops import commit
+from alpha.gitops import commit, update_branch
 from alpha.plan_check import PlanError, check_plan_file
+from alpha.project_json import PROJECT_JSON
 from alpha.run_status import RunError, clean_run, run_status
 from alpha.shell import GitError, git
-from alpha.status import status
+from alpha.status import print_session_start, status
 
 PLUGIN_ROOT: Path = Path(__file__).resolve().parents[2]
 _PROJECT_COMMANDS = (
@@ -163,6 +163,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="instead, the state of the newest full-track build in any of the "
         "repository's worktrees, or of the one whose folder ends in SLUG",
     )
+    ss = sub.add_parser(
+        "session-start",
+        help="print the plugin's SessionStart hook output for the project; the "
+        "plugin's hook runs it",
+    )
+    ss.add_argument("target", type=Path, help="the project's root")
+    ub = sub.add_parser(
+        "update-branch",
+        help="where an update commits: here, or a new chore/update-alpha from main; "
+        "refuses what would bury work",
+    )
+    ub.add_argument("target", type=Path, help="a project alpha is installed in")
     ru = sub.add_parser("run", help="a full-track build's notes")
     rusub = ru.add_subparsers(dest="run_command", required=True)
     rclean = rusub.add_parser(
@@ -590,6 +602,15 @@ def _status(target: Path, run: str | None) -> int:
     return 0
 
 
+def _update_branch(target: Path) -> int:
+    try:
+        print(update_branch(target))
+    except (GenerateError, answers.AnswersError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
 def _clean_run(target: Path, slug: str) -> int:
     try:
         removed, problems = clean_run(target, slug)
@@ -664,6 +685,10 @@ def _dispatch(args: argparse.Namespace) -> int:
         return _plan(args.plan)
     if args.command == "status":
         return _status(args.target, args.run)
+    if args.command == "session-start":
+        return print_session_start(args.target)
+    if args.command == "update-branch":
+        return _update_branch(args.target)
     if args.command == "run":
         return _clean_run(args.target, args.slug)
     if args.command in _PROJECT_COMMANDS:

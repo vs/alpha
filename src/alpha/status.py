@@ -3,22 +3,19 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-from alpha.answers import (
-    OLD_KIT_STEPS,
-    AnswersError,
-    next_step,
-    parse_answers,
-    read_project_json,
-)
-from alpha.merge import is_alpha_hook
+from alpha import VERSION
+from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.shell import git_output
+from alpha.validate import AnswersError
 
 HOOKS_PATH = ".claude/alpha/githooks"
 SETTINGS = ".claude/settings.json"
 CHAIN_STATE = ".claude/alpha/state/chain.json"
 ADOPT_BRANCH = "chore/adopt-alpha"
+UPDATE_BRANCH = "chore/update-alpha"
+ALPHA_HOOKS = ".claude/alpha/hooks/"
 # What an empty folder may hold: macOS litter and Claude Code's local settings.
 _IGNORED = frozenset({".DS_Store", ".git", ".claude/settings.local.json"})
 
@@ -44,6 +41,13 @@ def _entries(target: Path) -> list[str]:
             continue
         found.append(rel)
     return sorted(found)
+
+
+def is_alpha_hook(entry: object) -> bool:
+    """Whether a Claude Code hook entry runs one of alpha's hook scripts."""
+    return isinstance(entry, dict) and ALPHA_HOOKS in str(
+        cast("dict[str, object]", entry).get("command", "")
+    )
 
 
 def _hooks_wired(target: Path) -> bool:
@@ -78,10 +82,11 @@ def alphas_hooks_path(target: Path) -> bool:
     value = git_output(target, "config", "--get", "core.hooksPath")
     if not value:
         return False
-    common = git_output(target, "rev-parse", "--git-common-dir") or ".git"
-    checkouts = {target, (target / common).resolve().parent}
     configured = (target / Path(value).expanduser()).resolve()
-    return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
+    if configured == (target / HOOKS_PATH).resolve():
+        return True
+    common = git_output(target, "rev-parse", "--git-common-dir") or ".git"
+    return configured == ((target / common).resolve().parent / HOOKS_PATH).resolve()
 
 
 def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
@@ -107,6 +112,8 @@ def _next_step(target: Path, answers: dict[str, Any]) -> str:
     next names, or why the plan can't be read."""
     if "adoption" not in answers:
         return ""  # a new project: there is no plan
+    from alpha.answers import next_step, parse_answers  # noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)
+
     try:
         steps = parse_answers(answers, target, proven=False).steps
     except AnswersError as e:
@@ -161,3 +168,131 @@ def status(target: Path) -> Status:
             "adopting", f"switch to it (git switch {ADOPT_BRANCH}) and install again"
         )
     return Status("existing")
+
+
+def numeric_version(text: object) -> tuple[int, ...] | None:
+    """A dotted version as numbers, so 1.10.0 sorts above 1.9.0; None for
+    anything else (a pre-release tag)."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True)
+class KitGap:
+    state: Literal["behind", "waiting", "ahead"]
+    project: str
+    kit: str
+    waiting: str | None
+
+
+def kit_gap(project: object, kit: str, waiting: object) -> KitGap | None:
+    """How a project's kit_version stands to the installed plugin's, given the
+    kit_version an update waiting on UPDATE_BRANCH carries; None when they
+    match or either isn't a plain dotted number."""
+    have, want = numeric_version(project), numeric_version(kit)
+    if not isinstance(project, str) or have is None or want is None or have == want:
+        return None
+    if have > want:
+        return KitGap("ahead", project, kit, None)
+    pending = numeric_version(waiting)
+    if isinstance(waiting, str) and pending is not None and pending > have:
+        return KitGap("waiting", project, kit, waiting)
+    return KitGap("behind", project, kit, None)
+
+
+def gap_messages(gap: KitGap, root: Path) -> tuple[str, str]:
+    """What the SessionStart hook tells the user, then Claude, about a gap."""
+    update = f"/alpha:update {root}"
+    if gap.state == "behind":
+        return (
+            f"alpha {gap.kit} is installed; this project is on {gap.project}. "
+            "Claude asks before your first request whether to update it "
+            "(/alpha:update).",
+            f"alpha: this project is on alpha {gap.project}; the installed alpha "
+            f"plugin is {gap.kit}. Before you work on the user's first request, "
+            "ask once with AskUserQuestion whether to update the project now "
+            f"with {update} (recommended) or later; skip the question when that "
+            "request is /alpha:update or /alpha:install. On yes, invoke the "
+            f"alpha:update skill with {root} as its argument, then go on with the "
+            "request. On later, don't ask again in this session. When you can't "
+            "ask the user (no AskUserQuestion, a non-interactive session), don't "
+            f"update; say in your reply that {update} brings the project to "
+            f"{gap.kit}.",
+        )
+    if gap.state == "waiting":
+        user = (
+            f"The update to alpha {gap.waiting} waits on branch {UPDATE_BRANCH}: "
+            "merge its pull request and pull main."
+        )
+        if (numeric_version(gap.waiting) or ()) < (numeric_version(gap.kit) or ()):
+            user += f" Then {update} brings the project to {gap.kit}."
+        return user, (
+            f"alpha: {user} Don't ask to update and don't run /alpha:update for it."
+        )
+    user = (
+        f"This project was set up by alpha {gap.project}, newer than the "
+        f"installed {gap.kit}. Update the plugin (claude plugin update "
+        "alpha@alpha), then start a new session."
+    )
+    return user, f"alpha: {user} Don't update the project."
+
+
+def _kit_version(answers: object) -> object:
+    installed: object = (
+        cast(dict[str, object], answers).get("installed")
+        if isinstance(answers, dict)
+        else None
+    )
+    return (
+        cast(dict[str, object], installed).get("kit_version")
+        if isinstance(installed, dict)
+        else None
+    )
+
+
+def _waiting_version(target: Path) -> object:
+    """The kit_version of the update waiting on UPDATE_BRANCH, if any."""
+    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{PROJECT_JSON}")
+    if shown is None:
+        return None
+    try:
+        return _kit_version(json.loads(shown))
+    except ValueError:
+        return None
+
+
+def session_start_output(target: Path) -> dict[str, Any] | None:
+    """The plugin's SessionStart hook output for a project behind or ahead of
+    the installed plugin; None when there is nothing to say."""
+    try:
+        answers = read_project_json(target)
+    except AnswersError:
+        return None
+    if answers is None or "installed" not in answers or hooks_off(target, answers):
+        return None
+    project = _kit_version(answers)
+    gap = kit_gap(project, VERSION, None)
+    if gap is not None and gap.state == "behind":
+        gap = kit_gap(project, VERSION, _waiting_version(target))
+    if gap is None:
+        return None
+    user, claude = gap_messages(gap, target.resolve())
+    return {
+        "systemMessage": user,
+        "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": claude,
+        },
+    }
+
+
+def print_session_start(target: Path) -> int:
+    """alpha session-start: the hook output as one JSON line, or nothing."""
+    output = session_start_output(target)
+    if output is not None:
+        print(json.dumps(output))
+    return 0

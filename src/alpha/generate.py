@@ -10,14 +10,11 @@ from pathlib import Path
 from typing import Any, cast
 
 from alpha import VERSION
-from alpha.answers import (
-    Answers,
-    drafted_recipes,
-    read_project_json,
-)
+from alpha.answers import Answers, drafted_recipes
 from alpha.baseline import BaselineError, baseline_file
 from alpha.baseline import capture as capture_baseline
 from alpha.principles import build_principles, render_principles
+from alpha.project_json import read_project_json
 from alpha.recipes import (
     RecipeBook,
     check_commands,
@@ -37,6 +34,7 @@ from alpha.render.docs import render_docs
 from alpha.render.tooling import MISE, DiffCoverage, render_tooling
 from alpha.repo_checks import repo_checks
 from alpha.shell import GitError, git, run_command
+from alpha.status import numeric_version
 
 PRINCIPLES_TOML = "docs/alpha/principles.toml"
 _TAIL_LINES = 40
@@ -59,17 +57,6 @@ def read_text(path: Path) -> str | None:
             "can't merge its changes into it. Convert it to UTF-8 (e.g. iconv -f "
             "latin1 -t utf-8), commit that, then rerun."
         ) from None
-
-
-def numeric_version(text: object) -> tuple[int, ...] | None:
-    """A dotted version as numbers, so 1.10.0 sorts above 1.9.0; None for
-    anything else (a pre-release tag)."""
-    if not isinstance(text, str):
-        return None
-    try:
-        return tuple(int(part) for part in text.split("."))
-    except ValueError:
-        return None
 
 
 def highest(versions: Iterable[str]) -> str:

@@ -1,21 +1,22 @@
 import hashlib
 import json
 import re
+import shlex
 import textwrap
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from alpha.answers import PROJECT_JSON
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
-from alpha.shell import git
+from alpha.shell import git, git_output
+from alpha.status import HOOKS_PATH, UPDATE_BRANCH
 
-HOOKS_PATH = ".claude/alpha/githooks"
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
 _TOOLING_SUBJECT = "build: Pin the repository's check tools"
 _DOCS_SUBJECT = "docs: Add the specification, principles and process"
@@ -44,6 +45,120 @@ def update_waiting(target: Path, then: str) -> str:
         "render even when the files are already committed. Merge any proposals "
         f"in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
         f"'<why>'), then {then}."
+    )
+
+
+def main_branches(target: Path) -> list[str]:
+    """The local main branches an update can start from: main, master and
+    origin/HEAD's branch, those that exist, in that order."""
+    remote = git_output(target, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    tracked = (remote or "").partition("/")[2]
+    return [
+        name
+        for name in dict.fromkeys(["main", "master", tracked])
+        if name and _branch_exists(target, name)
+    ]
+
+
+def _branch_exists(target: Path, name: str) -> bool:
+    return (
+        git(target, "rev-parse", "--verify", "-q", f"refs/heads/{name}").returncode == 0
+    )
+
+
+def update_branch_plan(
+    branching: str | None,
+    current: str | None,
+    pending: bool,
+    mains: list[str],
+    exists: bool,
+    merged: bool,
+    checked_out_at: Path | None,
+    dirty: list[str],
+) -> str:
+    """Where an update commits: `here`, or `new`/`renew` UPDATE_BRANCH from a
+    main branch; refuses what would reset, bury or sit beside another update.
+    `current` is None on a detached HEAD, `pending` says an applied update
+    waits for its commit (UPDATE_STATE), `merged` says UPDATE_BRANCH's tip is
+    in one of `mains`, and `checked_out_at` is another worktree that has it
+    checked out, never the current one: on it, `current` is UPDATE_BRANCH and
+    the answer is `here`."""
+    if branching in (None, "trunk") or current == UPDATE_BRANCH:
+        return "here"
+    again = "then run /alpha:update again."
+    if pending:
+        raise GenerateError(
+            f"An update is applied and waits for its commit ({UPDATE_STATE}): "
+            "finish it on the branch it was applied on (merge its proposals, then "
+            f"commit it as /alpha:update's step 8 says), {again}"
+        )
+    if current is None:
+        raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
+    if checked_out_at is not None:
+        remove = f"git worktree remove {shlex.quote(str(checked_out_at))}"
+        raise GenerateError(
+            f"{UPDATE_BRANCH} is checked out in {checked_out_at}: finish or remove "
+            f"the update there ({remove}), {again}"
+        )
+    main = mains[0] if mains else "main"
+    if exists and not merged:
+        raise GenerateError(
+            f"An update waits on {UPDATE_BRANCH}: merge its pull request and pull "
+            f"{main}, {again} If a squash or rebase merge merged it already, pull "
+            f"{main} and delete it with git branch -D {UPDATE_BRANCH}."
+        )
+    if not mains:
+        raise GenerateError(
+            "No local main branch (looked for main, master and origin/HEAD's "
+            "branch): the update starts its branch from one. Create or fetch it, "
+            f"{again}"
+        )
+    if dirty:
+        raise GenerateError(
+            f"Commit or stash your changes to {', '.join(dirty)} first: the update "
+            f"builds on its own branch, {UPDATE_BRANCH}, from {main}."
+        )
+    return f"{'renew' if exists else 'new'} {main}"
+
+
+def update_branch(target: Path) -> str:
+    """update_branch_plan's answer for `target`'s answers and git state."""
+    answers = read_project_json(target) or {}
+    prefs: object = answers.get("git")
+    branching = (
+        cast(dict[str, object], prefs).get("branching")
+        if isinstance(prefs, dict)
+        else None
+    )
+    command = "update-branch"
+    current = _check(target, "branch", "--show-current", command=command) or None
+    mains = main_branches(target)
+    exists = _branch_exists(target, UPDATE_BRANCH)
+    ref = f"refs/heads/{UPDATE_BRANCH}"
+    merged = exists and any(
+        git(target, "merge-base", "--is-ancestor", ref, f"refs/heads/{m}").returncode
+        == 0
+        for m in mains
+    )
+    listing = _check(target, "worktree", "list", "--porcelain", command=command)
+    checked_out_at = next(
+        (
+            Path(entry.splitlines()[0].removeprefix("worktree "))
+            for entry in listing.split("\n\n")
+            if f"branch {ref}" in entry.splitlines()
+        ),
+        None,
+    )
+    dirty = status_paths(target, command=command, untracked="no")
+    return update_branch_plan(
+        branching if isinstance(branching, str) else None,
+        current,
+        (target / UPDATE_STATE).exists(),
+        mains,
+        exists,
+        merged,
+        checked_out_at,
+        dirty,
     )
 
 

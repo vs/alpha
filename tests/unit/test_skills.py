@@ -355,6 +355,58 @@ def test_R11_4_update_asks_about_the_new_components_principles() -> None:
     assert text.index(edit) < text.index(f"{CLI} commit <target>")
 
 
+def test_R11_6_update_commits_on_its_own_branch_from_main() -> None:
+    """In a project with feature branches the update builds on
+    chore/update-alpha from main; every exit before the apply returns to the
+    branch it started on without deleting a commit, and one after it waits
+    on the update branch for its commit."""
+    calls = _calls("update/SKILL.md")
+    assert "update-branch <target>" in calls
+    assert calls.index("update-branch <target>") < calls.index(
+        "update <target> --dry-run"
+    )
+    start = _section("update/SKILL.md", "1. Target and checks")
+    for part in (
+        f"{CLI} update-branch <target>",
+        "- It exits 1: show its message to the user, and stop.",
+        "- `here`: stay on the current branch",
+        "Note the branch it started on (`git branch --show-current`)",
+        "For `renew`, first run `git branch -D chore/update-alpha`",
+        "Then run `git switch -c chore/update-alpha <main>`",
+        "every exit before step 6's apply",
+        "runs `git switch <the branch it started on>`, then "
+        "`git branch -D chore/update-alpha` only when "
+        "`git rev-list <main>..chore/update-alpha` prints nothing; "
+        "else name the branch and the commits it keeps",
+        "When that switch fails, show git's message and stay",
+        "An exit after the apply",
+        "stays on chore/update-alpha: say the update waits there for its commit",
+    ):
+        assert part in start, part
+    preview = _section("update/SKILL.md", "5. Preview and confirm")
+    for part in (
+        "- It prints nothing to change: take step 1's way back",
+        "When the user declines the update itself, take step 1's way back",
+    ):
+        assert part in preview, part
+    commit = _section("update/SKILL.md", "8. Commit")
+    for part in (
+        "while the commit's notes name a proposal still to merge, "
+        "the update stays on chore/update-alpha",
+        "Otherwise run `git switch <the branch it started on>`; "
+        "when it fails, show git's message and stay",
+    ):
+        assert part in commit, part
+    report = _section("update/SKILL.md", "9. Report")
+    for part in (
+        "After an update committed on chore/update-alpha (`here` included",
+        "the branch needs a pull request",
+        "offer to push it and open one",
+        "once it is merged and main is pulled",
+    ):
+        assert part in report, part
+
+
 def test_R11_3_update_skill_merges_proposals() -> None:
     text = _text("update/SKILL.md")
     order = ["update <target> --dry-run", "update <target>`.", "commit <target>"]

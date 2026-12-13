@@ -10,20 +10,18 @@ from typing import Any, cast
 
 from alpha.answers import (
     FINISHED,
-    OLD_KIT_STEPS,
-    PROJECT_JSON,
     Answers,
     AnswersError,
     Condition,
     Step,
     describe_condition,
     load_answers,
-    read_project_json,
     save_answers,
 )
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
+from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.recipes import RecipeBook, matches
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command

@@ -29,6 +29,7 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
+from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,
@@ -58,11 +59,6 @@ from alpha.validate import (
 )
 from alpha.validate import AnswersError as AnswersError
 
-PROJECT_JSON = ".claude/alpha/project.json"
-UPGRADE_SECTION = "Upgrading a project an alpha before 1.0 set up"
-OLD_KIT_STEPS = (
-    f"the by-hand steps in alpha's docs/specification.md ({UPGRADE_SECTION})"
-)
 PRINCIPLES_FILE = "docs/alpha/principles.toml"
 DEPENDENCY_LOG = "docs/alpha/dependencies.md"
 DESIGN_LANGUAGE_DOC = "docs/alpha/design-language.md"
@@ -1131,28 +1127,6 @@ def next_step(steps: Sequence[Step]) -> tuple[Step | None, str]:
     if not steps:
         return None, "The plan has no steps: run alpha adopt gaps --save first."
     return None, "Every step of the adoption plan is done or dropped."
-
-
-def read_project_json(target: Path) -> dict[str, Any] | None:
-    """`target`'s project.json as it is, for a reader that needs more or less
-    than finished answers (an interview under way, the installed record), or
-    None when there is none. One that isn't a readable JSON object stops."""
-    path = target / PROJECT_JSON
-    try:
-        data: object = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError) as e:  # ValueError: bad UTF-8 or bad JSON
-        problem: object = e
-    else:
-        if isinstance(data, dict):
-            return cast(dict[str, Any], data)
-        problem = "it isn't a JSON object"
-    raise AnswersError(
-        f"{path} can't be read as the interview answers ({problem}). Restore it "
-        f"with git checkout {PROJECT_JSON}, or fix it by hand, then retry.",
-        str(path),
-    )
 
 
 def load_answers(path: Path, require_areas: Sequence[str] = AREAS) -> Answers:

@@ -21,6 +21,14 @@ Ask one question at a time, as the `alpha:grilling` skill's "Rounds" says: a cho
 - `installed` or `hooks-off`: go on.
 - Any other state: alpha isn't installed there, or its install isn't finished. Point to `/alpha:install`, and stop.
 
+Then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update-branch <target>` before any dry run or `answers write`. It says where the update commits:
+
+- It exits 1: show its message to the user, and stop.
+- `here`: stay on the current branch; the update commits there, and nothing about chore/update-alpha below applies.
+- `new <main>` or `renew <main>`: the project has feature branches, so the update builds on chore/update-alpha from `<main>`. Note the branch it started on (`git branch --show-current`). For `renew`, first run `git branch -D chore/update-alpha` (`update-branch` found it merged). Then run `git switch -c chore/update-alpha <main>`.
+
+The way back, on chore/update-alpha: every exit before step 6's apply (nothing to change, a refusal you stop on, the user declining the update at step 5) runs `git switch <the branch it started on>`, then `git branch -D chore/update-alpha` only when `git rev-list <main>..chore/update-alpha` prints nothing; else name the branch and the commits it keeps. When that switch fails, show git's message and stay. An exit after the apply (such as a bootstrap the user stops at step 7) stays on chore/update-alpha: say the update waits there for its commit.
+
 With a request, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run` before changing any answer, and read it as "Reading a dry run" says. When it lists changes, an earlier change was never applied or this kit is newer: tell the user they are applied together with the request, and step 5 shows them all. If the user doesn't want an earlier answer change, save the earlier answers back as step 5 says for a no, then go on.
 
 ## Reading a dry run
@@ -71,8 +79,8 @@ For a new component, act on the notes that dry run prints:
 
 Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target> --dry-run`, and read it as "Reading a dry run" says.
 
-- It prints nothing to change: tell the user the project is up to date, and stop.
-- Otherwise summarize the list: the upgrade its first line names (e.g. `(kit 1.0.0 to 1.1.0)`), the files alpha adds, changes, merges and deletes, and each `conflict  <path>` that needs a hand merge. Show the diffs of `CLAUDE.md`, `CONTRIBUTING.md`, `docs/alpha/principles.toml` and `docs/alpha/specification.md`: for a settled area, the sections and principles it changes: read them and check they say what the user settled, and when they don't, revise the answers and preview again before asking. When a request comes with an upgrade, say that the list holds files the request doesn't touch. Ask whether to apply it, and wait for a clear yes. Write nothing to alpha's files before it; the answers in project.json are already saved. On a no, ask what to change: revise the answers with `answers write` and preview again, or put the earlier answers back, reading them from `git show HEAD:.claude/alpha/project.json` and sending each changed top-level key with one `answers write`, so the next request doesn't find them waiting.
+- It prints nothing to change: take step 1's way back, tell the user the project is up to date, and stop.
+- Otherwise summarize the list: the upgrade its first line names (e.g. `(kit 1.0.0 to 1.1.0)`), the files alpha adds, changes, merges and deletes, and each `conflict  <path>` that needs a hand merge. Show the diffs of `CLAUDE.md`, `CONTRIBUTING.md`, `docs/alpha/principles.toml` and `docs/alpha/specification.md`: for a settled area, the sections and principles it changes: read them and check they say what the user settled, and when they don't, revise the answers and preview again before asking. When a request comes with an upgrade, say that the list holds files the request doesn't touch. Ask whether to apply it, and wait for a clear yes. Write nothing to alpha's files before it; the answers in project.json are already saved. On a no, ask what to change: revise the answers with `answers write` and preview again, or put the earlier answers back, reading them from `git show HEAD:.claude/alpha/project.json` and sending each changed top-level key with one `answers write`, so the next request doesn't find them waiting. When the user declines the update itself, take step 1's way back once the earlier answers are back, and stop.
 
 ## 6. Apply and merge
 
@@ -90,6 +98,8 @@ For each new component the update lists, and each component whose `path` differs
 
 Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --body "<why>" --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. The update is one commit, so every file it changes lands together and the commit builds; alpha names what it adds in the subject and lists the files under the body. `<why>` is why the change was made, in the user's terms (the request, or the kit upgrade for a sync), in one or two short paragraphs; without it the commit is refused. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
 
+On chore/update-alpha, after this commit, the stale-file commits and the files committed by hand: while the commit's notes name a proposal still to merge, the update stays on chore/update-alpha; say so, and tell the user to finish the merge, commit it and switch back. Otherwise run `git switch <the branch it started on>`; when it fails, show git's message and stay.
+
 ## 9. Report
 
-Say what changed and which commits were made. Name the product areas still open, each with its `/alpha:update <area>` request. Name each docs-map row step 4 left out, with the doc it waits for. Tell the user to start a new Claude Code session (or run `/clear`) so Claude loads the updated hooks and rules. If a recipe was drafted, offer to save it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`.
+Say what changed and which commits were made. Name the product areas still open, each with its `/alpha:update <area>` request. Name each docs-map row step 4 left out, with the doc it waits for. Tell the user to start a new Claude Code session (or run `/clear`) so Claude loads the updated hooks and rules. After an update committed on chore/update-alpha (`here` included, when the update started there), say instead that the branch needs a pull request, offer to push it and open one, and say the updated hooks load in a new session once it is merged and main is pulled. If a recipe was drafted, offer to save it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`.

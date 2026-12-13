@@ -6,6 +6,7 @@ from typing import Literal, cast
 
 from alpha.generate import GenerateError
 from alpha.shell import GitError, git
+from alpha.status import is_alpha_hook
 
 ChangeKind = Literal[
     "new", "change", "merge", "conflict", "stale", "skipped", "deleted"
@@ -114,16 +115,6 @@ def _union(disk: object, alpha: object, where: str, notes: list[str]) -> object:
             f"{where}: kept yours ({json.dumps(disk)}), alpha's is {json.dumps(alpha)}"
         )
     return cast(object, disk)
-
-
-ALPHA_HOOKS = ".claude/alpha/hooks/"
-
-
-def is_alpha_hook(entry: object) -> bool:
-    """Whether a Claude Code hook entry runs one of alpha's hook scripts."""
-    return isinstance(entry, dict) and ALPHA_HOOKS in str(
-        cast("dict[str, object]", entry).get("command", "")
-    )
 
 
 def strip_alpha_hooks(hooks: object) -> dict[str, object]:

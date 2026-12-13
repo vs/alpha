@@ -6,7 +6,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from helpers import uv_python
+from helpers import generated_repo, git, uv_python
 
 from alpha import pyguard
 
@@ -69,3 +69,44 @@ def test_startup_budget_bin_alpha_help_under_200_ms():
         times.append(time.perf_counter() - started)
         assert done.returncode == 0, done.stderr
     assert min(times) < 0.2, f"bin/alpha --help took {min(times) * 1000:.0f} ms at best"
+
+
+def test_startup_budget_session_start_under_200_ms(tmp_path: Path, git_env: None):
+    """The plugin's SessionStart hook runs it before every session in an alpha
+    project, so it holds bin/alpha's budget on the slowest path: a behind
+    project with an update branch to read."""
+    target = generated_repo(tmp_path / "p", "python-ml-single")
+    answers = target / ".claude/alpha/project.json"
+    data = json.loads(answers.read_text())
+    data["installed"]["kit_version"] = "0.0.1"
+    answers.write_text(json.dumps(data))
+    git(target, "commit", "-qam", "chore: Pin an old kit")
+    git(target, "branch", "chore/update-alpha")
+    times: list[float] = []
+    for _ in range(5):
+        started = time.perf_counter()
+        done = subprocess.run(
+            [str(SHIM), "session-start", str(target)], capture_output=True, timeout=30
+        )
+        times.append(time.perf_counter() - started)
+        assert done.returncode == 0, done.stderr
+    assert min(times) < 0.2, (
+        f"bin/alpha session-start took {min(times) * 1000:.0f} ms at best"
+    )
+
+
+def test_session_start_runs_without_the_other_commands(tmp_path: Path):
+    """The shim runs exactly `session-start <folder>` without loading the CLI,
+    which holds its startup budget; any other form gets argparse's answer."""
+    done = run("session-start", "--help")
+    assert done.returncode == 0 and "usage" in done.stdout, done.stderr
+    assert run("session-start", str(tmp_path), "extra").returncode == 2
+    done = subprocess.run(
+        [sys.executable, "-X", "importtime", str(SHIM), "session-start", str(tmp_path)],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    imported = {line.rsplit("|", 1)[-1].strip() for line in done.stderr.splitlines()}
+    assert "alpha.status" in imported
+    assert not imported & {"alpha.cli", "alpha.answers"}
