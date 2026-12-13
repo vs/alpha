@@ -147,10 +147,11 @@ claude plugin marketplace update alpha
 claude plugin update alpha@alpha
 ```
 
-Then run `/alpha:update` in each project. It merges alpha's newer files into
-yours. alpha keeps a copy of what it last wrote in git, so it can tell your
-edits from its own. Your edits stay. Where they overlap with alpha's changes,
-Claude merges them with you.
+The next session in each project notices it is behind and Claude asks whether
+to update it; say yes, or run `/alpha:update` yourself. It merges alpha's newer
+files into yours. alpha keeps a copy of what it last wrote in git, so it can
+tell your edits from its own. Your edits stay. Where they overlap with alpha's
+changes, Claude merges them with you.
 
 `/alpha:update <request>` adds or changes a component or a setup answer. When
 you change a default, alpha can save it in `~/.config/alpha/` for your next
