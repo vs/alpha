@@ -1,5 +1,6 @@
-"""alpha status: the state /alpha:install reads (spec, R1.2 and R1.5), and
-alpha session-start: what the plugin's SessionStart hook says (R11.5)."""
+"""alpha status: the state /alpha:install reads (spec, R1.2 and R1.5),
+alpha session-start: what the plugin's SessionStart hook says (R11.5), and
+alpha update-branch: where an update commits (R11.6)."""
 
 import json
 from collections.abc import Callable
@@ -302,3 +303,118 @@ def test_R11_5_session_start_is_silent_otherwise(tmp_path: Path, git_env: None):
     tagged = generated_repo(tmp_path / "tagged", "python-ml-single")
     set_kit_version(tagged, "2.10.0-rc1")
     silent(tagged)
+
+
+def branching(value: str) -> Callable[[dict[str, Any]], None]:
+    def edit(data: dict[str, Any]) -> None:
+        data["git"]["branching"] = value
+
+    return edit
+
+
+def update_branch(target: Path) -> tuple[int, str, str]:
+    """`alpha update-branch`'s exit, answer and message, checked to change no
+    branch, commit or file."""
+
+    def state() -> list[str]:
+        return [
+            git(target, "rev-parse", "HEAD"),
+            git(target, "branch", "--list"),
+            git(target, "status", "--porcelain"),
+        ]
+
+    before = state()
+    done = run_cli("update-branch", str(target))
+    assert state() == before
+    return done.returncode, done.stdout.strip(), done.stderr
+
+
+def answer(target: Path) -> str:
+    """update_branch's answer, which must succeed."""
+    code, out, err = update_branch(target)
+    assert code == 0, err
+    return out
+
+
+def commit_on(target: Path, branch: str, path: str) -> None:
+    git(target, "switch", "-q", branch)
+    (target / path).write_text(f"{branch}\n")
+    git(target, "add", path)
+    git(target, "commit", "-qm", f"chore: Commit {path} on {branch}")
+
+
+def test_R11_6_update_branch_says_where_an_update_commits(
+    tmp_path: Path, git_env: None
+):
+    trunk = generated_repo(tmp_path / "trunk", "python-ml-single", branching("trunk"))
+    assert answer(trunk) == "here"
+    old = generated_repo(tmp_path / "old", "python-ml-single")
+    path = old / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    del data["git"]["branching"]
+    path.write_text(json.dumps(data))
+    git(old, "commit", "-qam", "chore: Drop the branching answer")
+    assert answer(old) == "here"
+
+    target = generated_repo(
+        tmp_path / "p", "python-ml-single", branching("feature-branches")
+    )
+    assert answer(target) == "new main"
+    git(target, "switch", "-qc", "feat/x")
+    assert answer(target) == "new main"
+    git(target, "branch", "chore/update-alpha", "main")
+    assert answer(target) == "renew main"
+    commit_on(target, "chore/update-alpha", "update.txt")
+    git(target, "switch", "-q", "main")
+    git(
+        target, "merge", "-q", "--no-ff", "-m", "Merge the update", "chore/update-alpha"
+    )
+    git(target, "switch", "-q", "feat/x")
+    assert answer(target) == "renew main"
+    git(target, "switch", "-q", "chore/update-alpha")
+    assert answer(target) == "here"
+
+
+def test_R11_6_update_branch_refuses_what_would_bury_work(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(
+        tmp_path / "p", "python-ml-single", branching("feature-branches")
+    )
+    git(target, "switch", "-q", "--detach")
+    code, _, err = update_branch(target)
+    assert code == 1 and "HEAD is detached" in err
+    git(target, "switch", "-q", "main")
+
+    git(target, "branch", "feat/x")
+    git(target, "branch", "chore/update-alpha")
+    commit_on(target, "chore/update-alpha", "update.txt")
+    for branch in ("main", "feat/x"):
+        git(target, "switch", "-q", branch)
+        code, _, err = update_branch(target)
+        assert code == 1
+        for text in (
+            "An update waits on chore/update-alpha",
+            "merge its pull request and pull main",
+            "git branch -D chore/update-alpha",
+        ):
+            assert text in err
+    git(target, "switch", "-q", "main")
+    tree = tmp_path / "wt"
+    git(target, "worktree", "add", "-q", str(tree), "chore/update-alpha")
+    code, _, err = update_branch(target)
+    assert code == 1 and str(tree) in err
+    git(target, "worktree", "remove", str(tree))
+    git(target, "branch", "-D", "chore/update-alpha")
+
+    git(target, "branch", "-m", "main", "trunk-line")
+    code, _, err = update_branch(target)
+    assert code == 1 and "No local main branch" in err
+    git(target, "branch", "-m", "trunk-line", "main")
+
+    (target / "CLAUDE.md").write_text("edited\n")
+    code, _, err = update_branch(target)
+    assert code == 1 and "CLAUDE.md" in err and "Commit or stash" in err
+    git(target, "checkout", "--", "CLAUDE.md")
+    (target / "scratch.txt").write_text("untracked\n")
+    assert answer(target) == "new main"
