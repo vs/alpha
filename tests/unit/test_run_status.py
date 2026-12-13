@@ -67,7 +67,8 @@ def test_R8_11_stamped_lines_read_as_unstamped():
     build log's list items, carry none."""
     plain = LEDGER + (
         "Q2 amended: Task 3: decision: retry on 503 twice? — provisional: once\n"
-        "Task 4: Ruling: rest states are idle — F7 is silent — the owner may differ\n"
+        "Task 4: Ruling 1 [product medium]: rest states are idle — F7 is silent — "
+        "the owner may differ\n"
         "- Task 4: blocked — the snapshot differs\n"
     )
     first, *rest = plain.splitlines()
@@ -86,7 +87,7 @@ def test_R8_11_stamped_lines_read_as_unstamped():
         "Q2: Task 3: decision: retry on 503 twice? — provisional: once"
     ]
     assert expected.interrupted == "Task 4 step 2"
-    assert len(expected.spec_rulings) == 1
+    assert len(expected.user_rulings) == 1
     assert read_ledger("\n".join([first, *stamped]) + "\n") == expected
     mixed = [stamped[k] if k % 2 else line for k, line in enumerate(rest)]
     assert read_ledger("\n".join([first, *mixed]) + "\n") == expected
@@ -263,83 +264,59 @@ def test_R8_11_rework_tasks_counted_apart():
     assert not any(line.startswith("Rework:") for line in plain), plain
 
 
-SPEC_RULINGS = (
+F7_RULINGS = (
     "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
-    "Q1: Task 2: decision: retry on 503? — provisional: no retry — affects: Task 2\n"
-    "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
-    "the owner may read it otherwise\n"
-    "Task 4: Ruling: one error type — the spec names one — none\n"
-    "Task 5: Ruling: kept the old flag\n"
-    "Task 4: blocked — the fake server never answers\n"
+    "Task 3: Ruling 1 [product high]: exit_code goes in structuredContent — "
+    "the spec names no field — a client reads another\n"
+    "Task 4: Ruling 1 [product low]: a list keeps two cursors — simpler paging — "
+    "a reorder later\n"
+    "Task 4: Ruling 2 [build high]: one parse error type — the spec names one — "
+    "a rename\n"
+    "Task 5: Ruling: kept the old flag — x — the user\n"
 )
 
 
-def test_R8_11_rulings_that_touch_the_spec_are_listed_until_asked():
-    ledger = read_ledger(SPEC_RULINGS)
-    ruling = (
-        "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
-        "the owner may read it otherwise"
+def test_R8_11_product_rulings_are_listed_until_covered():
+    """Only a `product` ruling waits for the user, costliest class first,
+    until a question's `covers:` clause names it; an untagged ruling from
+    an older ledger never does."""
+    high = (
+        "Task 3: Ruling 1 [product high]: exit_code goes in structuredContent — "
+        "the spec names no field — a client reads another"
     )
-    assert ledger.spec_rulings == [ruling]
+    low = (
+        "Task 4: Ruling 1 [product low]: a list keeps two cursors — simpler "
+        "paging — a reorder later"
+    )
+    ledger = read_ledger(F7_RULINGS)
+    assert ledger.user_rulings == [high, low]
     lines = describe(replace(RUN, ledger=ledger), NOW).splitlines()
-    assert lines[-6:] == [
-        "Open questions: 1",
-        "  Q1: Task 2: decision: retry on 503? — provisional: no retry — "
-        "affects: Task 2",
-        "Rulings for the user: 1",
-        f"  {ruling}",
-        "Blocked: 1",
-        "  Task 4: the fake server never answers",
-    ]
+    assert lines[-3:] == ["Rulings for the user: 2", f"  {high}", f"  {low}"]
+    head, *rest = F7_RULINGS.splitlines()
+    reordered = "\n".join([head, *reversed(rest)]) + "\n"
+    assert read_ledger(reordered).user_rulings == [high, low]
 
-    unquoted = SPEC_RULINGS + (
-        "Q2: Task 3: confirmation: rest states are idle and done? — "
-        "provisional: yes — affects: Task 3\n"
+    one_question = F7_RULINGS + (
+        "Q2: Task 3: confirmation: ok? — provisional: as built — affects: Task 3 "
+        "— covers: Task 3 ruling 1, Task 4 ruling 1\n"
     )
-    assert read_ledger(unquoted).spec_rulings == [ruling]
-    asked = read_ledger(
-        unquoted + 'Q3: Task 3: confirmation: are rest states "rest states are '
-        'idle and done"? — provisional: yes — affects: Task 3\n'
-    )
-    assert asked.spec_rulings == []
+    asked = read_ledger(one_question)
+    assert asked.user_rulings == []
     lines = describe(replace(RUN, ledger=asked), NOW).splitlines()
     assert not any(line.startswith("Rulings for the user:") for line in lines)
+
+    partly = read_ledger(
+        F7_RULINGS + "Q2: Task 3: confirmation: ok? — provisional: as built — "
+        "affects: Task 3 — covers: Task 3 ruling 1\n"
+    )
+    assert partly.user_rulings == [low]
     amended = read_ledger(
-        SPEC_RULINGS + "Q1 amended: Task 2: decision: retry on 503, and are rest "
-        'states "rest states are idle and done"? — provisional: no retry, yes\n'
+        F7_RULINGS + "Q2: Task 3: confirmation: ok? — provisional: as built — "
+        "affects: Task 3 — covers: Task 3 ruling 1\n"
+        "Q2 amended: Task 4: confirmation: ok? — provisional: as built — "
+        "affects: Task 4 — covers: Task 4 ruling 1\n"
     )
-    assert amended.spec_rulings == []
-
-    costs = read_ledger(
-        "Task 1: Ruling: a — b — the spec says c\n"
-        "Task 2: Ruling: d — e — the user may want f\n"
-    )
-    assert costs.spec_rulings == [
-        "Task 1: Ruling: a — b — the spec says c",
-        "Task 2: Ruling: d — e — the user may want f",
-    ]
-
-
-def test_R8_11_a_ruling_whose_what_holds_a_dash_is_cleared_by_its_quote():
-    ruling = (
-        "Task 9: Ruling: retry once — then give up — F7 is silent — "
-        "the owner may differ"
-    )
-    assert read_ledger(ruling + "\n").spec_rulings == [ruling]
-    asked = read_ledger(
-        ruling + '\nQ3: Task 9: deviation: "retry once — then give up"? — '
-        "provisional: retry once — affects: Task 9\n"
-    )
-    assert asked.spec_rulings == []
-
-
-def test_R8_11_a_ruling_without_a_cost_is_never_listed():
-    ledger = read_ledger(
-        "Task 6: Ruling: the spec — F2\n"
-        "Task 7: Ruling: owner\n"
-        "- Task 8: Ruling: what — why — F9 changes\n"
-    )
-    assert ledger.spec_rulings == ["Task 8: Ruling: what — why — F9 changes"]
+    assert amended.user_rulings == []
 
 
 def test_R8_11_an_amended_question_replaces_its_text():

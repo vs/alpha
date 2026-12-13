@@ -29,10 +29,14 @@ _BLOCKED = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): blocked — (.*)$", re.M)
 _QUESTION = re.compile(rf"^(?:- )?{_STAMP}(Q(\d+): .*)$", re.M)
 _ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
 _AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
-_RULING = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling: (.*)$", re.M)
-_SPEC_COST = re.compile(
-    r"\b[FR]\d+(\.\d+)?\b|\bspec(ification)?\b|\bowner\b|\bthe user\b", re.I
+_RULING = re.compile(
+    rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling (\d+) "
+    r"\[(product|build) (none|low|medium|high)\]: (.*)$",
+    re.M,
 )
+_COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
+_COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
+CLASSES = ("high", "medium", "low", "none")
 _RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
 
 
@@ -46,7 +50,7 @@ class Ledger:
     complete: frozenset[str]
     blocked: dict[str, str]  # only the tasks blocked now
     questions: list[str]  # the open ones, as written or as last amended
-    spec_rulings: list[str]  # cost touches the spec, no later question quotes it
+    user_rulings: list[str]  # product rulings no question covers, costliest first
     interrupted: str | None  # the step, when the last Run: line says interrupted
 
 
@@ -77,15 +81,13 @@ def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
     task's `complete` line ends its block, and an answer ends every block,
     since the resumed run writes a fresh `blocked` line for a task still
-    blocked. A ruling `<what> — <why> — <cost>` whose cost touches the spec
-    waits for the user until a later question quotes its what, which may
-    hold ` — ` itself: a quote of any leading run of its parts clears it."""
+    blocked. A `product` ruling waits for the user until the `covers:`
+    clause of a question, or of an amended one, names it."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
     runs = _RUN.findall(text)
     blocked: dict[str, str] = {}
-    rulings: list[tuple[list[str], str]] = []
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
@@ -93,19 +95,19 @@ def read_ledger(text: str) -> Ledger:
             blocked[block[1]] = block[2]
         elif _ANSWERED.match(line):
             blocked.clear()
-        if ruling := _RULING.match(line):
-            parts = ruling[2].split(" — ")
-            if len(parts) >= 3 and _SPEC_COST.search(parts[-1]):
-                rulings.append((parts, f"Task {ruling[1]}: Ruling: {ruling[2]}"))
-        elif _QUESTION.match(line) or _AMENDED.match(line):
-            rulings = [
-                (parts, r)
-                for parts, r in rulings
-                if not any(
-                    f'"{" — ".join(parts[:k])}"' in line
-                    for k in range(1, len(parts) - 1)
-                )
-            ]
+    covered = {
+        ruling
+        for clause in _COVERS.findall(text)
+        for ruling in _COVERED.findall(clause)
+    }
+    rulings = sorted(
+        (
+            (CLASSES.index(cost), f"Task {task}: Ruling {k} [product {cost}]: {rest}")
+            for task, k, scope, cost, rest in _RULING.findall(text)
+            if scope == "product" and (task, k) not in covered
+        ),
+        key=lambda ruling: ruling[0],
+    )
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
@@ -117,7 +119,7 @@ def read_ledger(text: str) -> Ledger:
             for line, n in _QUESTION.findall(text)
             if n not in answered
         ],
-        spec_rulings=[r for _, r in rulings],
+        user_rulings=[line for _, line in rulings],
         interrupted=(runs[-1][1] or "a step it didn't name")
         if runs and runs[-1][0] == "interrupted"
         else None,
@@ -201,9 +203,9 @@ def describe(run: Run, now: float) -> str:
     if ledger.questions:
         lines.append(f"Open questions: {len(ledger.questions)}")
         lines += [f"  {q}" for q in ledger.questions]
-    if ledger.spec_rulings:
-        lines.append(f"Rulings for the user: {len(ledger.spec_rulings)}")
-        lines += [f"  {r}" for r in ledger.spec_rulings]
+    if ledger.user_rulings:
+        lines.append(f"Rulings for the user: {len(ledger.user_rulings)}")
+        lines += [f"  {r}" for r in ledger.user_rulings]
     if ledger.blocked:
         lines.append(f"Blocked: {len(ledger.blocked)}")
         lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]
