@@ -15,9 +15,8 @@ from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
 from alpha.shell import git, git_output
-from alpha.status import UPDATE_BRANCH
+from alpha.status import HOOKS_PATH, UPDATE_BRANCH
 
-HOOKS_PATH = ".claude/alpha/githooks"
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
 _TOOLING_SUBJECT = "build: Pin the repository's check tools"
 _DOCS_SUBJECT = "docs: Add the specification, principles and process"
