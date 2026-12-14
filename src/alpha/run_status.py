@@ -495,12 +495,16 @@ def clean_run(
             done = git(tree, "worktree", "remove", "--force", "--force", str(check))
             if done.returncode == 0:
                 removed.append(check)
+                continue
+            why = done.stderr.strip()
+            if check in (listed for listed, _ in _worktrees(tree)):
+                fix = f"{why}; run `git worktree remove --force --force {check}`"
             else:
-                why = done.stderr.strip()
-                problems.append(
-                    f"can't remove the check tree {check}: {why}; run `git worktree "
-                    f"remove --force --force {check}`, then {again}"
+                fix = (
+                    "git dropped its registration but couldn't delete its files "
+                    f"({why}); fix that and delete {check} by hand"
                 )
+            problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
     shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
     paths = [] if scratch_only else [*shared, ledger.parent]

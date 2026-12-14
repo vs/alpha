@@ -282,31 +282,36 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     finally:
         stuck.chmod(0o700)
     assert out.returncode == 1
-    assert f"can't remove the check tree {inside[0]}" in out.stderr
+    assert (
+        f"can't remove the check tree {inside[0]}: git dropped its registration "
+        "but couldn't delete its files (" in out.stderr
+    )
     assert "Permission denied" in out.stderr
     assert (
-        f"run `git worktree remove --force --force {inside[0]}`, then rerun "
+        f"fix that and delete {inside[0]} by hand, then rerun "
         f"`alpha run clean {repo} parser`" in out.stderr
     )
+    assert "git worktree remove" not in out.stderr  # git no longer knows the tree
     assert (stuck / "file").is_file() and scratch.is_dir()
     assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
 
 
 def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
     """A running build frees its check trees and scratch; its ledger, reports,
-    heartbeat and agent records stay, and a stuck tree's retry keeps them too."""
+    heartbeat and agent records stay, and every retry a stuck tree names keeps
+    them too."""
     repo, tree = build_in_a_worktree(tmp_path)
     notes = tree / ".claude/alpha/notes"
-    record = [
+    kept = [
         notes / "2026-12-09-parser/progress.md",
         notes / "2026-12-09-parser/reports/r.md",
         notes / "heartbeat",
         notes / "agents/a1",
     ]
-    record[1].parent.mkdir()
-    record[1].write_text("Task 1, round 1: ok\n")
+    kept[1].parent.mkdir()
+    kept[1].write_text("Task 1, round 1: ok\n")
     (notes / "agents").mkdir()
-    record[3].write_text("alpha:task-reviewer")
+    kept[3].write_text("alpha:task-reviewer")
     scratch = Path(git(tree, "rev-parse", "--absolute-git-dir")) / (
         "alpha/tmp/2026-12-09-parser"
     )
@@ -319,7 +324,7 @@ def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None)
     assert out.stdout.splitlines() == [str(review), str(scratch)]
     assert f"worktree {review}" not in git(repo, "worktree", "list", "--porcelain")
     assert not scratch.exists()
-    assert all(path.is_file() for path in record)
+    assert all(path.is_file() for path in kept)
 
     out = run_cli("run", "clean", str(repo), "parser", "--scratch")
     assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
@@ -331,15 +336,34 @@ def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None)
     stuck.chmod(0o500)
     try:
         out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+        assert out.returncode == 1
+        assert (
+            f"fix that and delete {review} by hand, then rerun "
+            f"`alpha run clean {repo} parser --scratch`" in out.stderr
+        )
+        out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+        assert out.returncode == 1
+        assert (
+            f"can't remove {scratch}: " in out.stderr
+            and f"rerun `alpha run clean {repo} parser --scratch`" in out.stderr
+        )
+        assert all(path.is_file() for path in kept)
     finally:
         stuck.chmod(0o700)
+    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    assert out.returncode == 0, out.stderr
+    assert not scratch.exists()
+
+    git(tree, "worktree", "add", "-q", "--detach", str(review))
+    (review / ".git").write_text("gitdir: /nowhere\n")  # fails git's validation
+    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
     assert out.returncode == 1
-    assert f"can't remove the check tree {review}" in out.stderr
     assert (
         f"run `git worktree remove --force --force {review}`, then rerun "
         f"`alpha run clean {repo} parser --scratch`" in out.stderr
     )
-    assert all(path.is_file() for path in record)
+    assert f"worktree {review}" in git(repo, "worktree", "list", "--porcelain")
+    assert all(path.is_file() for path in kept)
 
 
 def record(target: Path, slug: str, stdin: str) -> subprocess.CompletedProcess[str]:
