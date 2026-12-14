@@ -790,6 +790,10 @@ def main() -> None:
         sys.exit(0)
     cwd_value = inp.get("cwd")
     cwd = Path(cwd_value) if isinstance(cwd_value, str) and cwd_value else root
+    agent = inp.get("agent_id")
+    if isinstance(agent, str) and agent:
+        for target in write_targets(command, cwd):
+            _common.refuse_settings_write(target)
     if split_segments(command) is None or redirect_segments(command) is None:
         _common.block(UNPARSED_MESSAGE)
     if inp.get("agent_type") == REVIEWER:
