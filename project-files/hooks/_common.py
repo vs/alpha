@@ -338,6 +338,46 @@ def block(message: str) -> NoReturn:
     sys.exit(2)
 
 
+SETTINGS_NAMES = {"settings.json", "settings.local.json"}
+
+
+def settings_path(path: Path) -> bool:
+    """Whether path is a Claude Code settings file in any folder, or the
+    user's ~/.claude.json, as named or where a symlink leads, without case
+    as macOS and Windows file systems compare names. Raises OSError or
+    RuntimeError when the path can't be resolved."""
+
+    def names(p: Path, user_config: Path) -> bool:
+        return (
+            p.parent.name.casefold() == ".claude"
+            and p.name.casefold() in SETTINGS_NAMES
+        ) or str(p).casefold() == str(user_config).casefold()
+
+    user_config = Path.home() / ".claude.json"
+    return names(path, user_config) or names(path.resolve(), user_config.resolve())
+
+
+def refuse_settings_write(target: Path) -> None:
+    """Block a subagent's write to target when it is one of Claude Code's
+    settings, or when its path can't be resolved to tell."""
+    try:
+        settings = settings_path(target)
+    except (OSError, RuntimeError) as e:
+        block(
+            f"A subagent's edit of {target} is refused: its path can't be "
+            f"resolved ({e}), so alpha's guard can't tell whether it is one "
+            "of Claude Code's settings. Fix the path, or report what you need "
+            "instead."
+        )
+    if settings:
+        block(
+            f"A subagent may not change Claude Code's settings ({target}): "
+            "permissions, MCP approvals and hooks are the user's, set in their "
+            "own session. Test an MCP server by driving its binary over stdin "
+            "and stdout, and report what you need instead."
+        )
+
+
 def state_path(root: Path, name: str) -> Path:
     directory = root / STATE_DIR
     directory.mkdir(parents=True, exist_ok=True)

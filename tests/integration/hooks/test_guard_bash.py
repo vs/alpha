@@ -742,3 +742,73 @@ def test_R8_11_a_bash_call_touches_the_heartbeat(project: Project) -> None:
     heartbeat.unlink()
     assert bash(project, "ls").returncode == 0
     assert not heartbeat.exists()
+
+
+def by_agent(
+    project: Project, command: str, agent: str | None, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    payload: dict[str, object] = {
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": str(cwd or project.root),
+    }
+    if agent is not None:
+        payload["agent_id"] = agent
+    return project.run_hook("guard_bash.py", payload)
+
+
+def test_R12_6_a_subagent_never_writes_claude_settings_from_the_shell(
+    project: Project, isolated_home: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A subagent's Edit of a settings file was refused, but an echo, cp, ln
+    or tee to the user's own settings, or to a checkout's outside this one,
+    went through the command guard unchecked."""
+    outside = tmp_path_factory.mktemp("other-checkout")
+    user = isolated_home / ".claude"
+    blocked = [
+        ("echo '{}' > ~/.claude/settings.json", None, user / "settings.json"),
+        ("cp x.json ~/.claude.json", None, isolated_home / ".claude.json"),
+        ('cp x.json "$HOME/.claude.json"', None, isolated_home / ".claude.json"),
+        ("jq . a > $HOME/.claude.json", None, isolated_home / ".claude.json"),
+        ('cd "$HOME" && cp x.json .claude.json', None, isolated_home / ".claude.json"),
+        ("cd $HOME && echo x > .claude.json", None, isolated_home / ".claude.json"),
+        (
+            "ln -sf /tmp/x ~/.claude/settings.local.json",
+            None,
+            user / "settings.local.json",
+        ),
+        (
+            f"tee {outside}/.claude/settings.local.json < /dev/null",
+            None,
+            outside / ".claude/settings.local.json",
+        ),
+        (
+            "printf x >> .claude/settings.json",
+            outside,
+            outside / ".claude/settings.json",
+        ),
+        (
+            f"cd {outside} && cat a > .claude/Settings.json",
+            None,
+            outside / ".claude/Settings.json",
+        ),
+        ("sed -i '' s/a/b/ ~/.claude/settings.json", None, user / "settings.json"),
+    ]
+    for command, cwd, named in blocked:
+        proc = by_agent(project, command, "a1", cwd)
+        assert proc.returncode == 2, (command, proc.stderr)
+        assert f"Claude Code's settings ({named})" in proc.stderr, (
+            command,
+            proc.stderr,
+        )
+        assert "MCP approvals" in proc.stderr, command
+    passing = [
+        ("echo '{}' > ~/.claude.json", None),
+        ("echo '{}' > ~/.claude.json", ""),
+        ("cat ~/.claude/settings.json", "a1"),
+        (f"echo '{{}}' > {outside}/.mcp.json", "a1"),
+        (f"echo x > {outside}/.vscode/settings.json", "a1"),
+    ]
+    for command, agent in passing:
+        proc = by_agent(project, command, agent)
+        assert proc.returncode == 0, (command, agent, proc.stderr)

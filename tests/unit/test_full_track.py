@@ -919,6 +919,16 @@ def test_R8_5_a_fix_round_is_re_reviewed_when_it_changes_code():
     assert "into the next fix round as a question for the implementer" in not_checked
 
 
+def test_R8_5_a_passed_tasks_not_checked_items_are_rulings():
+    """A task reviewer passed a task with items it hadn't checked; no fix
+    round followed, so nothing carried them, and the build log lost them."""
+    passed = _sentence(_subagents(), "passes with no fix round")
+    for part in ("each item of its `Not checked:` line", "own Ruling"):
+        assert part in passed, part
+    (ruling,) = re.findall(r"`(Task \d+: Ruling [^`]+)`", passed)
+    assert check_line(ruling, "").startswith("Task 4: Ruling 1 [build low]: ")
+
+
 def test_R8_5_diff_coverage_runs_from_mise():
     """Agents wrote coverage runs of their own while the project's
     `coverage:diff` task checks what CI checks."""
