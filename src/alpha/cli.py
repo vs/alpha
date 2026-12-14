@@ -191,7 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--scratch",
         action="store_true",
         help="remove only the check trees and scratch, keeping the ledger, "
-        "reports, heartbeat and agent records; safe while the build runs",
+        "reports, heartbeat and agent records; run it between tasks, while no "
+        "subagent checks a commit",
     )
     rrecord = rusub.add_parser(
         "record",
