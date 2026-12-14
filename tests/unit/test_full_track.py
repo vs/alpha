@@ -625,6 +625,17 @@ def test_R8_5_each_role_reuses_one_check_tree():
         moves = ("`git checkout -- .`", "`git clean -fdq`", "`git checkout --force")
         assert [text.index(m) for m in moves] == sorted(text.index(m) for m in moves)
         assert text.index("`git worktree add --detach`") < text.index(moves[0])
+        # git can drop a tree's registration and leave its files, or keep
+        # listing a tree whose folder is gone.
+        for part in (
+            "`git worktree prune` first",
+            "unless its folder still exists",
+            "report it instead of guessing",
+            "never delete it",
+        ):
+            assert part in text, part
+        prune = text.index("`git worktree prune`")
+        assert prune < text.index("`git worktree add --detach`")
     for text in reviewer:
         assert "`mktemp" not in text
         assert "`git worktree remove --force`" not in text
@@ -650,12 +661,14 @@ def test_R8_7_the_build_stops_below_the_disk_floor():
         '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
         "`under the 10 GiB floor`",
         clean,
-        "while no subagent runs",
+        "only when its `Running:` line names no agent but `alpha:orchestrator`",
+        "wait for each other agent's report first",
         "still under",
         "dispatch nothing",
         "`autopilot.md`",
     ):
         assert part in disk, part
+    assert "as none does between dispatches" not in disk
     assert disk.index("`Disk:`") < disk.index(clean) < disk.index("still under")
     stop = next(line for line in _autopilot_mode().splitlines() if "GiB free`" in line)
     line = "Run: interrupted — disk: <n> GiB free"
@@ -678,7 +691,7 @@ def test_R8_7_the_build_stops_below_the_disk_floor():
         "still says `under the 10 GiB floor`",
         "resume nothing",
         "how much is free",
-        "`/alpha:autopilot` resumes the run once they free space",
+        "`/alpha:autopilot` resumes it once they free space",
         "Usage-limit, API-error and disk interruptions don't count toward the three",
     ):
         assert part in resume, part
