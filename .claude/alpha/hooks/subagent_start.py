@@ -17,20 +17,18 @@ def main() -> None:
     if principles is None:
         sys.exit(0)
     agent, kind = inp.get("agent_id"), inp.get("agent_type")
-    if (
-        isinstance(agent, str)
-        and agent
-        and isinstance(kind, str)
-        and kind
-        and _common.newest_ledger(root) is not None
-    ):
-        _common.agent_running(root, agent, kind)
+    ledger = _common.newest_ledger(root)
+    context = _common.context_text(root, principles)
+    if ledger is not None:
+        context = _common.run_rules(root, ledger) + "\n" + context
+        if isinstance(agent, str) and agent and isinstance(kind, str) and kind:
+            _common.agent_running(root, agent, kind)
     print(
         json.dumps(
             {
                 "hookSpecificOutput": {
                     "hookEventName": "SubagentStart",
-                    "additionalContext": _common.context_text(root, principles),
+                    "additionalContext": context,
                 }
             }
         )
