@@ -123,6 +123,17 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
             "[tool.a]\nk = 1\n\n[tool.y]\nz = 2\n",
         ),
         (LIST, with_list_line("line-length = 88"), with_list_line('  "mine",')),
+        (tool, tool + '"line-length" = "88"\n', tool + '"line-length" = "100"\n'),
+        (
+            '{\n  "a": 1,\n  "z": 2\n}\n',
+            '{\n  "a": 1,\n  "model": "opus",\n  "z": 2\n}\n',
+            '{\n  "a": 1,\n  "model": "sonnet",\n  "z": 2\n}\n',
+        ),
+        (
+            'l = [\n  "a",\n  "b",\n]\n',
+            'l = [\n  "a",\n  "b",\n  "t",\n]\n',
+            'l = [\n  "a",\n]\n',
+        ),
         ("a\n", "a\n\n\n", "a\n\n"),
         (None, '  "target",\n', '  "mine",\n'),
     ]
@@ -147,6 +158,21 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
         + "||||||| before\nline-length = 80\n"
         + "=======\nline-length = 88\n"
         + ">>>>>>> alpha\n",
+    )
+
+
+def test_R11_2_an_unclosed_marker_keeps_its_lines() -> None:
+    """A marker line the user left in the file opens no hunk that closes:
+    its lines stay, and the file still needs a hand merge."""
+    stray = "<<<<<<< yours\n- a\n"
+    change = classify(
+        "x.toml",
+        LIST,
+        after=with_list_line('  "target",'),
+        disk=with_list_line('  "mine",') + stray,
+    )
+    assert change == Change(
+        "x.toml", "conflict", with_list_line('  "mine",\n  "target",') + stray
     )
 
 

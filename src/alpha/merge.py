@@ -21,6 +21,9 @@ class Change:
     text: str | None
 
 
+_YOURS, _BEFORE, _ALPHA = "yours", "before", "alpha"
+
+
 def merge3(base: str, ours: str, theirs: str) -> tuple[str, bool]:
     """git merge-file of the three texts. The result is read back from the
     file git writes, as bytes: captured output would have its CRLFs turned
@@ -34,7 +37,7 @@ def merge3(base: str, ours: str, theirs: str) -> tuple[str, bool]:
             done = git(
                 Path(tmp),
                 "merge-file", "--diff3",
-                "-L", "yours", "-L", "before", "-L", "alpha",
+                "-L", _YOURS, "-L", _BEFORE, "-L", _ALPHA,
                 str(paths["ours"]), str(paths["base"]), str(paths["theirs"]),
             )  # fmt: skip
         except GitError as e:
@@ -78,8 +81,8 @@ def classify(
     return Change(path, "conflict" if conflicted else "merge", text)
 
 
-_MARKERS = ("<<<<<<< yours", "||||||| before", "=======", ">>>>>>> alpha")
-_LIST_LINE = re.compile(r"\s*$|\s*([\"']).*\1,?\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
+_MARKERS = (f"<<<<<<< {_YOURS}", f"||||||| {_BEFORE}", "=======", f">>>>>>> {_ALPHA}")
+_LIST_LINE = re.compile(r"\s*$|\s*(\"[^\"]*\"|'[^']*'),?\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
 
 
 def _resolve_insertions(text: str) -> tuple[str, bool]:

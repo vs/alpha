@@ -158,17 +158,20 @@ untagged ruling from an older ledger is never listed.
 
 ### `src/alpha/merge.py`
 
-`merge3` is unchanged. In `classify`'s three-way branch (a `before`
-exists), when `merge3` reports a conflict, a new pure function
+`merge3` is unchanged, its three labels defined once for it and the
+markers. In `classify`'s three-way branch (a `before` exists), when
+`merge3` reports a conflict, a new pure function
 `_resolve_insertions(text) -> tuple[str, bool]` walks the hunks between
 the exact marker lines `<<<<<<< yours`, `||||||| before`, `=======` and
-`>>>>>>> alpha`. A hunk whose `before` part is empty and whose every line
-on both sides is a list line (blank, a quoted string with an optional
-trailing comma, a Markdown list item `-`, `*`, `+` or `1.`, or a table
-row starting `|`) becomes the yours block, then alpha's block, whole, or
-one block when both are the same; any other hunk keeps its markers. It
-returns the text and whether a hunk is left, which decides `merge` or
-`conflict`. Not on the no-base path (`merge3("", disk, after)`), where git
+`>>>>>>> alpha`. A hunk whose `before` part is empty, whose every line
+on both sides is a list line (blank; one quoted string with no quote of
+its kind inside and an optional trailing comma, so a quoted key and
+value such as `"model": "opus",` is not one; a Markdown list item `-`,
+`*`, `+` or `1.`; or a table row starting `|`) and that isn't all blank
+becomes the yours block, then alpha's block, whole; any other hunk
+keeps its markers. Two identical insertions never reach it: git merges
+them. It returns the text and whether a hunk is left, which decides
+`merge` or `conflict`. Not on the no-base path (`merge3("", disk, after)`), where git
 makes the whole file one empty-base hunk. Only list lines, since two
 inserted keys (`line-length = 100`, `line-length = 88`) kept side by side
 are invalid TOML, and a block split line by line loses its header's body.
