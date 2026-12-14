@@ -19,6 +19,7 @@ AGENTS = f"{NOTES}/agents"
 # 180 s runs on with no hook event, so a healthy run can read `stopped`;
 # the launcher's resume message makes that harmless.
 STOPPED_AFTER = 20 * 60
+DISK_FLOOR = 10 * 2**30
 
 _TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
 _STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
@@ -121,6 +122,7 @@ class Run:
     running: list[tuple[str, float]]  # agent type, start time; newest first
     task_start: tuple[str, float] | None  # what the current task's age counts from
     scratch: Path | None
+    free_disk: int | None  # bytes free on the worktree's filesystem
 
 
 def read_ledger(text: str) -> Ledger:
@@ -225,12 +227,25 @@ def _state(run: Run, now: float) -> str:
     return f"stopped, no activity for {_age(quiet)}"
 
 
+def _disk(run: Run) -> str:
+    if run.free_disk is None:
+        return "Disk: unknown"
+    free = f"Disk: {run.free_disk / 2**30:.1f} GiB free"
+    if run.free_disk >= DISK_FLOOR:
+        return free
+    return (
+        f"{free}, under the {DISK_FLOOR // 2**30} GiB floor: run alpha run clean "
+        f"{run.worktree} {run.slug} --scratch between tasks"
+    )
+
+
 def describe(run: Run, now: float) -> str:
     ledger = run.ledger
     lines = [
         f"Run: {run.slug}",
         f"Worktree: {run.worktree} (branch {run.branch})",
         f"Scratch: {run.scratch}/" if run.scratch else "Scratch: unknown",
+        _disk(run),
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
     if run.tasks is None:
@@ -354,6 +369,13 @@ def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | 
     return (label, float(when)) if when else None
 
 
+def _free_disk(tree: Path) -> int | None:
+    try:
+        return shutil.disk_usage(tree).free
+    except OSError:
+        return None
+
+
 def _edits(tree: Path) -> list[float]:
     """When each uncommitted file in the worktree last changed."""
     out = git_output(tree, "status", "--porcelain", "-z", "-uall") or ""
@@ -418,6 +440,7 @@ def find_run(target: Path, slug: str | None) -> Run:
         running=_running(tree),
         task_start=_task_start(tree, text, ledger.plan),
         scratch=scratch_dir(tree, ledger_path.parent.name),
+        free_disk=_free_disk(tree),
     )
 
 

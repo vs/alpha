@@ -58,6 +58,7 @@ RUN = Run(
     running=[],
     task_start=None,
     scratch=Path("/repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser"),
+    free_disk=int(24.1 * 2**30),
 )
 
 
@@ -126,6 +127,7 @@ def test_R8_11_a_run_with_recent_activity_is_live():
         "Run: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
         "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/",
+        "Disk: 24.1 GiB free",
         "Plan: docs/alpha/features/2026-12-09-parser/plan.md",
         "Tasks: 2 of 4 complete, 1 blocked",
         "Rework: 0 of 1 complete",
@@ -176,6 +178,23 @@ def test_R8_11_status_names_the_running_agents_and_the_tasks_age():
     lines = describe(replace(RUN, scratch=None), NOW).splitlines()
     assert "Current: Task 4: CLI" in lines
     assert "Scratch: unknown" in lines
+
+
+def test_R8_11_status_names_the_free_disk_and_the_floor():
+    """A long build's check trees can fill the disk: under 10 GiB free the
+    status says so and names the clean that frees it between tasks."""
+    lines = describe(replace(RUN, free_disk=int(24.1 * 2**30)), NOW).splitlines()
+    scratch = lines.index(
+        "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/"
+    )
+    assert lines[scratch + 1] == "Disk: 24.1 GiB free"
+    lines = describe(replace(RUN, free_disk=int(8.2 * 2**30)), NOW).splitlines()
+    assert lines[scratch + 1] == (
+        "Disk: 8.2 GiB free, under the 10 GiB floor: run alpha run clean "
+        "/repo/.claude/worktrees/parser 2026-12-09-parser --scratch between tasks"
+    )
+    lines = describe(replace(RUN, free_disk=None), NOW).splitlines()
+    assert lines[scratch + 1] == "Disk: unknown"
 
 
 def test_R8_11_a_run_quiet_for_20_minutes_is_stopped():
