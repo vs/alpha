@@ -54,10 +54,12 @@ accepts, each as a prefix after the stamp:
 | `Task <N>: complete (…)` | none |
 | `Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost>` | scope `product`/`build`, class `none`/`low`/`medium`/`high`, at least three ` — ` parts, no number given; record inserts `<k>`, one more than the task's last ruling: `Task <N>: Ruling <k> [<scope> <class>]: …` |
 | `Task <N>: Delta: <spec\|plan> <anchor>: "<before>" -> "<after>"` | the quoted pair |
-| `Task <N>: blocked`, `Task <N>: denied`, `Task <N>: paused`, `Task <N>: orchestrator fix` | none |
+| `Task <N>: blocked — <why>` | the ` — ` after `blocked`, which status reads the reason from |
+| `Task <N>: denied`, `Task <N>: paused`, `Task <N>: orchestrator fix` | none |
 | `Q<n>: <task>: <kind>: <question> — provisional: … — affects: …[ — alternatives: … \| — spec before: … — after: …][ — covers: …]` | `— provisional:` and `— affects:` |
 | `Q<n> amended: …`, `Q<n>: answered — … — kept\|rework` | none |
-| `Checkpoint after Task <N>:`, `Checkpoint review after Task <N>: complete`, `Final:`, `Pre-flight:` (`Pre-flight: Task <M> consumes Task <N>'s <name>: match`, `… mismatch — <how>` or `Pre-flight: no shared interfaces`), `Run: interrupted`, `Run: resumed`, `Run need: added` | none |
+| `Checkpoint after Task <N>:`, `Checkpoint review after Task <N>: complete`, `Final:`, `Pre-flight:` (`Pre-flight: Task <M> consumes Task <N>'s <name>: match`, `… mismatch — <how>` or `Pre-flight: no shared interfaces`), `Run need: added` | none |
+| `Run: interrupted[ — <step>]`, `Run: resumed` | the whole line: nothing but ` — <step>` follows `interrupted`, and nothing follows `resumed`, so status reads each |
 
 `<N>` is a task number or `R<m>`. The `# Ledger:` first line is written
 by hand when the ledger is made, as today.

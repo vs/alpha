@@ -68,10 +68,10 @@ _CHECKED = (
     ),
 )
 _UNCHECKED = re.compile(
-    r"Task R?\d+: (?:complete|blocked|denied|paused|orchestrator fix)\b"
+    r"Task R?\d+: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
     r"|Q\d+ amended: |Q\d+: answered\b"
     r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
-    r"|Final:|Pre-flight:|Run: (?:interrupted|resumed)\b|Run need: added\b"
+    r"|Final:|Pre-flight:|Run: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
 )
 _FORMS = (
     "`Task <N>: complete (commits <base>..<head>, tests: …)`, "

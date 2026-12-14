@@ -425,10 +425,12 @@ def test_R8_11_run_record_refuses_a_line_of_no_known_form():
         "Pre-flight: Task 5 consumes Task 3's stamp: mismatch — it takes an int",
         "Pre-flight: no shared interfaces",
         "Run: interrupted — Task 4 step 2",
+        "Run: interrupted",
         "Run: resumed",
         "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json",
     ):
         assert check_line(line, RECORDED) == line
+    stopped = "`Task <N>: blocked|denied|paused|orchestrator fix — …`"
     for line, form in (
         ("Did stuff", "`Task <N>: complete (commits <base>..<head>"),
         ("2026-12-13T10:22Z Run: resumed", "without a time stamp"),
@@ -441,6 +443,10 @@ def test_R8_11_run_record_refuses_a_line_of_no_known_form():
         ("Q4: Task 3: decision: x? — provisional: y", "— affects: "),
         ("Task 3: Delta: spec F2: before -> after", '"<before>" -> "<after>"'),
         ('Task 3: Delta: anchor F2: "a" -> "b"', "<spec|plan>"),
+        ("Task 3: blocked: x", stopped),
+        ("Task 3: blocked", stopped),
+        ("Run: interrupted: x", "`Run: interrupted — …`"),
+        ("Run: resumed: x", "`Run: resumed`"),
     ):
         with pytest.raises(RunError) as refused:
             check_line(line, RECORDED)
