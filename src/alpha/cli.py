@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -27,7 +28,7 @@ from alpha.generate import (
 from alpha.gitops import commit, update_branch
 from alpha.plan_check import PlanError, check_plan_file
 from alpha.project_json import PROJECT_JSON
-from alpha.run_status import RunError, clean_run, run_status
+from alpha.run_status import RunError, clean_run, record_line, run_status
 from alpha.shell import GitError, git
 from alpha.status import print_session_start, status
 
@@ -186,6 +187,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rclean.add_argument("target", type=Path, help="any worktree of the repository")
     rclean.add_argument("slug", help="the build's notes folder, or its end")
+    rrecord = rusub.add_parser(
+        "record",
+        help="append one line to a build's ledger, read from stdin: checked, "
+        "time-stamped, a ruling numbered; moves the heartbeat",
+    )
+    rrecord.add_argument("target", type=Path, help="any worktree of the repository")
+    rrecord.add_argument("slug", help="the build's notes folder, or its end")
     ap = sub.add_parser(
         "apply",
         help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
@@ -624,6 +632,30 @@ def _clean_run(target: Path, slug: str) -> int:
     return 1 if problems else 0
 
 
+def _record_run(target: Path, slug: str) -> int:
+    how = (
+        "Pass exactly one ledger line on stdin, in a quoted heredoc so no quoting "
+        f"breaks it: alpha run record {target} {slug} <<'EOF'"
+    )
+    try:
+        lines = [line.strip() for line in sys.stdin.read().splitlines()]
+    except UnicodeDecodeError:
+        print(f"Nothing recorded: stdin isn't UTF-8 text. {how}", file=sys.stderr)
+        return 1
+    given = [line for line in lines if line]
+    if len(given) != 1:
+        print(
+            f"Nothing recorded: stdin held {len(given)} lines. {how}", file=sys.stderr
+        )
+        return 1
+    try:
+        print(record_line(target, slug, given[0], time.time()))
+    except RunError as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
 def _project(args: argparse.Namespace) -> int:
     target: Path = args.target
     rerun = f'"alpha {args.command} {target}"'
@@ -689,6 +721,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return print_session_start(args.target)
     if args.command == "update-branch":
         return _update_branch(args.target)
+    if args.command == "run" and args.run_command == "record":
+        return _record_run(args.target, args.slug)
     if args.command == "run":
         return _clean_run(args.target, args.slug)
     if args.command in _PROJECT_COMMANDS:

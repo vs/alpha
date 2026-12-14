@@ -1,6 +1,8 @@
 """The state of a full-track build, read from its ledger in whichever worktree
 holds it: what `alpha status --run` prints."""
 
+import contextlib
+import os
 import re
 import shutil
 import time
@@ -39,9 +41,53 @@ _COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
 CLASSES = ("high", "medium", "low", "none")
 _RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
 
+_RULING_START = re.compile(r"Task R?\d+: Ruling\b")
+_RULING_IN = re.compile(
+    r"Task (R?\d+): Ruling (\[(?:product|build) (?:none|low|medium|high)\]: "
+    r".+ — .+ — .+)"
+)
+_RULING_FORM = (
+    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
+    "<scope> product or build, <class> none, low, medium or high, and no number "
+    "(record numbers it)"
+)
+_CHECKED = (
+    (
+        re.compile(r"Task R?\d+: Delta\b"),
+        re.compile(r'Task R?\d+: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
+        '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+        "both texts in double quotes",
+    ),
+    (
+        re.compile(r"Q\d+: (?!answered\b)"),
+        re.compile(r"Q\d+: .+ — provisional: .+ — affects: .+"),
+        "`Q<n>: <task>: <kind>: <question> — provisional: <what the build does "
+        "meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
+        "before: … — after: …`, then ` — covers: Task <N> ruling <k>, …` for the "
+        "product rulings it asks about",
+    ),
+)
+_UNCHECKED = re.compile(
+    r"Task R?\d+: (?:complete|blocked|denied|paused|orchestrator fix)\b"
+    r"|Q\d+ amended: |Q\d+: answered\b"
+    r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
+    r"|Final:|Pre-flight:|Run: (?:interrupted|resumed)\b|Run need: added\b"
+)
+_FORMS = (
+    "`Task <N>: complete (commits <base>..<head>, tests: …)`, "
+    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
+    '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+    "`Task <N>: blocked|denied|paused|orchestrator fix — …`, "
+    "`Q<n>: <task>: <kind>: <question> — provisional: … — affects: …`, "
+    "`Q<n> amended: …`, `Q<n>: answered — … — kept|rework`, "
+    "`Checkpoint after Task <N>: …`, `Checkpoint review after Task <N>: complete`, "
+    "`Final: …`, `Pre-flight: …`, `Run: interrupted — …`, `Run: resumed`, "
+    "`Run need: added …`"
+)
+
 
 class RunError(Exception):
-    """No ledger to report on."""
+    """No ledger to report on, or a line it can't record."""
 
 
 @dataclass(frozen=True)
@@ -123,6 +169,37 @@ def read_ledger(text: str) -> Ledger:
         interrupted=(runs[-1][1] or "a step it didn't name")
         if runs and runs[-1][0] == "interrupted"
         else None,
+    )
+
+
+def stamp(now: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now))
+
+
+def check_line(line: str, ledger_text: str) -> str:
+    """The line as the ledger stores it, unstamped: one of the forms status
+    reads, a ruling numbered one more than its task's last in `ledger_text`."""
+    refused = f"Nothing recorded: `{line}`"
+    if _RULING_START.match(line):
+        ruling = _RULING_IN.fullmatch(line)
+        if ruling is None:
+            raise RunError(f"{refused} isn't a ruling. Write it as {_RULING_FORM}.")
+        task, rest = ruling.groups()
+        last = max(
+            (int(k) for t, k, *_ in _RULING.findall(ledger_text) if t == task),
+            default=0,
+        )
+        return f"Task {task}: Ruling {last + 1} {rest}"
+    for start, form, expected in _CHECKED:
+        if start.match(line):
+            if not form.fullmatch(line):
+                raise RunError(f"{refused} isn't of its form. Write it as {expected}.")
+            return line
+    if _UNCHECKED.match(line):
+        return line
+    raise RunError(
+        f"{refused} is no ledger line. Write it without a time stamp (record "
+        f"adds it) in one of these forms, <N> a task number or R<m>: {_FORMS}."
     )
 
 
@@ -284,6 +361,15 @@ def _edits(tree: Path) -> list[float]:
     return [t for t in times if t is not None]
 
 
+def _ledger_text(path: Path) -> str:
+    text = _read(path)
+    if text is None:
+        raise RunError(
+            f"{path} can't be read as text. Check its permissions, then retry."
+        )
+    return text
+
+
 def _ledgers(target: Path, slug: str | None) -> list[tuple[Path, Path, str]]:
     """Every ledger in any worktree of `target`'s repository, or those whose
     folder is `slug` or ends in `-<slug>`, each with its worktree and branch."""
@@ -299,8 +385,10 @@ def _ledgers(target: Path, slug: str | None) -> list[tuple[Path, Path, str]]:
         named = f" for {slug}" if slug else ""
         raise RunError(
             f"No build ledger{named} in {NOTES}/ of any worktree `git worktree "
-            f"list` names from {target}. Start a build with /alpha:execute or "
-            "/alpha:autopilot, or name the folder of one that is running."
+            f"list` names from {target}. A ledger is {NOTES}/<slug>/progress.md, "
+            "its first line # Ledger: <plan path>. Start a build with "
+            "/alpha:execute or /alpha:autopilot, or name the folder of one that "
+            "is running."
         )
     return found
 
@@ -309,11 +397,7 @@ def find_run(target: Path, slug: str | None) -> Run:
     """The newest of the ledgers `slug` matches."""
     found = _ledgers(target, slug)
     ledger_path, tree, branch = max(found, key=lambda f: _mtime(f[0]) or 0.0)
-    text = _read(ledger_path)
-    if text is None:
-        raise RunError(
-            f"{ledger_path} can't be read as text. Check its permissions, then retry."
-        )
+    text = _ledger_text(ledger_path)
     ledger = read_ledger(text)
     plan_text = _read(tree / ledger.plan) if ledger.plan else None
     beat = _mtime(tree / HEARTBEAT)
@@ -350,10 +434,29 @@ def _one_ledger(target: Path, slug: str) -> tuple[Path, Path]:
         folders = ", ".join(str(ledger.parent) for ledger, _, _ in matches)
         raise RunError(
             f"{len(matches)} build ledgers match {slug}: {folders}. Pass the full "
-            "folder name of the one to clean."
+            "folder name of the run."
         )
     ledger, tree, _ = matches[0]
     return ledger, tree
+
+
+def record_line(target: Path, slug: str, line: str, now: float) -> str:
+    """Append `line`, checked and stamped, to the ledger of the run `slug`
+    names, and move the heartbeat as the hooks do: its time, never its text."""
+    ledger, tree = _one_ledger(target, slug)
+    text = _ledger_text(ledger)
+    stored = f"{stamp(now)} {check_line(line, text)}"
+    try:
+        with ledger.open("a", encoding="utf-8") as out:
+            out.write(("" if text.endswith("\n") else "\n") + stored + "\n")
+    except OSError as e:
+        raise RunError(
+            f"Can't append to {ledger}: {e.strerror or e}. Check its permissions "
+            "and free space, then retry."
+        ) from None
+    with contextlib.suppress(OSError):
+        os.utime(tree / HEARTBEAT, (now, now))
+    return stored
 
 
 def _remove(path: Path) -> OSError | None:

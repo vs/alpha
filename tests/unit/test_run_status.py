@@ -3,7 +3,18 @@
 from dataclasses import replace
 from pathlib import Path
 
-from alpha.run_status import Commit, Run, describe, plan_tasks, read_ledger
+import pytest
+
+from alpha.run_status import (
+    Commit,
+    Run,
+    RunError,
+    check_line,
+    describe,
+    plan_tasks,
+    read_ledger,
+    stamp,
+)
 
 LEDGER = """# Ledger: docs/alpha/features/2026-12-09-parser/plan.md
 Pre-flight: no shared interfaces
@@ -76,10 +87,9 @@ def test_R8_11_stamped_lines_read_as_unstamped():
         "- Task 4: blocked — the snapshot differs\n"
     )
     first, *rest = plain.splitlines()
-    stamp = "2026-12-13T10:22Z "
+    at = "2026-12-13T10:22Z "
     stamped = [
-        f"- {stamp}{line[2:]}" if line.startswith("- ") else stamp + line
-        for line in rest
+        f"- {at}{line[2:]}" if line.startswith("- ") else at + line for line in rest
     ]
     expected = read_ledger(plain)
     assert expected.complete == frozenset({"1", "2"})
@@ -97,7 +107,7 @@ def test_R8_11_stamped_lines_read_as_unstamped():
     assert read_ledger("\n".join([first, *stamped]) + "\n") == expected
     mixed = [stamped[k] if k % 2 else line for k, line in enumerate(rest)]
     assert read_ledger("\n".join([first, *mixed]) + "\n") == expected
-    resumed = read_ledger("\n".join([first, *stamped, stamp + "Run: resumed"]))
+    resumed = read_ledger("\n".join([first, *stamped, at + "Run: resumed"]))
     assert resumed.interrupted is None
 
 
@@ -366,6 +376,75 @@ def test_R8_11_an_amended_question_replaces_its_text():
     ]
     answered = read_ledger(asked + "Q7: answered — Retry twice — kept\n")
     assert answered.questions == ["Q8: Task 6: decision: log it? — provisional: yes"]
+
+
+RECORDED = (
+    "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
+    "2026-12-13T09:00Z Task 3: Ruling 1 [build low]: a — b — c\n"
+    "Task 3: Ruling 2 [product high]: d — e — f\n"
+    "Task 1: Ruling 1 [build none]: g — h — i\n"
+)
+
+
+def test_R8_11_run_record_refuses_a_line_of_no_known_form():
+    """Every line `alpha run record` stores has a form status can read; a
+    ruling gets the next number of its task, a rework task's apart."""
+    assert stamp(1765621320.0) == "2025-12-13T10:22Z"
+    ruling = "[build low]: one parse error — the spec doesn't name two — a rename"
+    assert check_line(f"Task 3: Ruling {ruling}", RECORDED) == (
+        f"Task 3: Ruling 3 {ruling}"
+    )
+    assert check_line(f"Task 4: Ruling {ruling}", RECORDED) == (
+        f"Task 4: Ruling 1 {ruling}"
+    )
+    assert check_line(
+        "Task R1: Ruling [product medium]: x — y — z",
+        "# Ledger: p\nTask 1: Ruling 1 [build low]: a — b — c\n",
+    ) == ("Task R1: Ruling 1 [product medium]: x — y — z")
+    for line in (
+        "Task 3: complete (commits a1b2c3d..e4f5a6b, tests: pytest → 12 passed)",
+        "Task R2: complete (commits a1..b2, tests: pytest → 3 passed)",
+        'Task 3: Delta: spec F2: "exits 2" -> "exits 1"',
+        'Task 3: Delta: plan Task 4 Interfaces: "run(x)" -> "run(x, y)"',
+        "Task 3: blocked — the fake server never answers",
+        "Task 3: denied — Bash(cargo publish) by the permission system",
+        "Task 3: paused — the user asked",
+        "Task 3: orchestrator fix — the brief named the wrong path",
+        "Q4: Task 3: decision: retry on 503? — provisional: no retry — affects: Task 3",
+        "Q4: Task 3: decision: retry? — provisional: no — affects: Task 3 — "
+        "alternatives: once, twice — covers: Task 3 ruling 2",
+        "Q5: Task 3: confirmation: a dash? — provisional: a dash — affects: Task 3 "
+        "— spec before: F7 is silent — after: F7 shows a dash — covers: Task 3 "
+        "ruling 2, Task 4 ruling 1",
+        "Q4 amended: Task 3: decision: retry twice? — provisional: once",
+        "Q4: answered — Retry twice — rework",
+        "Checkpoint after Task 6: review — 3 findings",
+        "Checkpoint review after Task 6: complete",
+        "Final: fixed f1 — tests/unit/test_x.py::test_y",
+        "Pre-flight: Task 4 consumes Task 2's read_ledger: match",
+        "Pre-flight: Task 5 consumes Task 3's stamp: mismatch — it takes an int",
+        "Pre-flight: no shared interfaces",
+        "Run: interrupted — Task 4 step 2",
+        "Run: resumed",
+        "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json",
+    ):
+        assert check_line(line, RECORDED) == line
+    for line, form in (
+        ("Did stuff", "`Task <N>: complete (commits <base>..<head>"),
+        ("2026-12-13T10:22Z Run: resumed", "without a time stamp"),
+        ("Task 3: Ruling: x — y — z", "`Task <N>: Ruling [<scope> <class>]:"),
+        ("Task 3: Ruling [api low]: x — y — z", "<scope> product or build"),
+        ("Task 3: Ruling [build huge]: x — y — z", "none, low, medium or high"),
+        ("Task 3: Ruling [build low]: x — y", "<what> — <why> — <cost if wrong>"),
+        ("Task 3: Ruling 2 [build low]: x — y — z", "no number"),
+        ("Q4: Task 3: decision: x? — affects: Task 3", "— provisional: "),
+        ("Q4: Task 3: decision: x? — provisional: y", "— affects: "),
+        ("Task 3: Delta: spec F2: before -> after", '"<before>" -> "<after>"'),
+    ):
+        with pytest.raises(RunError) as refused:
+            check_line(line, RECORDED)
+        assert str(refused.value).startswith(f"Nothing recorded: `{line}`")
+        assert form in str(refused.value), str(refused.value)
 
 
 def test_R8_11_an_unreadable_plan_still_reports_the_rest():

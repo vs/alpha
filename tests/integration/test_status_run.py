@@ -1,12 +1,15 @@
 """alpha status --run on a real repo whose build runs in a worktree (spec, R8.11)."""
 
 import os
+import re
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
-from helpers import existing_repo, git, run_cli
+from helpers import SHIM, existing_repo, git, run_cli
 
 PLAN = "docs/alpha/features/2026-12-09-parser/plan.md"
 
@@ -283,3 +286,68 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     assert "Permission denied" in out.stderr
     assert (stuck / "file").is_file() and scratch.is_dir()
     assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
+
+
+def record(target: Path, slug: str, stdin: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SHIM), "run", "record", str(target), slug],
+        input=stdin,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None):
+    repo, tree = build_in_a_worktree(tmp_path)
+    notes = tree / ".claude/alpha/notes"
+    (notes / "2026-12-09-parser").rename(notes / "2026-12-13-parser")
+    ledger = notes / "2026-12-13-parser/progress.md"
+    ledger.write_text("# Ledger: p\nTask 3: Ruling 1 [build low]: a — b — c\n")
+    heartbeat = notes / "heartbeat"
+    heartbeat.write_text("orchestrator: abc")
+    age([heartbeat], 3600)
+
+    out = record(
+        repo,
+        "parser",
+        "Task 3: Ruling [build low]: one parse error — the spec doesn't name two "
+        "— a rename\n",
+    )
+    assert out.returncode == 0, out.stderr
+    stored = re.compile(
+        r"^\d{4}-\d\d-\d\dT\d\d:\d\dZ Task 3: Ruling 2 \[build low\]: one parse "
+        r"error — the spec doesn't name two — a rename$"
+    )
+    assert stored.match(out.stdout.rstrip("\n")), out.stdout
+    lines = ledger.read_text().splitlines()
+    assert lines[:2] == ["# Ledger: p", "Task 3: Ruling 1 [build low]: a — b — c"]
+    assert len(lines) == 3 and stored.match(lines[2]), lines
+    assert lines[2] == out.stdout.rstrip("\n")
+    assert heartbeat.read_text() == "orchestrator: abc"
+    assert abs(heartbeat.stat().st_mtime - time.time()) < 60
+
+    before = ledger.read_text()
+    for stdin in ("Did stuff\n", "", "\n\n", "Run: resumed\nRun: resumed\n"):
+        out = record(repo, "parser", stdin)
+        assert out.returncode == 1 and out.stdout == "", (stdin, out.stdout)
+        assert "Traceback" not in out.stderr
+        assert ledger.read_text() == before
+    assert "Task <N>: Ruling [<scope> <class>]" in record(repo, "parser", "Did").stderr
+
+    out = record(repo, "lexer", "Run: resumed\n")
+    assert out.returncode == 1
+    assert ".claude/alpha/notes/<slug>/progress.md" in out.stderr
+    assert "# Ledger:" in out.stderr
+
+    other = notes / "2026-12-12-json-parser/progress.md"
+    other.parent.mkdir()
+    other.write_text("# Ledger: q")  # no final newline, as an editor may leave it
+    out = record(repo, "parser", "Run: resumed\n")
+    assert out.returncode == 1 and "full folder name of the run" in out.stderr
+    assert ledger.read_text() == before
+    heartbeat.unlink()
+    out = record(repo, "2026-12-12-json-parser", "Run: resumed\n")
+    assert out.returncode == 0, out.stderr
+    assert other.read_text() == f"# Ledger: q\n{out.stdout}"
+    assert out.stdout.endswith("Z Run: resumed\n")
+    assert not heartbeat.exists()
