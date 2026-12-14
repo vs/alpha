@@ -397,7 +397,7 @@ def _cd(here: Path, words: list[str]) -> Path:
         return Path.home()
     if args[0].startswith("-"):
         return here
-    return here / Path(args[0]).expanduser()
+    return here / Path(os.path.expandvars(args[0])).expanduser()
 
 
 def _unquoted(words: list[str]) -> list[str]:

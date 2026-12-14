@@ -770,6 +770,8 @@ def test_R12_6_a_subagent_never_writes_claude_settings_from_the_shell(
         ("cp x.json ~/.claude.json", None, isolated_home / ".claude.json"),
         ('cp x.json "$HOME/.claude.json"', None, isolated_home / ".claude.json"),
         ("jq . a > $HOME/.claude.json", None, isolated_home / ".claude.json"),
+        ('cd "$HOME" && cp x.json .claude.json', None, isolated_home / ".claude.json"),
+        ("cd $HOME && echo x > .claude.json", None, isolated_home / ".claude.json"),
         (
             "ln -sf /tmp/x ~/.claude/settings.local.json",
             None,
