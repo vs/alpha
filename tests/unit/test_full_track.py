@@ -105,6 +105,27 @@ def test_R8_3_the_builder_check_runs_each_check_through_the_design():
         assert part in body, part
 
 
+def test_R8_3_the_builder_check_runs_concrete_claims():
+    """A spec named a step number and a count its acceptance checks never
+    matched in the project; the builder check read them and let them pass,
+    and the build found the mismatch hours later."""
+    check = next(
+        s for s in _steps(_skill("brainstorm")) if s.startswith("Builder check.")
+    )
+    brief = check.split('with this brief: "')[1].split('" Fix the spec')[0]
+    agent = _agent("spec-checker")
+    for text in (brief, agent):
+        claims = _sentence(text, "concrete value")
+        for part in (
+            "run each concrete value an acceptance check claims",
+            "(a step number, a level, a count, an output)",
+            "with the project's existing CLI, data or tests",
+            "report each mismatch with the command and its output",
+        ):
+            assert part in claims, part
+        assert "never run" not in claims and "don't run" not in claims
+
+
 def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
     text = _skill("plan")
     template = text.split("```markdown")[1].split("```")[0]
@@ -381,6 +402,50 @@ def test_R8_4_a_new_variant_names_every_list_it_grows():
         "names each file",
     ):
         assert part in step, part
+
+
+def test_R8_4_an_mcp_server_is_tested_over_stdio():
+    """A subagent approved an MCP server in the user's settings to test it;
+    only the user's session changes settings, and the server's own binary
+    answers the same requests over stdin and stdout."""
+    mcp = _sentence(_plan_step("Write each step"), "MCP server")
+    for part in (
+        "A test of an MCP server drives the server's binary over stdin and stdout",
+        "(or the MCP Inspector's CLI mode)",
+        "never through Claude Code's MCP approval",
+    ):
+        assert part in mcp, part
+
+
+def test_R8_4_timing_limits_hold_under_load():
+    """A test's 200 ms limit held alone and failed under the full check run
+    on a loaded machine, and a test over the speed budget stopped a task
+    that hadn't planned its Exceptions row."""
+    step = _plan_step("Write each step")
+    load = _sentence(step, "loaded machine")
+    for part in (
+        "A test's time limit holds under the full check run on a loaded machine",
+        "(at least 2 s)",
+        "or the test waits on an event rather than a sleep",
+    ):
+        assert part in load, part
+    budget = _sentence(step, "speed budget")
+    for part in (
+        "When CONTRIBUTING.md holds a test speed budget",
+        "the task with a test expected over it names the Exceptions row it adds",
+    ):
+        assert part in budget, part
+
+
+def test_R8_4_a_new_component_is_a_run_need():
+    """A task that added a component stopped the run on principles only the
+    user could pick; a `config` run need asks it at the approval."""
+    step = _plan_step("Write Run needs")
+    line = _sentence(step, "adds a component")
+    assert (
+        "a task that adds a component is a `config` line naming the component, "
+        "asked at the approval"
+    ) in line
 
 
 def test_R8_9_plan_marks_checkpoints():
@@ -962,6 +1027,30 @@ def test_R8_5_the_run_needs_are_met_before_the_first_task():
     started = check.index("note `git rev-parse --show-toplevel`")
     assert started < check.index("`EnterWorktree`")
     assert started < check.index("`git switch <default branch>`")
+
+
+def test_R8_7_a_new_components_principles_are_asked_before_the_build():
+    """Only the user knows which of the project's own principles bind a new
+    component; its `config` run need is the one point, before any task,
+    where the dry run's note names them and the user can still answer."""
+    text = (SKILLS / "execute" / "run-needs.md").read_text()
+    step = next(s for s in _steps(text) if s.startswith("Make each approved `config`"))
+    component = step[step.index("A `config` line that adds a component") :]
+    order = [
+        "`\"${CLAUDE_PLUGIN_ROOT}/bin/alpha\" answers write . --json '…'`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update . --dry-run`',
+        "ask the user which of the principles its "
+        "`<name> isn't in the components of these principles alpha doesn't write` "
+        "note names the component joins",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update .`,',
+        "add the component by hand to the `components` of each principle picked "
+        "in `docs/alpha/principles.toml`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`',
+        "before any task",
+    ]
+    found = [component.find(part) for part in order]
+    assert -1 not in found, order[found.index(-1)]
+    assert found == sorted(found)
 
 
 def test_R8_8_a_builds_permission_rules_end_with_it():
