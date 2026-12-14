@@ -480,6 +480,46 @@ def test_cli_dry_run_prints_changes_and_writes_nothing(tmp_path: Path, git_env: 
     assert git(target, "status", "--porcelain") == f"M {PROJECT_JSON}"
 
 
+OSV_OLD = """\
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0057"
+ignoreUntil = 2026-12-31 # the old key
+reason = "no fix released yet; ignoreUntil = in a string stays"
+
+[[IgnoredVulns]]
+  ignoreUntil=2026-12-30
+id = "GHSA-aaaa-bbbb-cccc"
+reason = "not reachable from our code"
+"""
+
+
+def test_R11_7_update_renames_osv_scanners_ignore_until(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    (target / "api/osv-scanner.toml").write_text(OSV_OLD)
+    both = '[[IgnoredVulns]]\nid = "X-1"\nignoreUntil = 2026-12-31\n'
+    both += 'effectiveUntil = 2026-12-31\nreason = "no fix yet"\n'
+    (target / "web/osv-scanner.toml").write_text(both)
+    in_a_string = OSV_OLD.split("\n\n")[0].replace("ignoreUntil", "effectiveUntil")
+    in_a_string += 'note = "renewed, ignoreUntil = 2025-01-01 before"\n'
+    (target / "osv-scanner.toml").write_text(in_a_string)
+    commit(target, "chore: Ignore two vulnerabilities")
+    p = plan(target)
+    assert kinds(p) == {"api/osv-scanner.toml": "change"}
+    assert text_of(p, "api/osv-scanner.toml") == OSV_OLD.replace(
+        "ignoreUntil = 2026", "effectiveUntil = 2026"
+    ).replace("ignoreUntil=", "effectiveUntil=")
+    assert "api/osv-scanner.toml: ignoreUntil renamed to effectiveUntil." in p.notes
+    assert any(
+        n.startswith("web/osv-scanner.toml: rename each ignoreUntil") for n in p.notes
+    )
+    assert not any(n.startswith("osv-scanner.toml") for n in p.notes)
+    apply.write(target, p)
+    commit_the_update(target)
+    assert git(target, "status", "--porcelain") == ""
+    assert "effectiveUntil" in git(target, "show", "HEAD:api/osv-scanner.toml")
+    assert plan(target).changes == ()
+
+
 def add_worker(target: Path) -> None:
     data = answers(target)
     clone_component(data, "api", "worker", "worker")
@@ -943,7 +983,7 @@ def test_a_failed_git_status_says_to_rerun_the_update(tmp_path: Path, git_env: N
     data = json.loads((target / ".claude/alpha/project.json").read_text())
     data["git"]["scopes"].append("docs")
     (target / ".claude/alpha/project.json").write_text(json.dumps(data))
-    with pytest.raises(GenerateError, match=r'then rerun "alpha apply'):
+    with pytest.raises(GenerateError, match=r'then rerun "alpha update'):
         apply.plan(target, PLUGIN_ROOT, SOURCE, TODAY)
 
 

@@ -88,6 +88,7 @@ Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update <target>`.
 
 - For each conflict, printed as `<path>: merge by hand; proposal: .claude/alpha/state/update/<path>`, read that proposal: it holds the user's version, the version before, and alpha's. Edit the real file so it keeps both sides: every edit of the user's, and alpha's change added. Never take only alpha's side. Show the user each merged file.
 - Add each new component to the `components` of each principle picked in step 4, editing `docs/alpha/principles.toml` by hand: alpha doesn't write those principles, so the edit is the project's own, step 8's commit takes it with alpha's changes, and later updates keep it.
+- `<path>: rename each ignoreUntil to effectiveUntil by hand …`: in each `[[IgnoredVulns]]` entry of that file, rename `ignoreUntil` to `effectiveUntil`, or delete it where the entry has `effectiveUntil` already; commit it after step 8 as the stale files below say (e.g. `chore: Rename osv-scanner's ignoreUntil`).
 - Stale files: ask before deleting any. Step 8's commit takes only alpha's writes, so `git rm` each one the user lets go and commit the deletion yourself after step 8: a conventional message (e.g. `docs: Remove CHANGELOG.md`; description at most 50 chars, imperative, capitalized, no trailing period; body lines at most 72 chars), ending with the same attribution lines as step 8, as trailer lines.
 
 ## 7. Bootstrap
