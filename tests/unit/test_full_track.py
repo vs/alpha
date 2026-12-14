@@ -769,6 +769,35 @@ def test_R8_7_the_build_stops_below_the_disk_floor():
     assert disk < resume.index("Continue the same orchestrator with `SendMessage`")
 
 
+def test_R8_5_the_controller_clears_an_unlisted_check_tree():
+    """git dropped a check tree's registration but left its folder; each
+    fresh reviewer reported the folder as told, nobody removed it, and the
+    test-first and mutation checks were skipped for the rest of the run."""
+    floor = next(p for p in _execute_file("subagents").split("\n\n") if "`Disk:`" in p)
+    tree = floor[floor.index("reports that its check tree's folder") :]
+    clean = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug> --scratch`'
+    line = "Run: interrupted — check tree <path>"
+    for part in (
+        "reports that its check tree's folder exists",
+        "`git worktree list` doesn't name it",
+        f"run {clean} under the same `Running:` rule",
+        "still there",
+        "dispatch nothing",
+        f"in Autopilot, write `{line}`",
+        "`Interrupted: check tree <path>`",
+        "tell the user which folder to delete",
+    ):
+        assert part in tree, part
+    assert tree.index(clean) < tree.index("still there") < tree.index(line)
+    assert check_line(line.replace("<path>", "/s/review"), "").endswith("/s/review")
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted:")
+    )
+    held = resume.index(f"`{line}` while that folder exists")
+    assert resume.index("resume nothing") < held
+    assert held < resume.index("Continue the same orchestrator with `SendMessage`")
+
+
 _REPORT_FILE = "`.claude/alpha/notes/<slug>/reports/task-<N>-<role>-round-<r>.md`"
 
 
