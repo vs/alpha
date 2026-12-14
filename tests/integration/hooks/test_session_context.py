@@ -202,3 +202,42 @@ def test_R8_11_an_agent_record_that_cant_be_written_fails_no_hook(
     assert json.loads(start.stdout)["hookSpecificOutput"]["additionalContext"]
     stop = subagent_stop(project, "a1")
     assert stop.returncode == 0 and stop.stdout == "", stop.stderr
+
+
+RUN = ".claude/alpha/notes/2026-12-13-parser"
+
+
+def test_R12_6_a_runs_subagents_get_its_rules(project: Project) -> None:
+    """Briefs name only the work: every subagent of a run gets its rules from
+    the hook, ahead of alpha's context so a long context's preview holds them."""
+    context = _common.context_text(project.root, project.principles())
+
+    def additional_context(env: dict[str, str | None] | None = None) -> str:
+        out = project.run_hook(
+            "subagent_start.py",
+            {"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "x"},
+            env=env,
+        )
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    assert additional_context() == context  # no ledger, no run rules
+    project.write(f"{RUN}/progress.md")
+    git_dir = project.git("rev-parse", "--absolute-git-dir").stdout.strip()
+    rules, rest = additional_context().split("\n", 1)
+    assert rest == context
+    assert rules.startswith("alpha: run rules (2026-12-13-parser):")
+    assert len(rules) < 2000
+    for named in (
+        "600000",
+        "run_in_background",
+        "Monitor",
+        "notification",
+        f"{git_dir}/alpha/tmp/2026-12-13-parser/",
+        f"{RUN}/reports/",
+        "settings",
+    ):
+        assert named in rules
+    broken = additional_context({"GIT_DIR": str(project.root / "no-git-dir")})
+    rules = broken.split("\n", 1)[0]
+    assert "unknown" in rules and "/alpha/tmp/" not in rules
