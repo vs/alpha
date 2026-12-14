@@ -501,13 +501,13 @@ def test_R8_5_checks_never_share_a_build_folder():
         "doesn't check earlier commits again in a separate tree",
     ):
         assert part in checkpoints, part
-    worktrees = _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
+    worktrees = _worktrees()
     for part in (
         "throwaway worktree for checking one commit",
         "its own build output",
         "`CARGO_TARGET_DIR=<tree>/target`",
         "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
-        "never shares a build folder with another checkout",
+        '`mktemp -d "<scratch>/check-XXXXXX"`',
         "`git worktree remove --force`",
         "when the check ends",
         "`mkdir -p`",
@@ -518,20 +518,14 @@ def test_R8_5_checks_never_share_a_build_folder():
     scratch = (
         "`<git dir>/alpha/tmp/`",
         "`git rev-parse --absolute-git-dir`",
-        '`mktemp -d "<scratch>/check-XXXXXX"`',
         "`Scratch:`",
+        "`CARGO_TARGET_DIR=<tree>/target`",
+        "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
     )
     for text in (worktrees, _reviewer_brief(), _agent("task-reviewer")):
         assert "temporary folder" not in text
         assert "`mktemp -d`" not in text
         for part in scratch:
-            assert part in text, part
-    for text in (_reviewer_brief(), _agent("task-reviewer")):
-        for part in (
-            "`CARGO_TARGET_DIR=<tree>/target`",
-            "`UV_PROJECT_ENVIRONMENT=<tree>/.venv`",
-            "`git worktree remove --force`",
-        ):
             assert part in text, part
     suites = next(s for s in _subagents().split(". ") if "slow and release" in s)
     for part in ("in the build's checkout", "never in a reviewer's check tree"):
@@ -593,10 +587,103 @@ def test_R8_5_every_report_names_its_round():
 
 def test_R8_5_reviewers_never_stash():
     """A reviewer stashed in its check tree; the stash is the repository's,
-    so it landed in every worktree's `git stash list`."""
+    so it landed in every worktree's `git stash list`. The mutation is made
+    in the reviewer's one check tree, never a tree of its own."""
     for text in (_reviewer_brief(), _agent("task-reviewer")):
         for part in ("never `git stash`", "every worktree", "`git checkout -- <path>`"):
             assert part in text, part
+        mutation = next(s for s in re.split(r"\.\s", text) if "key branch" in s)
+        assert "check tree at HEAD" in mutation
+        assert "a check tree at head" not in mutation.lower()
+
+
+def _worktrees() -> str:
+    return _skill("do").split("**Worktrees.**")[1].split("\n\n")[0]
+
+
+def test_R8_5_each_role_reuses_one_check_tree():
+    """A long run made a check tree per check and per mutation, each with
+    its own Cargo target, and filled the disk with trees no agent could
+    remove; a target shared by two trees ran the other tree's stale code."""
+    reviewer = (_agent("task-reviewer"), _reviewer_brief())
+    roles = (_worktrees(), _execute_file("subagents"))
+    for text in (*reviewer, *roles):
+        for part in (
+            "`<scratch>/review`",
+            "`git worktree add --detach`",
+            "when `git worktree list` doesn't name it",
+            "--scratch` may have removed it",
+            "`git checkout -- .`",
+            "`git clean -fdq`",
+            "`git checkout --force --detach <sha>`",
+            "ignored build output",
+            "a build output is never shared by two trees",
+            "the other tree's stale code",
+            "never a tree per check or per mutation",
+        ):
+            assert part in text, part
+        moves = ("`git checkout -- .`", "`git clean -fdq`", "`git checkout --force")
+        assert [text.index(m) for m in moves] == sorted(text.index(m) for m in moves)
+        assert text.index("`git worktree add --detach`") < text.index(moves[0])
+    for text in reviewer:
+        assert "`mktemp" not in text
+        assert "`git worktree remove --force`" not in text
+    assert "leave it in place for the next reviewer" in reviewer[0]
+    for text in roles:
+        assert "each role checks commits in one check tree it reuses" in text
+        assert "`<scratch>/<role>`" in text
+    assert "any other agent that checks a commit alone does the same" in roles[1]
+    light = next(s for s in _worktrees().split(". ") if "`mktemp -d" in s)
+    for part in ("On the light track", "`git worktree remove --force`", "check ends"):
+        assert part in light, part
+    assert "full-track" not in light
+
+
+def test_R8_7_the_build_stops_below_the_disk_floor():
+    """Check trees filled the disk mid-run, and the build went on
+    dispatching agents whose commands then failed for want of space."""
+    subagents = _execute_file("subagents")
+    disk = next(p for p in subagents.split("\n\n") if "`Disk:`" in p)
+    clean = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug> --scratch`'
+    for part in (
+        "Before each dispatch",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root> --run`',
+        "`under the 10 GiB floor`",
+        clean,
+        "while no subagent runs",
+        "still under",
+        "dispatch nothing",
+        "`autopilot.md`",
+    ):
+        assert part in disk, part
+    assert disk.index("`Disk:`") < disk.index(clean) < disk.index("still under")
+    stop = next(line for line in _autopilot_mode().splitlines() if "GiB free`" in line)
+    line = "Run: interrupted — disk: <n> GiB free"
+    for part in (
+        f"`{line}`",
+        "still under",
+        "hand back",
+        "`Interrupted: disk",
+        "never a `blocked` line",
+        "only once the user frees space",
+    ):
+        assert part in stop, part
+    assert check_line(line.replace("<n>", "8.2"), "") == line.replace("<n>", "8.2")
+    resume = next(
+        s for s in _steps(_launcher_section(3)) if s.startswith("Interrupted:")
+    )
+    for part in (
+        "`Run: interrupted — disk: <n> GiB free`",
+        "`Disk:` line",
+        "still says `under the 10 GiB floor`",
+        "resume nothing",
+        "how much is free",
+        "`/alpha:autopilot` resumes the run once they free space",
+        "Usage-limit, API-error and disk interruptions don't count toward the three",
+    ):
+        assert part in resume, part
+    disk = resume.index("`Run: interrupted — disk: <n> GiB free`")
+    assert disk < resume.index("Continue the same orchestrator with `SendMessage`")
 
 
 def test_R8_5_diff_coverage_runs_from_mise():
@@ -1727,7 +1814,7 @@ def test_R8_8_launcher_resumes_after_a_usage_limit():
     assert resume.index("one-shot `CronCreate`") < later < resume.index("`SendMessage`")
     assert "whose time hasn't passed schedules again" in resume[later:]
     stuck = resume.split("three resumes in a row")[1]
-    assert "Usage-limit and API-error interruptions don't count" in stuck
+    assert "Usage-limit, API-error and disk interruptions don't count" in stuck
     # A stop in the final review leaves no task open, so the State decides.
     dead = next(
         line for line in _launcher_section(1).splitlines() if "`stopped`" in line
