@@ -6,6 +6,7 @@ import tomllib
 import pytest
 
 from alpha.cli import PLUGIN_ROOT
+from alpha.run_status import check_line
 
 SKILLS = PLUGIN_ROOT / "skills"
 FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]
@@ -418,7 +419,9 @@ def test_R8_5_execute_keeps_a_ledger_and_rules_on_deviations():
     assert "`.claude/alpha/notes/<slug>/progress.md`" in text
     assert "`# Ledger: <plan path>`" in text
     assert "`Task <N>: complete" in text and "never redone" in text
-    assert "`Task <N>: Ruling: <what you decided> — <why> — <cost if wrong>`" in text
+    assert (
+        "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`" in text
+    )
     stops = text.split("Four things stop you")[1].split("\n\n")[0]
     for stop in ("irreversible", "security", "outside the checkout", "a guess"):
         assert stop in stops, stop
@@ -658,7 +661,8 @@ def test_R8_5_the_build_log_outlives_the_ledger():
     finish = _skill("execute").split("## 6. ")[1].split("\n## ")[0]
     for part in (
         "`build-log.md` beside `plan.md`",
-        "`Ruling:`, `Checkpoint`, `Final:`, `Q<n>:`, `denied` and `blocked`",
+        "every `Task <N>: Ruling` line, numbered or not, and every `Delta`, "
+        "`Checkpoint`, `Final:`, `Q<n>:`, `denied` and `blocked` line",
         "word for word and in ledger order",
         "one `docs` commit",
         "```markdown\n# Build log: <plan title>",
@@ -790,7 +794,8 @@ def test_R8_6_the_report_ranks_the_costly_rulings_and_counts_the_rest():
     report = _report()
     for part in (
         "`Rulings:` with the count per task",
-        "cost if wrong isn't `none`, costliest first and at most ten",
+        "whose class isn't `none`, `high` first, then `medium`, then `low`",
+        "at most ten",
         "build log keeps every one",
         "Rulings: 111 (Task 1: 3",
     ):
@@ -1411,10 +1416,7 @@ def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
     build log: the ledger said a ruling where only a question would ask."""
     rulings = _execute_section(2)
     for part in (
-        "cost names a requirement ID, the spec, the owner or the user",
-        "in every mode",
-        "double quotes",
-        "word for word",
+        "Every `product` ruling, in every mode",
         "`deviation`",
         "`confirmation`",
         "in its why",
@@ -1429,7 +1431,7 @@ def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
     stops = next(
         line for line in _autopilot_mode().splitlines() if "four stops" in line
     )
-    assert "cost names a requirement ID" in stops
+    assert "Every `product` ruling (`SKILL.md` section 2)" in stops
 
 
 def test_R8_5_mechanical_follow_ons_are_not_rulings():
@@ -1464,6 +1466,126 @@ def test_R8_5_the_ledger_has_forms_for_amendments_and_orchestrator_fixes():
     assert "`Task <N>: orchestrator fix <commit> — <why>`" in mode
     stops = next(line for line in mode.splitlines() if "four stops" in line)
     assert "`Q<n> amended: <the question as it now stands>`" in stops
+
+
+_RECORD = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run record <root> <slug>`'
+
+
+def test_R8_5_ledger_lines_go_through_run_record():
+    """Lines written by hand carried no time, broke on a quote in a ruling
+    and numbered nothing, and the orchestrator touched the heartbeat with
+    each one."""
+    check = _execute_section(1)
+    for part in (
+        _RECORD,
+        "every later line",
+        "quoted heredoc",
+        "never by hand",
+        "`Pre-flight: Task <M> consumes Task <N>'s <name>: match`",
+        "`mismatch — <how>`",
+        "`Pre-flight: no shared interfaces`",
+    ):
+        assert part in check, part
+    assert check.index("`# Ledger: <plan path>`") < check.index(_RECORD)
+    for name in ("checkpoints", "run-needs"):
+        assert _RECORD in _execute_file(name), name
+    answered = next(s for s in _steps(_launcher_section(4)) if s.startswith("Write"))
+    for part in ("run record <worktree> <slug>`", "quoted heredoc", "sections 1 and 3"):
+        assert part in answered, part
+    beat = next(line for line in _autopilot_mode().splitlines() if "heartbeat" in line)
+    assert "at each subagent dispatch and completion only" in beat
+    assert "`run record` moves it with each ledger line" in beat
+    assert "and with each ledger line" not in beat
+
+
+def test_R8_5_rulings_carry_scope_and_cost_class():
+    """Status listed the rulings whose cost words named the spec, which
+    missed product rulings worded otherwise, and matched questions by quote,
+    which failed when one question covered several rulings."""
+    rulings = _execute_section(2)
+    for part in (
+        "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`",
+        "`product`",
+        "`build`",
+        "`none`",
+        "`low`",
+        "`medium`",
+        "`high`",
+        "is followed in the same step by",
+        "`— covers: Task <N> ruling <k>`",
+        "last clause",
+        "comma-separated",
+    ):
+        assert part in rulings, part
+    ruling, question = re.findall(r"`((?:Task \d+: Ruling|Q\d+:) [^`]+)`", rulings)
+    assert "[product " in ruling and check_line(ruling, "").startswith(
+        "Task 3: Ruling 1 [product "
+    )
+    assert check_line(question, "") == question
+    assert question.rsplit(" — ", 1)[1] == "covers: Task 3 ruling 1"
+    stops = next(
+        line for line in _autopilot_mode().splitlines() if "four stops" in line
+    )
+    covers = "`— covers: Task <N> ruling <k>`, comma-separated, last"
+    assert covers in stops
+    deviation = next(q for q in re.findall(r"`(Q\d+: [^`]+)`", stops) if "Q3" in q)
+    assert check_line(deviation, "") == deviation
+    assert deviation.rsplit(" — ", 1)[1].startswith("covers: ")
+    checkpoint = _execute_file("checkpoints").split("**Checkpoints.**")[1]
+    assert (
+        "a checkpoint's Ruling is `Task <N>: Ruling [<scope> <class>]: …`, "
+        "`<N>` the checkpoint's task" in checkpoint
+    )
+    for text in (rulings, _autopilot_mode()):
+        assert "cost names a requirement ID" not in text
+    log = next(
+        s
+        for s in _execute_section(6).split(". ")
+        if "word for word and in ledger order" in s
+    )
+    assert "every `Task <N>: Ruling` line, numbered or not" in log
+    report = _report()
+    assert report.index("`high` first") < report.index("`medium`")
+    assert report.index("`medium`") < report.index("`low`")
+    example = report.split("```text")[1].split("```")[0]
+    stored = re.compile(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\dZ Task \d+: Ruling \d+ "
+        r"\[(?:product|build) (?:high|medium|low)\]: .+ — .+ — .+"
+    )
+    for line in example.strip().splitlines()[1:]:
+        assert stored.fullmatch(line), line
+
+
+def test_R8_5_deltas_are_recorded_and_applied():
+    """A long run's spec and plan drift was rebuilt from memory at the end,
+    and the old text stayed in code, tests and docs."""
+    delta = '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`'
+    complete = next(
+        s for s in _steps(_execute_section(3)) if s.startswith("Complete it")
+    )
+    for part in (
+        "With it, record one " + delta,
+        "requirement ID",
+        "`Task <M> Interfaces`",
+        "section heading",
+    ):
+        assert part in complete, part
+    assert complete.index("`Task <N>: complete") < complete.index(delta)
+    apply = _steps(_execute_section(4))[0]
+    for part in (
+        "`Delta`",
+        "`<before>`",
+        "the code, tests and docs",
+        "stale reference",
+        "through an implementer",
+    ):
+        assert part in apply, part
+    log = next(
+        s
+        for s in _execute_section(6).split(". ")
+        if "word for word and in ledger order" in s
+    )
+    assert "`Delta`" in log
 
 
 _RUN_CLEAN = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" run clean <root> <slug>`'
