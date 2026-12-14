@@ -5,7 +5,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "review_dates.py"
 
 OSV_GOOD = (
-    '[[IgnoredVulns]]\nid = "GHSA-aaaa-bbbb-cccc"\nignoreUntil = 2026-12-31\n'
+    '[[IgnoredVulns]]\nid = "GHSA-aaaa-bbbb-cccc"\neffectiveUntil = 2026-12-31\n'
     'reason = "no fix released yet"\n'
 )
 BL_GOOD = "# test fixture token (review 2026-12-31)\na.py:github-pat:3\n"
@@ -29,11 +29,29 @@ def test_no_files_passes(tmp_path: Path) -> None:
     assert run(tmp_path).returncode == 0
 
 
-def test_osv_missing_ignore_until_fails(tmp_path: Path) -> None:
+def test_osv_missing_effective_until_fails(tmp_path: Path) -> None:
     r = osv(tmp_path, '[[IgnoredVulns]]\nid = "X-1"\nreason = "no fix yet"\n')
     assert r.returncode == 1
     assert "osv-scanner.toml:1" in r.stdout
-    assert "ignoreUntil" in r.stdout
+    assert "effectiveUntil" in r.stdout
+
+
+def test_R11_7_deprecated_ignore_until_fails_with_rename_fix(tmp_path: Path) -> None:
+    # osv-scanner 2.7.1 warns on every scan that ignoreUntil is deprecated.
+    r = osv(tmp_path, OSV_GOOD.replace("effectiveUntil", "ignoreUntil"))
+    assert r.returncode == 1
+    assert (
+        "osv-scanner.toml:1: GHSA-aaaa-bbbb-cccc uses ignoreUntil, which "
+        "osv-scanner 2.7.1 deprecated. Fix: rename it to effectiveUntil"
+    ) in r.stdout
+    assert "has no effectiveUntil" not in r.stdout
+
+
+def test_osv_ignore_until_beside_effective_until_fails(tmp_path: Path) -> None:
+    r = osv(tmp_path, OSV_GOOD + "ignoreUntil = 2026-12-31\n")
+    assert r.returncode == 1
+    assert "uses ignoreUntil" in r.stdout
+    assert r.stdout.count("\n") == 1
 
 
 def test_impossible_date_fails(tmp_path: Path) -> None:
@@ -157,7 +175,7 @@ def test_osv_header_variants_keep_line_numbers(tmp_path: Path) -> None:
 def test_osv_unmatched_headers_omit_line(tmp_path: Path) -> None:
     r = osv(
         tmp_path,
-        'IgnoredVulns = [{id = "X-1", ignoreUntil = 2026-12-31}]\n',
+        'IgnoredVulns = [{id = "X-1", effectiveUntil = 2026-12-31}]\n',
     )
     assert r.returncode == 1
     assert "osv-scanner.toml: entry 1" in r.stdout
@@ -167,7 +185,7 @@ def test_osv_wrong_format_date_hint(tmp_path: Path) -> None:
     r = osv(tmp_path, OSV_GOOD.replace("2026-12-31", "2026-6-1"))
     assert r.returncode == 1
     assert (
-        "osv-scanner.toml:3: ignoreUntil is not a real date; write YYYY-MM-DD"
+        "osv-scanner.toml:3: effectiveUntil is not a real date; write YYYY-MM-DD"
         in r.stdout
     )
 
@@ -217,7 +235,7 @@ def test_osv_file_next_to_a_lockfile_is_checked(tmp_path: Path) -> None:
     )
     r = run(tmp_path, today="2026-12-01")
     assert r.returncode == 1
-    assert "api/osv-scanner.toml:1: GHSA-aaaa-bbbb-cccc ignoreUntil" in r.stdout
+    assert "api/osv-scanner.toml:1: GHSA-aaaa-bbbb-cccc effectiveUntil" in r.stdout
     assert "review date passed" in r.stdout
 
 
@@ -230,8 +248,8 @@ def test_every_osv_file_is_checked(tmp_path: Path) -> None:
         )
     r = run(tmp_path)
     assert r.returncode == 1
-    assert "api/osv-scanner.toml:1: X-1 has no ignoreUntil" in r.stdout
-    assert "web/osv-scanner.toml:1: X-1 has no ignoreUntil" in r.stdout
+    assert "api/osv-scanner.toml:1: X-1 has no effectiveUntil" in r.stdout
+    assert "web/osv-scanner.toml:1: X-1 has no effectiveUntil" in r.stdout
     assert "\nosv-scanner.toml" not in "\n" + r.stdout
 
 

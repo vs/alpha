@@ -98,12 +98,12 @@ def check_osv(rel: str, today: date) -> list[str]:
     except tomllib.TOMLDecodeError as e:
         found: list[str] = []
         for n, line in enumerate(text.splitlines(), 1):
-            m = re.match(r"\s*ignoreUntil\s*=\s*(\d{4}-\d+-\d+)", line)
+            m = re.match(r"\s*effectiveUntil\s*=\s*(\d{4}-\d+-\d+)", line)
             if m and parse_date(m.group(1)) is None:
                 found.append(
-                    f"{rel}:{n}: ignoreUntil is not a real date; write "
+                    f"{rel}:{n}: effectiveUntil is not a real date; write "
                     "YYYY-MM-DD. Fix: set a real date, for example "
-                    "ignoreUntil = 2026-12-31, or remove the [[IgnoredVulns]] "
+                    "effectiveUntil = 2026-12-31, or remove the [[IgnoredVulns]] "
                     "entry"
                 )
         if found:
@@ -134,13 +134,19 @@ def check_osv(rel: str, today: date) -> list[str]:
         vid = entry.get("id", "?")
         where = f"{rel}:{headers[i]}" if aligned else f"{rel}: entry {i + 1}"
         fix = (
-            "Fix: set ignoreUntil to a new real date and a reason of at least "
-            "two words, or remove the suppression"
+            "Fix: set effectiveUntil to a new real date and a reason of at "
+            "least two words, or remove the suppression"
         )
-        until: Any = entry.get("ignoreUntil")
-        if until is None:
-            problems.append(f"{where}: {vid} has no ignoreUntil. {fix}")
-        else:
+        until: Any = entry.get("effectiveUntil")
+        if "ignoreUntil" in entry:
+            problems.append(
+                f"{where}: {vid} uses ignoreUntil, which osv-scanner 2.7.1 "
+                "deprecated. Fix: rename it to effectiveUntil, or delete it "
+                "where the entry has effectiveUntil"
+            )
+        elif until is None:
+            problems.append(f"{where}: {vid} has no effectiveUntil. {fix}")
+        if until is not None:
             if isinstance(until, datetime):
                 until_text = until.date().isoformat()
             elif isinstance(until, date):
@@ -149,7 +155,7 @@ def check_osv(rel: str, today: date) -> list[str]:
                 until_text = str(until)
             bad = date_problem(until_text, today)
             if bad:
-                problems.append(f"{where}: {vid} ignoreUntil: {bad}. {fix}")
+                problems.append(f"{where}: {vid} effectiveUntil: {bad}. {fix}")
         reason: Any = entry.get("reason")
         if not isinstance(reason, str) or words(reason) < 2:
             problems.append(

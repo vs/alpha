@@ -87,7 +87,7 @@ _CHECK_RULES = (
     "the rule and the reason.",
     "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
-    "to, `ignoreUntil` and `reason`; in "
+    "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
     "above the entry.",
 )

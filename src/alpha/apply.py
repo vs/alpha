@@ -9,6 +9,7 @@ agents and skills) are always replaced, never proposed for a hand merge.
 """
 
 import difflib
+import re
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
+from alpha.shell import git
 from alpha.status import numeric_version
 from alpha.validate import AnswersError, prefixed
 
@@ -64,6 +66,10 @@ OWNED_DIRS = (
 )
 # alpha's own files outside those folders that an older kit shipped.
 RETIRED = (".claude/skills/debt/SKILL.md",)
+OSV_CONFIG = "osv-scanner.toml"
+# osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
+# effectiveUntil, and warns on every scan of a file that still has it.
+_IGNORE_UNTIL = re.compile(r"(?m)((?:^|[{,])[ \t]*)ignoreUntil(?=[ \t]*=)")
 # Files a new project's folder may hold before alpha writes into it.
 _NEW_FOLDER_FILES = frozenset({PROJECT_JSON, ".claude/settings.local.json"})
 _NEW_FOLDER_DIRS = frozenset({".claude", ".claude/alpha"})
@@ -296,6 +302,66 @@ def _owned_on_disk(target: Path) -> list[str]:
                 if p.is_file() and "__pycache__" not in p.parts
             ]
     return found
+
+
+def _effective_until(text: str) -> str | None:
+    """`text` with each [[IgnoredVulns]] entry's ignoreUntil named
+    effectiveUntil (`text` itself when no entry has one), or None when
+    renaming the keys where they are written would change anything else (an
+    entry with both keys)."""
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return text  # the review-dates check names what's wrong with it
+    raw: object = before.get("IgnoredVulns")
+    entries = cast(list[object], raw) if isinstance(raw, list) else []
+    if not any(isinstance(e, dict) and "ignoreUntil" in e for e in entries):
+        return text
+    expected = {
+        **before,
+        "IgnoredVulns": [
+            {
+                "effectiveUntil" if key == "ignoreUntil" else key: value
+                for key, value in cast(dict[str, Any], entry).items()
+            }
+            if isinstance(entry, dict)
+            else entry
+            for entry in entries
+        ],
+    }
+    renamed = _IGNORE_UNTIL.sub(r"\1effectiveUntil", text)
+    try:
+        after = tomllib.loads(renamed)
+    except tomllib.TOMLDecodeError:
+        return None
+    return renamed if after == expected else None
+
+
+def _osv_renames(target: Path, notes: list[str]) -> list[Change]:
+    """A change for each tracked osv-scanner.toml that still names ignoreUntil."""
+    done = git(target, "ls-files", "-z", "--", f":(glob)**/{OSV_CONFIG}")
+    if done.returncode != 0:
+        raise GenerateError(
+            f"git ls-files failed in {target} ({done.stderr.strip()}), so alpha "
+            f"can't find its {OSV_CONFIG} files. Fix that (is it a git repository "
+            f'with a readable index?), then rerun "alpha update {target}".'
+        )
+    changes: list[Change] = []
+    for rel in sorted(filter(None, done.stdout.split("\0"))):
+        text = read_text(target / rel)
+        if text is None or "ignoreUntil" not in text:
+            continue
+        renamed = _effective_until(text)
+        if renamed is None:
+            notes.append(
+                f"{rel}: rename each ignoreUntil to effectiveUntil by hand "
+                "(osv-scanner 2.7.1 deprecated it); alpha can't rename it here "
+                "without changing anything else."
+            )
+        elif renamed != text:
+            notes.append(f"{rel}: ignoreUntil renamed to effectiveUntil.")
+            changes.append(Change(rel, "change", renamed))
+    return changes
 
 
 def _change(
@@ -557,6 +623,8 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         change = _change(path, before, texts.get(path), disk, is_owned, notes)
         if change is not None and (change.text is None or change.text != disk):
             changes.append(change)
+    if mode == "update":
+        changes += _osv_renames(target, notes)
     touched = [c.path for c in changes if c.kind in (*_WRITES, "deleted")]
     if mode != "new" and touched:
         dirty = status_paths(target, *touched, command="apply")
