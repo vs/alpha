@@ -238,6 +238,8 @@ def test_R12_6_a_runs_subagents_get_its_rules(project: Project) -> None:
         "settings",
     ):
         assert named in rules
+    traced = additional_context({"GIT_TRACE": "1"}).split("\n", 1)[0]
+    assert f"scratch ({git_dir}/alpha/tmp/2026-12-13-parser/)," in traced
     broken = additional_context({"GIT_DIR": str(project.root / "no-git-dir")})
     rules = broken.split("\n", 1)[0]
     assert "unknown" in rules and "/alpha/tmp/" not in rules

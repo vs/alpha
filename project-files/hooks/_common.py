@@ -571,10 +571,19 @@ def run_rules(root: Path, ledger: Path) -> str:
     scratch_dir: the hooks run without the alpha package."""
     slug = ledger.parent.name
     try:
-        code, out = run_command("git rev-parse --absolute-git-dir", root, GIT_TIMEOUT)
-    except TimedOut:
-        code, out = 1, ""
-    scratch = f"{out.strip()}/alpha/tmp/{slug}/" if code == 0 else "unknown"
+        proc = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        scratch = "unknown"
+    else:
+        git_dir = proc.stdout.strip()
+        scratch = f"{git_dir}/alpha/tmp/{slug}/" if proc.returncode == 0 else "unknown"
     return (
         f"alpha: run rules ({slug}): Give a long command (a full test suite, a "
         "build) the Bash timeout 600000. Never set run_in_background and never "

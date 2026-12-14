@@ -17,7 +17,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
-GIT_TIMEOUT = 10
 RESETS = re.compile(r"\bresets\b([^·\n]*)")
 # The stamp is alpha.run_status's _STAMP: the hooks run without the alpha
 # package.
@@ -35,7 +34,7 @@ def worktrees(root: Path) -> list[Path]:
         cwd=root,
         capture_output=True,
         text=True,
-        timeout=GIT_TIMEOUT,
+        timeout=_common.GIT_TIMEOUT,
         check=False,
     )
     if proc.returncode != 0:
