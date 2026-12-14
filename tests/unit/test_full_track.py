@@ -699,6 +699,118 @@ def test_R8_7_the_build_stops_below_the_disk_floor():
     assert disk < resume.index("Continue the same orchestrator with `SendMessage`")
 
 
+_REPORT_FILE = "`.claude/alpha/notes/<slug>/reports/task-<N>-<role>-round-<r>.md`"
+
+
+def _sentence(text: str, part: str) -> str:
+    return next(s for s in re.split(r"(?<=\.)\s+", text) if part in s)
+
+
+def test_R8_5_reports_are_short_and_keep_detail_in_a_file():
+    """A long run's orchestrator compacted on reports of a hundred lines
+    each, holding failing runs and mutation tables it never needed to
+    settle a step, and lost the rulings it had not yet recorded."""
+    subagents = _execute_file("subagents")
+    ruling = "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`"
+    texts = {
+        "implementer": (_agent("implementer"), "your status"),
+        "reviewer": (_agent("task-reviewer"), "your verdict"),
+        "subagents": (subagents, "the verdict or status"),
+    }
+    for name, (text, verdict) in texts.items():
+        short = _sentence(text, "at most 25 lines")
+        for part in (
+            "In a full-track build",
+            "the work and round",
+            verdict,
+            "the commits",
+            "the tests red then green as counts",
+            "each finding as `<file>:<line> — <problem> — <fix>`",
+            "a `Not checked:` line",
+            f"each ruling in the ledger's form, {ruling}",
+        ):
+            assert part in short, (name, part)
+        detail = _sentence(text, _REPORT_FILE)
+        for part in ("The full detail", "goes to", "named on the report's last line"):
+            assert part in detail, (name, part)
+        assert text.index(short) < text.index(detail), name
+    roles = {
+        "implementer": ("`<role>` `implementer`", "the failing runs"),
+        "reviewer": ("`<role>` `reviewer`", "the mutation table"),
+        "subagents": (
+            "`<role>` `implementer` or `reviewer`",
+            "(failing runs, the mutation table, a docs checklist)",
+        ),
+    }
+    for name, parts in roles.items():
+        detail = _sentence(texts[name][0], _REPORT_FILE)
+        for part in parts:
+            assert part in detail, (name, part)
+    for name in ("implementer", "subagents"):
+        detail = _sentence(texts[name][0], _REPORT_FILE)
+        for part in (
+            "`checkpoint-<N>-implementer-round-<r>.md`",
+            "`final-implementer-round-<r>.md`",
+        ):
+            assert part in detail, (name, part)
+    principles = "the principles reviewer's report is its review record, unchanged"
+    assert principles in _sentence(subagents, _REPORT_FILE)
+    # The failing run moves to the file: the report gives counts.
+    failing = _sentence(_agent("implementer"), "failing run")
+    assert "in a full-track build, in the report's file" in failing
+    controller = _sentence(subagents, "word for word")
+    for part in (
+        "Read that file only when the summary doesn't settle a step",
+        "record the report's rulings word for word",
+    ):
+        assert part in controller, part
+
+
+def test_R8_5_briefs_name_only_the_work():
+    """Each brief repeated the run's rules, about a third of its length, in
+    every dispatch; the SubagentStart hook now gives them to every subagent
+    of the run, so a brief repeats them only when the hooks are off."""
+    subagents = _execute_file("subagents")
+    assert "Every brief you give a subagent says to never set" not in subagents
+    hook = _sentence(_subagents(), "SubagentStart")
+    for part in (
+        "The SubagentStart hook gives every subagent of the run its run rules",
+        "`alpha: run rules (<slug>):`",
+        "the Bash timeout 600000 for a long command",
+        "never `run_in_background` or `Monitor`",
+        "waited on through its notification and never started again",
+        "so a brief names only the work, its round and its inputs",
+        "and repeats those rules only when",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root>` prints `hooks-off`',
+    ):
+        assert part in hook, part
+    # The rule the run rules don't hold stays in every brief.
+    kept = _sentence(_subagents(), "no step that needs")
+    for part in ("Every brief still says", "starts before it ends"):
+        assert part in kept, part
+
+
+def test_R8_5_a_fix_round_is_re_reviewed_when_it_changes_code():
+    """A run sent every fix round back to a fresh review, a docs typo
+    included, and dropped what a reviewer said it hadn't checked."""
+    subagents = _subagents()
+    again, alone = _sentence(subagents, "reviews again").split("; ")
+    for part in (
+        "After a fix round",
+        "the task reviewer reviews again",
+        "when the round changed non-test code or behavior",
+    ):
+        assert part in again, part
+    for part in (
+        "when it changed only docs, comments or tests that already passed",
+        "read its diff yourself",
+        "record a Ruling",
+    ):
+        assert part in alone, part
+    not_checked = _sentence(subagents, "`Not checked:` line goes")
+    assert "into the next fix round as a question for the implementer" in not_checked
+
+
 def test_R8_5_diff_coverage_runs_from_mise():
     """Agents wrote coverage runs of their own while the project's
     `coverage:diff` task checks what CI checks."""
@@ -1451,9 +1563,11 @@ def test_R8_7_the_brief_matches_the_harness():
             "moved to the background",
             "never started again",
             "600000",
-            "never set `run_in_background` or use `Monitor` yourself",
         ):
             assert part in text, (part, text[:40])
+    # The orchestrator's own commands; its subagents get the run rules.
+    for text in (brief, _autopilot_mode()):
+        assert "never set `run_in_background` or use `Monitor` yourself" in text
     # A hand-back demand while a subagent or a moved command still runs
     # ends only the orchestrator's turn.
     for part in (
