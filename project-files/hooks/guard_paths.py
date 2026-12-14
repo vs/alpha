@@ -101,13 +101,18 @@ def wiring_problem(rel: str, before: str, after: str) -> str | None:
 
 def settings_path(path: Path) -> bool:
     """Whether path is a Claude Code settings file in any folder, or the
-    user's ~/.claude.json, as named or where a symlink leads."""
+    user's ~/.claude.json, as named or where a symlink leads, without case
+    as macOS and Windows file systems compare names. Raises OSError or
+    RuntimeError when the path can't be resolved."""
+
+    def names(p: Path, user_config: Path) -> bool:
+        return (
+            p.parent.name.casefold() == ".claude"
+            and p.name.casefold() in SETTINGS_NAMES
+        ) or str(p).casefold() == str(user_config).casefold()
+
     user_config = Path.home() / ".claude.json"
-    return any(
-        (p.parent.name == ".claude" and p.name in SETTINGS_NAMES)
-        or p in (user_config, user_config.resolve())
-        for p in (path, path.resolve())
-    )
+    return names(path, user_config) or names(path.resolve(), user_config.resolve())
 
 
 def weakened(old: str, new: str) -> list[str]:
@@ -149,7 +154,16 @@ def main() -> None:
         cwd = inp.get("cwd")
         base = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
         target = base / Path(file_path).expanduser()
-        if settings_path(target):
+        try:
+            settings = settings_path(target)
+        except (OSError, RuntimeError) as e:
+            _common.block(
+                f"A subagent's edit of {target} is refused: its path can't be "
+                f"resolved ({e}), so the file guard can't tell whether it is one "
+                "of Claude Code's settings. Fix the path, or report what you need "
+                "instead."
+            )
+        if settings:
             _common.block(
                 f"A subagent may not change Claude Code's settings ({target}): "
                 "permissions, MCP approvals and hooks are the user's, set in their "
