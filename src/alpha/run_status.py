@@ -230,12 +230,14 @@ def _state(run: Run, now: float) -> str:
 def _disk(run: Run) -> str:
     if run.free_disk is None:
         return "Disk: unknown"
-    free = f"Disk: {run.free_disk / 2**30:.1f} GiB free"
+    gib = round(run.free_disk / 2**30, 1)
+    floor = DISK_FLOOR // 2**30
     if run.free_disk >= DISK_FLOOR:
-        return free
+        return f"Disk: {gib:.1f} GiB free"
     return (
-        f"{free}, under the {DISK_FLOOR // 2**30} GiB floor: run alpha run clean "
-        f"{run.worktree} {run.slug} --scratch between tasks"
+        f"Disk: {min(gib, floor - 0.1):.1f} GiB free, under the {floor} GiB "
+        f"floor: run alpha run clean {run.worktree} {run.slug} --scratch "
+        "between tasks"
     )
 
 

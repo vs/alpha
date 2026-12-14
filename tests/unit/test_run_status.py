@@ -193,6 +193,10 @@ def test_R8_11_status_names_the_free_disk_and_the_floor():
         "Disk: 8.2 GiB free, under the 10 GiB floor: run alpha run clean "
         "/repo/.claude/worktrees/parser 2026-12-09-parser --scratch between tasks"
     )
+    lines = describe(replace(RUN, free_disk=10 * 2**30 - 1), NOW).splitlines()
+    assert lines[scratch + 1].startswith("Disk: 9.9 GiB free, under the 10 GiB floor: ")
+    lines = describe(replace(RUN, free_disk=10 * 2**30), NOW).splitlines()
+    assert lines[scratch + 1] == "Disk: 10.0 GiB free"
     lines = describe(replace(RUN, free_disk=None), NOW).splitlines()
     assert lines[scratch + 1] == "Disk: unknown"
 

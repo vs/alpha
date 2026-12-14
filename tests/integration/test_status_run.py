@@ -64,7 +64,8 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
         assert "Tasks: 1 of 2 complete" in lines
         assert "Current: Task 2: Errors" in lines
         assert "Orchestrator: a1b2c3d4" in lines
-        assert f"Scratch: {git_dir}/alpha/tmp/2026-12-09-parser/" in lines
+        scratch = lines.index(f"Scratch: {git_dir}/alpha/tmp/2026-12-09-parser/")
+        assert re.match(r"Disk: \d+\.\d GiB free", lines[scratch + 1]), lines
         assert [line for line in lines if line.startswith("Running:")] == [
             "Running: alpha:task-reviewer for 5 min",
             "Running: alpha:implementer for 30 min",
