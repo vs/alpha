@@ -545,7 +545,7 @@ def test_R8_5_the_reviewer_mutates_each_new_rule():
         ):
             assert part in text, part
     reviewer = _agent("task-reviewer")
-    assert "change no file outside `<scratch>`" in reviewer
+    assert "change no file outside `<scratch>` and your report's file" in reviewer
     assert "outside your check tree" not in reviewer
 
 
@@ -758,6 +758,11 @@ def test_R8_5_reports_are_short_and_keep_detail_in_a_file():
     # The failing run moves to the file: the report gives counts.
     failing = _sentence(_agent("implementer"), "failing run")
     assert "in a full-track build, in the report's file" in failing
+    # The reviewer looks for the failing run where the report now puts it.
+    for text in (_agent("task-reviewer"), _reviewer_brief()):
+        failing = _sentence(text, "without its failing run")
+        assert "without its failing run in its report's file" in failing
+        assert "(named on its last line)" in failing
     controller = _sentence(subagents, "word for word")
     for part in (
         "Read that file only when the summary doesn't settle a step",
@@ -782,6 +787,10 @@ def test_R8_5_briefs_name_only_the_work():
         "so a brief names only the work, its round and its inputs",
         "and repeats those rules only when",
         '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root>` prints `hooks-off`',
+        # The skills are the plugin's, the hooks the project's copies: an
+        # older kit's SubagentStart hook gives no run rules.
+        "or when `grep -q 'def run_rules' <root>/.claude/alpha/hooks/_common.py`",
+        "run once before the first dispatch, finds nothing",
     ):
         assert part in hook, part
     # The rule the run rules don't hold stays in every brief.
