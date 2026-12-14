@@ -562,6 +562,41 @@ def newest_ledger(root: Path) -> Path | None:
     return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
 
 
+GIT_TIMEOUT = 10
+
+
+def run_rules(root: Path, ledger: Path) -> str:
+    """The rules every subagent of the run that `ledger` records works by, so
+    its brief names only the work. The scratch is alpha.run_status's
+    scratch_dir: the hooks run without the alpha package."""
+    slug = ledger.parent.name
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--absolute-git-dir"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        scratch = "unknown"
+    else:
+        git_dir = proc.stdout.strip()
+        scratch = f"{git_dir}/alpha/tmp/{slug}/" if proc.returncode == 0 else "unknown"
+    return (
+        f"alpha: run rules ({slug}): Give a long command (a full test suite, a "
+        "build) the Bash timeout 600000. Never set run_in_background and never "
+        "use Monitor. A command the harness moved to the background is waited "
+        "on through its notification and never started again. Check trees go in "
+        f"the run's scratch ({scratch}), one per role at <scratch>/<role>, each "
+        "with its own build output, never shared by two trees. A report's "
+        f"detail goes in the reports folder, {NOTES_DIR}/{slug}/reports/. "
+        "The settings, permissions and MCP approvals are the user's: report a "
+        "need for one instead of changing them."
+    )
+
+
 STATE_GLOB = f"{STATE_DIR}/**"
 ALPHA_GLOB = f"{ALPHA_DIR}/**"
 # What a shell command may not write, besides alpha's own folder: the files
