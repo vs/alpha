@@ -209,7 +209,7 @@ build log.
 
 - Task 4: a check tree whose remove fails after git dropped its
   registration gets `delete <tree> by hand, then rerun` instead of the git
-  command (awaiting the user's yes, Q1).
+  command (approved by the user on 2026-12-14, Q1).
 - Task 5: the `Disk:` value is rounded to the nearest tenth, and capped at
   9.9 under the floor so it never reads as 10.0.
 - Task 6: the settings guard compares paths case-folded, fails closed when
@@ -220,6 +220,6 @@ build log.
   tree, reports an unregistered folder instead of deleting it, and the
   disk clean waits until `Running:` names no agent but the orchestrator.
 - Task 11: a brief also repeats the run rules when the project's hooks
-  have no `run_rules` (an older kit), awaiting the user's yes (Q4).
+  have no `run_rules` (an older kit), approved by the user on 2026-12-14 (Q4).
 - Task 12: a component a run need adds is bootstrapped before its commit,
   in `run-needs.md` and execute's Native step 3 alike.
