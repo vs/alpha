@@ -1,6 +1,6 @@
 {
   "name": "alpha",
-  "version": "2.13.0",
+  "version": "2.13.1",
   "description": "Adds a development process to your project. Hooks, CI and a reviewer agent check every change against its principles before it reaches main.",
   "author": {"name": "Semyon Vadishev"}
 }
