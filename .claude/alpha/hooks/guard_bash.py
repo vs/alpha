@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob as globlib
 import json
+import os
 import posixpath
 import re
 import shlex
@@ -396,7 +397,7 @@ def _cd(here: Path, words: list[str]) -> Path:
         return Path.home()
     if args[0].startswith("-"):
         return here
-    return here / Path(args[0]).expanduser()
+    return here / Path(os.path.expandvars(args[0])).expanduser()
 
 
 def _unquoted(words: list[str]) -> list[str]:
@@ -410,14 +411,13 @@ def _unquoted(words: list[str]) -> list[str]:
 
 
 def _files(here: Path, word: str) -> list[Path]:
+    named = Path(os.path.expandvars(word)).expanduser()
+    path = named if named.is_absolute() else here / named
     if GLOB_CHARS & set(word):
-        base = Path(word).expanduser()
-        pattern = str(base if base.is_absolute() else here / base)
-        found = [Path(p) for p in globlib.glob(pattern)]
+        found = [Path(p) for p in globlib.glob(str(path))]
         if found:
             return found
-    path = Path(word).expanduser()
-    return [path if path.is_absolute() else here / path]
+    return [path]
 
 
 def write_targets(command: str, cwd: Path) -> list[Path]:
@@ -790,6 +790,10 @@ def main() -> None:
         sys.exit(0)
     cwd_value = inp.get("cwd")
     cwd = Path(cwd_value) if isinstance(cwd_value, str) and cwd_value else root
+    agent = inp.get("agent_id")
+    if isinstance(agent, str) and agent:
+        for target in write_targets(command, cwd):
+            _common.refuse_settings_write(target)
     if split_segments(command) is None or redirect_segments(command) is None:
         _common.block(UNPARSED_MESSAGE)
     if inp.get("agent_type") == REVIEWER:
