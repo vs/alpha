@@ -440,6 +440,7 @@ def test_R8_11_run_record_refuses_a_line_of_no_known_form():
         ("Q4: Task 3: decision: x? — affects: Task 3", "— provisional: "),
         ("Q4: Task 3: decision: x? — provisional: y", "— affects: "),
         ("Task 3: Delta: spec F2: before -> after", '"<before>" -> "<after>"'),
+        ('Task 3: Delta: anchor F2: "a" -> "b"', "<spec|plan>"),
     ):
         with pytest.raises(RunError) as refused:
             check_line(line, RECORDED)
