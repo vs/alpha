@@ -59,7 +59,7 @@ accepts, each as a prefix after the stamp:
 | `Q<n>: <task>: <kind>: <question> — provisional: … — affects: …[ — alternatives: … \| — spec before: … — after: …][ — covers: …]` | `— provisional:` and `— affects:` |
 | `Q<n> amended: …`, `Q<n>: answered — … — kept\|rework` | none |
 | `Checkpoint after Task <N>:`, `Checkpoint review after Task <N>: complete`, `Final:`, `Pre-flight:` (`Pre-flight: Task <M> consumes Task <N>'s <name>: match`, `… mismatch — <how>` or `Pre-flight: no shared interfaces`), `Run need: added` | none |
-| `Run: interrupted[ — <step>]`, `Run: resumed` | the whole line: nothing but ` — <step>` follows `interrupted`, and nothing follows `resumed`, so status reads each |
+| `Run: interrupted[ — <step>]`, `Run: resumed` | the whole line: nothing but a space and `— <step>` follows `interrupted`, and nothing follows `resumed`, so status reads each |
 
 `<N>` is a task number or `R<m>`. The `# Ledger:` first line is written
 by hand when the ledger is made, as today.
