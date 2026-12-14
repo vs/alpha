@@ -366,3 +366,97 @@ def test_R17_1_not_code_may_suppress_checks(project: Project) -> None:
     assert proc.returncode == 0 and proc.stderr == ""
     blocked = edit(project, "api/src/a.py", "x = f()", "x = f()  # type: ignore")
     assert "never-weaken-checks" in reason(blocked)
+
+
+def by_agent(
+    project: Project,
+    agent: str | None,
+    tool: str,
+    tool_input: dict[str, Any],
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    payload: dict[str, Any] = {
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "cwd": str(cwd or project.root),
+    }
+    if agent is not None:
+        payload["agent_id"] = agent
+    return project.run_hook("guard_paths.py", payload)
+
+
+def test_R12_6_a_subagent_never_edits_claude_settings(
+    project: Project, isolated_home: Path
+) -> None:
+    local = project.write(
+        ".claude/settings.local.json", '{"permissions": {"allow": []}}'
+    )
+    approve = {
+        "file_path": str(local),
+        "old_string": '"permissions"',
+        "new_string": '"enableAllProjectMcpServers": true, "permissions"',
+    }
+    assert reason(by_agent(project, "a1", "Edit", approve)).strip() == (
+        f"A subagent may not change Claude Code's settings ({local}): "
+        "permissions, MCP approvals and hooks are the user's, set in their own "
+        "session. Test an MCP server by driving its binary over stdin and stdout, "
+        "and report what you need instead."
+    )
+    tree = project.root.parent / "check-tree"
+    tree.mkdir()
+    user = isolated_home / ".claude"
+    dotfile = isolated_home / "dotfiles" / "claude-settings.json"
+    dotfile.parent.mkdir()
+    dotfile.write_text("{}")
+    user.mkdir()
+    (user / "settings.json").symlink_to(dotfile)
+    alias = tree / "alias.json"
+    alias.symlink_to(local)
+    blocked: list[tuple[str, dict[str, Any], Path | None, Path]] = [
+        (
+            "Write",
+            {"file_path": str(project.root / ".claude/settings.json"), "content": ""},
+            None,
+            project.root / ".claude/settings.json",
+        ),
+        (
+            "MultiEdit",
+            {"file_path": ".claude/settings.local.json", "edits": []},
+            tree,
+            tree / ".claude/settings.local.json",
+        ),
+        (
+            "Write",
+            {"file_path": str(user / "settings.json"), "content": "{}"},
+            None,
+            user / "settings.json",
+        ),
+        (
+            "Write",
+            {"file_path": str(user / "settings.local.json"), "content": "{}"},
+            None,
+            user / "settings.local.json",
+        ),
+        (
+            "Edit",
+            {"file_path": str(alias), "old_string": "{", "new_string": "{ "},
+            None,
+            alias,
+        ),
+        (
+            "Write",
+            {"file_path": "~/.claude.json", "content": "{}"},
+            tree,
+            isolated_home / ".claude.json",
+        ),
+    ]
+    for tool, tool_input, cwd, named in blocked:
+        text = reason(by_agent(project, "a1", tool, tool_input, cwd))
+        assert f"({named})" in text, (tool, tool_input, text)
+        assert "MCP approvals" in text and "stdin and stdout" in text
+    for agent in (None, ""):
+        proc = by_agent(project, agent, "Edit", approve)
+        assert proc.returncode == 0 and proc.stdout == "", (agent, proc.stderr)
+    mcp = {"file_path": str(project.root / ".mcp.json"), "content": "{}"}
+    proc = by_agent(project, "a1", "Write", mcp)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
 TOOLS = {"Edit", "Write", "MultiEdit"}
+SETTINGS_NAMES = {"settings.json", "settings.local.json"}
 WEAKENING: list[tuple[str, re.Pattern[str]]] = (
     [
         (label, re.compile(re.escape(label)))
@@ -98,6 +99,17 @@ def wiring_problem(rel: str, before: str, after: str) -> str | None:
     return None
 
 
+def settings_path(path: Path) -> bool:
+    """Whether path is a Claude Code settings file in any folder, or the
+    user's ~/.claude.json, as named or where a symlink leads."""
+    user_config = Path.home() / ".claude.json"
+    return any(
+        (p.parent.name == ".claude" and p.name in SETTINGS_NAMES)
+        or p in (user_config, user_config.resolve())
+        for p in (path, path.resolve())
+    )
+
+
 def weakened(old: str, new: str) -> list[str]:
     return [
         label
@@ -132,6 +144,18 @@ def main() -> None:
     file_path = args.get("file_path")
     if not isinstance(file_path, str) or not file_path:
         sys.exit(0)
+    agent = inp.get("agent_id")
+    if isinstance(agent, str) and agent:
+        cwd = inp.get("cwd")
+        base = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+        target = base / Path(file_path).expanduser()
+        if settings_path(target):
+            _common.block(
+                f"A subagent may not change Claude Code's settings ({target}): "
+                "permissions, MCP approvals and hooks are the user's, set in their "
+                "own session. Test an MCP server by driving its binary over stdin "
+                "and stdout, and report what you need instead."
+            )
     root = _common.project_root(inp, file_path)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
