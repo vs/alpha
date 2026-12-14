@@ -187,6 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rclean.add_argument("target", type=Path, help="any worktree of the repository")
     rclean.add_argument("slug", help="the build's notes folder, or its end")
+    rclean.add_argument(
+        "--scratch",
+        action="store_true",
+        help="remove only the check trees and scratch, keeping the ledger, "
+        "reports, heartbeat and agent records; safe while the build runs",
+    )
     rrecord = rusub.add_parser(
         "record",
         help="append one line to a build's ledger, read from stdin: checked, "
@@ -619,9 +625,9 @@ def _update_branch(target: Path) -> int:
     return 0
 
 
-def _clean_run(target: Path, slug: str) -> int:
+def _clean_run(target: Path, slug: str, scratch_only: bool) -> int:
     try:
-        removed, problems = clean_run(target, slug)
+        removed, problems = clean_run(target, slug, scratch_only)
     except RunError as e:
         print(e, file=sys.stderr)
         return 1
@@ -724,7 +730,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "run" and args.run_command == "record":
         return _record_run(args.target, args.slug)
     if args.command == "run":
-        return _clean_run(args.target, args.slug)
+        return _clean_run(args.target, args.slug, args.scratch)
     if args.command in _PROJECT_COMMANDS:
         return _project(args)
     return 2  # unreachable: argparse rejects unknown commands

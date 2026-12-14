@@ -470,16 +470,21 @@ def _remove(path: Path) -> OSError | None:
     return None
 
 
-def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
+def clean_run(
+    target: Path, slug: str, scratch_only: bool = False
+) -> tuple[list[Path], list[str]]:
     """Remove a finished build's check trees, scratch and ledger folder, and
     the worktree's agent records and heartbeat when no other ledger there
     owns them; return what it removed and what it couldn't. The scratch
     stays while a check tree in it does, and the ledger while anything does,
     so a rerun finds the run. Every other note, the worktree and its branch
-    stay."""
+    stay. `scratch_only` removes only the check trees and the scratch, so a
+    running build keeps its record."""
     ledger, tree = _one_ledger(target, slug)
     scratch = scratch_dir(tree, ledger.parent.name)
-    rerun = f"remove it by hand, then rerun `alpha run clean {target} {slug}`"
+    flag = " --scratch" if scratch_only else ""
+    again = f"rerun `alpha run clean {target} {slug}{flag}`"
+    rerun = f"remove it by hand, then {again}"
     removed: list[Path] = []
     problems: list[str] = []
     if scratch is not None:
@@ -492,12 +497,16 @@ def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
                 removed.append(check)
             else:
                 why = done.stderr.strip()
-                problems.append(f"can't remove the check tree {check}: {why}; {rerun}")
+                problems.append(
+                    f"can't remove the check tree {check}: {why}; run `git worktree "
+                    f"remove --force --force {check}`, then {again}"
+                )
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
-    paths = [] if others else [tree / AGENTS, tree / HEARTBEAT]
+    shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
+    paths = [] if scratch_only else [*shared, ledger.parent]
     if scratch is not None and not problems:
         paths.insert(0, scratch)
-    for path in [*paths, ledger.parent]:
+    for path in paths:
         if path == ledger.parent and problems:
             break
         if not path.exists():

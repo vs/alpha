@@ -284,8 +284,62 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     assert out.returncode == 1
     assert f"can't remove the check tree {inside[0]}" in out.stderr
     assert "Permission denied" in out.stderr
+    assert (
+        f"run `git worktree remove --force --force {inside[0]}`, then rerun "
+        f"`alpha run clean {repo} parser`" in out.stderr
+    )
     assert (stuck / "file").is_file() and scratch.is_dir()
     assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
+
+
+def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
+    """A running build frees its check trees and scratch; its ledger, reports,
+    heartbeat and agent records stay, and a stuck tree's retry keeps them too."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    notes = tree / ".claude/alpha/notes"
+    record = [
+        notes / "2026-12-09-parser/progress.md",
+        notes / "2026-12-09-parser/reports/r.md",
+        notes / "heartbeat",
+        notes / "agents/a1",
+    ]
+    record[1].parent.mkdir()
+    record[1].write_text("Task 1, round 1: ok\n")
+    (notes / "agents").mkdir()
+    record[3].write_text("alpha:task-reviewer")
+    scratch = Path(git(tree, "rev-parse", "--absolute-git-dir")) / (
+        "alpha/tmp/2026-12-09-parser"
+    )
+    review = scratch / "review"
+    scratch.mkdir(parents=True)
+    git(tree, "worktree", "add", "-q", "--detach", str(review))
+
+    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == [str(review), str(scratch)]
+    assert f"worktree {review}" not in git(repo, "worktree", "list", "--porcelain")
+    assert not scratch.exists()
+    assert all(path.is_file() for path in record)
+
+    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+
+    git(tree, "worktree", "add", "-q", "--detach", str(review))
+    stuck = review / "stuck"
+    stuck.mkdir()
+    (stuck / "file").write_text("x\n")
+    stuck.chmod(0o500)
+    try:
+        out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    finally:
+        stuck.chmod(0o700)
+    assert out.returncode == 1
+    assert f"can't remove the check tree {review}" in out.stderr
+    assert (
+        f"run `git worktree remove --force --force {review}`, then rerun "
+        f"`alpha run clean {repo} parser --scratch`" in out.stderr
+    )
+    assert all(path.is_file() for path in record)
 
 
 def record(target: Path, slug: str, stdin: str) -> subprocess.CompletedProcess[str]:
