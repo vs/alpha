@@ -160,7 +160,9 @@ untagged ruling from an older ledger is never listed.
 
 `merge3` is unchanged, its three labels defined once for it and the
 markers. In `classify`'s three-way branch (a `before` exists), when
-`merge3` reports a conflict, a new pure function
+`merge3` reports a conflict and the user's file holds no
+`<<<<<<< yours` line (a conflict an earlier update left and the user
+committed stays theirs to resolve), a new pure function
 `_resolve_insertions(text) -> tuple[str, bool]` walks the hunks between
 the exact marker lines `<<<<<<< yours`, `||||||| before`, `=======` and
 `>>>>>>> alpha`. A hunk whose `before` part is empty, whose every line

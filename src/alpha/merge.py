@@ -76,7 +76,7 @@ def classify(
     if disk == before:
         return Change(path, "change", after)
     text, conflicted = merge3(before, disk, after)
-    if conflicted:
+    if conflicted and _MARKERS[0] not in disk.splitlines():
         text, conflicted = _resolve_insertions(text)
     return Change(path, "conflict" if conflicted else "merge", text)
 

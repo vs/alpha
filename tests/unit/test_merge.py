@@ -109,6 +109,12 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
             with_list_line('  "x",'),
             with_list_line('  "x",'),
         ),
+        (
+            LIST,
+            with_list_line("  'target',"),
+            with_list_line("  'mine',"),
+            with_list_line("  'mine',\n  'target',"),
+        ),
     ]
     for base, after, disk, expected in merged:
         change = classify("x.toml", base, after=after, disk=disk)
@@ -124,6 +130,7 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
         ),
         (LIST, with_list_line("line-length = 88"), with_list_line('  "mine",')),
         (tool, tool + '"line-length" = "88"\n', tool + '"line-length" = "100"\n'),
+        (tool, tool + "'a' = 'y'\n", tool + "'a' = 'x'\n"),
         (
             '{\n  "a": 1,\n  "z": 2\n}\n',
             '{\n  "a": 1,\n  "model": "opus",\n  "z": 2\n}\n',
@@ -162,18 +169,35 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
 
 
 def test_R11_2_an_unclosed_marker_keeps_its_lines() -> None:
-    """A marker line the user left in the file opens no hunk that closes:
-    its lines stay, and the file still needs a hand merge."""
+    """A marker line in alpha's render opens no hunk that closes: its lines
+    stay, and the file still needs a hand merge."""
     stray = "<<<<<<< yours\n- a\n"
     change = classify(
         "x.toml",
         LIST,
-        after=with_list_line('  "target",'),
-        disk=with_list_line('  "mine",') + stray,
+        after=with_list_line('  "target",') + stray,
+        disk=with_list_line('  "mine",'),
     )
     assert change == Change(
         "x.toml", "conflict", with_list_line('  "mine",\n  "target",') + stray
     )
+
+
+def test_R11_2_conflict_markers_the_user_committed_stay() -> None:
+    """A conflict an earlier update left and the user committed is theirs to
+    resolve: no hunk of the file is resolved for them."""
+    keep = 'keep = [\n  "k",\n]\n'
+    leftover = keep.replace(
+        "]\n",
+        '<<<<<<< yours\n  "p",\n||||||| before\n=======\n  "q",\n>>>>>>> alpha\n]\n',
+    )
+    before = LIST + "\n" + keep
+    disk = with_list_line('  "mine",') + "\n" + leftover
+    after = with_list_line('  "target",') + "\n" + keep
+    change = classify("x.toml", before, after=after, disk=disk)
+    assert change == Change("x.toml", "conflict", merge3(before, disk, after)[0])
+    assert change is not None and change.text is not None
+    assert leftover in change.text
 
 
 def test_classify_skipped() -> None:
