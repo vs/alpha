@@ -167,7 +167,7 @@ committed stays theirs to resolve), a new pure function
 the exact marker lines `<<<<<<< yours`, `||||||| before`, `=======` and
 `>>>>>>> alpha`. A hunk whose `before` part is empty, whose every line
 on both sides is a list line (blank; one quoted string with no quote of
-its kind inside and an optional trailing comma, so a quoted key and
+its kind inside and a trailing comma, so a quoted key and
 value such as `"model": "opus",` is not one; a Markdown list item `-`,
 `*`, `+` or `1.`; or a table row starting `|`) and that isn't all blank
 becomes the yours block, then alpha's block, whole; any other hunk

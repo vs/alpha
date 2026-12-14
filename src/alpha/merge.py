@@ -82,7 +82,7 @@ def classify(
 
 
 _MARKERS = (f"<<<<<<< {_YOURS}", f"||||||| {_BEFORE}", "=======", f">>>>>>> {_ALPHA}")
-_LIST_LINE = re.compile(r"\s*$|\s*(\"[^\"]*\"|'[^']*'),?\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
+_LIST_LINE = re.compile(r"\s*$|\s*(\"[^\"]*\"|'[^']*'),\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
 
 
 def _resolve_insertions(text: str) -> tuple[str, bool]:

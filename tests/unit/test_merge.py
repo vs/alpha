@@ -129,6 +129,7 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
             "[tool.a]\nk = 1\n\n[tool.y]\nz = 2\n",
         ),
         (LIST, with_list_line("line-length = 88"), with_list_line('  "mine",')),
+        (LIST, with_list_line('  "target",'), with_list_line('  "mine"')),
         (tool, tool + '"line-length" = "88"\n', tool + '"line-length" = "100"\n'),
         (tool, tool + "'a' = 'y'\n", tool + "'a' = 'x'\n"),
         (
