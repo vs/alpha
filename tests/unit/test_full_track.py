@@ -124,6 +124,7 @@ def test_R8_3_the_builder_check_runs_concrete_claims():
         ):
             assert part in claims, part
         assert "never run" not in claims and "don't run" not in claims
+    assert '" Fix the spec for each check it reports, and for each mismatch.' in check
 
 
 def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
@@ -446,6 +447,10 @@ def test_R8_4_a_new_component_is_a_run_need():
         "a task that adds a component is a `config` line naming the component, "
         "asked at the approval"
     ) in line
+    assert (
+        "the task then builds on the component the run need added and doesn't "
+        "add it again"
+    ) in step
 
 
 def test_R8_9_plan_marks_checkpoints():
@@ -920,6 +925,12 @@ def test_R8_5_execute_commits_alpha_writes_with_a_why():
         "Autopilot queues the `decision`",
     ):
         assert part in exception, part
+    # A new component's toolchain and lockfile come from its bootstrap, which
+    # the update's commit needs: `alpha commit` skips a path that doesn't exist.
+    bootstrap = '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" bootstrap . --component <name>`'
+    update = step.index('`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update .`')
+    commit = step.index('`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`')
+    assert update < step.find(bootstrap) < commit
     assert len(_skill("execute").splitlines()) <= 150
 
 
@@ -1042,9 +1053,11 @@ def test_R8_7_a_new_components_principles_are_asked_before_the_build():
         "ask the user which of the principles its "
         "`<name> isn't in the components of these principles alpha doesn't write` "
         "note names the component joins",
+        "in one multi-select question recommending those its code will fall under",
         '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" update .`,',
         "add the component by hand to the `components` of each principle picked "
         "in `docs/alpha/principles.toml`",
+        '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" bootstrap . --component <name>`',
         '`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit . --body "<why>"`',
         "before any task",
     ]
