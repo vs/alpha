@@ -21,7 +21,7 @@ built; Task 10 what Tasks 4 and 5 built; Task 11 what Task 7 built.
 - Reports: at most 25 lines; detail in `.claude/alpha/notes/<slug>/reports/task-<N>-<role>-round-<r>.md`, `<role>` `implementer` or `reviewer`.
 - Run rules in SubagentStart: first in `additionalContext`, under 2,000 characters.
 - `bin/alpha --help` stays under its 200 ms startup budget (`tests/end-to-end/test_cli.py`).
-- Each task updates the `docs/specification.md` rows the spec's Docs section names for it, in its own commit.
+- Each task updates the `docs/specification.md` rows the spec's Docs section names for it, in the same commit as the task's change (the spec's Docs section says so).
 
 ## Review Focus
 
@@ -92,7 +92,7 @@ None.
 - Steps:
   1. Write `test_R8_11_run_clean_scratch_keeps_the_record` in `tests/integration/test_status_run.py`: the spec's F2 setup (ledger, `reports/r.md`, heartbeat, `agents/a1`, a check tree registered at `<git dir>/alpha/tmp/<slug>/review`); `bin/alpha run clean <repo> <slug> --scratch` exits 0, `git worktree list` no longer names the tree, the scratch folder is gone, the ledger, `reports/r.md`, the heartbeat and `agents/a1` exist, stdout names the tree and the scratch; run again with no scratch folder, it exits 0 and prints nothing; with a tree it can't remove (made as `test_R8_11_run_clean_names_what_it_cant_remove` makes one), stderr holds `git worktree remove --force --force` and `--scratch`, and the ledger stays. Run `uv run pytest tests/integration/test_status_run.py -k scratch_keeps`. Expected: fails, `--scratch` is unknown.
   2. Add `scratch_only` to `clean_run`: when set, only the check trees under the scratch and the scratch folder are removed; agents, heartbeat and the ledger's folder are left. Change the problem's how-to-proceed in both modes to `run git worktree remove --force --force <tree>, then rerun alpha run clean <target> <slug>` with the `--scratch` flag added when `scratch_only`.
-  3. Add `--scratch` to `run clean` in `src/alpha/cli.py` (help: `remove only the check trees and scratch, keeping the ledger, reports, heartbeat and agent records; safe while the build runs`).
+  3. Add `--scratch` to `run clean` in `src/alpha/cli.py` (help: `remove only the check trees and scratch, keeping the ledger, reports, heartbeat and agent records; run it between tasks, while no subagent checks a commit`).
   4. Run `uv run pytest tests/integration/test_status_run.py`. Expected: all pass; the existing run-clean tests' expected messages change to the new how-to-proceed.
   5. Add `--scratch` to `CLAUDE.md`'s `run clean` line and R8.11's row in `docs/specification.md`.
   6. Commit by the commit skill.
@@ -201,3 +201,25 @@ None.
   3. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py` and `mise run check:agent-config`. Expected: all pass, agnix with no error.
   4. Update R8.3, R8.4 and R8.7's rows in `docs/specification.md`.
   5. Commit by the commit skill.
+
+## As built
+
+How the build differs from the tasks above; each line's ruling is in the
+build log.
+
+- Task 4: a check tree whose remove fails after git dropped its
+  registration gets `delete <tree> by hand, then rerun` instead of the git
+  command (awaiting the user's yes, Q1).
+- Task 5: the `Disk:` value is rounded to the nearest tenth, and capped at
+  9.9 under the floor so it never reads as 10.0.
+- Task 6: the settings guard compares paths case-folded, fails closed when
+  a path can't be resolved, and covers a linked home folder.
+- Task 8: a quoted list entry merges only with its trailing comma, and a
+  conflict hunk the user already committed keeps its markers.
+- Task 10: each role runs `git worktree prune` before reusing its check
+  tree, reports an unregistered folder instead of deleting it, and the
+  disk clean waits until `Running:` names no agent but the orchestrator.
+- Task 11: a brief also repeats the run rules when the project's hooks
+  have no `run_rules` (an older kit), awaiting the user's yes (Q4).
+- Task 12: a component a run need adds is bootstrapped before its commit,
+  in `run-needs.md` and execute's Native step 3 alike.
