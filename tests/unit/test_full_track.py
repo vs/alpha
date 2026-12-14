@@ -1679,6 +1679,11 @@ def test_R8_7_the_brief_matches_the_harness():
     # The orchestrator's own commands; its subagents get the run rules.
     for text in (brief, _autopilot_mode()):
         assert "never set `run_in_background` or use `Monitor` yourself" in text
+    # The brief told the orchestrator to repeat those rules to every
+    # subagent, against `subagents.md`, which repeats them only when the
+    # hooks give none.
+    assert "Give every subagent the same rules" not in brief
+    assert "Brief every subagent as `subagents.md` says." in brief
     # A hand-back demand while a subagent or a moved command still runs
     # ends only the orchestrator's turn.
     for part in (
