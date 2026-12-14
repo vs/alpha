@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,9 @@ class Change:
     text: str | None
 
 
+_YOURS, _BEFORE, _ALPHA = "yours", "before", "alpha"
+
+
 def merge3(base: str, ours: str, theirs: str) -> tuple[str, bool]:
     """git merge-file of the three texts. The result is read back from the
     file git writes, as bytes: captured output would have its CRLFs turned
@@ -33,7 +37,7 @@ def merge3(base: str, ours: str, theirs: str) -> tuple[str, bool]:
             done = git(
                 Path(tmp),
                 "merge-file", "--diff3",
-                "-L", "yours", "-L", "before", "-L", "alpha",
+                "-L", _YOURS, "-L", _BEFORE, "-L", _ALPHA,
                 str(paths["ours"]), str(paths["base"]), str(paths["theirs"]),
             )  # fmt: skip
         except GitError as e:
@@ -72,7 +76,52 @@ def classify(
     if disk == before:
         return Change(path, "change", after)
     text, conflicted = merge3(before, disk, after)
+    if conflicted and _MARKERS[0] not in disk.splitlines():
+        text, conflicted = _resolve_insertions(text)
     return Change(path, "conflict" if conflicted else "merge", text)
+
+
+_MARKERS = (f"<<<<<<< {_YOURS}", f"||||||| {_BEFORE}", "=======", f">>>>>>> {_ALPHA}")
+_LIST_LINE = re.compile(r"\s*$|\s*(\"[^\"]*\"|'[^']*'),\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
+
+
+def _resolve_insertions(text: str) -> tuple[str, bool]:
+    """merge3's text with each hunk where both sides only inserted list
+    lines at one place replaced by the user's lines, then alpha's, and
+    whether a conflict hunk is left. Lines of any other kind keep their
+    markers: two keys or two TOML tables side by side break the file."""
+    out: list[str] = []
+    hunk: list[str] = []
+    parts: list[list[str]] = []
+    left = False
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip("\r\n")
+        if not parts:
+            if bare == _MARKERS[0]:
+                hunk, parts = [line], [[]]
+            else:
+                out.append(line)
+            continue
+        hunk.append(line)
+        if bare == _MARKERS[len(parts)]:
+            if len(parts) < 3:
+                parts.append([])
+                continue
+            yours, base, alpha = parts
+            inserted = yours + alpha
+            if (
+                not base
+                and all(_LIST_LINE.match(x.rstrip("\r\n")) for x in inserted)
+                and any(x.strip() for x in inserted)
+            ):
+                out += inserted
+            else:
+                out += hunk
+                left = True
+            parts = []
+        else:
+            parts[-1].append(line)
+    return "".join(out + hunk if parts else out), left or bool(parts)
 
 
 def union_lines(disk: str, alpha: str, header: str = "# alpha") -> str:

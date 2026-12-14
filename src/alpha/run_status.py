@@ -1,6 +1,8 @@
 """The state of a full-track build, read from its ledger in whichever worktree
 holds it: what `alpha status --run` prints."""
 
+import contextlib
+import os
 import re
 import shutil
 import time
@@ -17,25 +19,76 @@ AGENTS = f"{NOTES}/agents"
 # 180 s runs on with no hook event, so a healthy run can read `stopped`;
 # the launcher's resume message makes that harmless.
 STOPPED_AFTER = 20 * 60
+DISK_FLOOR = 10 * 2**30
 
 _TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
-_COMPLETE = re.compile(r"^(?:- )?Task (R?\d+): complete\b", re.M)
+_STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
+_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): complete\b", re.M)
 _COMPLETE_HEAD = re.compile(
-    r"^(?:- )?Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b", re.M
+    rf"^(?:- )?{_STAMP}Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
+    re.M,
 )
-_BLOCKED = re.compile(r"^(?:- )?Task (R?\d+): blocked — (.*)$", re.M)
-_QUESTION = re.compile(r"^(?:- )?(Q(\d+): .*)$", re.M)
-_ANSWERED = re.compile(r"^(?:- )?Q(\d+): answered\b", re.M)
-_AMENDED = re.compile(r"^(?:- )?Q(\d+) amended: (.*)$", re.M)
-_RULING = re.compile(r"^(?:- )?Task (R?\d+): Ruling: (.*)$", re.M)
-_SPEC_COST = re.compile(
-    r"\b[FR]\d+(\.\d+)?\b|\bspec(ification)?\b|\bowner\b|\bthe user\b", re.I
+_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): blocked — (.*)$", re.M)
+_QUESTION = re.compile(rf"^(?:- )?{_STAMP}(Q(\d+): .*)$", re.M)
+_ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
+_AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
+_RULING = re.compile(
+    rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling (\d+) "
+    r"\[(product|build) (none|low|medium|high)\]: (.*)$",
+    re.M,
 )
-_RUN = re.compile(r"^(?:- )?Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+_COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
+_COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
+CLASSES = ("high", "medium", "low", "none")
+_RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+
+_RULING_START = re.compile(r"Task R?\d+: Ruling\b")
+_RULING_IN = re.compile(
+    r"Task (R?\d+): Ruling (\[(?:product|build) (?:none|low|medium|high)\]: "
+    r".+ — .+ — .+)"
+)
+_RULING_FORM = (
+    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
+    "<scope> product or build, <class> none, low, medium or high, and no number "
+    "(record numbers it)"
+)
+_CHECKED = (
+    (
+        re.compile(r"Task R?\d+: Delta\b"),
+        re.compile(r'Task R?\d+: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
+        '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+        "both texts in double quotes",
+    ),
+    (
+        re.compile(r"Q\d+: (?!answered\b)"),
+        re.compile(r"Q\d+: .+ — provisional: .+ — affects: .+"),
+        "`Q<n>: <task>: <kind>: <question> — provisional: <what the build does "
+        "meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
+        "before: … — after: …`, then ` — covers: Task <N> ruling <k>, …` for the "
+        "product rulings it asks about",
+    ),
+)
+_UNCHECKED = re.compile(
+    r"Task R?\d+: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
+    r"|Q\d+ amended: |Q\d+: answered\b"
+    r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
+    r"|Final:|Pre-flight:|Run: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
+)
+_FORMS = (
+    "`Task <N>: complete (commits <base>..<head>, tests: …)`, "
+    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
+    '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+    "`Task <N>: blocked|denied|paused|orchestrator fix — …`, "
+    "`Q<n>: <task>: <kind>: <question> — provisional: … — affects: …`, "
+    "`Q<n> amended: …`, `Q<n>: answered — … — kept|rework`, "
+    "`Checkpoint after Task <N>: …`, `Checkpoint review after Task <N>: complete`, "
+    "`Final: …`, `Pre-flight: …`, `Run: interrupted — …`, `Run: resumed`, "
+    "`Run need: added …`"
+)
 
 
 class RunError(Exception):
-    """No ledger to report on."""
+    """No ledger to report on, or a line it can't record."""
 
 
 @dataclass(frozen=True)
@@ -44,7 +97,7 @@ class Ledger:
     complete: frozenset[str]
     blocked: dict[str, str]  # only the tasks blocked now
     questions: list[str]  # the open ones, as written or as last amended
-    spec_rulings: list[str]  # cost touches the spec, no later question quotes it
+    user_rulings: list[str]  # product rulings no question covers, costliest first
     interrupted: str | None  # the step, when the last Run: line says interrupted
 
 
@@ -69,21 +122,20 @@ class Run:
     running: list[tuple[str, float]]  # agent type, start time; newest first
     task_start: tuple[str, float] | None  # what the current task's age counts from
     scratch: Path | None
+    free_disk: int | None  # bytes free on the worktree's filesystem
 
 
 def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
     task's `complete` line ends its block, and an answer ends every block,
     since the resumed run writes a fresh `blocked` line for a task still
-    blocked. A ruling `<what> — <why> — <cost>` whose cost touches the spec
-    waits for the user until a later question quotes its what, which may
-    hold ` — ` itself: a quote of any leading run of its parts clears it."""
+    blocked. A `product` ruling waits for the user until the `covers:`
+    clause of a question, or of an amended one, names it."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
     runs = _RUN.findall(text)
     blocked: dict[str, str] = {}
-    rulings: list[tuple[list[str], str]] = []
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
@@ -91,19 +143,19 @@ def read_ledger(text: str) -> Ledger:
             blocked[block[1]] = block[2]
         elif _ANSWERED.match(line):
             blocked.clear()
-        if ruling := _RULING.match(line):
-            parts = ruling[2].split(" — ")
-            if len(parts) >= 3 and _SPEC_COST.search(parts[-1]):
-                rulings.append((parts, f"Task {ruling[1]}: Ruling: {ruling[2]}"))
-        elif _QUESTION.match(line) or _AMENDED.match(line):
-            rulings = [
-                (parts, r)
-                for parts, r in rulings
-                if not any(
-                    f'"{" — ".join(parts[:k])}"' in line
-                    for k in range(1, len(parts) - 1)
-                )
-            ]
+    covered = {
+        ruling
+        for clause in _COVERS.findall(text)
+        for ruling in _COVERED.findall(clause)
+    }
+    rulings = sorted(
+        (
+            (CLASSES.index(cost), f"Task {task}: Ruling {k} [product {cost}]: {rest}")
+            for task, k, scope, cost, rest in _RULING.findall(text)
+            if scope == "product" and (task, k) not in covered
+        ),
+        key=lambda ruling: ruling[0],
+    )
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
@@ -115,10 +167,41 @@ def read_ledger(text: str) -> Ledger:
             for line, n in _QUESTION.findall(text)
             if n not in answered
         ],
-        spec_rulings=[r for _, r in rulings],
+        user_rulings=[line for _, line in rulings],
         interrupted=(runs[-1][1] or "a step it didn't name")
         if runs and runs[-1][0] == "interrupted"
         else None,
+    )
+
+
+def stamp(now: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now))
+
+
+def check_line(line: str, ledger_text: str) -> str:
+    """The line as the ledger stores it, unstamped: one of the forms status
+    reads, a ruling numbered one more than its task's last in `ledger_text`."""
+    refused = f"Nothing recorded: `{line}`"
+    if _RULING_START.match(line):
+        ruling = _RULING_IN.fullmatch(line)
+        if ruling is None:
+            raise RunError(f"{refused} isn't a ruling. Write it as {_RULING_FORM}.")
+        task, rest = ruling.groups()
+        last = max(
+            (int(k) for t, k, *_ in _RULING.findall(ledger_text) if t == task),
+            default=0,
+        )
+        return f"Task {task}: Ruling {last + 1} {rest}"
+    for start, form, expected in _CHECKED:
+        if start.match(line):
+            if not form.fullmatch(line):
+                raise RunError(f"{refused} isn't of its form. Write it as {expected}.")
+            return line
+    if _UNCHECKED.match(line):
+        return line
+    raise RunError(
+        f"{refused} is no ledger line. Write it without a time stamp (record "
+        f"adds it) in one of these forms, <N> a task number or R<m>: {_FORMS}."
     )
 
 
@@ -144,12 +227,27 @@ def _state(run: Run, now: float) -> str:
     return f"stopped, no activity for {_age(quiet)}"
 
 
+def _disk(run: Run) -> str:
+    if run.free_disk is None:
+        return "Disk: unknown"
+    gib = round(run.free_disk / 2**30, 1)
+    floor = DISK_FLOOR // 2**30
+    if run.free_disk >= DISK_FLOOR:
+        return f"Disk: {gib:.1f} GiB free"
+    return (
+        f"Disk: {min(gib, floor - 0.1):.1f} GiB free, under the {floor} GiB "
+        f"floor: run alpha run clean {run.worktree} {run.slug} --scratch "
+        "between tasks"
+    )
+
+
 def describe(run: Run, now: float) -> str:
     ledger = run.ledger
     lines = [
         f"Run: {run.slug}",
         f"Worktree: {run.worktree} (branch {run.branch})",
         f"Scratch: {run.scratch}/" if run.scratch else "Scratch: unknown",
+        _disk(run),
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
     if run.tasks is None:
@@ -199,9 +297,9 @@ def describe(run: Run, now: float) -> str:
     if ledger.questions:
         lines.append(f"Open questions: {len(ledger.questions)}")
         lines += [f"  {q}" for q in ledger.questions]
-    if ledger.spec_rulings:
-        lines.append(f"Rulings for the user: {len(ledger.spec_rulings)}")
-        lines += [f"  {r}" for r in ledger.spec_rulings]
+    if ledger.user_rulings:
+        lines.append(f"Rulings for the user: {len(ledger.user_rulings)}")
+        lines += [f"  {r}" for r in ledger.user_rulings]
     if ledger.blocked:
         lines.append(f"Blocked: {len(ledger.blocked)}")
         lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]
@@ -273,11 +371,27 @@ def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | 
     return (label, float(when)) if when else None
 
 
+def _free_disk(tree: Path) -> int | None:
+    try:
+        return shutil.disk_usage(tree).free
+    except OSError:
+        return None
+
+
 def _edits(tree: Path) -> list[float]:
     """When each uncommitted file in the worktree last changed."""
     out = git_output(tree, "status", "--porcelain", "-z", "-uall") or ""
     times = [_mtime(tree / entry[3:]) for entry in out.split("\0") if len(entry) > 3]
     return [t for t in times if t is not None]
+
+
+def _ledger_text(path: Path) -> str:
+    text = _read(path)
+    if text is None:
+        raise RunError(
+            f"{path} can't be read as text. Check its permissions, then retry."
+        )
+    return text
 
 
 def _ledgers(target: Path, slug: str | None) -> list[tuple[Path, Path, str]]:
@@ -295,8 +409,10 @@ def _ledgers(target: Path, slug: str | None) -> list[tuple[Path, Path, str]]:
         named = f" for {slug}" if slug else ""
         raise RunError(
             f"No build ledger{named} in {NOTES}/ of any worktree `git worktree "
-            f"list` names from {target}. Start a build with /alpha:execute or "
-            "/alpha:autopilot, or name the folder of one that is running."
+            f"list` names from {target}. A ledger is {NOTES}/<slug>/progress.md, "
+            "its first line # Ledger: <plan path>. Start a build with "
+            "/alpha:execute or /alpha:autopilot, or name the folder of one that "
+            "is running."
         )
     return found
 
@@ -305,11 +421,7 @@ def find_run(target: Path, slug: str | None) -> Run:
     """The newest of the ledgers `slug` matches."""
     found = _ledgers(target, slug)
     ledger_path, tree, branch = max(found, key=lambda f: _mtime(f[0]) or 0.0)
-    text = _read(ledger_path)
-    if text is None:
-        raise RunError(
-            f"{ledger_path} can't be read as text. Check its permissions, then retry."
-        )
+    text = _ledger_text(ledger_path)
     ledger = read_ledger(text)
     plan_text = _read(tree / ledger.plan) if ledger.plan else None
     beat = _mtime(tree / HEARTBEAT)
@@ -330,6 +442,7 @@ def find_run(target: Path, slug: str | None) -> Run:
         running=_running(tree),
         task_start=_task_start(tree, text, ledger.plan),
         scratch=scratch_dir(tree, ledger_path.parent.name),
+        free_disk=_free_disk(tree),
     )
 
 
@@ -346,10 +459,29 @@ def _one_ledger(target: Path, slug: str) -> tuple[Path, Path]:
         folders = ", ".join(str(ledger.parent) for ledger, _, _ in matches)
         raise RunError(
             f"{len(matches)} build ledgers match {slug}: {folders}. Pass the full "
-            "folder name of the one to clean."
+            "folder name of the run."
         )
     ledger, tree, _ = matches[0]
     return ledger, tree
+
+
+def record_line(target: Path, slug: str, line: str, now: float) -> str:
+    """Append `line`, checked and stamped, to the ledger of the run `slug`
+    names, and move the heartbeat as the hooks do: its time, never its text."""
+    ledger, tree = _one_ledger(target, slug)
+    text = _ledger_text(ledger)
+    stored = f"{stamp(now)} {check_line(line, text)}"
+    try:
+        with ledger.open("a", encoding="utf-8") as out:
+            out.write(("" if text.endswith("\n") else "\n") + stored + "\n")
+    except OSError as e:
+        raise RunError(
+            f"Can't append to {ledger}: {e.strerror or e}. Check its permissions "
+            "and free space, then retry."
+        ) from None
+    with contextlib.suppress(OSError):
+        os.utime(tree / HEARTBEAT, (now, now))
+    return stored
 
 
 def _remove(path: Path) -> OSError | None:
@@ -363,16 +495,21 @@ def _remove(path: Path) -> OSError | None:
     return None
 
 
-def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
+def clean_run(
+    target: Path, slug: str, scratch_only: bool = False
+) -> tuple[list[Path], list[str]]:
     """Remove a finished build's check trees, scratch and ledger folder, and
     the worktree's agent records and heartbeat when no other ledger there
     owns them; return what it removed and what it couldn't. The scratch
     stays while a check tree in it does, and the ledger while anything does,
     so a rerun finds the run. Every other note, the worktree and its branch
-    stay."""
+    stay. `scratch_only` removes only the check trees and the scratch, so a
+    running build keeps its record."""
     ledger, tree = _one_ledger(target, slug)
     scratch = scratch_dir(tree, ledger.parent.name)
-    rerun = f"remove it by hand, then rerun `alpha run clean {target} {slug}`"
+    flag = " --scratch" if scratch_only else ""
+    again = f"rerun `alpha run clean {target} {slug}{flag}`"
+    rerun = f"remove it by hand, then {again}"
     removed: list[Path] = []
     problems: list[str] = []
     if scratch is not None:
@@ -383,14 +520,22 @@ def clean_run(target: Path, slug: str) -> tuple[list[Path], list[str]]:
             done = git(tree, "worktree", "remove", "--force", "--force", str(check))
             if done.returncode == 0:
                 removed.append(check)
+                continue
+            why = done.stderr.strip()
+            if check in (listed for listed, _ in _worktrees(tree)):
+                fix = f"{why}; run `git worktree remove --force --force {check}`"
             else:
-                why = done.stderr.strip()
-                problems.append(f"can't remove the check tree {check}: {why}; {rerun}")
+                fix = (
+                    "git dropped its registration but couldn't delete its files "
+                    f"({why}); fix that and delete {check} by hand"
+                )
+            problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
-    paths = [] if others else [tree / AGENTS, tree / HEARTBEAT]
+    shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
+    paths = [] if scratch_only else [*shared, ledger.parent]
     if scratch is not None and not problems:
         paths.insert(0, scratch)
-    for path in [*paths, ledger.parent]:
+    for path in paths:
         if path == ledger.parent and problems:
             break
         if not path.exists():

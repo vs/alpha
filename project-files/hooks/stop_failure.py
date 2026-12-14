@@ -10,14 +10,17 @@ import contextlib
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
-GIT_TIMEOUT = 10
 RESETS = re.compile(r"\bresets\b([^·\n]*)")
+# The stamp is alpha.run_status's _STAMP: the hooks run without the alpha
+# package.
+RUN_LINE = re.compile(r"^(?:- )?(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?(Run: .*)$", re.M)
 
 
 def field(inp: dict[str, Any], key: str) -> str:
@@ -31,7 +34,7 @@ def worktrees(root: Path) -> list[Path]:
         cwd=root,
         capture_output=True,
         text=True,
-        timeout=GIT_TIMEOUT,
+        timeout=_common.GIT_TIMEOUT,
         check=False,
     )
     if proc.returncode != 0:
@@ -60,11 +63,7 @@ def interrupted_line(inp: dict[str, Any]) -> str:
 
 
 def already_interrupted(ledger: str) -> bool:
-    runs = [
-        line.removeprefix("- ")
-        for line in ledger.splitlines()
-        if line.removeprefix("- ").startswith("Run: ")
-    ]
+    runs = RUN_LINE.findall(ledger)
     return bool(runs) and runs[-1].startswith("Run: interrupted")
 
 
@@ -88,7 +87,8 @@ def record(inp: dict[str, Any]) -> None:
         return
     gap = "" if not text or text.endswith("\n") else "\n"
     with ledger.open("a", encoding="utf-8") as f:
-        f.write(f"{gap}{interrupted_line(inp)}\n")
+        stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime())
+        f.write(f"{gap}{stamp} {interrupted_line(inp)}\n")
 
 
 def main() -> None:

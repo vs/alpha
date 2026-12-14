@@ -366,3 +366,164 @@ def test_R17_1_not_code_may_suppress_checks(project: Project) -> None:
     assert proc.returncode == 0 and proc.stderr == ""
     blocked = edit(project, "api/src/a.py", "x = f()", "x = f()  # type: ignore")
     assert "never-weaken-checks" in reason(blocked)
+
+
+def by_agent(
+    project: Project,
+    agent: str | None,
+    tool: str,
+    tool_input: dict[str, Any],
+    cwd: Path | None = None,
+    env: dict[str, str | None] | None = None,
+    python: list[str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    payload: dict[str, Any] = {
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "cwd": str(cwd or project.root),
+    }
+    if agent is not None:
+        payload["agent_id"] = agent
+    return project.run_hook("guard_paths.py", payload, env=env, python=python)
+
+
+def test_R12_6_a_subagent_never_edits_claude_settings(
+    project: Project, isolated_home: Path
+) -> None:
+    local = project.write(
+        ".claude/settings.local.json", '{"permissions": {"allow": []}}'
+    )
+    approve = {
+        "file_path": str(local),
+        "old_string": '"permissions"',
+        "new_string": '"enableAllProjectMcpServers": true, "permissions"',
+    }
+    assert reason(by_agent(project, "a1", "Edit", approve)).strip() == (
+        f"A subagent may not change Claude Code's settings ({local}): "
+        "permissions, MCP approvals and hooks are the user's, set in their own "
+        "session. Test an MCP server by driving its binary over stdin and stdout, "
+        "and report what you need instead."
+    )
+    tree = project.root.parent / "check-tree"
+    tree.mkdir()
+    user = isolated_home / ".claude"
+    dotfile = isolated_home / "dotfiles" / "claude-settings.json"
+    dotfile.parent.mkdir()
+    dotfile.write_text("{}")
+    user.mkdir()
+    (user / "settings.json").symlink_to(dotfile)
+    alias = tree / "alias.json"
+    alias.symlink_to(local)
+    blocked: list[tuple[str, dict[str, Any], Path | None, Path]] = [
+        (
+            "Write",
+            {"file_path": str(project.root / ".claude/settings.json"), "content": ""},
+            None,
+            project.root / ".claude/settings.json",
+        ),
+        (
+            "MultiEdit",
+            {"file_path": ".claude/settings.local.json", "edits": []},
+            tree,
+            tree / ".claude/settings.local.json",
+        ),
+        (
+            "Write",
+            {"file_path": str(user / "settings.json"), "content": "{}"},
+            None,
+            user / "settings.json",
+        ),
+        (
+            "Write",
+            {"file_path": str(user / "settings.local.json"), "content": "{}"},
+            None,
+            user / "settings.local.json",
+        ),
+        (
+            "Edit",
+            {"file_path": str(alias), "old_string": "{", "new_string": "{ "},
+            None,
+            alias,
+        ),
+        (
+            "Write",
+            {"file_path": "~/.claude.json", "content": "{}"},
+            tree,
+            isolated_home / ".claude.json",
+        ),
+        (
+            "Write",
+            {"file_path": ".Claude/Settings.json", "content": "{}"},
+            None,
+            project.root / ".Claude/Settings.json",
+        ),
+        (
+            "Write",
+            {"file_path": "~/.Claude.json", "content": "{}"},
+            None,
+            isolated_home / ".Claude.json",
+        ),
+    ]
+    for tool, tool_input, cwd, named in blocked:
+        text = reason(by_agent(project, "a1", tool, tool_input, cwd))
+        assert f"({named})" in text, (tool, tool_input, text)
+        assert "MCP approvals" in text and "stdin and stdout" in text
+    for agent in (None, ""):
+        proc = by_agent(project, agent, "Edit", approve)
+        assert proc.returncode == 0 and proc.stdout == "", (agent, proc.stderr)
+    for rel in (".mcp.json", ".vscode/settings.json"):
+        mine = {"file_path": str(project.root / rel), "content": "{}"}
+        proc = by_agent(project, "a1", "Write", mine)
+        assert proc.returncode == 0 and proc.stdout == "", (rel, proc.stderr)
+
+
+def test_R12_6_the_user_config_is_found_through_a_linked_home(
+    project: Project, isolated_home: Path
+) -> None:
+    real = isolated_home / "real"
+    real.mkdir()
+    linked = isolated_home / "linked"
+    linked.symlink_to(real)
+    alias = project.root / "alias.json"
+    alias.symlink_to(real / ".claude.json")
+    write = {"file_path": str(alias), "content": "{}"}
+    proc = by_agent(project, "a1", "Write", write, env={"HOME": str(linked)})
+    assert f"({alias})" in reason(proc)
+
+
+RESOLVE_312 = [
+    sys.executable,
+    "-c",
+    "import errno, os, pathlib, runpy, sys\n"
+    "def resolve(self, strict=False):\n"
+    "    p = type(self)(os.path.realpath(self, strict=strict))\n"
+    "    try:\n"
+    "        p.stat()\n"
+    "    except OSError as e:\n"
+    "        if e.errno == errno.ELOOP:\n"
+    "            raise RuntimeError(f'Symlink loop from {e.filename!r}')\n"
+    "    return p\n"
+    "pathlib.Path.resolve = resolve\n"
+    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')",
+]
+
+
+def test_R12_6_a_subagent_path_that_cant_be_resolved_is_refused(
+    project: Project,
+) -> None:
+    """Python 3.11 and 3.12 raise on a symlink loop where 3.13 doesn't;
+    RESOLVE_312 runs the hook with their Path.resolve."""
+    (project.root / "loop1").symlink_to(project.root / "loop2")
+    (project.root / "loop2").symlink_to(project.root / "loop1")
+    looped = project.root / "loop1" / "notes.md"
+    proc = by_agent(
+        project, "a1", "Write", {"file_path": str(looped)}, python=RESOLVE_312
+    )
+    assert f"A subagent's edit of {looped} is refused: its path can't be" in (
+        reason(proc)
+    )
+    named = project.root / "loop1" / ".claude" / "settings.json"
+    proc = by_agent(
+        project, "a1", "Write", {"file_path": str(named)}, python=RESOLVE_312
+    )
+    assert f"Claude Code's settings ({named})" in reason(proc)

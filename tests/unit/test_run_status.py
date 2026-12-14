@@ -3,7 +3,18 @@
 from dataclasses import replace
 from pathlib import Path
 
-from alpha.run_status import Commit, Run, describe, plan_tasks, read_ledger
+import pytest
+
+from alpha.run_status import (
+    Commit,
+    Run,
+    RunError,
+    check_line,
+    describe,
+    plan_tasks,
+    read_ledger,
+    stamp,
+)
 
 LEDGER = """# Ledger: docs/alpha/features/2026-12-09-parser/plan.md
 Pre-flight: no shared interfaces
@@ -47,6 +58,7 @@ RUN = Run(
     running=[],
     task_start=None,
     scratch=Path("/repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser"),
+    free_disk=int(24.1 * 2**30),
 )
 
 
@@ -60,6 +72,44 @@ def test_R8_11_the_ledger_names_what_is_done_blocked_and_open():
     ]
     assert ledger.interrupted == "Task 4 step 2"
     assert RESUMED.interrupted is None
+
+
+def test_R8_11_stamped_lines_read_as_unstamped():
+    """`alpha run record` stamps each line; ledgers from before it, and the
+    build log's list items, carry none."""
+    plain = LEDGER + (
+        "Q2 amended: Task 3: decision: retry on 503 twice? — provisional: once\n"
+        "Task 4: Ruling 1 [product medium]: rest states are idle — F7 is silent — "
+        "the owner may differ\n"
+        "Task 4: Ruling 2 [product low]: idle shows a dash — F7 is silent — "
+        "a relabel\n"
+        "Q3: Task 4: confirmation: a dash? — provisional: a dash — affects: Task 4 "
+        "— covers: Task 4 ruling 2\n"
+        "- Task 4: blocked — the snapshot differs\n"
+    )
+    first, *rest = plain.splitlines()
+    at = "2026-12-13T10:22Z "
+    stamped = [
+        f"- {at}{line[2:]}" if line.startswith("- ") else at + line for line in rest
+    ]
+    expected = read_ledger(plain)
+    assert expected.complete == frozenset({"1", "2"})
+    assert expected.blocked == {
+        "3": "the fake server never answers",
+        "4": "the snapshot differs",
+    }
+    assert expected.questions == [
+        "Q2: Task 3: decision: retry on 503 twice? — provisional: once",
+        "Q3: Task 4: confirmation: a dash? — provisional: a dash — affects: Task 4 "
+        "— covers: Task 4 ruling 2",
+    ]
+    assert expected.interrupted == "Task 4 step 2"
+    assert len(expected.user_rulings) == 1
+    assert read_ledger("\n".join([first, *stamped]) + "\n") == expected
+    mixed = [stamped[k] if k % 2 else line for k, line in enumerate(rest)]
+    assert read_ledger("\n".join([first, *mixed]) + "\n") == expected
+    resumed = read_ledger("\n".join([first, *stamped, at + "Run: resumed"]))
+    assert resumed.interrupted is None
 
 
 def test_R8_11_plan_tasks_include_rework_tasks():
@@ -77,6 +127,7 @@ def test_R8_11_a_run_with_recent_activity_is_live():
         "Run: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
         "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/",
+        "Disk: 24.1 GiB free",
         "Plan: docs/alpha/features/2026-12-09-parser/plan.md",
         "Tasks: 2 of 4 complete, 1 blocked",
         "Rework: 0 of 1 complete",
@@ -127,6 +178,27 @@ def test_R8_11_status_names_the_running_agents_and_the_tasks_age():
     lines = describe(replace(RUN, scratch=None), NOW).splitlines()
     assert "Current: Task 4: CLI" in lines
     assert "Scratch: unknown" in lines
+
+
+def test_R8_11_status_names_the_free_disk_and_the_floor():
+    """A long build's check trees can fill the disk: under 10 GiB free the
+    status says so and names the clean that frees it between tasks."""
+    lines = describe(replace(RUN, free_disk=int(24.1 * 2**30)), NOW).splitlines()
+    scratch = lines.index(
+        "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/"
+    )
+    assert lines[scratch + 1] == "Disk: 24.1 GiB free"
+    lines = describe(replace(RUN, free_disk=int(8.2 * 2**30)), NOW).splitlines()
+    assert lines[scratch + 1] == (
+        "Disk: 8.2 GiB free, under the 10 GiB floor: run alpha run clean "
+        "/repo/.claude/worktrees/parser 2026-12-09-parser --scratch between tasks"
+    )
+    lines = describe(replace(RUN, free_disk=10 * 2**30 - 1), NOW).splitlines()
+    assert lines[scratch + 1].startswith("Disk: 9.9 GiB free, under the 10 GiB floor: ")
+    lines = describe(replace(RUN, free_disk=10 * 2**30), NOW).splitlines()
+    assert lines[scratch + 1] == "Disk: 10.0 GiB free"
+    lines = describe(replace(RUN, free_disk=None), NOW).splitlines()
+    assert lines[scratch + 1] == "Disk: unknown"
 
 
 def test_R8_11_a_run_quiet_for_20_minutes_is_stopped():
@@ -231,83 +303,87 @@ def test_R8_11_rework_tasks_counted_apart():
     assert not any(line.startswith("Rework:") for line in plain), plain
 
 
-SPEC_RULINGS = (
+F7_RULINGS = (
     "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
-    "Q1: Task 2: decision: retry on 503? — provisional: no retry — affects: Task 2\n"
-    "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
-    "the owner may read it otherwise\n"
-    "Task 4: Ruling: one error type — the spec names one — none\n"
-    "Task 5: Ruling: kept the old flag\n"
-    "Task 4: blocked — the fake server never answers\n"
+    "Task 3: Ruling 1 [product high]: exit_code goes in structuredContent — "
+    "the spec names no field — a client reads another\n"
+    "Task 4: Ruling 1 [product low]: a list keeps two cursors — simpler paging — "
+    "a reorder later\n"
+    "Task 4: Ruling 2 [build high]: one parse error type — the spec names one — "
+    "a rename\n"
+    "Task 5: Ruling: kept the old flag — x — the user\n"
 )
 
 
-def test_R8_11_rulings_that_touch_the_spec_are_listed_until_asked():
-    ledger = read_ledger(SPEC_RULINGS)
-    ruling = (
-        "Task 3: Ruling: rest states are idle and done — F7 doesn't name them — "
-        "the owner may read it otherwise"
+def test_R8_11_product_rulings_are_listed_until_covered():
+    """Only a `product` ruling waits for the user, costliest class first,
+    until a question's `covers:` clause names it; an untagged ruling from
+    an older ledger never does."""
+    high = (
+        "Task 3: Ruling 1 [product high]: exit_code goes in structuredContent — "
+        "the spec names no field — a client reads another"
     )
-    assert ledger.spec_rulings == [ruling]
+    low = (
+        "Task 4: Ruling 1 [product low]: a list keeps two cursors — simpler "
+        "paging — a reorder later"
+    )
+    assert read_ledger(F7_RULINGS).user_rulings == [high, low]
+    question = (
+        "Q1: Task 2: decision: retry on 503? — provisional: no retry — affects: Task 2"
+    )
+    ledger = read_ledger(
+        F7_RULINGS + f"{question}\nTask 4: blocked — the fake server never answers\n"
+    )
     lines = describe(replace(RUN, ledger=ledger), NOW).splitlines()
-    assert lines[-6:] == [
+    assert lines[-7:] == [
         "Open questions: 1",
-        "  Q1: Task 2: decision: retry on 503? — provisional: no retry — "
-        "affects: Task 2",
-        "Rulings for the user: 1",
-        f"  {ruling}",
+        f"  {question}",
+        "Rulings for the user: 2",
+        f"  {high}",
+        f"  {low}",
         "Blocked: 1",
         "  Task 4: the fake server never answers",
     ]
+    head, *rest = F7_RULINGS.splitlines()
+    reordered = "\n".join([head, *reversed(rest)]) + "\n"
+    assert read_ledger(reordered).user_rulings == [high, low]
 
-    unquoted = SPEC_RULINGS + (
-        "Q2: Task 3: confirmation: rest states are idle and done? — "
-        "provisional: yes — affects: Task 3\n"
+    one_question = F7_RULINGS + (
+        "Q2: Task 3: confirmation: ok? — provisional: as built — affects: Task 3 "
+        "— covers: Task 3 ruling 1, Task 4 ruling 1\n"
     )
-    assert read_ledger(unquoted).spec_rulings == [ruling]
-    asked = read_ledger(
-        unquoted + 'Q3: Task 3: confirmation: are rest states "rest states are '
-        'idle and done"? — provisional: yes — affects: Task 3\n'
-    )
-    assert asked.spec_rulings == []
+    asked = read_ledger(one_question)
+    assert asked.user_rulings == []
     lines = describe(replace(RUN, ledger=asked), NOW).splitlines()
     assert not any(line.startswith("Rulings for the user:") for line in lines)
+
+    partly = read_ledger(
+        F7_RULINGS + "Q2: Task 3: confirmation: ok? — provisional: as built — "
+        "affects: Task 3 — covers: Task 3 ruling 1\n"
+    )
+    assert partly.user_rulings == [low]
+    not_a_question = F7_RULINGS + (
+        "Task 4: blocked — the fake server never answers — covers: Task 4 ruling 1\n"
+    )
+    assert read_ledger(not_a_question).user_rulings == [high, low]
     amended = read_ledger(
-        SPEC_RULINGS + "Q1 amended: Task 2: decision: retry on 503, and are rest "
-        'states "rest states are idle and done"? — provisional: no retry, yes\n'
+        F7_RULINGS + "Q2: Task 3: confirmation: ok? — provisional: as built — "
+        "affects: Task 3 — covers: Task 3 ruling 1\n"
+        "Q2 amended: Task 4: confirmation: ok? — provisional: as built — "
+        "affects: Task 4 — covers: Task 4 ruling 1\n"
     )
-    assert amended.spec_rulings == []
+    assert amended.user_rulings == []
 
-    costs = read_ledger(
-        "Task 1: Ruling: a — b — the spec says c\n"
-        "Task 2: Ruling: d — e — the user may want f\n"
+    rework = (
+        "Task R1: Ruling 1 [product medium]: retry twice — Q2's answer — "
+        "a slower client\n"
     )
-    assert costs.spec_rulings == [
-        "Task 1: Ruling: a — b — the spec says c",
-        "Task 2: Ruling: d — e — the user may want f",
-    ]
-
-
-def test_R8_11_a_ruling_whose_what_holds_a_dash_is_cleared_by_its_quote():
-    ruling = (
-        "Task 9: Ruling: retry once — then give up — F7 is silent — "
-        "the owner may differ"
+    assert read_ledger(rework).user_rulings == [rework.strip()]
+    covered = rework + (
+        "Q3: Task R1: confirmation: twice? — provisional: twice — affects: Task R1 "
+        "— covers: Task R1 ruling 1\n"
     )
-    assert read_ledger(ruling + "\n").spec_rulings == [ruling]
-    asked = read_ledger(
-        ruling + '\nQ3: Task 9: deviation: "retry once — then give up"? — '
-        "provisional: retry once — affects: Task 9\n"
-    )
-    assert asked.spec_rulings == []
-
-
-def test_R8_11_a_ruling_without_a_cost_is_never_listed():
-    ledger = read_ledger(
-        "Task 6: Ruling: the spec — F2\n"
-        "Task 7: Ruling: owner\n"
-        "- Task 8: Ruling: what — why — F9 changes\n"
-    )
-    assert ledger.spec_rulings == ["Task 8: Ruling: what — why — F9 changes"]
+    assert read_ledger(covered).user_rulings == []
 
 
 def test_R8_11_an_amended_question_replaces_its_text():
@@ -323,6 +399,82 @@ def test_R8_11_an_amended_question_replaces_its_text():
     ]
     answered = read_ledger(asked + "Q7: answered — Retry twice — kept\n")
     assert answered.questions == ["Q8: Task 6: decision: log it? — provisional: yes"]
+
+
+RECORDED = (
+    "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
+    "2026-12-13T09:00Z Task 3: Ruling 1 [build low]: a — b — c\n"
+    "Task 3: Ruling 2 [product high]: d — e — f\n"
+    "Task 1: Ruling 1 [build none]: g — h — i\n"
+)
+
+
+def test_R8_11_run_record_refuses_a_line_of_no_known_form():
+    """Every line `alpha run record` stores has a form status can read; a
+    ruling gets the next number of its task, a rework task's apart."""
+    assert stamp(1765621320.0) == "2025-12-13T10:22Z"
+    ruling = "[build low]: one parse error — the spec doesn't name two — a rename"
+    assert check_line(f"Task 3: Ruling {ruling}", RECORDED) == (
+        f"Task 3: Ruling 3 {ruling}"
+    )
+    assert check_line(f"Task 4: Ruling {ruling}", RECORDED) == (
+        f"Task 4: Ruling 1 {ruling}"
+    )
+    assert check_line(
+        "Task R1: Ruling [product medium]: x — y — z",
+        "# Ledger: p\nTask 1: Ruling 1 [build low]: a — b — c\n",
+    ) == ("Task R1: Ruling 1 [product medium]: x — y — z")
+    for line in (
+        "Task 3: complete (commits a1b2c3d..e4f5a6b, tests: pytest → 12 passed)",
+        "Task R2: complete (commits a1..b2, tests: pytest → 3 passed)",
+        'Task 3: Delta: spec F2: "exits 2" -> "exits 1"',
+        'Task 3: Delta: plan Task 4 Interfaces: "run(x)" -> "run(x, y)"',
+        "Task 3: blocked — the fake server never answers",
+        "Task 3: denied — Bash(cargo publish) by the permission system",
+        "Task 3: paused — the user asked",
+        "Task 3: orchestrator fix — the brief named the wrong path",
+        "Q4: Task 3: decision: retry on 503? — provisional: no retry — affects: Task 3",
+        "Q4: Task 3: decision: retry? — provisional: no — affects: Task 3 — "
+        "alternatives: once, twice — covers: Task 3 ruling 2",
+        "Q5: Task 3: confirmation: a dash? — provisional: a dash — affects: Task 3 "
+        "— spec before: F7 is silent — after: F7 shows a dash — covers: Task 3 "
+        "ruling 2, Task 4 ruling 1",
+        "Q4 amended: Task 3: decision: retry twice? — provisional: once",
+        "Q4: answered — Retry twice — rework",
+        "Checkpoint after Task 6: review — 3 findings",
+        "Checkpoint review after Task 6: complete",
+        "Final: fixed f1 — tests/unit/test_x.py::test_y",
+        "Pre-flight: Task 4 consumes Task 2's read_ledger: match",
+        "Pre-flight: Task 5 consumes Task 3's stamp: mismatch — it takes an int",
+        "Pre-flight: no shared interfaces",
+        "Run: interrupted — Task 4 step 2",
+        "Run: interrupted",
+        "Run: resumed",
+        "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json",
+    ):
+        assert check_line(line, RECORDED) == line
+    stopped = "`Task <N>: blocked|denied|paused|orchestrator fix — …`"
+    for line, form in (
+        ("Did stuff", "`Task <N>: complete (commits <base>..<head>"),
+        ("2026-12-13T10:22Z Run: resumed", "without a time stamp"),
+        ("Task 3: Ruling: x — y — z", "`Task <N>: Ruling [<scope> <class>]:"),
+        ("Task 3: Ruling [api low]: x — y — z", "<scope> product or build"),
+        ("Task 3: Ruling [build huge]: x — y — z", "none, low, medium or high"),
+        ("Task 3: Ruling [build low]: x — y", "<what> — <why> — <cost if wrong>"),
+        ("Task 3: Ruling 2 [build low]: x — y — z", "no number"),
+        ("Q4: Task 3: decision: x? — affects: Task 3", "— provisional: "),
+        ("Q4: Task 3: decision: x? — provisional: y", "— affects: "),
+        ("Task 3: Delta: spec F2: before -> after", '"<before>" -> "<after>"'),
+        ('Task 3: Delta: anchor F2: "a" -> "b"', "<spec|plan>"),
+        ("Task 3: blocked: x", stopped),
+        ("Task 3: blocked", stopped),
+        ("Run: interrupted: x", "`Run: interrupted — …`"),
+        ("Run: resumed: x", "`Run: resumed`"),
+    ):
+        with pytest.raises(RunError) as refused:
+            check_line(line, RECORDED)
+        assert str(refused.value).startswith(f"Nothing recorded: `{line}`")
+        assert form in str(refused.value), str(refused.value)
 
 
 def test_R8_11_an_unreadable_plan_still_reports_the_rest():

@@ -79,6 +79,128 @@ def test_classify_conflict() -> None:
     assert change.text is not None and ">>>>>>> alpha" in change.text
 
 
+LIST = 'exclude = [\n  "a",\n]\n'
+
+
+def with_list_line(line: str) -> str:
+    return LIST.replace("]\n", f"{line}\n]\n")
+
+
+def test_R11_2_insertions_at_one_place_keep_both() -> None:
+    """List lines both sides inserted at one place keep both, the user's
+    first; any other overlap keeps its markers."""
+    merged = [
+        (
+            LIST,
+            with_list_line('  "target",'),
+            with_list_line('  "mine",'),
+            with_list_line('  "mine",\n  "target",'),
+        ),
+        ("- a\n", "- a\n- target\n", "- a\n- mine\n", "- a\n- mine\n- target\n"),
+        (
+            "| a |\n",
+            "| a |\n| target |\n",
+            "| a |\n| mine |\n",
+            "| a |\n| mine |\n| target |\n",
+        ),
+        (
+            LIST,
+            with_list_line('  "x",'),
+            with_list_line('  "x",'),
+            with_list_line('  "x",'),
+        ),
+        (
+            LIST,
+            with_list_line("  'target',"),
+            with_list_line("  'mine',"),
+            with_list_line("  'mine',\n  'target',"),
+        ),
+    ]
+    for base, after, disk, expected in merged:
+        change = classify("x.toml", base, after=after, disk=disk)
+        assert change == Change("x.toml", "merge", expected)
+
+    tool = "[tool.ruff]\n"
+    conflicting: list[tuple[str | None, str, str]] = [
+        (tool, tool + "line-length = 88\n", tool + "line-length = 100\n"),
+        (
+            "[tool.a]\nk = 1\n",
+            "[tool.a]\nk = 1\n\n[tool.x]\nw = 3\n",
+            "[tool.a]\nk = 1\n\n[tool.y]\nz = 2\n",
+        ),
+        (LIST, with_list_line("line-length = 88"), with_list_line('  "mine",')),
+        (LIST, with_list_line('  "target",'), with_list_line('  "mine"')),
+        (tool, tool + '"line-length" = "88"\n', tool + '"line-length" = "100"\n'),
+        (tool, tool + "'a' = 'y'\n", tool + "'a' = 'x'\n"),
+        (
+            '{\n  "a": 1,\n  "z": 2\n}\n',
+            '{\n  "a": 1,\n  "model": "opus",\n  "z": 2\n}\n',
+            '{\n  "a": 1,\n  "model": "sonnet",\n  "z": 2\n}\n',
+        ),
+        (
+            'l = [\n  "a",\n  "b",\n]\n',
+            'l = [\n  "a",\n  "b",\n  "t",\n]\n',
+            'l = [\n  "a",\n]\n',
+        ),
+        ("a\n", "a\n\n\n", "a\n\n"),
+        (None, '  "target",\n', '  "mine",\n'),
+    ]
+    for base, after, disk in conflicting:
+        change = classify("x.toml", base, after=after, disk=disk)
+        assert change is not None and change.kind == "conflict", (base, after, disk)
+        assert change.text is not None and "<<<<<<< yours\n" in change.text
+
+    rest = "\n[tool.ruff]\nline-length = 80\n"
+    change = classify(
+        "x.toml",
+        LIST + rest,
+        after=with_list_line('  "target",') + rest.replace("80", "88"),
+        disk=with_list_line('  "mine",') + rest.replace("80", "100"),
+    )
+    assert change == Change(
+        "x.toml",
+        "conflict",
+        with_list_line('  "mine",\n  "target",')
+        + "\n[tool.ruff]\n"
+        + "<<<<<<< yours\nline-length = 100\n"
+        + "||||||| before\nline-length = 80\n"
+        + "=======\nline-length = 88\n"
+        + ">>>>>>> alpha\n",
+    )
+
+
+def test_R11_2_an_unclosed_marker_keeps_its_lines() -> None:
+    """A marker line in alpha's render opens no hunk that closes: its lines
+    stay, and the file still needs a hand merge."""
+    stray = "<<<<<<< yours\n- a\n"
+    change = classify(
+        "x.toml",
+        LIST,
+        after=with_list_line('  "target",') + stray,
+        disk=with_list_line('  "mine",'),
+    )
+    assert change == Change(
+        "x.toml", "conflict", with_list_line('  "mine",\n  "target",') + stray
+    )
+
+
+def test_R11_2_conflict_markers_the_user_committed_stay() -> None:
+    """A conflict an earlier update left and the user committed is theirs to
+    resolve: no hunk of the file is resolved for them."""
+    keep = 'keep = [\n  "k",\n]\n'
+    leftover = keep.replace(
+        "]\n",
+        '<<<<<<< yours\n  "p",\n||||||| before\n=======\n  "q",\n>>>>>>> alpha\n]\n',
+    )
+    before = LIST + "\n" + keep
+    disk = with_list_line('  "mine",') + "\n" + leftover
+    after = with_list_line('  "target",') + "\n" + keep
+    change = classify("x.toml", before, after=after, disk=disk)
+    assert change == Change("x.toml", "conflict", merge3(before, disk, after)[0])
+    assert change is not None and change.text is not None
+    assert leftover in change.text
+
+
 def test_classify_skipped() -> None:
     assert classify("f", "x\n", "y\n", None) == Change("f", "skipped", None)
 
