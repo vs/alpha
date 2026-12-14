@@ -1,4 +1,4 @@
-# Source: dev-quality-gates 829848c (CC0)
+# Source: dev-quality-gates 289b74f (CC0)
 # Tools alpha can recommend or generate. `pin` is set where alpha writes the tool into a
 # project's mise.toml: verified by installing `mise` spec@version and running `command`
 # in a scratch folder, once on clean input (exit 0) and once on a violation (`fails_with`).
@@ -36,8 +36,17 @@ repo = "astral-sh/ruff"
 category = "Python"
 stacks = ["python"]
 rationale = "linter and formatter that replaces Flake8, isort, pyupgrade and Black."
-limitations = "no type checking, no custom-rule plugins. The `S` rules replace Bandit, `D` replaces pydocstyle (archived) and `C901` replaces xenon and radon; pair with vulture for dead code across modules."
+limitations = "no type checking, no custom-rule plugins. The `S` rules overlap Bandit but miss the B614/B615 cases in [research/bandit.md](https://github.com/mokevnin/dev-quality-gates/blob/289b74f9290b91ee078dcfa5c41cdb1dfa8e1b5d/research/bandit.md); add only those Bandit checks when needed. `D` replaces pydocstyle (archived) and `C901` replaces xenon and radon; pair with vulture for dead code across modules."
 last_reviewed = 2026-10-23
+
+[tools.bandit]
+name = "Bandit"
+repo = "PyCQA/bandit"
+category = "Python"
+stacks = ["python"]
+rationale = "additional security checks for Python projects that load PyTorch models or download from Hugging Face: select `B614,B615` to cover gaps in Ruff `S`."
+limitations = "Ran Bandit 1.9.4 against Ruff 0.17.4 on 2026-11-10; most checks overlap, so do not run both full security suites by default. No data-flow analysis or autofix; a file Bandit cannot parse still exits 0 (#1326, reproduced), so fail the job on a nonempty JSON `errors` list too (snippet in [research/bandit.md](https://github.com/mokevnin/dev-quality-gates/blob/289b74f9290b91ee078dcfa5c41cdb1dfa8e1b5d/research/bandit.md)). Last release and core fixes are from February 2026; recent pushes update CI, and security follow-up #1381 remains unresolved. No freshness exception."
+last_reviewed = 2026-11-10
 
 [tools.ty]
 name = "ty"
@@ -221,7 +230,7 @@ repo = "oxc-project/oxc"
 category = "JavaScript and TypeScript"
 stacks = ["typescript"]
 rationale = "Rust-native linter (ESLint-compatible rules) and formatter (Prettier-compatible) from the Oxc toolchain. One fast toolchain instead of ESLint plus Prettier."
-limitations = "oxfmt is pre-1.0. Oxlint exits 0 on warnings, so pass `--deny-warnings` in CI (tested). Per its docs, Vue, Svelte and Angular template files are not linted and the plugin ecosystem is smaller than ESLint's: keep ESLint only where you depend on those."
+limitations = "oxfmt is pre-1.0. Oxlint exits 0 on warnings, so pass `--deny-warnings` in CI (tested). Per its docs, Vue, Svelte and Angular template files are not linted and the plugin ecosystem is smaller than ESLint's: keep ESLint only where you depend on those. React rules are off until `react` is added to `plugins`; list the defaults too (`typescript`, `unicorn`, `oxc`), because a `plugins` list replaces them. For effect anti-patterns (derived state, effect chains, events handled in effects) add `react/no-deriving-state-in-effects` and load eslint-plugin-react-you-might-not-need-an-effect through `jsPlugins`, which the Oxlint docs still call alpha (tested in [research/react-effects.md](https://github.com/mokevnin/dev-quality-gates/blob/289b74f9290b91ee078dcfa5c41cdb1dfa8e1b5d/research/react-effects.md))."
 last_reviewed = 2026-10-23
 
 [tools.typescript]
@@ -475,7 +484,7 @@ last_reviewed = 2026-10-23
 
 [tools.import-linter]
 name = "import-linter"
-repo = "seddonym/import-linter"
+repo = "import-linter/import-linter"
 category = "Python"
 stacks = ["python"]
 rationale = "import contracts (layers, forbidden, independence, protected) that fail CI."
@@ -497,7 +506,7 @@ repo = "rvben/rumdl"
 category = "Documentation"
 stacks = []
 rationale = "Markdown linter and formatter that reads markdownlint configuration. `rumdl check` exits 1 on violations, `rumdl fmt` fixes."
-limitations = "Pre-1.0 (v0.3.0). Compatibility with markdownlint is the project's own claim; custom JavaScript rules written for markdownlint are not expected to carry over. Verified in alpha: Config file `.rumdl.toml`. Exit 1 on findings; `rumdl fmt` applies the fixes."
+limitations = "Pre-1.0 (v0.3.0). Compatibility with markdownlint is the project's own claim; custom JavaScript rules written for markdownlint are not expected to carry over. Does not parse Mermaid diagrams: rumdl 0.3.0 exits 0 on a Markdown file whose only fault is a broken mermaid fence (run 2026-11-01). Verified in alpha: Config file `.rumdl.toml`. Exit 1 on findings; `rumdl fmt` applies the fixes."
 last_reviewed = 2026-11-09
 [tools.rumdl.pin]
 mise = "rumdl"
@@ -634,6 +643,15 @@ stacks = ["typescript"]
 rationale = "enforces one version of each dependency and consistent ranges across a monorepo."
 limitations = "monorepos only; package-manager catalogs reduce the need; sherif is the narrower alternative."
 last_reviewed = 2026-10-23
+
+[tools.stryker-js]
+name = "StrykerJS"
+repo = "stryker-mutator/stryker-js"
+category = "JavaScript and TypeScript"
+stacks = ["typescript"]
+rationale = "mutation testing: changes the code and fails when the tests still pass, so it catches tests that run every line but check nothing. Run it on the files a pull request changed, with `--mutate` and a `thresholds.break` score."
+limitations = "Only a changed-files run is a gate; a whole-project or `--incremental` run dilutes a weak new file and passed in the fixture. CI must skip it when no source file changed, because a `--mutate` that matches nothing exits 1; a pull request that changes only tests therefore skips it, so keep a scheduled whole-project run. Equivalent mutants keep the score below 100. In a pnpm install the runner had to be named in `plugins`. Ran 10.1.1 on 2026-11-10 with the vitest runner: one changed file of unjs/ufo took 6 to 11 seconds on a 10-core machine; fewer cores and slower tests cost proportionally more. Other runners (Jest, Mocha) were not run."
+last_reviewed = 2026-11-10
 
 [tools.stylelint]
 name = "Stylelint"
