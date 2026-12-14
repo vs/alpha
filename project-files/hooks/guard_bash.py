@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import glob as globlib
 import json
+import os
 import posixpath
 import re
 import shlex
@@ -410,14 +411,13 @@ def _unquoted(words: list[str]) -> list[str]:
 
 
 def _files(here: Path, word: str) -> list[Path]:
+    named = Path(os.path.expandvars(word)).expanduser()
+    path = named if named.is_absolute() else here / named
     if GLOB_CHARS & set(word):
-        base = Path(word).expanduser()
-        pattern = str(base if base.is_absolute() else here / base)
-        found = [Path(p) for p in globlib.glob(pattern)]
+        found = [Path(p) for p in globlib.glob(str(path))]
         if found:
             return found
-    path = Path(word).expanduser()
-    return [path if path.is_absolute() else here / path]
+    return [path]
 
 
 def write_targets(command: str, cwd: Path) -> list[Path]:
