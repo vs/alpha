@@ -260,6 +260,8 @@ def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) ->
         ("api/a.py", f's = "a # b {NOQA}: E501"'),
         ("api/a.py", f's = "\\" {NOQA}"'),
         ("mentalc/src/main.rs", 'let s = r#"#[allow(dead_code)]"#;'),
+        ("mentalc/src/main.rs", "/// Use `#[allow(dead_code)]` on a stub."),
+        ("mentalc/src/main.rs", "    // #[allow(dead_code)]"),
         ("web/a.ts", f"// see {ESLINT_LINE} docs"),
     ):
         proc = edit(project, rel, "x", line)

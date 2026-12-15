@@ -559,10 +559,10 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
     return (rule[1],) if rule else ()
 
 
-def _in_string(prefix: str, comment: str) -> bool:
-    """Whether a `"` or `'` string opened in `prefix` is still open at its end.
-    An unquoted `comment` leader (`#` in Python, `//` in JS, TS and Rust)
-    starts a comment, where a quote opens nothing."""
+def _context(prefix: str, comment: str) -> str:
+    """Where the end of `prefix` lies: `string` inside a `"` or `'` string,
+    `comment` after an unquoted `comment` leader (`#` in Python, `//` in JS,
+    TS and Rust), where a quote opens nothing, else `code`."""
     quote = ""
     escaped = False
     for i, char in enumerate(prefix):
@@ -575,23 +575,28 @@ def _in_string(prefix: str, comment: str) -> bool:
         elif quote:
             continue
         elif prefix.startswith(comment, i):
-            return False
+            return "comment"
         elif char in "\"'":
             quote = char
-    return bool(quote)
+    return "string" if quote else "code"
 
 
 def opt_outs(text: str) -> list[OptOut]:
     """The suppressions in a file's text: Python's noqa, type-ignore and
     pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
     the TypeScript directives and Rust's allow and expect attributes, each at
-    its first line. One inside a string literal isn't one."""
+    its first line. One inside a string literal isn't one, nor is a Rust
+    attribute inside a comment."""
     found: list[OptOut] = []
     for m in _OPT_OUT.finditer(text):
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
-        comment = "#" if m["py"] else "//"
-        if _in_string(prefix, comment) or (m["js"] and not _JS_COMMENT.search(prefix)):
+        context = _context(prefix, "#" if m["py"] else "//")
+        if (
+            context == "string"
+            or (m["rs"] and context == "comment")
+            or (m["js"] and not _JS_COMMENT.search(prefix))
+        ):
             continue
         line = text.count("\n", 0, m.start()) + 1
         found.append(OptOut(line, _marker(m), _rules(m, text)))
