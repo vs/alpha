@@ -1,4 +1,6 @@
-"""Fail when CONTRIBUTING.md's Exceptions table and the code drift apart.
+"""Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
+rows and the opt-outs in the code, "Enforced by" claims, the docs map and the
+`docs/...` paths files cite.
 
 Usage, from the repo root: drift.py
 Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
@@ -6,7 +8,8 @@ Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
 docs/alpha/principles.toml; in a project with a Cargo.toml, also its lints
 tables, clippy.toml, crate attributes and `clippy-driver -W help`. Writes
 nothing. Prints one `<file>:<line>: drift/<rule>: <message>` per finding,
-then `note:` lines, and exits 1 on a finding.
+then `note:` lines, and exits 1 on a finding. A finding an Exceptions row
+excuses (its path and `drift/<rule>`) isn't printed.
 """
 
 from __future__ import annotations
@@ -34,6 +37,17 @@ LISTED = ("disallowed_methods", "disallowed_types", "disallowed_macros")
 LINT_NAME = re.compile(r"[\w:-]+")
 CLIPPY_TOKEN = re.compile(r"clippy::[\w-]+")
 CRATE_LEVEL = re.compile(r"^[ \t]*#!\[\s*(warn|deny|forbid)\s*\(([^)]*)\)", re.M)
+MARKDOWN = (".md", ".mdx")
+FULL_TRACK = tuple(
+    f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
+)
+CLAIM = "Enforced by"
+BACKTICKED = re.compile(r"`([^`]+)`")
+DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
+CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
+COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
+TEMPLATED = "<{*$"
+EXCUSE = re.compile(r"\bdrift/([\w-]+)")
 
 
 class Finding(NamedTuple):
@@ -151,25 +165,32 @@ class Project:
         return self.found[rel]
 
 
-def tracked_files(root: Path) -> list[str]:
-    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+def git(
+    root: Path, args: list[str], stdin: str = "", ok: tuple[int, ...] = (0,)
+) -> str:
+    """The output of `git <args>`, run in `root`; exit codes outside `ok` are
+    an error that names the command."""
+    name = f"`git {args[0]}`"
     try:
         done = subprocess.run(
-            command,
+            ["git", *args],
             cwd=root,
+            input=stdin,
             capture_output=True,
             text=True,
             timeout=_common.GIT_TIMEOUT,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise DriftError(f"`git ls-files` failed in {root}: {e}. {GIT_FIX}") from e
-    if done.returncode != 0:
-        raise DriftError(
-            f"`git ls-files` failed in {root}: {done.stderr.strip()}. {GIT_FIX}"
-        )
-    listed = {p for p in done.stdout.split("\0") if p}
-    return sorted(p for p in listed if os.path.lexists(root / p))
+        raise DriftError(f"{name} failed in {root}: {e}. {GIT_FIX}") from e
+    if done.returncode not in ok:
+        raise DriftError(f"{name} failed in {root}: {done.stderr.strip()}. {GIT_FIX}")
+    return done.stdout
+
+
+def tracked_files(root: Path) -> list[str]:
+    listed = git(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    return sorted({p for p in listed.split("\0") if p and os.path.lexists(root / p)})
 
 
 def read_principles(root: Path) -> dict[str, Any]:
@@ -341,6 +362,163 @@ def rust_lints(row: _common.ExceptionRow, table: LintTable | None) -> dict[str, 
     return found
 
 
+def claims(
+    project: Project,
+    table: LintTable | None,
+    levels: dict[str, str],
+    config: dict[str, Any],
+) -> list[Finding]:
+    """The "Enforced by" lines of the Markdown files outside the full-track
+    folders whose backticked names name nothing that exists: a Rust lint that
+    is off, a path from the root no tracked file matches (`<path>:<line>` and
+    `<path>::<item>` name `<path>`), or another name (a test, a rule, a
+    command) no file but Markdown holds and no tracked path ends with (a path
+    within a crate, `step/tests.rs`)."""
+    top = {rel.split("/")[0] for rel in project.tracked}
+    plain = [
+        rel
+        for rel in project.tracked
+        if project.scanned(rel) and not rel.endswith(MARKDOWN)
+    ]
+
+    def problem(name: str) -> str | None:
+        key = _common.rule_key(name)
+        if table is not None and (key in table.defaults or key in table.groups):
+            on = lint_on(key, table, levels, config)
+            return None if on else f"`{name}` is a lint that is off"
+        path = name.split(":")[0]
+        if path.split("/")[0] in top:
+            found = any(_common.covers(path, rel) for rel in project.tracked)
+            return None if found else f"no tracked file matches `{name}`"
+        found = any(rel.endswith(f"/{name}") for rel in project.tracked) or any(
+            name in (project.text(rel) or "") for rel in plain
+        )
+        return None if found else f"no file but Markdown holds `{name}`"
+
+    findings: list[Finding] = []
+    for rel in project.tracked:
+        if (
+            not rel.endswith(MARKDOWN)
+            or rel.startswith(FULL_TRACK)
+            or not project.scanned(rel)
+        ):
+            continue
+        for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
+            if CLAIM not in line:
+                continue
+            problems = [p for p in map(problem, BACKTICKED.findall(line)) if p]
+            if problems:
+                findings.append(
+                    Finding(
+                        rel,
+                        n,
+                        "enforced-by",
+                        f"the claim names what doesn't exist ({'; '.join(problems)}): "
+                        "build the check it names, or reword the claim to what "
+                        "enforces the rule.",
+                    )
+                )
+    return findings
+
+
+def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
+    """The docs map's entries that name a key or doc no tracked file matches,
+    at the key's line in principles.toml, and a note for each component whose
+    source files no key matches."""
+    mapping: dict[str, Any] = project.principles.get("docs_map", {})
+    lines: dict[str, int] = {}
+    inside = False
+    principles = project.text(_common.PRINCIPLES) or ""
+    for n, line in enumerate(principles.splitlines(), 1):
+        entry = DOCS_MAP_KEY.match(line)
+        if line.startswith("["):
+            inside = line.strip() == "[docs_map]"
+        elif inside and entry:
+            lines.setdefault(next(g for g in entry.groups() if g is not None), n)
+
+    findings: list[Finding] = []
+    for key, docs in mapping.items():
+        globs = [key, *(str(d) for d in docs)]
+        missing = [
+            g
+            for g in globs
+            if not any(_common.matches(rel, [g]) for rel in project.tracked)
+        ]
+        if missing:
+            names = ", ".join(f"`{g}`" for g in missing)
+            findings.append(
+                Finding(
+                    _common.PRINCIPLES,
+                    lines.get(key, 1),
+                    "docs-map",
+                    f"the docs map entry `{key}` names {names}, and no tracked file "
+                    "matches: change `documentation.mappings` with /alpha:update so "
+                    "the entry names files that exist, or drop it.",
+                )
+            )
+    notes: list[str] = []
+    for comp in project.principles.get("components", []):
+        sources = [
+            rel
+            for rel in project.tracked
+            if project.scanned(rel) and _common.is_source(rel, comp)
+        ]
+        if sources and not any(_common.matches(rel, list(mapping)) for rel in sources):
+            notes.append(
+                f"{comp.get('name')} has no docs mapping: no docs map key matches "
+                "its source files, so a change to them never asks for a docs "
+                "update; map them with /alpha:update (`documentation.mappings`)."
+            )
+    return findings, notes
+
+
+def citations(project: Project) -> list[Finding]:
+    """The `docs/...` paths cited in files that aren't Markdown (in a code or
+    test file, only on its comment lines) that no tracked file or folder is at
+    and git doesn't ignore. A path with a placeholder (`docs/<area>.md`) isn't
+    one; principles.toml's paths are the docs map's."""
+    known = {
+        "/".join(parts[:k])
+        for parts in (rel.split("/") for rel in project.tracked)
+        for k in range(1, len(parts) + 1)
+    }
+    cited: list[tuple[str, int, str]] = []
+    for rel in project.tracked:
+        if (
+            rel == _common.PRINCIPLES
+            or rel.endswith(MARKDOWN)
+            or not project.scanned(rel)
+        ):
+            continue
+        code = project.is_code(rel)
+        for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
+            if code and not line.lstrip().startswith(COMMENT_LEADERS):
+                continue
+            for m in CITATION.finditer(line):
+                if m.end() < len(line) and line[m.end()] in TEMPLATED:
+                    continue
+                token = m[0].rstrip("./")
+                if token not in known:
+                    cited.append((rel, n, token))
+    asked = sorted({form for _, _, t in cited for form in (t, f"{t}/")})
+    ignored: set[str] = set()
+    if asked:
+        command = ["check-ignore", "--stdin", "-z"]
+        ignored = set(git(project.root, command, "\0".join(asked), (0, 1)).split("\0"))
+    return [
+        Finding(
+            rel,
+            n,
+            "dead-citation",
+            f"`{token}` is cited here, but no tracked file or folder is at that "
+            "path: point the citation at the doc that replaced it, or remove the "
+            "citation.",
+        )
+        for rel, n, token in cited
+        if token not in ignored and f"{token}/" not in ignored
+    ]
+
+
 def scan(root: Path) -> tuple[list[Finding], list[str]]:
     principles = read_principles(root)
     project = Project(root, principles, tracked_files(root), {}, {})
@@ -469,7 +647,19 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
                         "with the reason, or remove the opt-out.",
                     )
                 )
-    return sorted(findings, key=lambda f: (f.file, f.line, f.rule)), []
+
+    findings += claims(project, table, levels, config)
+    mapped, notes = docs_map(project)
+    findings += mapped + citations(project)
+    kept = [
+        f
+        for f in findings
+        if not any(
+            f.rule in EXCUSE.findall(row.check)
+            for row in _common.rows_for(rows, f.file)
+        )
+    ]
+    return sorted(kept, key=lambda f: (f.file, f.line, f.rule)), notes
 
 
 def main() -> None:

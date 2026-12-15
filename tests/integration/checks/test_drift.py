@@ -15,7 +15,7 @@ LINT_LIST = REPO / "tests" / "fixtures" / "clippy-lints.txt"
 # Python ones are built from pieces.
 NOQA = "# no" + "qa"
 
-PRINCIPLES = """\
+MENTALC = """\
 not_code = ["mentalc/src/generated"]
 
 [[components]]
@@ -29,6 +29,7 @@ test_globs = ["mentalc/tests/**/*.rs", "mentalc/src/**/tests.rs"]
 [components.commands]
 setup = "rustup component add clippy"
 """
+PRINCIPLES = MENTALC + '\n[docs_map]\n"mentalc/src/**" = ["CONTRIBUTING.md"]\n'
 PYTHON_COMPONENT = """
 [[components]]
 name = "tools"
@@ -513,3 +514,135 @@ def test_F3_drift_reads_only_the_code_it_should(tmp_path: Path, git_env: None) -
     assert "mentalc/src/old.rs" in old
     assert f"CONTRIBUTING.md:{FIRST_ROW + 2}:" not in done.stdout
     assert len(done.stdout.splitlines()) == 2
+
+
+def findings(out: str) -> list[str]:
+    """The output's finding lines, without its notes."""
+    return [line for line in out.splitlines() if ": drift/" in line]
+
+
+CLAIMS = """\
+# Guidelines
+
+## G1. A trait has two implementations
+
+- **Enforced by:** tidy test `traits_have_two_impls`; clippy `disallowed-types`
+- **Enforced by:** reviewer.
+- Enforced by: ESLint `@typescript-eslint/no-explicit-any` in `eslint.config.js`
+- **Enforced by** clippy `needless_return` and `clippy::pedantic`; `mentalc/src/`
+- **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`
+"""
+ESLINT = (
+    'export default [{ rules: { "@typescript-eslint/no-explicit-any": "error" } }];\n'
+)
+
+
+def test_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
+    unbuilt = "- **Enforced by:** `traits_have_two_impls`, `no_such_lint_or_test`\n"
+    files = {
+        "docs/guidelines/README.md": CLAIMS,
+        "eslint.config.js": ESLINT,
+        "docs/alpha/features/2026-01-01-traits/specification.md": unbuilt,
+        "mentalc/src/generated/README.md": unbuilt,
+        ".claude/alpha/hooks/tidy.py": "def traits_have_two_impls(): ...\n",
+    }
+    done = drift(project(tmp_path / "unbuilt", files, []))
+    assert done.returncode == 1
+    [claim] = findings(done.stdout)
+    assert claim.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
+    assert "`traits_have_two_impls`" in claim and "`disallowed-types`" in claim
+    assert "reword" in claim
+
+    built = {
+        **files,
+        "mentalc/tests/tidy.rs": "#[test]\nfn traits_have_two_impls() {}\n",
+        "clippy.toml": 'disallowed-types = ["std::collections::HashMap"]\n',
+    }
+    done = drift(project(tmp_path / "built", built, []))
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_F6_docs_map_entries_must_match_files(tmp_path: Path, git_env: None) -> None:
+    mapped = (
+        '"mentalc/src/mcp.rs" = ["docs/specification.md"]\n'
+        '"mentalc/src/cli.rs" = ["docs/specification.md"]\n'
+        '"mentalc/src/main.rs" = ["docs/gone.md"]\n'
+    )
+    principles = MENTALC + "\n[docs_map]\n" + mapped
+    lines = principles.splitlines()
+    files = {"mentalc/src/cli.rs": "fn cli() {}\n", "docs/specification.md": "# S\n"}
+    done = drift(project(tmp_path / "dead", files, [], principles=principles))
+    assert done.returncode == 1
+    key_line = lines.index(mapped.splitlines()[0]) + 1
+    [key] = on_line(done.stdout, f"docs/alpha/principles.toml:{key_line}", "docs-map")
+    assert "`mentalc/src/mcp.rs`" in key
+    assert "documentation.mappings" in key and "/alpha:update" in key
+    doc_line = lines.index(mapped.splitlines()[2]) + 1
+    [doc] = on_line(done.stdout, f"docs/alpha/principles.toml:{doc_line}", "docs-map")
+    assert "`docs/gone.md`" in doc
+    assert len(findings(done.stdout)) == 2
+
+    mentalvm = (
+        '\n[[components]]\nname = "mentalvm"\npath = "mentalvm"\nstack = "rust"\n'
+        'source_globs = ["mentalvm/src/**/*.rs"]\n'
+    )
+    mapped = '\n[docs_map]\n"mentalc/src/**" = ["docs/specification.md"]\n'
+    principles = MENTALC + mentalvm + mapped
+    files = {"mentalvm/src/lib.rs": "fn vm() {}\n", "docs/specification.md": "# S\n"}
+    done = drift(project(tmp_path / "unmapped", files, [], principles=principles))
+    assert done.returncode == 0
+    [note] = done.stdout.splitlines()
+    assert note.startswith("note: mentalvm has no docs mapping")
+    assert "/alpha:update" in note
+
+
+MODEL = """
+[[components]]
+name = "model"
+path = "model"
+stack = "rust"
+source_globs = ["model/src/**/*.rs"]
+test_globs = ["model/tests/**/*.rs"]
+"""
+CITING = {
+    "model/tests/format.rs": "/// Reads the sample\n"
+    "/// (`docs/plans/milestone-3-sample.md`).\n#[test]\nfn reads() {\n"
+    '    let _ = std::fs::read("docs/plans/milestone-3-sample.md");\n}\n',
+    ".betterleaksignore": "# A test key (review 2027-06-01)\n"
+    "docs/research/r/results/a.jsonl.gz:generic-password:8004\n",
+    ".gitignore": "docs/local/\n",
+    "tools.toml": 'pages = "docs/areas/<area>.md"\nnotes = "docs/local/notes.md"\n'
+    'spec = "docs/specification.md"\nguides = "docs/guides/."\n'
+    'shell = "docs/areas/$AREA/x.md"\n',
+    "docs/specification.md": "# Spec\n",
+    "docs/guides/setup.md": "# Setup\n",
+}
+CITING_PRINCIPLES = (
+    PRINCIPLES.replace(
+        'not_code = ["mentalc/src/generated"]',
+        'not_code = ["mentalc/src/generated", "docs/research/old"]',
+    )
+    + MODEL
+)
+
+
+def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
+    done = drift(project(tmp_path, CITING, [], principles=CITING_PRINCIPLES))
+    assert done.returncode == 1
+    [comment, entry] = findings(done.stdout)
+    assert comment.startswith(".betterleaksignore:2: drift/dead-citation:")
+    assert "`docs/research/r/results/a.jsonl.gz`" in comment
+    assert entry.startswith("model/tests/format.rs:2: drift/dead-citation:")
+    assert "`docs/plans/milestone-3-sample.md`" in entry
+    assert "remove the citation" in entry
+
+
+def test_F8_a_row_excuses_one_path_and_rule(tmp_path: Path, git_env: None) -> None:
+    rows = [
+        "`model/tests/format.rs` | `drift/dead-citation`",
+        "`.betterleaksignore` | `drift/enforced-by`",
+    ]
+    done = drift(project(tmp_path, CITING, rows, principles=CITING_PRINCIPLES))
+    assert done.returncode == 1
+    [left] = findings(done.stdout)
+    assert left.startswith(".betterleaksignore:2: drift/dead-citation:")
