@@ -315,3 +315,52 @@ def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
         *((f"m{k:02}", "fixed") for k in range(1, 8)),
         *((f"m{k:02}", "open") for k in range(8, 13)),
     ]
+
+
+def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
+    project: Project,
+) -> None:
+    """F-1 on CONTRIBUTING.md and F-2 on a file the fix deletes; the fix
+    rewrites line 7 of CONTRIBUTING.md (Review Focus 5)."""
+    rules = [f"Rule {i}." for i in range(1, 11)]
+    project.write("README.md", "# Base\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Base")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.write("CONTRIBUTING.md", "".join(f"{rule}\n" for rule in rules))
+    project.write("docs/old.md", "Old.\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "docs: Add the rules")
+    tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
+    f1 = {**FINDING, "file": "CONTRIBUTING.md", "line": 3, "problem": "Stale."}
+    f2 = {**FINDING, "file": "docs/old.md", "line": 1, "problem": "Wrong."}
+    assert record(project, report(tree, [f1, f2])).stdout == ""
+    rules[6] = "Rule 7, rewritten."
+    project.write("CONTRIBUTING.md", "".join(f"{rule}\n" for rule in rules))
+    project.git("rm", "-q", "docs/old.md")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Rewrite rule 7")
+
+    text = review.brief(project.root)
+    fix_tree = text.splitlines()[0].removeprefix("Tree: ")
+    assert "Kind: fix-check" in text
+    assert "## Lines the commits since changed\n\nCONTRIBUTING.md: 7\n" in text
+    brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
+    assert brief["changed_lines"] == {"CONTRIBUTING.md": [[7, 7]]}
+
+    def filed(file: str, line: int) -> dict[str, Any]:
+        return {**FINDING, "file": file, "line": line, "problem": f"At {line}."}
+
+    for file, line in (("CONTRIBUTING.md", 2), ("README.md", 1)):
+        out = json.loads(record(project, report(fix_tree, [filed(file, line)])).stdout)
+        assert out["decision"] == "block"
+        assert f"{file}:{line}" in out["reason"]
+        assert "CONTRIBUTING.md: 7" in out["reason"]
+    assert record(project, report(fix_tree, [filed("CONTRIBUTING.md", 7)])).stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [(f["file"], f["line"], f["status"]) for f in recorded["findings"]] == [
+        ("CONTRIBUTING.md", 3, "open"),
+        ("docs/old.md", 1, "open"),
+        ("CONTRIBUTING.md", 7, "open"),
+    ]

@@ -102,9 +102,11 @@ def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/c.py"]
+    assert "## Lines the commits since changed\n\napi/src/a.py: 1\n" in text
     tree = text.splitlines()[0].removeprefix("Tree: ")
     brief = next(b for b in review.briefs(project.root) if b["tree"] == tree)
     assert brief["fresh"] == ["api/src/c.py"]
+    assert brief["changed_lines"] == {"api/src/a.py": [[1, 1]]}
     note: dict[str, Any] = {
         "kind": "fix-check",
         "branch": "feature",
@@ -122,24 +124,32 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     project: Project,
 ) -> None:
     on_a_branch(project)
-    commit(project, "api/src/a.py")
+    commit(project, "api/src/a.py", "x = 1\ny = 1\n")
     reviewed(project, [FINDING])
-    commit(project, "api/src/a.py", "x = 2\n")
+    commit(project, "api/src/a.py", "x = 2\ny = 1\n")
     commit(project, "api/src/c.py")
     tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
-    again = {**FINDING, "problem": "Another thing in the same file."}
-    body = json.dumps({"tree": tree, "checked": [], "findings": [again]})
-    proc = project.run_hook(
-        "review_record.py",
-        {
-            "hook_event_name": "SubagentStop",
-            "agent_type": "principles-reviewer",
-            "last_assistant_message": f"```json\n{body}\n```",
-        },
-    )
-    out = json.loads(proc.stdout)
+
+    def filed(line: int) -> subprocess.CompletedProcess[str]:
+        again = {**FINDING, "line": line, "problem": f"Another thing at {line}."}
+        body = json.dumps({"tree": tree, "checked": [], "findings": [again]})
+        return project.run_hook(
+            "review_record.py",
+            {
+                "hook_event_name": "SubagentStop",
+                "agent_type": "principles-reviewer",
+                "last_assistant_message": f"```json\n{body}\n```",
+            },
+        )
+
+    out = json.loads(filed(2).stdout)
     assert out["decision"] == "block"
-    assert "doesn't review afresh" in out["reason"] and "api/src/c.py" in out["reason"]
+    assert "api/src/a.py:2" in out["reason"]
+    assert "api/src/c.py" in out["reason"] and "api/src/a.py: 1" in out["reason"]
+    assert filed(1).stdout == ""
+    note = review.read_note(project.root, tree)
+    assert note is not None
+    assert [f["problem"] for f in note["findings"]][-1] == "Another thing at 1."
 
 
 def test_R8_9_the_final_review_starts_after_the_last_checkpoint(

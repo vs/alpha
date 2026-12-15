@@ -537,13 +537,16 @@ SHORTCUT = re.compile(r"\bshortcut:.*")
 HUNK = re.compile(r"@@ -\S+ \+(\d+)")
 
 
-def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[str]:
-    """The `shortcut:` notes the diff adds to `files`, as `<file>:<line>: <text>`."""
+def _added_lines(
+    root: Path, old: str, new: str, files: list[str]
+) -> list[tuple[str, int, str]]:
+    """Each line the diff adds to `files`, or changes in them: its file, its
+    line number in the new tree and its text."""
     if not files:
         return []
     only = [f":(literal){path}" for path in files]
     out = _git(root, "diff", "--no-renames", "-U0", old, new, "--", *only) or ""
-    found: list[str] = []
+    found: list[tuple[str, int, str]] = []
     path, number, header = "", 0, False
     for line in out.split("\n"):
         hunk = HUNK.match(line)
@@ -554,11 +557,40 @@ def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[st
         elif hunk:
             header, number = False, int(hunk.group(1))
         elif not header and line.startswith("+"):
-            note = SHORTCUT.search(line)
-            if note:
-                found.append(f"{path}:{number}: {note.group().rstrip()}")
+            found.append((path, number, line[1:]))
             number += 1
     return found
+
+
+def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[str]:
+    """The `shortcut:` notes the diff adds to `files`, as `<file>:<line>: <text>`."""
+    return [
+        f"{path}:{number}: {note.group().rstrip()}"
+        for path, number, text in _added_lines(root, old, new, files)
+        if (note := SHORTCUT.search(text))
+    ]
+
+
+def changed_lines(
+    root: Path, old: str, new: str, files: list[str]
+) -> dict[str, list[list[int]]]:
+    """The `[first, last]` ranges of the lines the diff adds to or changes in
+    each of `files`; a file it only deletes from, or deletes, has none."""
+    found: dict[str, list[list[int]]] = {}
+    for path, number, _ in _added_lines(root, old, new, files):
+        ranges = found.setdefault(path, [])
+        if ranges and ranges[-1][1] == number - 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    return found
+
+
+def line_ranges(ranges: list[list[int]]) -> str:
+    """Line ranges as `7, 9-12`."""
+    return ", ".join(
+        str(first) if first == last else f"{first}-{last}" for first, last in ranges
+    )
 
 
 def _diff_lines(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
@@ -866,6 +898,8 @@ def brief(root: Path, part: int | None = None) -> str:
     head, base, previous = scope.head, scope.base, scope.previous
     kind = "fix-check" if previous else "review"
     part_files = {str(i): files for i, files in enumerate(scope.parts, 1)}
+    named = sorted({str(f["file"]) for f in previous})
+    since = changed_lines(root, base, head, named)
     _remember(
         root,
         {
@@ -874,6 +908,7 @@ def brief(root: Path, part: int | None = None) -> str:
             "base": base,
             "fresh": scope.fresh,
             "findings": previous,
+            "changed_lines": since,
             "branch": current_branch(root),
             "parts": count,
             "part_files": part_files,
@@ -914,13 +949,21 @@ def brief(root: Path, part: int | None = None) -> str:
         lines += [
             "",
             "## Findings to check (a fix check: report each one's status; raise new "
-            "findings only on the files under Review afresh)",
+            "findings only on the files under Review afresh and the lines under "
+            "Lines the commits since changed)",
             "",
             *(_finding_line(f) for f in to_check),
         ]
         accepts = accepts_since(root, base)
         if accepts:
             lines += ["", "## Accepts trailers since the review", "", *accepts]
+        ranges = [
+            f"{path}: {line_ranges(since[path])}"
+            for path in named
+            if path in since and part_of(path, part_files) == k
+        ]
+        if ranges:
+            lines += ["", "## Lines the commits since changed", "", *ranges]
     main = main_base(root)
     if main:
         untested.forget_merged(root, _blobs(root, main))

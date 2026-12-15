@@ -141,6 +141,7 @@ def parse(root: Path, message: str) -> dict[str, Any]:
         send_back('"findings" must be a list.')
     findings: list[dict[str, Any]] = []
     fresh = {str(f) for f in brief.get("fresh", [])}
+    since = cast("dict[str, list[list[int]]]", brief.get("changed_lines", {}))
     for i, item in enumerate(cast("list[Any]", raw)):
         if not isinstance(item, dict):
             send_back(f"findings[{i}] must be an object.")
@@ -149,11 +150,17 @@ def parse(root: Path, message: str) -> dict[str, Any]:
         texts_ok = all(isinstance(f.get(k), str) and f[k].strip() for k in _TEXT_KEYS)
         if not texts_ok or not isinstance(line, int) or isinstance(line, bool):
             send_back(f"findings[{i}] is incomplete.")
-        if brief.get("kind") == "fix-check" and f["file"] not in fresh:
+        changed = any(a <= line <= b for a, b in since.get(f["file"], []))
+        if brief.get("kind") == "fix-check" and f["file"] not in fresh and not changed:
+            files = ", ".join(sorted(fresh)) or "none"
+            ranges = "; ".join(
+                f"{p}: {review.line_ranges(r)}" for p, r in since.items()
+            )
             send_back(
-                f"findings[{i}] is on {f['file']}, which this fix check doesn't review "
-                f"afresh: report on its findings in checked, and raise new findings "
-                f"only on {', '.join(sorted(fresh)) or 'no file'}."
+                f"findings[{i}] is on {f['file']}:{line}, which this fix check doesn't "
+                "review: report on its findings in checked, and raise new findings "
+                f"only on the files it reviews afresh ({files}) and the lines the "
+                f"commits since changed ({ranges or 'none'})."
             )
         findings.append({k: f[k] for k in (*_TEXT_KEYS[:2], "line", *_TEXT_KEYS[2:])})
     checked: dict[str, str] = {}
