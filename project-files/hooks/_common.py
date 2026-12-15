@@ -559,9 +559,10 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
     return (rule[1],) if rule else ()
 
 
-def _in_string(prefix: str) -> bool:
+def _in_string(prefix: str, comment: str) -> bool:
     """Whether a `"` or `'` string opened in `prefix` is still open at its end.
-    An unquoted `#` or `//` starts a comment, where a quote opens nothing."""
+    An unquoted `comment` leader (`#` in Python, `//` in JS, TS and Rust)
+    starts a comment, where a quote opens nothing."""
     quote = ""
     escaped = False
     for i, char in enumerate(prefix):
@@ -573,7 +574,7 @@ def _in_string(prefix: str) -> bool:
             quote = ""
         elif quote:
             continue
-        elif char == "#" or prefix.startswith("//", i):
+        elif prefix.startswith(comment, i):
             return False
         elif char in "\"'":
             quote = char
@@ -589,7 +590,8 @@ def opt_outs(text: str) -> list[OptOut]:
     for m in _OPT_OUT.finditer(text):
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
-        if _in_string(prefix) or (m["js"] and not _JS_COMMENT.search(prefix)):
+        comment = "#" if m["py"] else "//"
+        if _in_string(prefix, comment) or (m["js"] and not _JS_COMMENT.search(prefix)):
             continue
         line = text.count("\n", 0, m.start()) + 1
         found.append(OptOut(line, _marker(m), _rules(m, text)))

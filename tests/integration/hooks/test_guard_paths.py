@@ -162,6 +162,9 @@ def test_F10_an_opt_out_needs_a_row_naming_its_rule(project: Project) -> None:
     exceptions(project, f"| `{main}` | `dead_code` | kept for the next milestone |")
     proc = edit(project, main, "fn f() {}", "#[allow(dead_code)]\nfn f() {}")
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, "| `api/a.py` | ruff E501 (a long URL) | x |")
+    proc = edit(project, "api/a.py", "x = f()", f"x = f()  {NOQA}: E501")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
     exceptions(project, f"| `{main}` | ruff excludes all of it | x |")
     proc = edit(project, main, "fn f() {}", "#![allow(clippy::all)]\nfn f() {}")
     assert f"(clippy::all) in {main}." in reason(proc)
@@ -232,6 +235,7 @@ def test_F10_a_row_for_a_folder_or_a_literal_path_covers_its_files(
         project,
         "| `api/legacy/` | `E501` | generated |",
         "| `web/[id].tsx` | `no-console` | x |",
+        "| `**/tests` | `F401` | fixtures import for side effects |",
     )
     long_line = f"x = f()  {NOQA}: E501"
     proc = edit(project, "api/legacy/deep/a.py", "x = f()", long_line)
@@ -241,13 +245,25 @@ def test_F10_a_row_for_a_folder_or_a_literal_path_covers_its_files(
     proc = edit(project, "web/[id].tsx", "x", console)
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
     assert "web/i.tsx" in reason(edit(project, "web/i.tsx", "x", console))
+    unused = f"import x  {NOQA}: F401"
+    proc = edit(project, "api/tests/test_a.py", "x", unused)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
-def test_F10_an_apostrophe_in_a_comment_hides_no_opt_out(project: Project) -> None:
+def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) -> None:
     proc = edit(project, "api/a.py", "x", f"import x  # it's needed  {NOQA}: F401")
     assert "(F401)" in reason(proc)
     proc = edit(project, "web/a.ts", "x", f"f() // don't // {ESLINT_LINE}")
     assert f"({ESLINT_LINE})" in reason(proc)
+    for rel, line in (
+        ("api/a.py", f'print(a // b, "{NOQA}: E501")'),
+        ("api/a.py", f's = "a # b {NOQA}: E501"'),
+        ("api/a.py", f's = "\\" {NOQA}"'),
+        ("mentalc/src/main.rs", 'let s = r#"#[allow(dead_code)]"#;'),
+        ("web/a.ts", f"// see {ESLINT_LINE} docs"),
+    ):
+        proc = edit(project, rel, "x", line)
+        assert proc.returncode == 0 and proc.stdout == "", (line, proc.stderr)
 
 
 def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
