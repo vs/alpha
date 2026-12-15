@@ -464,6 +464,88 @@ def test_R17_1_the_review_leaves_out_not_code(project: Project) -> None:
     assert blocked is not None and "(1 file changed since" in blocked
 
 
+GUIDELINES = """# Guidelines
+
+#### G6. Ordered collections only
+
+Use BTreeMap, never HashMap, in anything written out.
+
+#### G7. Stable hashes
+
+Hash canonical bytes with blake3.
+
+##### Example
+
+```sh
+# a comment in a fence, not a heading
+b3sum model.jsonl
+```
+
+#### G8. Seeds and clocks are parameters
+
+Pass the seed in.
+
+#### G60. Not G6
+
+Unrelated.
+"""
+
+
+def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
+    project: Project,
+) -> None:
+    data = project.principles()
+    cited = next(
+        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+    )
+    cited["statement"] = "The same inputs give the same bytes (G6, G7)."
+    project.write_principles(data)
+    project.write("docs/guidelines/README.md", GUIDELINES)
+    stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
+    project.write(stale, "### G6 A stale copy\n\nOld text.\n")
+    project.write("notes/rules.md", "## G7 A not-code copy\n\nNot code.\n")
+    project.write("docs/rules.md", "## G7 Twice defined\n\nThe second copy.\n")
+    project.set_not_code("notes")
+    on_a_branch(project)
+    commit(
+        project,
+        "mentalvm/src/run.rs",
+        "fn run() {}\n\n/// shortcut: not cryptographic; switch later\nfn hash() {}\n",
+    )
+    text = review.brief(project.root)
+    rules = text.split("## Rules the principles cite\n\n")[1].split("\n## ")[0]
+    assert rules.splitlines() == [
+        "### G6, docs/guidelines/README.md:3",
+        "",
+        "> #### G6. Ordered collections only",
+        ">",
+        "> Use BTreeMap, never HashMap, in anything written out.",
+        "",
+        "### G7, docs/guidelines/README.md:7",
+        "",
+        "> #### G7. Stable hashes",
+        ">",
+        "> Hash canonical bytes with blake3.",
+        ">",
+        "> ##### Example",
+        ">",
+        "> ```sh",
+        "> # a comment in a fence, not a heading",
+        "> b3sum model.jsonl",
+        "> ```",
+        "",
+        "### G7, docs/rules.md:1",
+        "",
+        "> ## G7 Twice defined",
+        ">",
+        "> The second copy.",
+    ]
+    shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
+    assert shortcuts.splitlines() == [
+        "- mentalvm/src/run.rs:3: shortcut: not cryptographic; switch later"
+    ]
+
+
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
 def test_R10_3_history_edits_that_keep_the_content_need_no_review(
     project: Project, edit: str

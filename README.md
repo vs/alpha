@@ -82,7 +82,7 @@ change was made.
 | After every edit | The file is formatted and linted. |
 | When Claude stops | No secret was added. Changed code has tests, or a written reason why it needs none. The docs that cover changed code were updated with it. Each new dependency has a written reason. No database migration was changed after the fact. Each changed component passes its type and structure checks. |
 | Every commit, by anyone | The commit message follows the project's convention. Git's `commit-msg` hook checks it. |
-| Before main (a push to main, or merging a pull request) | Each changed component runs its full test suite. The principles reviewer reads what changed since its last review. |
+| Before main (a push to main, or merging a pull request) | Each changed component runs its full test suite. The principles reviewer reads what changed since its last review, the project rules its principles cite by ID (`(G6, G7)`), and the `shortcut:` notes the change adds. |
 | In CI | Every component's checks. Secrets, vulnerabilities, typos, Markdown, links, pinned actions and agent config. How much of the changed lines the tests cover. |
 
 The reviewer saves its result as a git note on the code it reviewed. The note

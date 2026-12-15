@@ -229,7 +229,7 @@ def _names(root: Path, old: str, new: str) -> list[str]:
 ANSWERS = ".claude/alpha/project.json"
 # execute copies a build's ledger lines into it word for word, after the review.
 BUILD_LOG = re.compile(
-    r"docs/alpha/(features|bug-fixes|refactorings|perf)/[^/]+/build-log\.md"
+    f"({'|'.join(map(re.escape, _common.FULL_TRACK_FOLDERS))})[^/]+/build-log\\.md"
 )
 STEP_RECORDS = ("status", "branch")  # what alpha adopt start and done write
 
@@ -425,6 +425,100 @@ def _stack_rules(principles: dict[str, Any], touched: set[str] | None) -> list[s
     ]
 
 
+RULE_ID = re.compile(r"\b[A-Z]+[0-9]+\b")
+HEADING = re.compile(r"(#{1,6})[ \t]")
+FENCES = ("```", "~~~")
+
+
+def _heading_level(line: str) -> int:
+    found = HEADING.match(line)
+    return len(found.group(1)) if found else 0
+
+
+def _section(lines: list[str], start: int) -> list[str]:
+    """The Markdown section headed at `start`, to the next heading of its
+    level or higher outside a code fence, without trailing blank lines."""
+    level = _heading_level(lines[start])
+    fenced = False
+    end = start + 1
+    while end < len(lines):
+        if lines[end].lstrip().startswith(FENCES):
+            fenced = not fenced
+        elif not fenced and 0 < _heading_level(lines[end]) <= level:
+            break
+        end += 1
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    return lines[start:end]
+
+
+def cited_rules(
+    root: Path, principles: list[dict[str, Any]], skip: dict[str, Any]
+) -> list[str]:
+    """The rules the principles' statements cite by ID (`(G6, G7)`), each the
+    section of a tracked Markdown file whose heading starts with the ID, from
+    every file that has one, leaving out not-code and full-track folders."""
+    ids = list(
+        dict.fromkeys(
+            rule_id
+            for p in principles
+            for rule_id in RULE_ID.findall(str(p.get("statement", "")))
+        )
+    )
+    if not ids:
+        return []
+    pattern = f"^#{{1,6}}[[:space:]]+({'|'.join(ids)})([^[:alnum:]]|$)"
+    out = _git(root, "grep", "-z", "-n", "-E", pattern, "--", "*.md") or ""
+    found: dict[str, list[tuple[str, int]]] = {}
+    for hit in out.splitlines():
+        rel, number, text = hit.split("\0", 2)
+        heading = RULE_ID.search(text)
+        if (
+            heading is None
+            or rel.startswith(_common.FULL_TRACK_FOLDERS)
+            or _common.not_code(rel, skip)
+        ):
+            continue
+        found.setdefault(heading.group(), []).append((rel, int(number)))
+    texts: dict[str, list[str]] = {}
+    lines: list[str] = []
+    for rule_id in ids:
+        for rel, number in found.get(rule_id, []):
+            if rel not in texts:
+                texts[rel] = (root / rel).read_text("utf-8", "replace").splitlines()
+            quoted = (f"> {line}".rstrip() for line in _section(texts[rel], number - 1))
+            lines += [f"### {rule_id}, {rel}:{number}", "", *quoted, ""]
+    return lines[:-1]
+
+
+SHORTCUT = re.compile(r"\bshortcut:.*")
+HUNK = re.compile(r"@@ -\S+ \+(\d+)")
+
+
+def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[str]:
+    """The `shortcut:` notes the diff adds to `files`, as `<file>:<line>: <text>`."""
+    if not files:
+        return []
+    only = [f":(literal){path}" for path in files]
+    out = _git(root, "diff", "--no-renames", "-U0", old, new, "--", *only) or ""
+    found: list[str] = []
+    path, number, header = "", 0, False
+    for line in out.splitlines():
+        hunk = HUNK.match(line)
+        if line.startswith("diff --git "):
+            header = True
+        elif header and line.startswith("+++ "):
+            path = line.removeprefix("+++ b/").rstrip("\t")
+        elif hunk:
+            header, number = False, int(hunk.group(1))
+        elif not header and line.startswith("+"):
+            note = SHORTCUT.search(line)
+            if note:
+                found.append(f"{path}:{number}: {note.group().rstrip()}")
+            number += 1
+    return found
+
+
 def _diff(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
     """The diff of `paths` between the two trees, cut at DIFF_LINES."""
     only = [f":(literal){path}" for path in paths]
@@ -589,14 +683,25 @@ def brief(root: Path) -> str:
     shown = sorted({*fresh, *named})
     present = _blobs(root, head)
     deleted = [path for path in shown if path not in present]
+    lockfiles = {
+        str(lock)
+        for comp in principles.get("components", [])
+        for lock in comp.get("lockfiles", [])
+    }
+    diffed = [p for p in shown if p not in lockfiles and p in present]
     touched = _touched(principles, shown)
+    listed = _relevant_principles(principles, shown)
     lines += ["", "## Principles", ""]
-    lines += [
-        _principle_line(p, touched) for p in _relevant_principles(principles, shown)
-    ]
+    lines += [_principle_line(p, touched) for p in listed]
     rules = _stack_rules(principles, touched)
     if rules:
         lines += ["", "## Stack rules", "", *rules]
+    cited = cited_rules(root, listed, principles)
+    if cited:
+        lines += ["", "## Rules the principles cite", "", *cited]
+    shortcuts = added_shortcuts(root, base, head, diffed)
+    if shortcuts:
+        lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
     exceptions = _common.exception_rows(root)
     if exceptions:
         lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]
@@ -640,16 +745,10 @@ def brief(root: Path) -> str:
         lines += ["", "## Not code (not reviewed)", ""]
         lines += [f"- {path}" for path in skipped]
     lines += _changed_visuals(root, base, head, principles, fresh)
-    lockfiles = {
-        str(lock)
-        for comp in principles.get("components", [])
-        for lock in comp.get("lockfiles", [])
-    }
     changed_locks = [path for path in shown if path in lockfiles]
     lines += ["", "## Diff", ""]
     if changed_locks:
         lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    diffed = [p for p in shown if p not in lockfiles and p in present]
     lines += _diff(root, base, head, diffed) if diffed else ["(no diff)"]
     return "\n".join(lines) + "\n"
 

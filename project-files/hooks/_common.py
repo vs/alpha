@@ -32,6 +32,9 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 UNINSTALL = "/alpha:uninstall"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+FULL_TRACK_FOLDERS = tuple(
+    f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
+)
 NOT_FOUND = 127
 TAIL_LINES = 60
 

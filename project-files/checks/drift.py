@@ -38,9 +38,6 @@ LINT_NAME = re.compile(r"[\w:-]+")
 CLIPPY_TOKEN = re.compile(r"clippy::[\w-]+")
 CRATE_LEVEL = re.compile(r"^[ \t]*#!\[\s*(warn|deny|forbid)\s*\(([^)]*)\)", re.M)
 MARKDOWN = (".md", ".mdx")
-FULL_TRACK = tuple(
-    f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
-)
 CLAIM = "Enforced by"
 BACKTICKED = re.compile(r"`([^`]+)`")
 DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
@@ -407,7 +404,7 @@ def claims(
     for rel in project.tracked:
         if (
             not rel.endswith(MARKDOWN)
-            or rel.startswith(FULL_TRACK)
+            or rel.startswith(_common.FULL_TRACK_FOLDERS)
             or not project.scanned(rel)
         ):
             continue
