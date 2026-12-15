@@ -185,8 +185,12 @@ def main() -> None:
     ):
         sys.exit(0)
     old, new = texts(str(tool), args, root / rel)
-    rows = _common.rows_for(_common.exception_rows(root), rel)
-    found = [*([] if rows else weakened(old, new)), *unexcused_opt_outs(old, new, rows)]
+    rows = _common.exception_rows(root)
+    file_row = any(r.path == rel for r in rows)
+    found = [
+        *([] if file_row else weakened(old, new)),
+        *unexcused_opt_outs(old, new, _common.rows_for(rows, rel)),
+    ]
     if found:
         _common.block(
             f"This edit weakens a check ({', '.join(found)}) in {rel}. Principle "

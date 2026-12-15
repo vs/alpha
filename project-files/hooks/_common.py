@@ -489,13 +489,18 @@ def newly_excepted(now: str, before: str, check: str) -> bool:
     )
 
 
+def _row_covers(path: str, rel: str) -> bool:
+    folder = path.rstrip("/")
+    if "*" in path:
+        return matches(rel, [path, f"{folder}/**"])
+    return rel == folder or rel.startswith(f"{folder}/")
+
+
 def rows_for(rows: list[ExceptionRow], rel: str) -> list[ExceptionRow]:
-    """The rows whose path, a file, a folder or a glob, covers `rel`."""
-    return [
-        r
-        for r in rows
-        if r.path == rel or matches(rel, [r.path, f"{r.path.rstrip('/')}/**"])
-    ]
+    """The rows whose path covers `rel`: the file itself, a folder holding it,
+    or a glob (a path with `*`) matching it. A path without `*` is literal, so
+    `web/[id].tsx` names that file only."""
+    return [r for r in rows if _row_covers(r.path, rel)]
 
 
 PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
@@ -555,17 +560,22 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
 
 
 def _in_string(prefix: str) -> bool:
-    """Whether a `"` or `'` string opened in `prefix` is still open at its end."""
+    """Whether a `"` or `'` string opened in `prefix` is still open at its end.
+    An unquoted `#` or `//` starts a comment, where a quote opens nothing."""
     quote = ""
     escaped = False
-    for char in prefix:
+    for i, char in enumerate(prefix):
         if escaped:
             escaped = False
         elif quote and char == "\\":
             escaped = True
         elif char == quote:
             quote = ""
-        elif not quote and char in "\"'":
+        elif quote:
+            continue
+        elif char == "#" or prefix.startswith("//", i):
+            return False
+        elif char in "\"'":
             quote = char
     return bool(quote)
 
@@ -595,7 +605,6 @@ def rule_key(name: str) -> str:
 _LINT_TOKEN = re.compile(
     r"clippy::[\w-]+|\b[A-Z]+[0-9]+\b|\breport[A-Z]\w*|@?[\w-]+(?:/[\w-]+)+"
 )
-_WORD = re.compile(r"[\w@:/-]+")
 
 
 def row_rules(check: str) -> set[str]:
@@ -609,11 +618,14 @@ def row_rules(check: str) -> set[str]:
 
 
 def names_rule(check: str, rule: str) -> bool:
-    """Whether a row's check cell names the rule: by `row_rules`, or as one of
-    its words, the only form of a rustc lint (`dead_code`), an ESLint core
-    rule (`no-console`) or a mypy code."""
+    """Whether a row's check cell names the rule: by `row_rules`, or by a whole
+    backticked token of the cell equal to the rule by `rule_key`, the only form
+    a rustc lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy
+    code has. `parse_exceptions` strips the cell's outer backticks, so each
+    piece of the cell between backticks, or the whole cell when it holds none,
+    is a token; a plain word inside prose (`ruff excludes all of it`) isn't."""
     key = rule_key(rule)
-    return key in row_rules(check) or key in {rule_key(w) for w in _WORD.findall(check)}
+    return key in row_rules(check) or key in {rule_key(p) for p in check.split("`")}
 
 
 def overrides_in_effect(principles: dict[str, Any]) -> list[str]:

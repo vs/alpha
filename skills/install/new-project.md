@@ -48,7 +48,7 @@ Tell the user, briefly:
 - **Enforced now:**
   - Every commit, by anyone, must follow the convention and scopes (the git `commit-msg` hook).
   - Claude can't skip git hooks, push with a plain `--force`, or rewrite main; it may rebase its own branch and push it with `--force-with-lease`.
-  - Claude can't edit protected files (secrets, lockfiles, and any extra protected paths), and can't skip a test, add an ignore comment or loosen strictness until a row in CONTRIBUTING.md's Exceptions table names the file and says why.
+  - Claude can't edit protected files (secrets, lockfiles, and any extra protected paths), and can't skip a test or loosen strictness until a row in CONTRIBUTING.md's Exceptions table names the file and says why, or add an ignore comment or a Rust `#[allow]` until a row covering the file also names each rule it waives.
   - Every file Claude edits is formatted and linted right away.
   - Claude can't finish a turn while it has added a secret, changed source without changing tests (or saying why a trivial change needs none), changed a mapped path without its docs, added a dependency without a recorded reason, or left the type check or structure check failing.
   - Before its work reaches main (a push to main or a pull request merge), each changed component's full test suite must pass, and the principles reviewer must have reviewed the branch with no open findings. It reviews there what changed since the last review, which on the full track may be a checkpoint's; Claude may accept a finding it disproves with an `Accepts:` trailer, but a finding on a risk path needs your "accept".
