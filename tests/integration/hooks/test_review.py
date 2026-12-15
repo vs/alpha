@@ -130,8 +130,10 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     commit(project, "api/src/c.py")
     tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
 
-    def filed(line: int) -> subprocess.CompletedProcess[str]:
-        again = {**FINDING, "line": line, "problem": f"Another thing at {line}."}
+    def filed(
+        line: int, file: str = "api/src/a.py"
+    ) -> subprocess.CompletedProcess[str]:
+        again = {**FINDING, "file": file, "line": line, "problem": f"At {file}:{line}."}
         body = json.dumps({"tree": tree, "checked": [], "findings": [again]})
         return project.run_hook(
             "review_record.py",
@@ -149,7 +151,11 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     assert filed(1).stdout == ""
     note = review.read_note(project.root, tree)
     assert note is not None
-    assert [f["problem"] for f in note["findings"]][-1] == "Another thing at 1."
+    assert [f["problem"] for f in note["findings"]][-1] == "At api/src/a.py:1."
+    assert filed(1, "api/src/c.py").stdout == ""  # a file it reviews afresh
+    note = review.read_note(project.root, tree)
+    assert note is not None
+    assert [f["problem"] for f in note["findings"]][-1] == "At api/src/c.py:1."
 
 
 def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
