@@ -243,6 +243,7 @@ def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> Non
         assert f"CONTRIBUTING.md:{n}:" not in done.stdout
     [gone] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 5}", "exception-path")
     assert "mentalc/src/gone.rs" in gone and "mentalc/build.rs" not in gone
+    assert "remove it from the row" in gone
 
 
 def test_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
@@ -307,6 +308,8 @@ def test_F4_rows_that_name_no_lint_need_only_a_path(
         "`docs/research/x/results/` | `typos`",
         "`mentalc/tests/report_jobs.rs` | heavy tests run in CI "
         "([T19](docs/guidelines/testing.md#t19))",
+        "`mentalc/src/main.rs` | deprecated",
+        "`mentalc/src/main.rs` | `drift/dead-citation`",
     ]
     files = {
         "_typos.toml": '[files]\nextend-exclude = ["docs/research/x/results/"]\n',
@@ -325,16 +328,34 @@ def test_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
 ) -> None:
     rows = [
         "`tools/gen.py` | ruff F401",
+        "`tools/other.py`, `tools/gen.py` | ruff F401",
         "`mentalc/` | `clippy::print_stderr`",
         "`mentalc/src/main.rs` | `dead_code`",
+        "`mentalc/src/lib.rs` | `clippy::print_stdout` (the CLI's report)",
+        "`web/a.ts` | `@typescript-eslint/no-explicit-any`",
     ]
-    files = {"tools/gen.py": "import os\n", "pyproject.toml": PYPROJECT}
+    files = {
+        "tools/gen.py": "import os\n",
+        "tools/other.py": "import os\n",
+        "pyproject.toml": PYPROJECT,
+        "mentalc/src/lib.rs": "fn report() {}\n",
+        "clippy.toml": "# mentalc/src/lib.rs may print_stdout\n",
+        "web/a.ts": "const x: any = 1;\n",
+    }
     principles = PRINCIPLES + PYTHON_COMPONENT
-    cargo = LINTS + 'print_stderr = "warn"\n'
+    cargo = LINTS + 'print_stderr = "warn"\nprint_stdout = "warn"\n'
     done = drift(project(tmp_path / "a", files, rows, cargo, principles))
-    assert f"CONTRIBUTING.md:{FIRST_ROW}:" not in done.stdout
-    for n in (FIRST_ROW + 1, FIRST_ROW + 2):
+    for n in (FIRST_ROW, FIRST_ROW + 1):
+        assert f"CONTRIBUTING.md:{n}:" not in done.stdout
+    for n in range(FIRST_ROW + 2, FIRST_ROW + 6):
         assert on_line(done.stdout, f"CONTRIBUTING.md:{n}", "exception-unbacked")
+    [quoted] = on_line(
+        done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 4}", "exception-unbacked"
+    )
+    assert (
+        "excuses `clippy::print_stdout` (the CLI's report) in `mentalc/src/lib.rs`,"
+        in quoted
+    )
 
     files["pyproject.toml"] = "[tool.ruff]\n"
     done = drift(project(tmp_path / "b", files, rows[:1], cargo, principles))
@@ -407,7 +428,38 @@ MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "w
             id="workspace-home",
         ),
         pytest.param(
-            None, {}, "clippy::print_stderr", "no Cargo.toml", id="no-manifest"
+            WORKSPACE
+            + "[workspace.lints.clippy]\n"
+            + 'all = { level = "allow", priority = -1 }\nstyle = "warn"\n',
+            {},
+            "clippy::needless_return",
+            None,
+            id="any-set-group",
+        ),
+        pytest.param(
+            WORKSPACE + '[workspace.lints.clippy]\nall = "allow"\n',
+            {},
+            "needless_return",
+            '`[workspace.lints.clippy]` of `Cargo.toml` (`needless_return = "warn"`)',
+            id="bare-clippy-name",
+        ),
+        pytest.param(
+            WORKSPACE
+            + '[workspace.lints.clippy]\nall = "allow"\n\n'
+            + '[workspace.lints.rust]\nneedless_return = "warn"\n',
+            {},
+            "needless_return",
+            '`[workspace.lints.clippy]` of `Cargo.toml` (`needless_return = "warn"`)',
+            id="clippy-lint-in-rust-table",
+        ),
+        pytest.param(
+            None,
+            {},
+            "clippy::print_stderr",
+            "CONTRIBUTING.md:7: drift/lint-off: `clippy::print_stderr` is off, so "
+            "the opt-out the row excuses suppresses nothing: this project tracks "
+            "no Cargo.toml to turn it on in, so remove the opt-out and the row.",
+            id="no-manifest",
         ),
     ],
 )

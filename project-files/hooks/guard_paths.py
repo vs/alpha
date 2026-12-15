@@ -111,7 +111,7 @@ def unexcused_opt_outs(
     labels: list[str] = []
     for marker, rules in added:
         for label in rules or (marker,):
-            named = any(_common.names_rule(r.check, label) for r in rows)
+            named = any(_common.names_rule(r, label) for r in rows)
             if not named and label not in labels:
                 labels.append(label)
     return labels
@@ -186,7 +186,7 @@ def main() -> None:
         sys.exit(0)
     old, new = texts(str(tool), args, root / rel)
     rows = _common.exception_rows(root)
-    file_row = any(r.path == rel for r in rows)
+    file_row = any(rel in _common.row_paths(r) for r in rows)
     found = [
         *([] if file_row else weakened(old, new)),
         *unexcused_opt_outs(old, new, _common.rows_for(rows, rel)),

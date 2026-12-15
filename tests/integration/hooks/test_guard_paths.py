@@ -291,6 +291,14 @@ def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
     exceptions(project, f"| `api/tests/test_a.py` | `{SKIP_MARK}` | flaky upstream |")
     proc = edit(project, "api/tests/test_a.py", "x", added)
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(
+        project,
+        f"| `api/tests/test_b.py::test_b` | `{SKIP_MARK}` | flaky upstream |",
+        f"| `api/tests/test_c.py`, `api/tests/test_d.py` | `{SKIP_MARK}` | slow |",
+    )
+    for name in ("b", "c", "d"):
+        proc = edit(project, f"api/tests/test_{name}.py", "x", added)
+        assert proc.returncode == 0 and proc.stdout == "", (name, proc.stderr)
 
 
 def test_F10_prose_is_not_scanned_for_opt_outs(project: Project) -> None:

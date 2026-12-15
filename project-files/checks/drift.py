@@ -44,11 +44,12 @@ class Finding(NamedTuple):
 
 
 class LintTable(NamedTuple):
-    """`clippy-driver -W help`, by `rule_key`: each lint's default level and
-    each group's members."""
+    """`clippy-driver -W help`, by `rule_key`: each lint's default level, each
+    group's members, and the lints and groups that are clippy's."""
 
     defaults: dict[str, str]
     groups: dict[str, frozenset[str]]
+    clippy: frozenset[str]
 
 
 class DriftError(Exception):
@@ -58,6 +59,7 @@ class DriftError(Exception):
 def parse_lint_list(text: str) -> LintTable:
     defaults: dict[str, str] = {}
     groups: dict[str, frozenset[str]] = {}
+    clippy: set[str] = set()
     section = ""
     for line in text.splitlines():
         if line.startswith("Lint "):
@@ -67,6 +69,8 @@ def parse_lint_list(text: str) -> LintTable:
         if len(words) < 2 or words[0] in ("name", "----"):
             continue
         name, rest = _common.rule_key(words[0]), words[1]
+        if words[0].startswith("clippy::"):
+            clippy.add(name)
         if section == "lints" and rest.split()[0] in LEVELS:
             defaults[name] = rest.split()[0]
         elif section == "groups":
@@ -74,7 +78,7 @@ def parse_lint_list(text: str) -> LintTable:
             groups[name] = frozenset(
                 _common.rule_key(m) for m in members if LINT_NAME.fullmatch(m)
             )
-    return LintTable(defaults, groups)
+    return LintTable(defaults, groups, frozenset(clippy))
 
 
 def lint_on(
@@ -185,15 +189,24 @@ def read_principles(root: Path) -> dict[str, Any]:
         ) from e
 
 
-def _strongest(levels: dict[str, str], name: str, level: str) -> None:
+def _strongest(
+    levels: dict[str, str], table: LintTable | None, tool: str, name: str, level: str
+) -> None:
     """Keep the strongest level any manifest or crate gives a lint: an opt-out
-    in a crate where the lint is on suppresses something."""
+    in a crate where the lint is on suppresses something. An entry under the
+    other tool (`clippy` or `rust`) sets nothing: rustc ignores a clippy lint it
+    is given unprefixed, and clippy a rustc lint."""
     key = _common.rule_key(name)
+    known = table is not None and (key in table.defaults or key in table.groups)
+    if known and table is not None and (key in table.clippy) != (tool == "clippy"):
+        return
     if level in LEVELS and LEVELS[level] >= LEVELS.get(levels.get(key, ""), -1):
         levels[key] = level
 
 
-def configured_levels(project: Project, manifests: list[str]) -> dict[str, str]:
+def configured_levels(
+    project: Project, manifests: list[str], table: LintTable | None
+) -> dict[str, str]:
     """The lint levels the lints tables of every Cargo.toml and the crate
     attributes in every .rs file set, by `rule_key`."""
     levels: dict[str, str] = {}
@@ -223,15 +236,16 @@ def configured_levels(project: Project, manifests: list[str]) -> dict[str, str]:
                         else value
                     )
                     if isinstance(level, str):
-                        _strongest(levels, name, level)
+                        _strongest(levels, table, tool, name, level)
     for rel in project.tracked:
         text = (
             project.text(rel) if rel.endswith(".rs") and project.scanned(rel) else None
         )
         for m in CRATE_LEVEL.finditer(text or ""):
-            for item in m[2].split(","):
-                if LINT_NAME.fullmatch(item.strip()):
-                    _strongest(levels, item.strip(), m[1])
+            for item in (i.strip() for i in m[2].split(",")):
+                if LINT_NAME.fullmatch(item):
+                    tool = "clippy" if item.startswith("clippy::") else "rust"
+                    _strongest(levels, table, tool, item, m[1])
     return levels
 
 
@@ -315,15 +329,15 @@ def _configures(
     return any(re.search(rf"(?<!\w){re.escape(rule)}(?!\w)", plain) for rule in rules)
 
 
-def rust_lints(check: str, table: LintTable | None) -> dict[str, str]:
+def rust_lints(row: _common.ExceptionRow, table: LintTable | None) -> dict[str, str]:
     """The Rust lints a row's check cell names, each with the Cargo lints
     table (`clippy` or `rust`) that sets it: its `clippy::` tokens, and its
     whole tokens the lint list holds (`dead_code`)."""
-    found = {_common.rule_key(t): "clippy" for t in CLIPPY_TOKEN.findall(check)}
-    for token in _common.cell_tokens(check):
+    found = {_common.rule_key(t): "clippy" for t in CLIPPY_TOKEN.findall(row.check)}
+    for token in _common.cell_tokens(row):
         key = _common.rule_key(token)
         if table is not None and key in table.defaults:
-            found.setdefault(key, "rust")
+            found.setdefault(key, "clippy" if key in table.clippy else "rust")
     return found
 
 
@@ -347,7 +361,7 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
         else:
             table = listed
     judge = table is not None or not manifests
-    levels = configured_levels(project, manifests) if manifests else {}
+    levels = configured_levels(project, manifests, table) if manifests else {}
     config = clippy_config(project) if manifests else {}
     workspace = [m for m in manifests if "[workspace" in (project.text(m) or "")]
     home = min(workspace or manifests, key=len, default="")
@@ -382,24 +396,25 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
                 )
             )
             continue
-        rust = rust_lints(row.check, table)
-        rules = _common.row_rules(row.check) | set(rust)
+        rust = rust_lints(row, table)
+        rules = _common.row_rules(row) | set(rust)
         if not rules:
             continue
         covered = [rel for rel in project.tracked if _common.rows_for([row], rel)]
         backed = any(
-            _common.names_rule(row.check, rule)
+            _common.names_rule(row, rule)
             for rel in covered
             for opt in project.opt_outs(rel)
             for rule in _named(opt)
         ) or any(_configures(project, rel, row, rules) for rel in configs)
         if not backed:
+            path_cell, check_cell = _common.row_cells(row)[:2]
             findings.append(
                 Finding(
                     _common.CONTRIBUTING,
                     line,
                     "exception-unbacked",
-                    f"the row excuses `{row.check}` in `{row.path}`, but no "
+                    f"the row excuses {check_cell} in {path_cell}, but no "
                     "opt-out there and no config file names it: add the opt-out "
                     "to the code, or remove the row.",
                 )
@@ -411,25 +426,26 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
             if lint_on(key, table, levels, config):
                 continue
             shown = f"clippy::{key}" if tool == "clippy" else key
+            remove = "remove the opt-out and the row"
             if key in LISTED:
                 fix = (
                     f"list what it forbids under `{key.replace('_', '-')}` in "
-                    "clippy.toml"
+                    f"clippy.toml, or {remove}"
                 )
             elif home:
                 fix = (
                     f"turn it on in `[{lints_table}.{tool}]` of `{home}` "
-                    f'(`{key} = "warn"`)'
+                    f'(`{key} = "warn"`), or {remove}'
                 )
             else:
-                fix = "this project tracks no Cargo.toml to turn it on in, so"
+                fix = f"this project tracks no Cargo.toml to turn it on in, so {remove}"
             findings.append(
                 Finding(
                     _common.CONTRIBUTING,
                     line,
                     "lint-off",
                     f"`{shown}` is off, so the opt-out the row excuses suppresses "
-                    f"nothing: {fix}, or remove the opt-out and the row.",
+                    f"nothing: {fix}.",
                 )
             )
 
@@ -439,7 +455,7 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
             missing = [
                 rule
                 for rule in _named(opt)
-                if not any(_common.names_rule(r.check, rule) for r in excusing)
+                if not any(_common.names_rule(r, rule) for r in excusing)
             ]
             if missing:
                 names = ", ".join(f"`{rule}`" for rule in missing)
