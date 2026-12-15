@@ -1,6 +1,9 @@
 """The principles review in git notes on trees (spec, R8.9, R9 and R10)."""
 
 import json
+import os
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -8,7 +11,7 @@ import review
 import untested
 from helpers import show_signatures
 
-from .conftest import Project
+from .conftest import HOOKS, Project
 
 FINDING = {
     "principle": "fail-helpfully",
@@ -610,3 +613,130 @@ def test_R10_3_history_edits_that_keep_the_content_need_no_review(
         project.git("switch", "-q", "feature")
         project.git("rebase", "-q", "upstream")
     assert gate(project) is None
+
+
+def lines(word: str, count: int) -> str:
+    return "".join(f"{word}_{i} = {i}\n" for i in range(count))
+
+
+LARGE = {
+    "api/src/a.py": lines("a", 300),
+    "api/tests/test_a.py": lines("t", 300),
+    "docs/guide.md": lines("g", 200),
+    "docs/reference.md": lines("r", 1600),
+}
+
+
+def large_change(project: Project) -> None:
+    """A branch of 2,424 diff lines in api's source, its tests and docs."""
+    on_a_branch(project)
+    for rel, text in LARGE.items():
+        project.write(rel, text)
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "feat: Add a large change")
+
+
+def diff_lines(project: Project, paths: list[str]) -> int:
+    out = project.git("diff", "refs/remotes/origin/main", "HEAD", "--", *paths)
+    return out.stdout.count("\n")
+
+
+def cli(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(HOOKS / "review.py"), *args],
+        cwd=project.root,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(project.root)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
+    large_change(project)
+    assert diff_lines(project, list(LARGE)) == 2424
+    parts = review.parts(project.root)
+    assert parts == [
+        ["api/src/a.py", "api/tests/test_a.py", "docs/guide.md"],
+        ["docs/reference.md"],
+    ]
+    assert diff_lines(project, parts[0]) <= review.PART_LINES
+    assert diff_lines(project, parts[1]) > review.PART_LINES  # one file, alone
+    with pytest.raises(review.ReviewError, match=r"2 parts.*review\.py parts"):
+        review.brief(project.root)
+    for missing in (0, 3):
+        with pytest.raises(review.ReviewError, match=f"no part {missing}"):
+            review.brief(project.root, missing)
+    first = review.brief(project.root, 1)
+    assert first.startswith("Tree: ")
+    assert "\nPart: 1 of 2\n" in first and "diff truncated" not in first
+    changed = first.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == [f"- {path}" for path in parts[0]]
+    diff = first.split("## Diff\n")[1]
+    heads = [diff.index(f"diff --git a/{p} b/{p}") for p in parts[0]]
+    assert heads == sorted(heads)
+    assert all(f"+{w}_{n - 1} = {n - 1}\n" in diff for w, n in (("a", 300), ("g", 200)))
+    assert "docs/reference.md" not in first
+    second = review.brief(project.root, 2)
+    assert "\nPart: 2 of 2\n" in second
+    assert "+r_1599 = 1599\n" in second.split("## Diff\n")[1]
+    assert "api/src/a.py" not in second
+    refused = cli(project, "brief")
+    assert refused.returncode == 1 and "review.py parts" in refused.stderr
+    assert cli(project, "brief", "--part", "2").stdout == second
+    # A change under the budget is one part, briefed as before.
+    project.git("switch", "-q", "-c", "small", "refs/remotes/origin/main")
+    commit(project, "api/src/b.py", lines("b", 10))
+    assert review.parts(project.root) == [["api/src/b.py"]]
+    small = review.brief(project.root)
+    assert "Part:" not in small and "+b_9 = 9" in small
+    assert review.brief(project.root, 1) == small
+
+
+def record_part(
+    project: Project, tree: str, part: int | None, findings: list[dict[str, Any]]
+) -> subprocess.CompletedProcess[str]:
+    body: dict[str, Any] = {"tree": tree, "findings": findings}
+    if part is not None:
+        body["part"] = part
+    return project.run_hook(
+        "review_record.py",
+        {
+            "hook_event_name": "SubagentStop",
+            "agent_type": "principles-reviewer",
+            "last_assistant_message": f"```json\n{json.dumps(body)}\n```",
+        },
+    )
+
+
+def push_to_main(project: Project) -> subprocess.CompletedProcess[str]:
+    return project.run_hook(
+        "guard_bash.py",
+        {"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD:main"}},
+    )
+
+
+def test_R19_2_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> None:
+    large_change(project)
+    due = gate(project)
+    assert due is not None and "2 parts" in due and "review.py parts" in due
+    tree = review.brief(project.root, 1).splitlines()[0].removeprefix("Tree: ")
+    review.brief(project.root, 2)
+    unnamed = json.loads(record_part(project, tree, None, []).stdout)
+    assert unnamed["decision"] == "block" and '"part"' in unnamed["reason"]
+    assert review.read_note(project.root, tree) is None
+    assert record_part(project, tree, 1, []).stdout == ""
+    blocked = gate(project)
+    assert blocked is not None and "Part 2 of the review of HEAD's tree" in blocked
+    assert review.last_review(project.root) is None  # a partial note isn't one
+    status = review.parts_status(project.root)
+    assert "\n1 recorded: " in status and "\n2 waiting: " in status
+    assert "all parts recorded" not in status
+    assert cli(project, "parts").stdout == status
+    assert project.run_tests().returncode == 0
+    held = push_to_main(project)
+    assert held.returncode == 2 and "Part 2 of the review" in held.stderr
+    assert record_part(project, tree, 2, []).stdout == ""
+    assert gate(project) is None
+    assert review.parts_status(project.root).endswith("all parts recorded\n")
+    passed = push_to_main(project)
+    assert passed.returncode == 0, passed.stderr

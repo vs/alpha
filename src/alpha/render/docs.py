@@ -55,7 +55,11 @@ _WORKING_RULES = (
     "- Run the principles-reviewer agent when the merge guard asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
-    "reviews only what changed since its last review.",
+    "reviews only what changed since its last review. Run "
+    "`python3 .claude/alpha/hooks/review.py parts` first: a large change is "
+    "reviewed in parts, so start one principles-reviewer per part, in parallel, "
+    "each prompt naming its part (`Review part 2 of 3.`), and go on once it "
+    "prints `all parts recorded`.",
 )
 _TEST_RUN = (
     "The hooks leave the full test suites to one checkpoint: before your "

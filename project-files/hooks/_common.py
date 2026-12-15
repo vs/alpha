@@ -393,15 +393,21 @@ def state_path(root: Path, name: str) -> Path:
 
 
 @contextlib.contextmanager
-def state_lock(root: Path, name: str) -> Generator[None]:
-    """Hold an exclusive lock for a state file while it is read and written
-    back; without fcntl, none."""
+def file_lock(path: Path) -> Generator[None]:
+    """Hold an exclusive lock on path while what it guards is read and
+    written back; without fcntl, none."""
     if fcntl is None:
         yield
         return
-    with state_path(root, f"{name}.lock").open("a") as handle:
+    with path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]:
+    """Hold an exclusive lock for a state file while it is read and written
+    back."""
+    return file_lock(state_path(root, f"{name}.lock"))
 
 
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:

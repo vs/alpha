@@ -20,7 +20,8 @@ CONTRACT = (
     '"fix"}]}, the tree being the Tree line of `python3 '
     ".claude/alpha/hooks/review.py brief`, each checked finding's status "
     '"fixed", "accepted" or "open", line a number, the other fields non-empty '
-    'text. Use "findings": [] when the changes comply.'
+    'text. Use "findings": [] when the changes comply. When the brief has a '
+    '`Part: <k> of <n>` line, add "part": <k>.'
 )
 _BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
 _TREE = re.compile(r"[0-9a-f]{40}")
@@ -134,6 +135,7 @@ def parse(root: Path, message: str) -> dict[str, Any]:
             f"{tree} isn't a tree a brief handed out: copy the brief's Tree line, "
             "not its Base line (run the brief first if you haven't)."
         )
+    part = _part(report, brief)
     raw = report.get("findings")
     if not isinstance(raw, list):
         send_back('"findings" must be a list.')
@@ -162,15 +164,50 @@ def parse(root: Path, message: str) -> dict[str, Any]:
                 f'checked[{i}] needs an id and a status: "fixed", "accepted" or "open".'
             )
         checked[str(c["id"])] = str(c["status"])
-    return {"tree": tree, "brief": brief, "findings": findings, "checked": checked}
+    return {
+        "tree": tree,
+        "brief": brief,
+        "part": part,
+        "findings": findings,
+        "checked": checked,
+    }
+
+
+def _part(report: dict[str, Any], brief: dict[str, Any]) -> int | None:
+    """The part the report is on, when its review has parts: one a brief of
+    the tree handed out."""
+    count = brief.get("parts", 1)
+    if count == 1:
+        return None
+    part: object = report.get("part")
+    handed = [int(k) for k in brief.get("handed", [])]
+    if part is None:
+        send_back(
+            f'This review has {count} parts: add "part": <k> to the json, the k of '
+            "your brief's Part line."
+        )
+    if not isinstance(part, int) or isinstance(part, bool) or part not in handed:
+        send_back(
+            f"No brief handed out part {part!r} of {report['tree']}: the briefs "
+            f"handed out parts {', '.join(map(str, handed))}. Name the part your "
+            "brief's Part line names."
+        )
+    return part
 
 
 def record(root: Path, report: dict[str, Any], principles: dict[str, Any]) -> None:
     """Write the review as a note on its tree. A finding the fix check was given
     keeps its id and gets the status reported for it; only the user accepts
-    one on a risk path."""
+    one on a risk path. A part's report replaces that part's findings in the
+    note and leaves the other parts' as they are."""
     brief: dict[str, Any] = report["brief"]
-    previous = [cast("dict[str, Any]", f) for f in brief.get("findings", [])]
+    part: int | None = report["part"]
+    part_files = cast("dict[str, list[str]]", brief.get("part_files", {}))
+    previous = [
+        cast("dict[str, Any]", f)
+        for f in brief.get("findings", [])
+        if part is None or review.part_of(str(f["file"]), part_files) == part
+    ]
     carried: list[dict[str, Any]] = []
     for f in previous:
         status = report["checked"].get(str(f["id"]), "open")
@@ -178,17 +215,32 @@ def record(root: Path, report: dict[str, Any], principles: dict[str, Any]) -> No
             status = "open"
         carried.append({**f, "status": status})
     new = [{"id": finding_id(f), **f, "status": "open"} for f in report["findings"]]
-    review.write_note(
-        root,
-        report["tree"],
-        {
-            "kind": brief.get("kind", "review"),
-            "branch": brief.get("branch", ""),
-            "base": brief.get("base", ""),
-            "recorded": int(time.time()),
-            "findings": carried + new,
-        },
-    )
+    note: dict[str, Any] = {
+        "kind": brief.get("kind", "review"),
+        "branch": brief.get("branch", ""),
+        "base": brief.get("base", ""),
+        "recorded": int(time.time()),
+        "findings": carried + new,
+    }
+    if part is None:
+        review.write_note(root, report["tree"], note)
+        return
+    with review.repo_lock(root, "review-note"):
+        old = review.read_note(root, report["tree"]) or {}
+        same = all(old.get(k) == brief.get(k) for k in ("kind", "base", "parts"))
+        findings = cast("list[dict[str, Any]]", old["findings"]) if same else []
+        done = cast("list[int]", old["recorded_parts"]) if same else []
+        kept = [f for f in findings if f.get("part") != part]
+        review.write_note(
+            root,
+            report["tree"],
+            {
+                **note,
+                "parts": brief["parts"],
+                "recorded_parts": sorted({*done, part}),
+                "findings": kept + [{**f, "part": part} for f in carried + new],
+            },
+        )
 
 
 def main() -> None:

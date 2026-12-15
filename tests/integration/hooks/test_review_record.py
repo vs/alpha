@@ -219,3 +219,46 @@ def test_a_hand_back_written_after_the_hook_starts_is_found(project: Project) ->
     timer.join()
     assert proc.stdout == ""
     assert note(project, tree) is not None
+
+
+def twelve_parts(project: Project) -> str:
+    """A branch of 12 files of 800 lines each, every one a part alone, with
+    all 12 briefs handed out: returns the tree."""
+    setup(project)
+    for k in range(1, 13):
+        body = "".join(f"m{k}_{i} = {i}\n" for i in range(800))
+        project.write(f"api/src/m{k:02}.py", body)
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "feat: Add twelve modules")
+    assert len(review.parts(project.root)) == 12
+    briefs = [review.brief(project.root, k) for k in range(1, 13)]
+    return briefs[-1].splitlines()[0].removeprefix("Tree: ")
+
+
+def part_report(tree: str, part: int, findings: list[dict[str, Any]]) -> str:
+    body = json.dumps({"tree": tree, "part": part, "findings": findings})
+    return f"```json\n{body}\n```"
+
+
+def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
+    tree = twelve_parts(project)
+    first = {**FINDING, "file": "api/src/m01.py", "problem": "Part 1's problem."}
+    assert record(project, part_report(tree, 1, [first])).stdout == ""
+    recorded = note(project, tree)
+    assert recorded is not None
+    assert recorded["parts"] == 12 and recorded["recorded_parts"] == [1]
+    assert [f["part"] for f in recorded["findings"]] == [1]
+    stray = json.loads(record(project, part_report(tree, 13, [])).stdout)
+    assert stray["decision"] == "block"
+    assert "13" in stray["reason"] and "1, 2, 3" in stray["reason"]
+    # A rerun of part 2's reviewer: its second report replaces the first.
+    old = {**FINDING, "file": "api/src/m02.py", "problem": "The first report's."}
+    new = {**FINDING, "file": "api/src/m02.py", "problem": "The second report's."}
+    assert record(project, part_report(tree, 2, [old])).stdout == ""
+    assert record(project, part_report(tree, 2, [new])).stdout == ""
+    recorded = note(project, tree)
+    assert recorded is not None and recorded["recorded_parts"] == [1, 2]
+    assert [(f["part"], f["problem"]) for f in recorded["findings"]] == [
+        (1, "Part 1's problem."),
+        (2, "The second report's."),
+    ]

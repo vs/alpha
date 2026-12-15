@@ -446,7 +446,11 @@ WORKING_RULES = [
     "- Run the principles-reviewer agent when the merge guard asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
-    "reviews only what changed since its last review.",
+    "reviews only what changed since its last review. Run "
+    "`python3 .claude/alpha/hooks/review.py parts` first: a large change is "
+    "reviewed in parts, so start one principles-reviewer per part, in parallel, "
+    "each prompt naming its part (`Review part 2 of 3.`), and go on once it "
+    "prints `all parts recorded`.",
     "- When you add a code generator, add a `generate` task to `mise.toml` and to "
     "the `ci` task's `depends`; CI fails when checks change tracked files.",
     "- Never disable a lint rule to pass; an exception names one path and one "
@@ -738,3 +742,15 @@ def test_R17_1_docs_name_the_not_code_folders(tmp_path: Path):
         line = next(x for x in section.splitlines() if x.startswith("Not code:"))
         assert "`examples/`, `fixtures/`" in line
         assert "principles review" in line and "secrets" in line
+
+
+def test_F16_claude_md_says_to_review_in_parts(tmp_path: Path):
+    md = render(load(tmp_path))["CLAUDE.md"]
+    rule = next(
+        line
+        for line in md.splitlines()
+        if line.startswith("- Run the principles-reviewer agent")
+    )
+    assert "`python3 .claude/alpha/hooks/review.py parts`" in rule
+    assert "one principles-reviewer per part" in rule
+    assert "`Review part 2 of 3.`" in rule and "`all parts recorded`" in rule

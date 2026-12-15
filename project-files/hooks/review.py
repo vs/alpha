@@ -9,10 +9,12 @@ branch, which a rebase may have taken out of that history. Only the files
 the branch changed since that review are reviewed, and a review's findings
 are the only thing that blocks after it: the next review is a fix check,
 which judges them and reviews afresh only the changed files no finding
-names, so a fix never starts another full review. The notes stay local;
-another clone reviews again.
+names, so a fix never starts another full review. A change too large for
+one reviewer is reviewed in parts of at most PART_LINES diff lines, one
+reviewer per part, and counts as reviewed once every part is recorded. The
+notes stay local; another clone reviews again.
 
-Usage, from the project root: review.py brief
+Usage, from the project root: review.py brief [--part <k>], or review.py parts
 """
 
 from __future__ import annotations
@@ -22,13 +24,15 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 import untested
 
+SCRIPT = ".claude/alpha/hooks/review.py"
 NOTES_REF = "alpha-review"
 RENDERED_REF = "alpha-rendered"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -145,6 +149,22 @@ def write_note(root: Path, tree: str, note: dict[str, Any]) -> None:
         raise ReviewError(f"git couldn't record the review on {tree}: {detail}")
 
 
+def waiting_parts(note: dict[str, Any] | None) -> list[int]:
+    """The parts of a review in parts whose reports aren't recorded yet."""
+    count: object = note.get("parts") if note else None
+    if note is None or not isinstance(count, int):
+        return []
+    done: object = note.get("recorded_parts")
+    recorded = cast("list[object]", done) if isinstance(done, list) else []
+    return [k for k in range(1, count + 1) if k not in recorded]
+
+
+def _complete_note(root: Path, obj: str) -> dict[str, Any] | None:
+    """The object's note, unless it is a review in parts with one not recorded."""
+    note = read_note(root, obj)
+    return None if waiting_parts(note) else note
+
+
 def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     """The last reviewed tree and its note: HEAD's tree when it has one, else
     the newest recorded of the first commit since main whose tree has one
@@ -152,7 +172,8 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     branch. A rebase can give the reviewed commits new trees, or fold a fix
     into the reviewed one, while an older reviewed tree stays in the history;
     the newer review still counts, with its open findings. A note on main's
-    history carries nothing into the branch."""
+    history carries nothing into the branch, and a review in parts with a
+    part not recorded isn't a review yet."""
     noted = _noted(root, NOTES_REF)
     if not noted:
         return None
@@ -163,7 +184,7 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     found: tuple[str, dict[str, Any]] | None = None
     trees = (walk or "").split()
     for tree in trees:
-        note = read_note(root, tree) if tree in noted else None
+        note = _complete_note(root, tree) if tree in noted else None
         if note is not None:
             found = (tree, note)
             break
@@ -176,7 +197,7 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     for obj in noted:
         if obj in on_main or (found is not None and obj == found[0]):
             continue
-        note = read_note(root, obj)
+        note = _complete_note(root, obj)
         if note is None or not branch or note.get("branch") != branch:
             continue
         if found is None or _recorded(note) > _recorded(found[1]):
@@ -316,11 +337,23 @@ def dirty(root: Path) -> list[str]:
     return [line[3:] for line in out.splitlines() if line.strip()]
 
 
-def _briefs_path(root: Path) -> Path:
+def _alpha_dir(root: Path) -> Path:
+    """alpha's folder in the git common dir, which every worktree shares."""
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     folder = Path(common.strip()) / "alpha" if common else root / ".git" / "alpha"
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / "briefs.json"
+    return folder
+
+
+def _briefs_path(root: Path) -> Path:
+    return _alpha_dir(root) / "briefs.json"
+
+
+def repo_lock(root: Path, name: str) -> AbstractContextManager[None]:
+    """An exclusive lock every worktree of the repository shares, held while
+    the reviewers of a review's parts, running in parallel, read and write
+    back what they share."""
+    return _common.file_lock(_alpha_dir(root) / f"{name}.lock")
 
 
 def briefs(root: Path) -> list[dict[str, Any]]:
@@ -333,8 +366,16 @@ def briefs(root: Path) -> list[dict[str, Any]]:
 
 
 def _remember(root: Path, brief: dict[str, Any]) -> None:
-    kept = [b for b in briefs(root) if b.get("tree") != brief["tree"]][-9:]
-    _briefs_path(root).write_text(json.dumps([*kept, brief], indent=2))
+    """Keep the brief as its tree's one entry, with the parts handed out for
+    the same review before it, and the entries of the nine trees before."""
+    with repo_lock(root, "briefs"):
+        known = briefs(root)
+        old = next((b for b in known if b.get("tree") == brief["tree"]), None)
+        same = ("base", "kind", "part_files")
+        if old is not None and all(old.get(key) == brief[key] for key in same):
+            brief["handed"] = sorted({*old.get("handed", []), *brief["handed"]})
+        kept = [b for b in known if b.get("tree") != brief["tree"]][-9:]
+        _briefs_path(root).write_text(json.dumps([*kept, brief], indent=2))
 
 
 def on_risk_path(principles: dict[str, Any], path: str) -> bool:
@@ -356,9 +397,6 @@ def accepts_since(root: Path, tree: str | None) -> list[str]:
             break
         lines += [line for line in body.splitlines() if line.startswith("Accepts: F-")]
     return lines
-
-
-DIFF_LINES = 1500
 
 
 def _relevant_principles(
@@ -523,27 +561,183 @@ def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[st
     return found
 
 
-def _diff(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
-    """The diff of `paths` between the two trees, cut at DIFF_LINES."""
+def _diff_lines(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
     only = [f":(literal){path}" for path in paths]
     out = _git(root, "diff", "--no-renames", old, new, "--", *only) or ""
-    lines = out.splitlines()
-    if len(lines) <= DIFF_LINES:
-        return lines
-    shown = lines[:DIFF_LINES]
-    rest: list[str] = []
-    current = ""
-    for i, line in enumerate(lines):
+    return out.removesuffix("\n").split("\n") if out else []
+
+
+def _file_diffs(
+    root: Path, old: str, new: str, paths: list[str]
+) -> dict[str, list[str]]:
+    """Each path's whole diff between the two trees, as git's lines. A path
+    git quotes in its `diff --git` header is diffed on its own."""
+    if not paths:
+        return {}
+    headers = {f"diff --git a/{path} b/{path}": path for path in paths}
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in _diff_lines(root, old, new, paths):
         if line.startswith("diff --git "):
-            current = line.split(" b/", 1)[-1]
-            if i >= DIFF_LINES and current not in rest:
-                rest.append(current)
-        elif i == DIFF_LINES and current and current not in rest:
-            rest.append(current)
-    return [
-        *shown,
-        f"… diff truncated; read the remaining files directly: {', '.join(rest)}",
+            path = headers.get(line)
+            current = found.setdefault(path, []) if path is not None else None
+        if current is not None:
+            current.append(line)
+    for path in paths:
+        if path not in found:
+            found[path] = _diff_lines(root, old, new, [path])
+    return found
+
+
+PART_LINES = 1500
+
+
+def _in_review_order(principles: dict[str, Any], files: list[str]) -> list[str]:
+    """By component, in principles order, files outside any component last;
+    within a component source, then tests, then the rest; each by path."""
+    components: list[dict[str, Any]] = principles.get("components", [])
+
+    def key(path: str) -> tuple[int, int, str]:
+        comp = _common.component_for(path, principles)
+        if comp is None:
+            return len(components), 0, path
+        if _common.is_source(path, comp):
+            kind = 0
+        else:
+            kind = 1 if _common.is_test(path, comp) else 2
+        return components.index(comp), kind, path
+
+    return sorted(files, key=key)
+
+
+def _packed(files: list[str], diffs: dict[str, list[str]]) -> list[list[str]]:
+    """The files, in order, in parts of at most PART_LINES diff lines; a file
+    whose own diff is bigger is a part alone. Always one part at least."""
+    packed: list[list[str]] = []
+    size = 0
+    for path in files:
+        lines = len(diffs[path])
+        if not packed or size + lines > PART_LINES:
+            packed.append([])
+            size = 0
+        packed[-1].append(path)
+        size += lines
+    return packed or [[]]
+
+
+def part_of(path: str, part_files: dict[str, list[str]]) -> int:
+    """The part a file is reviewed in; one in no part (deleted, a lockfile)
+    is part 1's."""
+    return next((int(k) for k, files in part_files.items() if path in files), 1)
+
+
+class Scope(NamedTuple):
+    """What the next review covers, and its parts."""
+
+    head: str
+    base: str
+    previous: list[dict[str, Any]]
+    fresh: list[str]
+    skipped: list[str]
+    shown: list[str]
+    present: dict[str, str]
+    lockfiles: set[str]
+    diffs: dict[str, list[str]]
+    parts: list[list[str]]
+
+
+def _scope(
+    root: Path, principles: dict[str, Any], last: tuple[str, dict[str, Any]] | None
+) -> Scope:
+    head = tree_of(root, "HEAD")
+    previous = open_findings(last[1]) if last else []
+    files, skipped = without_not_code(
+        files_to_review(root, last[0] if last else None), principles
+    )
+    named = {str(f["file"]) for f in previous}
+    base = last[0] if last else tree_of(root, main_base(root))
+    shown = sorted({*files, *named})
+    present = _blobs(root, head)
+    lockfiles = {
+        str(lock)
+        for comp in principles.get("components", [])
+        for lock in comp.get("lockfiles", [])
+    }
+    diffed = _in_review_order(
+        principles, [p for p in shown if p not in lockfiles and p in present]
+    )
+    diffs = _file_diffs(root, base, head, diffed)
+    return Scope(
+        head=head,
+        base=base,
+        previous=previous,
+        fresh=[f for f in files if f not in named],
+        skipped=skipped,
+        shown=shown,
+        present=present,
+        lockfiles=lockfiles,
+        diffs=diffs,
+        parts=_packed(diffed, diffs),
+    )
+
+
+def parts(root: Path) -> list[list[str]]:
+    """The files of each part of the next review, in brief order."""
+    principles = _common.load_principles(root) or {}
+    return _scope(root, principles, last_review(root)).parts
+
+
+def _waiting_message(waiting: list[int], count: int) -> str:
+    many = len(waiting) > 1
+    named = ", ".join(str(k) for k in waiting)
+    noun, verb, who = ("Parts", "aren't", "each") if many else ("Part", "isn't", "it")
+    return (
+        f"{noun} {named} of the review of HEAD's tree {verb} recorded yet: start a "
+        f"principles-reviewer for {who}, its prompt naming the part (`Review part "
+        f"{waiting[0]} of {count}.`)."
+    )
+
+
+def parts_status(root: Path) -> str:
+    """What `review.py parts` prints: each part of the review of HEAD's tree,
+    with its diff lines and files, recorded or waiting."""
+    head = tree_of(root, "HEAD")
+    entry = next(
+        (b for b in briefs(root) if b.get("tree") == head and "part_files" in b),
+        None,
+    )
+    note = read_note(root, head)
+    if entry is None:
+        principles = _common.load_principles(root) or {}
+        scope = _scope(root, principles, last_review(root))
+        if not scope.shown:
+            return f"Tree: {head}\nNothing to review: all parts recorded\n"
+        packed, diffs = scope.parts, scope.diffs
+    else:
+        part_files = cast("dict[str, list[str]]", entry["part_files"])
+        packed = [part_files[k] for k in sorted(part_files, key=int)]
+        everything = [path for files in packed for path in files]
+        diffs = _file_diffs(root, str(entry.get("base")), head, everything)
+        if note is not None and any(
+            note.get(key) != entry.get(key) for key in ("base", "kind")
+        ):
+            note = None  # an older review of the same tree
+    count = len(packed)
+    waiting = list(range(1, count + 1)) if note is None else waiting_parts(note)
+    lines = [
+        f"Tree: {head}",
+        f"Parts of at most {PART_LINES} diff lines; brief part <k> with "
+        f"`python3 {SCRIPT} brief --part <k>`:",
+        "",
     ]
+    for k, files in enumerate(packed, 1):
+        size = sum(len(diffs.get(path, [])) for path in files)
+        state = "waiting" if k in waiting else "recorded"
+        lines.append(
+            f"{k} {state}: {size} diff lines: {', '.join(files) or 'no files'}"
+        )
+    lines += ["", _waiting_message(waiting, count) if waiting else "all parts recorded"]
+    return "\n".join(lines) + "\n"
 
 
 _VISUAL_HINT = re.compile(
@@ -642,9 +836,10 @@ def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
     ]
 
 
-def brief(root: Path) -> str:
+def brief(root: Path, part: int | None = None) -> str:
     """What the principles-reviewer reviews next: a review of the files the
-    branch changed since the last one, or a fix check of its open findings."""
+    branch changed since the last one, or a fix check of its open findings;
+    for a change of several parts, part `part` of it."""
     stale = dirty(root)
     if stale:
         raise ReviewError(
@@ -653,46 +848,50 @@ def brief(root: Path) -> str:
             "brief again."
         )
     principles = _common.load_principles(root) or {}
-    head = tree_of(root, "HEAD")
-    last = last_review(root)
-    previous = open_findings(last[1]) if last else []
-    files, skipped = without_not_code(
-        files_to_review(root, last[0] if last else None), principles
-    )
-    named = {str(f["file"]) for f in previous}
-    fresh = [f for f in files if f not in named]
-    base = last[0] if last else tree_of(root, main_base(root))
+    scope = _scope(root, principles, last_review(root))
+    count = len(scope.parts)
+    if part is None and count > 1:
+        raise ReviewError(
+            f"the change is reviewed in {count} parts of at most {PART_LINES} diff "
+            f"lines: run `python3 {SCRIPT} parts` to list them, and start one "
+            "principles-reviewer per part, each prompt naming its part, which it "
+            f"briefs with `python3 {SCRIPT} brief --part <k>`."
+        )
+    k = 1 if part is None else part
+    if not 1 <= k <= count:
+        raise ReviewError(
+            f"there is no part {k}: the change is reviewed in {count} "
+            f"part{'s' if count > 1 else ''}; `python3 {SCRIPT} parts` lists them."
+        )
+    head, base, previous = scope.head, scope.base, scope.previous
     kind = "fix-check" if previous else "review"
+    part_files = {str(i): files for i, files in enumerate(scope.parts, 1)}
     _remember(
         root,
         {
             "tree": head,
             "kind": kind,
             "base": base,
-            "fresh": fresh,
+            "fresh": scope.fresh,
             "findings": previous,
             "branch": current_branch(root),
+            "parts": count,
+            "part_files": part_files,
+            "handed": [k],
         },
     )
     load = str(principles.get("review", {}).get("expected_load", "")) or (
         "not recorded: infer it from the README and deploy config, and say "
         "which load you assumed"
     )
-    lines = [
-        f"Tree: {head}",
-        f"Base: {base}",
-        f"Kind: {kind}",
-        f"Expected load: {load}",
-    ]
-    shown = sorted({*fresh, *named})
-    present = _blobs(root, head)
+    lines = [f"Tree: {head}", f"Base: {base}", f"Kind: {kind}"]
+    if count > 1:
+        lines.append(f"Part: {k} of {count}")
+    lines.append(f"Expected load: {load}")
+    diffed = scope.parts[k - 1]
+    shown = [path for path in scope.shown if part_of(path, part_files) == k]
+    present = scope.present
     deleted = [path for path in shown if path not in present]
-    lockfiles = {
-        str(lock)
-        for comp in principles.get("components", [])
-        for lock in comp.get("lockfiles", [])
-    }
-    diffed = [p for p in shown if p not in lockfiles and p in present]
     touched = _touched(principles, shown)
     listed = _relevant_principles(principles, shown)
     lines += ["", "## Principles", ""]
@@ -710,13 +909,14 @@ def brief(root: Path) -> str:
     if exceptions:
         lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]
         lines += [e.row for e in exceptions]
-    if previous:
+    to_check = [f for f in previous if part_of(str(f["file"]), part_files) == k]
+    if to_check:
         lines += [
             "",
             "## Findings to check (a fix check: report each one's status; raise new "
             "findings only on the files under Review afresh)",
             "",
-            *(_finding_line(f) for f in previous),
+            *(_finding_line(f) for f in to_check),
         ]
         accepts = accepts_since(root, base)
         if accepts:
@@ -740,20 +940,23 @@ def brief(root: Path) -> str:
             "",
         ]
         lines += [f"- {path}: {reason}" for path, reason in sorted(no_docs.items())]
+    fresh = [path for path in scope.fresh if path in shown]
+    changed_locks = [path for path in shown if path in scope.lockfiles]
+    changed = [p for p in (*diffed, *changed_locks) if p in fresh and p in present]
     lines += ["", "## Review afresh" if previous else "## Changed files", ""]
-    lines += [f"- {path}" for path in fresh if path in present] or ["(none)"]
+    lines += [f"- {path}" for path in changed] or ["(none)"]
     if deleted:
         lines += ["", "## Deleted (not in the diff)", ""]
         lines += _deleted_lines(deleted, present)
-    if skipped:
+    if scope.skipped and k == 1:
         lines += ["", "## Not code (not reviewed)", ""]
-        lines += [f"- {path}" for path in skipped]
+        lines += [f"- {path}" for path in scope.skipped]
     lines += _changed_visuals(root, base, head, principles, fresh)
-    changed_locks = [path for path in shown if path in lockfiles]
     lines += ["", "## Diff", ""]
     if changed_locks:
         lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    lines += _diff(root, base, head, diffed) if diffed else ["(no diff)"]
+    diff = [line for path in diffed for line in scope.diffs[path]]
+    lines += diff or ["(no diff)"]
     return "\n".join(lines) + "\n"
 
 
@@ -764,6 +967,14 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
         return (
             "Commit or stash the changes to tracked files first "
             f"({', '.join(stale[:5])}): the review covers the committed tree."
+        )
+    head = tree_of(root, "HEAD")
+    partial = read_note(root, head)
+    waiting = waiting_parts(partial)
+    if partial is not None and waiting:
+        return (
+            f"{_waiting_message(waiting, int(partial['parts']))} `python3 {SCRIPT} "
+            "parts` says `all parts recorded` once each is."
         )
     last = last_review(root)
     previous = open_findings(last[1]) if last else []
@@ -783,35 +994,51 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
             "commit why one stands as a trailer, `Accepts: <id> <reason>`, then run "
             f"the principles-reviewer to check them.{users}"
         )
-    head = tree_of(root, "HEAD")
     if last is not None and last[0] == head:
         return None
-    files, _ = without_not_code(
-        files_to_review(root, last[0] if last else None), principles
-    )
-    if not files:
+    scope = _scope(root, principles, last)
+    if not scope.fresh:
         return None
-    noun = "file" if len(files) == 1 else "files"
-    return (
+    noun = "file" if len(scope.fresh) == 1 else "files"
+    due = (
         "Nothing reaches main unreviewed: run the principles-reviewer agent first "
-        f"({len(files)} {noun} changed since the last review)."
+        f"({len(scope.fresh)} {noun} changed since the last review)."
     )
+    count = len(scope.parts)
+    if count > 1:
+        due += (
+            f" It is reviewed in {count} parts: run `python3 {SCRIPT} parts` and "
+            "start one principles-reviewer per part, in parallel, each prompt naming "
+            f"its part (`Review part 1 of {count}.`)."
+        )
+    return due
 
 
 USAGE = (
-    "Run it as: python3 .claude/alpha/hooks/review.py brief, from the root of an "
-    "alpha project."
+    f"Run it as: python3 {SCRIPT} brief [--part <k>], or python3 {SCRIPT} parts, "
+    "from the root of an alpha project."
 )
+
+
+def _command(args: list[str]) -> tuple[str, int | None] | None:
+    """The command and part the arguments name, or None when they name none."""
+    if args in (["brief"], ["parts"]):
+        return args[0], None
+    if len(args) == 3 and args[:2] == ["brief", "--part"] and args[2].isdigit():
+        return "brief", int(args[2])
+    return None
 
 
 def main() -> None:
     _common.check_python()
     root = _common.project_root({"cwd": os.getcwd()})
-    if sys.argv[1:] != ["brief"] or _common.checkout_of(root.resolve()) is None:
+    command = _command(sys.argv[1:])
+    if command is None or _common.checkout_of(root.resolve()) is None:
         print(USAGE, file=sys.stderr)
         sys.exit(1)
+    name, part = command
     try:
-        print(brief(root), end="")
+        print(parts_status(root) if name == "parts" else brief(root, part), end="")
     except ReviewError as e:
         print(f"review.py: {e}", file=sys.stderr)
         sys.exit(1)
