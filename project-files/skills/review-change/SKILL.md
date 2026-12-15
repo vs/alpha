@@ -56,7 +56,7 @@ Review a change like the senior developer who will be paged when it breaks. Orde
 - A bug finding needs a run: a failing test, a short script that calls the real code, or a command, with the output it printed beside the output it should print. Keep the script out of the change. What you could not run goes under `Not checked:`, not under the findings.
 - Find the fact the change is safe because of. Most risky-looking changes are safe because of one fact ("this only drops entries nothing reads any more"). Name it and prove it by running the real code, or say it is unproven.
 - Re-read the lines and confirm: the caller exists, the value can really be empty, the code really is unused (search the whole tree, including tests, config and string references).
-- A deliberate shortcut marked `shortcut: <the limit>, <when to upgrade>` is a decision, not a finding, unless the expected load already crosses its limit.
+- A deliberate shortcut marked `shortcut: <the limit>, <when to upgrade>` is a decision only when it breaks no principle, stack rule or rule a principle cites and the expected load doesn't cross its limit; otherwise it is a finding against that principle unless its override allows it, or a scale finding for the load.
 - Propose the smallest fix that works; prefer fixes that delete code. Never add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries.
 

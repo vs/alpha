@@ -711,6 +711,12 @@ globs = ["CLAUDE.md", ".claude/**"]
 stop = true
 
 [[repo_checks]]
+id = "drift"
+command = "mise run check:drift"
+globs = ["**"]
+stop = true
+
+[[repo_checks]]
 id = "review-dates"
 command = "mise run check:review-dates"
 globs = []

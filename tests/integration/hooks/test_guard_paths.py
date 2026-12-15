@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from .conftest import HOOKS, Project
 
 
@@ -139,6 +141,169 @@ def test_an_exceptions_row_naming_the_file_lets_it_through(project: Project) -> 
     assert proc.returncode == 0 and proc.stdout == ""
     other = edit(project, "api/b.py", "x = f()", "x = f()  # type: ignore")
     assert "api/b.py" in reason(other)
+
+
+def test_F10_an_opt_out_needs_a_row_naming_its_rule(project: Project) -> None:
+    main = "mentalc/src/main.rs"
+    attribute = '#[expect(clippy::print_stdout, reason = "x")]\nfn main() {}'
+    exceptions(project, f"| `{main}` | `clippy::exit` | x |")
+    blocked = reason(edit(project, main, "fn main() {}", attribute))
+    assert f"This edit weakens a check (clippy::print_stdout) in {main}." in blocked
+    exceptions(
+        project,
+        f"| `{main}` | `clippy::exit` | x |",
+        f"| `{main}` | `clippy::print_stdout` | the CLI prints its report |",
+    )
+    proc = edit(project, main, "fn main() {}", attribute)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, "| `**/tests/**` | `clippy::unwrap_used` | tests may panic |")
+    proc = edit(project, "api/tests/a.rs", "fn t() {}", "#[allow(clippy::unwrap_used)]")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, f"| `{main}` | `dead_code` | kept for the next milestone |")
+    proc = edit(project, main, "fn f() {}", "#[allow(dead_code)]\nfn f() {}")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, "| `api/a.py` | ruff E501 (a long URL) | x |")
+    proc = edit(project, "api/a.py", "x = f()", f"x = f()  {NOQA}: E501")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, f"| `{main}` | ruff excludes all of it | x |")
+    proc = edit(project, main, "fn f() {}", "#![allow(clippy::all)]\nfn f() {}")
+    assert f"(clippy::all) in {main}." in reason(proc)
+
+
+NOQA = "# no" + "qa"
+TYPE_IGNORE = "# type: " + "ignore"
+PYRIGHT_IGNORE = "# pyright: " + "ignore"
+ESLINT_LINE = "eslint-" + "disable-line"
+ESLINT_NEXT = "eslint-" + "disable-next-line"
+BIOME_IGNORE = "biome-" + "ignore"
+TS_IGNORE = "@ts-" + "ignore"
+SKIP_MARK = "@pytest.mark." + "skip"
+
+
+@pytest.mark.parametrize(
+    ("rel", "added", "rule", "spelled"),
+    [
+        ("api/a.py", f"x = f()  {NOQA}: E501, W291 long", "E501, W291", "e501"),
+        (
+            "api/a.py",
+            f"x = f()  {TYPE_IGNORE}[attr-defined]",
+            "attr-defined",
+            "attr_defined",
+        ),
+        ("api/a.py", f"x = f()  {PYRIGHT_IGNORE}[reportFoo]", "reportFoo", "reportfoo"),
+        (
+            "web/a.ts",
+            f"// {ESLINT_NEXT} no-console -- logs",
+            "no-console",
+            "no_console",
+        ),
+        (
+            "web/a.ts",
+            f"// {BIOME_IGNORE} lint/a/noVar: x",
+            "lint/a/noVar",
+            "LINT/a/novar",
+        ),
+        ("web/a.ts", f"// {TS_IGNORE}", TS_IGNORE, "@ts_" + "ignore"),
+        (
+            "mentalc/src/main.rs",
+            '#[expect(clippy::print_stdout, reason = "x")]',
+            "clippy::print_stdout",
+            "print-stdout",
+        ),
+        (
+            "mentalc/src/main.rs",
+            "#![allow(\n    Dead_Code,\n)]",
+            "Dead_Code",
+            "dead-code",
+        ),
+    ],
+)
+def test_F10_each_kind_of_opt_out_is_read_with_its_rules(
+    project: Project, rel: str, added: str, rule: str, spelled: str
+) -> None:
+    proc = edit(project, rel, "x", added)
+    assert f"This edit weakens a check ({rule}) in {rel}." in reason(proc)
+    exceptions(project, *(f"| `{rel}` | `{r}` | x |" for r in (spelled, "w291")))
+    proc = edit(project, rel, "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+def test_F10_a_row_for_a_folder_or_a_literal_path_covers_its_files(
+    project: Project,
+) -> None:
+    exceptions(
+        project,
+        "| `api/legacy/` | `E501` | generated |",
+        "| `web/[id].tsx` | `no-console` | x |",
+        "| `**/tests` | `F401` | fixtures import for side effects |",
+    )
+    long_line = f"x = f()  {NOQA}: E501"
+    proc = edit(project, "api/legacy/deep/a.py", "x = f()", long_line)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert "api/legacy.py" in reason(edit(project, "api/legacy.py", "x", long_line))
+    console = f"// {ESLINT_NEXT} no-console"
+    proc = edit(project, "web/[id].tsx", "x", console)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert "web/i.tsx" in reason(edit(project, "web/i.tsx", "x", console))
+    unused = f"import x  {NOQA}: F401"
+    proc = edit(project, "api/tests/test_a.py", "x", unused)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+def test_F10_a_row_naming_several_paths_or_a_test_covers_each_file(
+    project: Project,
+) -> None:
+    exceptions(
+        project,
+        "| `api/a.py`, `api/b.py` | ruff E501 | long URLs |",
+        "| `api/c.py::test_url` | ruff E501 | a long URL |",
+    )
+    long_line = f"x = f()  {NOQA}: E501"
+    for rel in ("api/a.py", "api/b.py", "api/c.py"):
+        proc = edit(project, rel, "x = f()", long_line)
+        assert proc.returncode == 0 and proc.stdout == "", (rel, proc.stderr)
+    assert "api/d.py" in reason(edit(project, "api/d.py", "x = f()", long_line))
+
+
+def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) -> None:
+    proc = edit(project, "api/a.py", "x", f"import x  # it's needed  {NOQA}: F401")
+    assert "(F401)" in reason(proc)
+    proc = edit(project, "web/a.ts", "x", f"f() // don't // {ESLINT_LINE}")
+    assert f"({ESLINT_LINE})" in reason(proc)
+    for rel, line in (
+        ("api/a.py", f'print(a // b, "{NOQA}: E501")'),
+        ("api/a.py", f's = "a # b {NOQA}: E501"'),
+        ("api/a.py", f's = "\\" {NOQA}"'),
+        ("mentalc/src/main.rs", 'let s = r#"#[allow(dead_code)]"#;'),
+        ("mentalc/src/main.rs", "/// Use `#[allow(dead_code)]` on a stub."),
+        ("mentalc/src/main.rs", "    // #[allow(dead_code)]"),
+        ("web/a.ts", f"// see {ESLINT_LINE} docs"),
+    ):
+        proc = edit(project, rel, "x", line)
+        assert proc.returncode == 0 and proc.stdout == "", (line, proc.stderr)
+
+
+def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
+    exceptions(project, "| `**/tests/**` | `clippy::unwrap_used` | tests may panic |")
+    added = f"{SKIP_MARK}\ndef test_a(): pass"
+    proc = edit(project, "api/tests/test_a.py", "x", added)
+    assert f"({SKIP_MARK}) in api/tests/test_a.py." in reason(proc)
+    exceptions(project, f"| `api/tests/test_a.py` | `{SKIP_MARK}` | flaky upstream |")
+    proc = edit(project, "api/tests/test_a.py", "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(
+        project,
+        f"| `api/tests/test_b.py::test_b` | `{SKIP_MARK}` | flaky upstream |",
+        f"| `api/tests/test_c.py`, `api/tests/test_d.py` | `{SKIP_MARK}` | slow |",
+    )
+    for name in ("b", "c", "d"):
+        proc = edit(project, f"api/tests/test_{name}.py", "x", added)
+        assert proc.returncode == 0 and proc.stdout == "", (name, proc.stderr)
+
+
+def test_F10_prose_is_not_scanned_for_opt_outs(project: Project) -> None:
+    proc = edit(project, "docs/notes.md", "x = f()", f"x = f()  {NOQA}: E501")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
 def test_a_row_must_name_the_exact_path(project: Project) -> None:

@@ -54,7 +54,7 @@ Audit the repo like the senior developer who just inherited it and will be paged
 
 - Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
 - Re-read the lines and confirm: the caller exists, the value can really be empty, the code really is unused (search the whole tree, including tests, config and string references).
-- A deliberate shortcut marked `shortcut: <the limit>, <when to upgrade>` is a decision, not a finding, unless the expected load already crosses its limit.
+- A deliberate shortcut marked `shortcut: <the limit>, <when to upgrade>` is a decision only when it breaks no principle, stack rule or rule a principle cites and the expected load doesn't cross its limit; otherwise it is a finding against that principle unless its override allows it, or a scale finding for the load.
 - Propose the smallest fix that works; prefer fixes that delete code. Never add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries.
 

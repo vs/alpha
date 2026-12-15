@@ -152,6 +152,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Run needs.",
         "Generated files.",
         "First reader.",
+        "Principles.",
         "Text checks.",
     ]
     paths = _self_review_check("Paths and references.")
@@ -942,7 +943,8 @@ def test_R8_5_the_final_review_confirms_its_note():
     steps = _steps(_skill("execute").split("## 5. ")[1].split("\n## ")[0])
     for step in (steps[1], steps[3]):
         for part in (
-            "`git notes --ref=alpha-review show HEAD^{tree}`",
+            "`python3 .claude/alpha/hooks/review.py parts`",
+            "`all parts recorded`",
             "once more",
             "from the checkout that holds the branch",
             "`Review: not recorded` with why",
@@ -1679,7 +1681,8 @@ def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
     choice: asking each confirmation alone costs more than it decides."""
     ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
     for part in (
-        "each `decision`, one per dialog",
+        "each `decision` and `principle`, one per dialog",
+        "or the override a `principle` asks for, the others",
         "every `confirmation` together, as multi-select questions of up to four",
         "unticked one is `kept`",
         "asked again on its own as a `decision`",
@@ -1785,7 +1788,7 @@ def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
     build log: the ledger said a ruling where only a question would ask."""
     rulings = _execute_section(2)
     for part in (
-        "Every `product` ruling, in every mode",
+        "Every `product` and `principle` ruling, in every mode",
         "`deviation`",
         "`confirmation`",
         "in its why",
@@ -1800,7 +1803,7 @@ def test_R8_7_a_ruling_that_touches_the_spec_is_a_question():
     stops = next(
         line for line in _autopilot_mode().splitlines() if "four stops" in line
     )
-    assert "Every `product` ruling (`SKILL.md` section 2)" in stops
+    assert "Every `product` and `principle` ruling (`SKILL.md` section 2)" in stops
 
 
 def test_R8_5_mechanical_follow_ons_are_not_rulings():
@@ -1875,6 +1878,8 @@ def test_R8_5_rulings_carry_scope_and_cost_class():
     for part in (
         "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`",
         "`product`",
+        "`principle`",
+        "the build keeps the principle",
         "`build`",
         "`none`",
         "`low`",
@@ -1897,6 +1902,13 @@ def test_R8_5_rulings_carry_scope_and_cost_class():
     )
     covers = "`— covers: Task <N> ruling <k>`, comma-separated, last"
     assert covers in stops
+    assert "`principle` for a `principle` ruling" in stops
+    assert "each `product` or `principle` one followed by its `Q<n>` line" in (
+        _execute_file("subagents")
+    )
+    for agent in ("implementer", "task-reviewer"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        assert "`<scope>` `product`, `principle` or `build`" in text, agent
     deviation = next(q for q in re.findall(r"`(Q\d+: [^`]+)`", stops) if "Q3" in q)
     assert check_line(deviation, "") == deviation
     assert deviation.rsplit(" — ", 1)[1].startswith("covers: ")

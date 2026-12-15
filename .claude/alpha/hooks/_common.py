@@ -32,6 +32,9 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 UNINSTALL = "/alpha:uninstall"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+FULL_TRACK_FOLDERS = tuple(
+    f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
+)
 NOT_FOUND = 127
 TAIL_LINES = 60
 
@@ -181,16 +184,21 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+def read_toml(path: Path) -> dict[str, Any]:
+    """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
+    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
+
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     path = root / "docs" / "alpha" / "principles.toml"
     if not path.is_file():
         return None
-    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
-
     try:
-        with path.open("rb") as f:
-            return tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
+        return read_toml(path)
+    except ValueError as e:
         print(
             f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
             "the single source of truth for alpha's checks), or restore it with "
@@ -385,15 +393,21 @@ def state_path(root: Path, name: str) -> Path:
 
 
 @contextlib.contextmanager
-def state_lock(root: Path, name: str) -> Generator[None]:
-    """Hold an exclusive lock for a state file while it is read and written
-    back; without fcntl, none."""
+def file_lock(path: Path) -> Generator[None]:
+    """Hold an exclusive lock on path while what it guards is read and
+    written back; without fcntl, none."""
     if fcntl is None:
         yield
         return
-    with state_path(root, f"{name}.lock").open("a") as handle:
+    with path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]:
+    """Hold an exclusive lock for a state file while it is read and written
+    back."""
+    return file_lock(state_path(root, f"{name}.lock"))
 
 
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
@@ -487,6 +501,178 @@ def newly_excepted(now: str, before: str, check: str) -> bool:
     return any(
         e.check == check and (e.path, e.check) not in old for e in parse_exceptions(now)
     )
+
+
+def covers(path: str, rel: str) -> bool:
+    """Whether a row's path covers `rel`: the file itself, a folder holding it,
+    or a glob (a path with `*`) matching it. A path without `*` is literal, so
+    `web/[id].tsx` names that file only."""
+    folder = path.rstrip("/")
+    if "*" in path:
+        return matches(rel, [path, f"{folder}/**"])
+    return rel == folder or rel.startswith(f"{folder}/")
+
+
+_BACKTICKED = re.compile(r"`([^`]+)`")
+
+
+def row_cells(row: ExceptionRow) -> list[str]:
+    """A row's cells as written, backticks kept."""
+    return [c.strip() for c in row.row.strip().strip("|").split("|")]
+
+
+def row_paths(row: ExceptionRow) -> list[str]:
+    """The paths a row's path cell names: each backticked one, or the whole
+    cell when none is. `<path>::<item>` (a test in a file) names `<path>`."""
+    cell = row_cells(row)[0]
+    return [p.strip().split("::")[0] for p in _BACKTICKED.findall(cell) or [cell]]
+
+
+def rows_for(rows: list[ExceptionRow], rel: str) -> list[ExceptionRow]:
+    """The rows with a path that covers `rel`."""
+    return [r for r in rows if any(covers(p, rel) for p in row_paths(r))]
+
+
+PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
+
+
+class OptOut(NamedTuple):
+    """A suppression in code: its line, its marker and the rules it names."""
+
+    line: int
+    marker: str
+    rules: tuple[str, ...]
+
+
+_OPT_OUT = re.compile(
+    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
+)
+_JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
+_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_BRACKETED = re.compile(r"\[([^\]\n]*)\]")
+_BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
+_ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_RUST_LINT = re.compile(r"[\w:]+")
+
+
+def _marker(m: re.Match[str]) -> str:
+    if m["py"]:
+        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+    if m["js"]:
+        return m["js"]
+    return f"#{m['bang']}[{m['rs']}]"
+
+
+def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
+    end = m.end()
+    if m["rs"]:
+        args = _ATTRIBUTE_ARGS.match(text, end)
+        items = _STRING.sub("", args[1]).split(",") if args else []
+        return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
+    newline = text.find("\n", end)
+    rest = text[end : None if newline < 0 else newline]
+    if m["py"] and m["py"].lower() == "noqa":
+        codes = _NOQA_CODES.match(rest)
+        return tuple(codes[1].replace(",", " ").split()) if codes else ()
+    if m["py"]:
+        listed = _BRACKETED.match(rest)
+        items = listed[1].split(",") if listed else []
+        return tuple(i.strip() for i in items if i.strip())
+    if m["js"].startswith("eslint"):
+        rest = rest.split("*/")[0].split("--")[0]
+        return tuple(r.strip() for r in rest.split(",") if r.strip())
+    rule = _BIOME_RULE.match(rest) if m["js"].startswith("biome") else None
+    return (rule[1],) if rule else ()
+
+
+def _context(prefix: str, comment: str) -> str:
+    """Where the end of `prefix` lies: `string` inside a `"` or `'` string,
+    `comment` after an unquoted `comment` leader (`#` in Python, `//` in JS,
+    TS and Rust), where a quote opens nothing, else `code`."""
+    quote = ""
+    escaped = False
+    for i, char in enumerate(prefix):
+        if escaped:
+            escaped = False
+        elif quote and char == "\\":
+            escaped = True
+        elif char == quote:
+            quote = ""
+        elif quote:
+            continue
+        elif prefix.startswith(comment, i):
+            return "comment"
+        elif char in "\"'":
+            quote = char
+    return "string" if quote else "code"
+
+
+def opt_outs(text: str) -> list[OptOut]:
+    """The suppressions in a file's text: Python's noqa, type-ignore and
+    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
+    the TypeScript directives and Rust's allow and expect attributes, each at
+    its first line. One inside a string literal isn't one, nor is a Rust
+    attribute inside a comment."""
+    found: list[OptOut] = []
+    for m in _OPT_OUT.finditer(text):
+        start = text.rfind("\n", 0, m.start()) + 1
+        prefix = text[start : m.start()]
+        context = _context(prefix, "#" if m["py"] else "//")
+        if (
+            context == "string"
+            or (m["rs"] and context == "comment")
+            or (m["js"] and not _JS_COMMENT.search(prefix))
+        ):
+            continue
+        line = text.count("\n", 0, m.start()) + 1
+        found.append(OptOut(line, _marker(m), _rules(m, text)))
+    return found
+
+
+def rule_key(name: str) -> str:
+    """A rule's name as rows and opt-outs compare it: `-` and `_` alike, with or
+    without `clippy::`."""
+    return name.strip().lower().replace("-", "_").removeprefix("clippy::")
+
+
+_LINT_TOKEN = re.compile(r"clippy::[\w-]+|\b[A-Z]+[0-9]{3,}\b|\breport[A-Z]\w*")
+_PLUGIN_RULE = re.compile(r"@?[\w-]+(?:/[\w-]+)+")
+
+
+def cell_tokens(row: ExceptionRow) -> list[str]:
+    """The backticked tokens of a row's check cell, the only form in which a
+    bare name (`dead_code`, `no-console`, a `plugin/rule`) counts: a plain word
+    of prose (`deprecated`, `ruff excludes all of it`) isn't one."""
+    return [t.strip() for t in _BACKTICKED.findall(row_cells(row)[1])]
+
+
+def row_rules(row: ExceptionRow) -> set[str]:
+    """The rules a row's check cell names by a lint's form (`clippy::exit`,
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
+    suppression marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
+    plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
+    tokens = [
+        t
+        for t in [*_LINT_TOKEN.findall(row.check), *plugin]
+        if not t.startswith("drift/")
+    ]
+    markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
+    return {rule_key(t) for t in [*tokens, *markers]}
+
+
+def names_rule(row: ExceptionRow, rule: str) -> bool:
+    """Whether a row's check cell names the rule: by `row_rules`, or by a
+    backticked token equal to the rule by `rule_key`, the only form a rustc
+    lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy code has."""
+    key = rule_key(rule)
+    return key in row_rules(row) or key in {rule_key(t) for t in cell_tokens(row)}
 
 
 def overrides_in_effect(principles: dict[str, Any]) -> list[str]:

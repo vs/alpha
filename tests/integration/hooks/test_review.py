@@ -1,6 +1,9 @@
 """The principles review in git notes on trees (spec, R8.9, R9 and R10)."""
 
 import json
+import os
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -8,7 +11,7 @@ import review
 import untested
 from helpers import show_signatures
 
-from .conftest import Project
+from .conftest import HOOKS, Project
 
 FINDING = {
     "principle": "fail-helpfully",
@@ -99,9 +102,11 @@ def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/c.py"]
+    assert "## Lines the commits since changed\n\napi/src/a.py: 1\n" in text
     tree = text.splitlines()[0].removeprefix("Tree: ")
     brief = next(b for b in review.briefs(project.root) if b["tree"] == tree)
     assert brief["fresh"] == ["api/src/c.py"]
+    assert brief["changed_lines"] == {"api/src/a.py": [[1, 1]]}
     note: dict[str, Any] = {
         "kind": "fix-check",
         "branch": "feature",
@@ -119,24 +124,38 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     project: Project,
 ) -> None:
     on_a_branch(project)
-    commit(project, "api/src/a.py")
+    commit(project, "api/src/a.py", "x = 1\ny = 1\n")
     reviewed(project, [FINDING])
-    commit(project, "api/src/a.py", "x = 2\n")
+    commit(project, "api/src/a.py", "x = 2\ny = 1\n")
     commit(project, "api/src/c.py")
     tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
-    again = {**FINDING, "problem": "Another thing in the same file."}
-    body = json.dumps({"tree": tree, "checked": [], "findings": [again]})
-    proc = project.run_hook(
-        "review_record.py",
-        {
-            "hook_event_name": "SubagentStop",
-            "agent_type": "principles-reviewer",
-            "last_assistant_message": f"```json\n{body}\n```",
-        },
-    )
-    out = json.loads(proc.stdout)
+
+    def filed(
+        line: int, file: str = "api/src/a.py"
+    ) -> subprocess.CompletedProcess[str]:
+        again = {**FINDING, "file": file, "line": line, "problem": f"At {file}:{line}."}
+        body = json.dumps({"tree": tree, "checked": [], "findings": [again]})
+        return project.run_hook(
+            "review_record.py",
+            {
+                "hook_event_name": "SubagentStop",
+                "agent_type": "principles-reviewer",
+                "last_assistant_message": f"```json\n{body}\n```",
+            },
+        )
+
+    out = json.loads(filed(2).stdout)
     assert out["decision"] == "block"
-    assert "doesn't review afresh" in out["reason"] and "api/src/c.py" in out["reason"]
+    assert "api/src/a.py:2" in out["reason"]
+    assert "api/src/c.py" in out["reason"] and "api/src/a.py: 1" in out["reason"]
+    assert filed(1).stdout == ""
+    note = review.read_note(project.root, tree)
+    assert note is not None
+    assert [f["problem"] for f in note["findings"]][-1] == "At api/src/a.py:1."
+    assert filed(1, "api/src/c.py").stdout == ""  # a file it reviews afresh
+    note = review.read_note(project.root, tree)
+    assert note is not None
+    assert [f["problem"] for f in note["findings"]][-1] == "At api/src/c.py:1."
 
 
 def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
@@ -464,6 +483,132 @@ def test_R17_1_the_review_leaves_out_not_code(project: Project) -> None:
     assert blocked is not None and "(1 file changed since" in blocked
 
 
+GUIDELINES = """# Guidelines
+
+#### G6. Ordered collections only
+
+Use BTreeMap, never HashMap, in anything written out.
+
+#### G7. Stable hashes
+
+Hash canonical bytes with blake3.
+
+##### Example
+
+```sh
+# a comment in a fence, not a heading
+b3sum model.jsonl
+```
+
+#### G8. Seeds and clocks are parameters
+
+Pass the seed in.
+
+#### G60. Not G6
+
+Unrelated.
+"""
+
+
+def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
+    project: Project,
+) -> None:
+    data = project.principles()
+    cited = next(
+        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+    )
+    cited["statement"] = "The same inputs give the same bytes (G6, G7)."
+    unlisted = next(p for p in data["principles"] if p is not cited)
+    unlisted.update(active=False, statement="Seeds are parameters (G8).")
+    project.write_principles(data)
+    project.write("docs/guidelines/README.md", GUIDELINES)
+    stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
+    project.write(stale, "### G6 A stale copy\n\nOld text.\n")
+    project.write("notes/rules.md", "## G7 A not-code copy\n\nNot code.\n")
+    project.write("docs/rules.md", "## G7 Twice defined\n\nThe second copy.\n")
+    project.set_not_code("notes")
+    project.write(
+        "mentalvm/src/run.rs",
+        "fn run() {}\n/// shortcut: removed\n/// shortcut: kept\nfn hash() {}\n",
+    )
+    on_a_branch(project)
+    commit(
+        project,
+        "mentalvm/src/run.rs",
+        "fn run() {}\n/// shortcut: kept\nfn mid() {}\n"
+        "/// shortcut: not cryptographic; switch later\nfn hash() {}\n",
+    )
+    text = review.brief(project.root)
+    rules = text.split("## Rules the principles cite\n\n")[1].split("\n## ")[0]
+    assert rules.splitlines() == [
+        "### G6, docs/guidelines/README.md:3",
+        "",
+        "> #### G6. Ordered collections only",
+        ">",
+        "> Use BTreeMap, never HashMap, in anything written out.",
+        "",
+        "### G7, docs/guidelines/README.md:7",
+        "",
+        "> #### G7. Stable hashes",
+        ">",
+        "> Hash canonical bytes with blake3.",
+        ">",
+        "> ##### Example",
+        ">",
+        "> ```sh",
+        "> # a comment in a fence, not a heading",
+        "> b3sum model.jsonl",
+        "> ```",
+        "",
+        "### G7, docs/rules.md:1",
+        "",
+        "> ## G7 Twice defined",
+        ">",
+        "> The second copy.",
+    ]
+    shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
+    assert shortcuts.splitlines() == [
+        "- mentalvm/src/run.rs:4: shortcut: not cryptographic; switch later"
+    ]
+
+
+def test_F11_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
+    project.git("config", "diff.noprefix", "true")
+    on_a_branch(project)
+    commit(project, "mentalvm/src/run.rs", "/// shortcut: not cryptographic\n")
+    text = review.brief(project.root)
+    shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
+    assert shortcuts.splitlines() == [
+        "- mentalvm/src/run.rs:1: shortcut: not cryptographic"
+    ]
+    assert "diff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs" in text
+
+
+def test_F11_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
+    """Python's splitlines also breaks at U+2028 and form feeds, which git
+    counts as part of a line."""
+    data = project.principles()
+    cited = next(
+        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+    )
+    cited["statement"] = "Ordered output (G6)."
+    project.write_principles(data)
+    rules = "# Rules\n\nA line\u2028with a separator and a \f feed.\n\n"
+    heading = "## G6 Ordered\u2028always\n"
+    project.write("docs/rules.md", rules + heading + "\nSort.\n\n## G7 Hashes\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    text = review.brief(project.root)
+    quoted = text.split("## Rules the principles cite\n\n")[1].split("\n## ")[0]
+    assert quoted.rstrip("\n").split("\n") == [
+        "### G6, docs/rules.md:5",
+        "",
+        "> ## G6 Ordered\u2028always",
+        ">",
+        "> Sort.",
+    ]
+
+
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
 def test_R10_3_history_edits_that_keep_the_content_need_no_review(
     project: Project, edit: str
@@ -484,3 +629,157 @@ def test_R10_3_history_edits_that_keep_the_content_need_no_review(
         project.git("switch", "-q", "feature")
         project.git("rebase", "-q", "upstream")
     assert gate(project) is None
+
+
+def lines(word: str, count: int) -> str:
+    return "".join(f"{word}_{i} = {i}\n" for i in range(count))
+
+
+LARGE = {
+    "api/src/a.py": lines("a", 300),
+    "api/tests/test_a.py": lines("t", 300),
+    "docs/guide.md": lines("g", 200),
+    "docs/reference.md": lines("r", 1600),
+}
+
+
+def large_change(project: Project) -> None:
+    """A branch of 2,424 diff lines in api's source, its tests and docs."""
+    on_a_branch(project)
+    for rel, text in LARGE.items():
+        project.write(rel, text)
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "feat: Add a large change")
+
+
+def diff_lines(project: Project, paths: list[str]) -> int:
+    out = project.git("diff", "refs/remotes/origin/main", "HEAD", "--", *paths)
+    return out.stdout.count("\n")
+
+
+def cli(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(HOOKS / "review.py"), *args],
+        cwd=project.root,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(project.root)},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
+    project.set_not_code("examples")
+    large_change(project)
+    assert diff_lines(project, list(LARGE)) == 2424
+    parts = review.parts(project.root)
+    assert parts == [
+        ["api/src/a.py", "api/tests/test_a.py", "docs/guide.md"],
+        ["docs/reference.md"],
+    ]
+    assert diff_lines(project, parts[0]) <= review.PART_LINES
+    assert diff_lines(project, parts[1]) > review.PART_LINES  # one file, alone
+    with pytest.raises(review.ReviewError, match=r"2 parts.*review\.py parts"):
+        review.brief(project.root)
+    for missing in (0, 3):
+        with pytest.raises(review.ReviewError, match=f"no part {missing}"):
+            review.brief(project.root, missing)
+    first = review.brief(project.root, 1)
+    assert first.startswith("Tree: ")
+    assert "\nPart: 1 of 2\n" in first and "diff truncated" not in first
+    changed = first.split("## Changed files\n\n")[1].split("\n\n")[0]
+    assert changed.splitlines() == [f"- {path}" for path in parts[0]]
+    diff = first.split("## Diff\n")[1]
+    heads = [diff.index(f"diff --git a/{p} b/{p}") for p in parts[0]]
+    assert heads == sorted(heads)
+    assert all(f"+{w}_{n - 1} = {n - 1}\n" in diff for w, n in (("a", 300), ("g", 200)))
+    assert "docs/reference.md" not in first
+    second = review.brief(project.root, 2)
+    assert "\nPart: 2 of 2\n" in second
+    assert "+r_1599 = 1599\n" in second.split("## Diff\n")[1]
+    assert "api/src/a.py" not in second
+    refused = cli(project, "brief")
+    assert refused.returncode == 1 and "review.py parts" in refused.stderr
+    assert cli(project, "brief", "--part", "2").stdout == second
+    # An entry of the same tree with other parts keeps none of their hand-outs.
+    store = project.root / ".git/alpha/briefs.json"
+    entries = json.loads(store.read_text())
+    entries[-1].update(part_files={"1": ["api/src/old.py"]}, handed=[1, 2])
+    store.write_text(json.dumps(entries))
+    tree = second.splitlines()[0].removeprefix("Tree: ")
+    review.brief(project.root, 1)
+    entry = next(b for b in review.briefs(project.root) if b["tree"] == tree)
+    assert entry["handed"] == [1]
+    # A file after one over the budget starts the next part; only part 1
+    # lists the not-code files.
+    project.write("docs/zz.md", "z\n")
+    project.write("examples/app.py", "x = 1\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "docs: Add zz")
+    assert review.parts(project.root)[1:] == [["docs/reference.md"], ["docs/zz.md"]]
+    assert "## Not code (not reviewed)\n\n- examples/app.py" in review.brief(
+        project.root, 1
+    )
+    assert "Not code" not in review.brief(project.root, 3)
+    # A note on this tree from an older review records none of these parts.
+    head = review.tree_of(project.root, "HEAD")
+    stale = {"kind": "fix-check", "branch": "feature", "base": "0" * 40}
+    review.write_note(project.root, head, {**stale, "findings": []})
+    status = review.parts_status(project.root)
+    assert all(f"\n{k} waiting: " in status for k in (1, 2, 3))
+    # A change under the budget is one part, briefed as before.
+    project.git("switch", "-q", "-c", "small", "refs/remotes/origin/main")
+    commit(project, "api/src/b.py", lines("b", 10))
+    assert review.parts(project.root) == [["api/src/b.py"]]
+    small = review.brief(project.root)
+    assert "Part:" not in small and "+b_9 = 9" in small
+    assert review.brief(project.root, 1) == small
+
+
+def record_part(
+    project: Project, tree: str, part: int | None, findings: list[dict[str, Any]]
+) -> subprocess.CompletedProcess[str]:
+    body: dict[str, Any] = {"tree": tree, "findings": findings}
+    if part is not None:
+        body["part"] = part
+    return project.run_hook(
+        "review_record.py",
+        {
+            "hook_event_name": "SubagentStop",
+            "agent_type": "principles-reviewer",
+            "last_assistant_message": f"```json\n{json.dumps(body)}\n```",
+        },
+    )
+
+
+def push_to_main(project: Project) -> subprocess.CompletedProcess[str]:
+    return project.run_hook(
+        "guard_bash.py",
+        {"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD:main"}},
+    )
+
+
+def test_R19_2_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> None:
+    large_change(project)
+    due = gate(project)
+    assert due is not None and "2 parts" in due and "review.py parts" in due
+    tree = review.brief(project.root, 1).splitlines()[0].removeprefix("Tree: ")
+    review.brief(project.root, 2)
+    unnamed = json.loads(record_part(project, tree, None, []).stdout)
+    assert unnamed["decision"] == "block" and '"part"' in unnamed["reason"]
+    assert review.read_note(project.root, tree) is None
+    assert record_part(project, tree, 1, []).stdout == ""
+    blocked = gate(project)
+    assert blocked is not None and "Part 2 of the review of HEAD's tree" in blocked
+    assert review.last_review(project.root) is None  # a partial note isn't one
+    status = review.parts_status(project.root)
+    assert "\n1 recorded: " in status and "\n2 waiting: " in status
+    assert "all parts recorded" not in status
+    assert cli(project, "parts").stdout == status
+    assert project.run_tests().returncode == 0
+    held = push_to_main(project)
+    assert held.returncode == 2 and "Part 2 of the review" in held.stderr
+    assert record_part(project, tree, 2, []).stdout == ""
+    assert gate(project) is None
+    assert review.parts_status(project.root).endswith("all parts recorded\n")
+    passed = push_to_main(project)
+    assert passed.returncode == 0, passed.stderr

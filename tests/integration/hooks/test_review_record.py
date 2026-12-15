@@ -219,3 +219,172 @@ def test_a_hand_back_written_after_the_hook_starts_is_found(project: Project) ->
     timer.join()
     assert proc.stdout == ""
     assert note(project, tree) is not None
+
+
+def twelve_parts(project: Project) -> str:
+    """A branch of 12 files of 800 lines each, every one a part alone, with
+    all 12 briefs handed out: returns the tree."""
+    setup(project)
+    for k in range(1, 13):
+        body = "".join(f"m{k}_{i} = {i}\n" for i in range(800))
+        project.write(f"api/src/m{k:02}.py", body)
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "feat: Add twelve modules")
+    assert len(review.parts(project.root)) == 12
+    briefs = [review.brief(project.root, k) for k in range(1, 13)]
+    return briefs[-1].splitlines()[0].removeprefix("Tree: ")
+
+
+def part_report(tree: str, part: int, findings: list[dict[str, Any]]) -> str:
+    body = json.dumps({"tree": tree, "part": part, "findings": findings})
+    return f"```json\n{body}\n```"
+
+
+def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
+    tree = twelve_parts(project)
+    older = {**FINDING, "file": "api/src/m03.py", "id": "F-000003", "part": 3}
+    review.write_note(  # a partial note an older review of this tree left
+        project.root,
+        tree,
+        {"kind": "review", "base": "0" * 40, "parts": 12, "recorded_parts": [3]}
+        | {"findings": [{**older, "status": "open"}]},
+    )
+    first = {**FINDING, "file": "api/src/m01.py", "problem": "Part 1's problem."}
+    assert record(project, part_report(tree, 1, [first])).stdout == ""
+    recorded = note(project, tree)
+    assert recorded is not None
+    assert recorded["parts"] == 12 and recorded["recorded_parts"] == [1]
+    assert [f["part"] for f in recorded["findings"]] == [1]
+    stray = json.loads(record(project, part_report(tree, 13, [])).stdout)
+    assert stray["decision"] == "block"
+    assert "13" in stray["reason"] and "1, 2, 3" in stray["reason"]
+    # A rerun of part 2's reviewer: its second report replaces the first.
+    old = {**FINDING, "file": "api/src/m02.py", "problem": "The first report's."}
+    new = {**FINDING, "file": "api/src/m02.py", "problem": "The second report's."}
+    assert record(project, part_report(tree, 2, [old])).stdout == ""
+    assert record(project, part_report(tree, 2, [new])).stdout == ""
+    recorded = note(project, tree)
+    assert recorded is not None and recorded["recorded_parts"] == [1, 2]
+    assert [(f["part"], f["problem"]) for f in recorded["findings"]] == [
+        (1, "Part 1's problem."),
+        (2, "The second report's."),
+    ]
+
+
+def module(k: int) -> dict[str, Any]:
+    return {**FINDING, "file": f"api/src/m{k:02}.py", "problem": f"m{k} problem."}
+
+
+def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
+    """A review in 12 parts, a finding on each module; a fix rewrites m01
+    and m07, so the fix check has 2 parts of 6 findings each."""
+    tree = twelve_parts(project)
+    for k in range(1, 13):
+        assert record(project, part_report(tree, k, [module(k)])).stdout == ""
+    for k in (1, 7):
+        project.write(
+            f"api/src/m{k:02}.py", "".join(f"f_{i} = {i}\n" for i in range(400))
+        )
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Rewrite m01 and m07")
+    assert len(review.parts(project.root)) == 2
+    texts = [review.brief(project.root, k) for k in (1, 2)]
+    fix_tree = texts[0].splitlines()[0].removeprefix("Tree: ")
+    for text, ks, rewritten in zip(
+        texts, (range(1, 7), range(7, 13)), ("m01", "m07"), strict=True
+    ):
+        assert "Kind: fix-check" in text
+        lines = text.split("## Lines the commits since changed\n\n")[1]
+        assert lines.split("\n\n")[0] == f"api/src/{rewritten}.py: 1-400"
+        listed = text.split("## Findings to check")[1].split("\n\n")[1]
+        assert listed.splitlines() == [
+            f"- {finding_id(module(k))} fail-helpfully api/src/m{k:02}.py:3: "
+            f"m{k} problem."
+            for k in ks
+        ]
+    every = [{"id": finding_id(module(k)), "status": "fixed"} for k in range(1, 13)]
+    body = {"tree": fix_tree, "part": 1, "checked": every, "findings": []}
+    assert record(project, f"```json\n{json.dumps(body)}\n```").stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [f["file"] for f in recorded["findings"]] == [
+        f"api/src/m{k:02}.py" for k in range(1, 7)
+    ]
+    m07 = [{"id": finding_id(module(7)), "status": "fixed"}]
+    body = {"tree": fix_tree, "part": 2, "checked": m07, "findings": []}
+    assert record(project, f"```json\n{json.dumps(body)}\n```").stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [(f["file"][-6:-3], f["status"]) for f in recorded["findings"]] == [
+        *((f"m{k:02}", "fixed") for k in range(1, 8)),
+        *((f"m{k:02}", "open") for k in range(8, 13)),
+    ]
+
+
+def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
+    project: Project,
+) -> None:
+    """F-1 on CONTRIBUTING.md and F-2 on a file the fix deletes; the fix
+    rewrites lines 7, 8 and 10 of CONTRIBUTING.md (Review Focus 5)."""
+    rules = [f"Rule {i}." for i in range(1, 11)]
+    project.write("README.md", "# Base\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Base")
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.write("CONTRIBUTING.md", "".join(f"{rule}\n" for rule in rules))
+    project.write("docs/old.md", "Old.\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "docs: Add the rules")
+    tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
+    f1 = {**FINDING, "file": "CONTRIBUTING.md", "line": 3, "problem": "Stale."}
+    f2 = {**FINDING, "file": "docs/old.md", "line": 1, "problem": "Wrong."}
+    assert record(project, report(tree, [f1, f2])).stdout == ""
+    for k in (7, 8, 10):
+        rules[k - 1] = f"Rule {k}, rewritten."
+    project.write("CONTRIBUTING.md", "".join(f"{rule}\n" for rule in rules))
+    project.git("rm", "-q", "docs/old.md")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Rewrite rules 7, 8 and 10")
+
+    text = review.brief(project.root)
+    fix_tree = text.splitlines()[0].removeprefix("Tree: ")
+    assert "Kind: fix-check" in text
+    assert "## Lines the commits since changed\n\nCONTRIBUTING.md: 7-8, 10\n" in text
+    brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
+    assert brief["changed_lines"] == {"CONTRIBUTING.md": [[7, 8], [10, 10]]}
+
+    def filed(file: str, line: int) -> dict[str, Any]:
+        return {**FINDING, "file": file, "line": line, "problem": f"At {line}."}
+
+    for file, line in (
+        ("CONTRIBUTING.md", 2),
+        ("CONTRIBUTING.md", 9),
+        ("README.md", 1),
+    ):
+        out = json.loads(record(project, report(fix_tree, [filed(file, line)])).stdout)
+        assert out["decision"] == "block"
+        assert f"{file}:{line}" in out["reason"]
+        assert "CONTRIBUTING.md: 7-8, 10" in out["reason"]
+    on_changed = [filed("CONTRIBUTING.md", line) for line in (7, 8, 10)]
+    assert record(project, report(fix_tree, on_changed)).stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [(f["file"], f["line"], f["status"]) for f in recorded["findings"]] == [
+        ("CONTRIBUTING.md", 3, "open"),
+        ("docs/old.md", 1, "open"),
+        ("CONTRIBUTING.md", 7, "open"),
+        ("CONTRIBUTING.md", 8, "open"),
+        ("CONTRIBUTING.md", 10, "open"),
+    ]
+    # An entry an older kit's brief wrote has no changed_lines: the fix check
+    # files only on the files it reviews afresh, as it did then.
+    path = project.root / ".git/alpha/briefs.json"
+    entries = json.loads(path.read_text())
+    for entry in entries:
+        entry.pop("changed_lines", None)
+    path.write_text(json.dumps(entries))
+    out = json.loads(
+        record(project, report(fix_tree, [filed("CONTRIBUTING.md", 7)])).stdout
+    )
+    assert out["decision"] == "block"
+    assert "CONTRIBUTING.md:7" in out["reason"]

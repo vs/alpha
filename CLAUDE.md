@@ -4,7 +4,7 @@ alpha is a Claude Code plugin that puts a development process into a project: pr
 
 ## Dev commands
 
-- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
+- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, drift, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
 - `uv run pytest`, `uv run ruff check`, `uv run ruff format`, `uv run pyright`.
 - `bin/alpha status <folder>`: the folder's state, which `/alpha:install` routes on (empty, interview, existing, adopting, uncommitted, not-a-repo, old-kit, hooks-off, installed). `bin/alpha status [<folder>] --run [<slug>]`: how a full-track build is going (tasks, current task and its age, last commit, heartbeat, running agents, scratch folder, open questions, rulings for the user, blocked tasks) and whether it is `live`, `stopped` or `interrupted`.
 - `bin/alpha session-start <folder>`: what the plugin's SessionStart hook prints for a project behind or ahead of the plugin (a `systemMessage` for the user and an `additionalContext` for Claude, as JSON), or nothing. A behind project gets a question before the first request; one whose update waits on `chore/update-alpha` gets that branch named instead.
@@ -90,7 +90,7 @@ Kit tests: `uv run pytest` runs the fast suite. `uv run pytest -m slow` also boo
 - Subagents work under the same principles, docs and checks.
 - Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.
 - Before you report work as done, re-read every changed file top to bottom as a stranger would.
-- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review.
+- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 - When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
 - Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
 - A security suppression (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.

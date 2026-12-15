@@ -430,3 +430,34 @@ def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     assert other.read_text() == f"# Ledger: q\n{out.stdout}"
     assert out.stdout.endswith("Z Run: resumed\n")
     assert not heartbeat.exists()
+
+
+def test_F15_a_principle_ruling_waits_for_the_user(tmp_path: Path, git_env: None):
+    """A ruling that departs from a principle was ruled `build` and never
+    reached the user; as `principle` it waits like a `product` one."""
+    repo, _ = build_in_a_worktree(tmp_path)
+    ruling = "FNV hash, not blake3 — plan says no hashing crate — rehash every run file"
+    out = record(repo, "parser", f"Task 2: Ruling [principle medium]: {ruling}\n")
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.rstrip("\n").endswith(
+        f"Z Task 2: Ruling 1 [principle medium]: {ruling}"
+    ), out.stdout
+
+    def user_rulings() -> list[str]:
+        out = run_cli("status", str(repo), "--run")
+        assert out.returncode == 0, out.stderr
+        lines = out.stdout.splitlines()
+        if "Rulings for the user: 1" not in lines:
+            return []
+        start = lines.index("Rulings for the user: 1") + 1
+        return lines[start : start + 1]
+
+    assert user_rulings() == [f"  Task 2: Ruling 1 [principle medium]: {ruling}"]
+    out = record(
+        repo,
+        "parser",
+        "Q1: Task 2: principle: may deterministic-output allow FNV here? — "
+        "provisional: blake3 — affects: Task 2 — covers: Task 2 ruling 1\n",
+    )
+    assert out.returncode == 0, out.stderr
+    assert user_rulings() == []

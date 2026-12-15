@@ -13,6 +13,7 @@ import pytest
 from alpha.baseline import Baseline
 from alpha.recipes import RecipeBook
 from alpha.registry import default_registry
+from alpha.repo_checks import DRIFT, DRIFT_BASELINE
 from alpha.toml_write import dumps
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "ratchet.py"
@@ -45,14 +46,17 @@ def _kit(tool: str) -> Baseline:
     if tool in steps:
         stack, step = steps[tool]
         return book.get(stack).baselines[step]
+    if tool == DRIFT:
+        return DRIFT_BASELINE
     pin = default_registry().tool(tool).pin
     assert pin is not None and pin.baseline is not None
     return pin.baseline
 
 
 # What each recorded output (tests/fixtures/baseline-output/, from the
-# kit's pinned tools on seeded violations) must read as: every seeded
-# finding, and nothing from the tools' summary or notice lines.
+# kit's pinned tools, and alpha's own drift check, on seeded violations) must
+# read as: every seeded finding, and nothing from the tools' summary or
+# notice lines.
 EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     "ruff": {
         "pkg/bad.py": {"I001": 1, "F401": 2},
@@ -87,6 +91,10 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     },
     "lychee": {"docs/guide.md": {"file://docs/missing.md": 1}},
     "agnix": {".claude/skills/x/SKILL.md": {"AS-001": 1}},
+    "drift": {
+        "CONTRIBUTING.md": {"exception-path": 1},
+        ".betterleaksignore": {"dead-citation": 1},
+    },
     "jactionlint": {
         ".github/workflows/ci.yml": {
             "concurrency-limits": 1,

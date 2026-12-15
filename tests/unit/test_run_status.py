@@ -458,7 +458,7 @@ def test_R8_11_run_record_refuses_a_line_of_no_known_form():
         ("Did stuff", "`Task <N>: complete (commits <base>..<head>"),
         ("2026-12-13T10:22Z Run: resumed", "without a time stamp"),
         ("Task 3: Ruling: x — y — z", "`Task <N>: Ruling [<scope> <class>]:"),
-        ("Task 3: Ruling [api low]: x — y — z", "<scope> product or build"),
+        ("Task 3: Ruling [api low]: x — y — z", "<scope> product, principle or build"),
         ("Task 3: Ruling [build huge]: x — y — z", "none, low, medium or high"),
         ("Task 3: Ruling [build low]: x — y", "<what> — <why> — <cost if wrong>"),
         ("Task 3: Ruling 2 [build low]: x — y — z", "no number"),

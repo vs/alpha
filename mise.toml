@@ -45,6 +45,9 @@ run = "lychee --no-progress ."
 [tasks."check:agent-config"]
 run = "agnix --strict"
 
+[tasks."check:drift"]
+run = "python3 .claude/alpha/checks/drift.py"
+
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
 
@@ -61,7 +64,7 @@ run = ["uv sync", "uv run ruff format --check --extend-exclude .claude", "uv run
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:drift", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"
