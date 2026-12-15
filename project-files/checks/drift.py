@@ -425,7 +425,8 @@ def claims(
 def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
     """The docs map's entries that name a key or doc no tracked file matches,
     at the key's line in principles.toml, and a note for each component whose
-    source files no key matches."""
+    source files no key matches. An entry neither of whose sides matches a
+    file maps code not written yet, as a new project's do: a note."""
     mapping: dict[str, Any] = project.principles.get("docs_map", {})
     lines: dict[str, int] = {}
     inside = False
@@ -438,6 +439,7 @@ def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
             lines.setdefault(next(g for g in entry.groups() if g is not None), n)
 
     findings: list[Finding] = []
+    notes: list[str] = []
     for key, docs in mapping.items():
         globs = [key, *(str(d) for d in docs)]
         missing = [
@@ -445,7 +447,12 @@ def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
             for g in globs
             if not any(_common.matches(rel, [g]) for rel in project.tracked)
         ]
-        if missing:
+        if missing == globs:
+            notes.append(
+                f"the docs map entry `{key}` matches no tracked file yet, nor do "
+                "its docs: it maps code not written yet."
+            )
+        elif missing:
             names = ", ".join(f"`{g}`" for g in missing)
             findings.append(
                 Finding(
@@ -457,7 +464,6 @@ def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
                     "the entry names files that exist, or drop it.",
                 )
             )
-    notes: list[str] = []
     for comp in project.principles.get("components", []):
         sources = [
             rel

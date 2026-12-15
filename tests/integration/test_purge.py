@@ -98,7 +98,7 @@ def test_R3_1_purge_removes_alpha_in_one_commit(project: Path) -> None:
         p.startswith((*ALPHA_PATHS, ".claude/")) or p in KEPT_FILES_ALPHA_WROTE
         for p in changed
     ), changed
-    assert "are gone: migrations, review-dates." in done.stdout
+    assert "are gone: drift, migrations, review-dates." in done.stdout
     assert "xargs -0 -r betterleaks dir" in (project / "mise.toml").read_text()
 
 

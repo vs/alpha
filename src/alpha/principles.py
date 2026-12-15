@@ -12,7 +12,14 @@ from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
 from alpha.recipes import RecipeBook
 from alpha.registry import Registry, default_registry
-from alpha.repo_checks import PALETTE, RepoCheck, principles_entries, repo_checks
+from alpha.repo_checks import (
+    DRIFT,
+    DRIFT_BASELINE,
+    PALETTE,
+    RepoCheck,
+    principles_entries,
+    repo_checks,
+)
 from alpha.toml_write import dumps
 from alpha.validate import fail, prefixed
 
@@ -456,13 +463,14 @@ def _baselines(
                 where,
             )
         pin = registry.tool(found.tool).pin if found.tool else None
-        if pin is None or pin.baseline is None:
+        baseline = DRIFT_BASELINE if check == DRIFT else pin.baseline if pin else None
+        if baseline is None:
             raise AnswersError(
                 f"{where}: the registry doesn't say how {check}'s findings read "
                 "(no pin.baseline), so it can't be baselined. Remove it.",
                 where,
             )
-        entries.append({"id": check, "dir": ".", **pin.baseline.to_data()})
+        entries.append({"id": check, "dir": ".", **baseline.to_data()})
     return entries
 
 

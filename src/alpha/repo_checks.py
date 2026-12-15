@@ -9,7 +9,7 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from alpha.baseline import ratchet_command
+from alpha.baseline import Baseline, ratchet_command
 from alpha.registry import Registry, RegistryError
 
 if TYPE_CHECKING:  # answers imports the CI renderer, which imports this module
@@ -25,6 +25,12 @@ _BASELINES = "python3 .claude/alpha/checks/diff_checks.py baselines"
 _SECRET_SCAN = "python3 .claude/alpha/checks/secret_scan.py"
 PALETTE = "palette"
 _PALETTE = "python3 .claude/alpha/checks/palette.py"
+DRIFT = "drift"
+# alpha's own check, so its baseline lives here rather than in a registry pin.
+DRIFT_BASELINE = Baseline(
+    command="python3 .claude/alpha/checks/drift.py",
+    pattern=r"^(?P<file>[^:\n]+):\d+: drift/(?P<rule>[\w-]+):",
+)
 # Exact pins never fall behind their own request, so compare against the
 # newest release (--bump), and only for the project's tools (--no-global).
 TOOLCHAIN = "toolchain"  # CI runs it as its own step, after the weekly scans
@@ -177,6 +183,16 @@ def repo_checks(
             True,
             "pr",
             "CLAUDE.md and .claude/ configuration",
+        ),
+        RepoCheck(
+            DRIFT,
+            None,
+            DRIFT_BASELINE.command,
+            ("**",),
+            True,
+            "pr",
+            "Exceptions rows, opt-outs, claimed enforcement, the docs map and "
+            "citations match the code",
         ),
     ]
     if data["migration_paths"]:

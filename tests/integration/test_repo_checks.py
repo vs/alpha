@@ -1,10 +1,13 @@
 import json
+import os
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS
+from helpers import SCENARIOS, generated_repo, git
 
 from alpha.answers import Answers, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -25,6 +28,7 @@ TABLE = [
     "links",
     "links-online",
     "agent-config",
+    "drift",
     "migrations",
     "squawk",
     "review-dates",
@@ -183,6 +187,7 @@ def test_principles_carry_stop_checks(tmp_path: Path):
         "markdown",
         "links",
         "agent-config",
+        "drift",
     }
 
 
@@ -202,3 +207,73 @@ def test_palette_check_joins_the_catalog_only_when_enforced(tmp_path: Path):
     assert "palette" not in ids(tmp_path / "b", "rust-cli")
     got = ids(tmp_path / "c", "web-ts-plus-python-api", enforce)
     assert got.index("palette") == got.index("review-dates") - 1
+
+
+# A `mise` that runs a task's command from the project's mise.toml: the
+# drift task for real, every other task (their tools aren't installed here)
+# as a pass.
+FAKE_MISE = """\
+#!{python}
+import subprocess, sys, tomllib
+task = sys.argv[2]
+if task != "check:drift":
+    sys.exit(0)
+with open("mise.toml", "rb") as f:
+    run = tomllib.load(f)["tasks"][task]["run"]
+sys.exit(subprocess.run(run, shell=True).returncode)
+"""
+
+
+def test_R18_1_F9_drift_is_a_stop_and_ci_check(tmp_path: Path, git_env: None):
+    # Its docs map names routes and a guide that aren't written yet.
+    repo = generated_repo(tmp_path / "p", "web-ts-plus-python-api")
+    principles = tomllib.loads((repo / "docs/alpha/principles.toml").read_text())
+    entry = next(e for e in principles["repo_checks"] if e["id"] == "drift")
+    assert entry == {
+        "id": "drift",
+        "command": "mise run check:drift",
+        "globs": ["**"],
+        "stop": True,
+    }
+    tasks = tomllib.loads((repo / "mise.toml").read_text())["tasks"]
+    assert tasks["check:drift"]["run"] == "python3 .claude/alpha/checks/drift.py"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "mise").write_text(FAKE_MISE.format(python=sys.executable))
+    (bin_dir / "mise").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path / "home"),
+        "CLAUDE_PROJECT_DIR": str(repo),
+    }
+
+    def stop() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, ".claude/alpha/hooks/stop_checks.py"],
+            cwd=repo,
+            env=env,
+            input=json.dumps({"hook_event_name": "Stop", "stop_hook_active": False}),
+            capture_output=True,
+            text=True,
+        )
+
+    fresh = subprocess.run(
+        tasks["check:drift"]["run"], shell=True, cwd=repo, capture_output=True
+    )
+    assert fresh.returncode == 0, fresh.stdout  # a new project has no drift
+    clean = stop()  # and the Stop starts from HEAD
+    assert clean.returncode == 0 and clean.stdout == "", clean.stdout + clean.stderr
+    contributing = repo / "CONTRIBUTING.md"
+    text = contributing.read_text()
+    header = "| Path | Check | Reason |\n|---|---|---|\n"
+    assert header in text
+    row = "| `api/src/cache.py` | `typos` | generated words |\n"
+    contributing.write_text(text.replace(header, header + row, 1))
+    git(repo, "commit", "-qam", "docs: Except the cache ahead of its code")
+    done = stop()
+    assert done.returncode == 0, done.stderr
+    blocked = json.loads(done.stdout)
+    assert blocked["decision"] == "block"
+    assert "drift/exception-path" in blocked["reason"]
+    assert "`api/src/cache.py`" in blocked["reason"]

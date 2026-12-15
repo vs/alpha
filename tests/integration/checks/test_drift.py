@@ -117,7 +117,9 @@ ROWS = [
 EXPECT = '#[expect(clippy::print_stderr, reason = "the CLI reports on stderr")]\n'
 
 
-def test_F1_rows_for_lints_that_are_off_fail(tmp_path: Path, git_env: None) -> None:
+def test_R18_1_F1_rows_for_lints_that_are_off_fail(
+    tmp_path: Path, git_env: None
+) -> None:
     stderr_row = f"CONTRIBUTING.md:{FIRST_ROW}"
     exit_row = f"CONTRIBUTING.md:{FIRST_ROW + 1}"
 
@@ -145,7 +147,7 @@ def test_F1_rows_for_lints_that_are_off_fail(tmp_path: Path, git_env: None) -> N
     assert "remove the opt-out" in finding
 
 
-def test_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
+def test_R18_2_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = ["`mentalc/src/stats.rs` | `clippy::cast_precision_loss`"]
@@ -169,7 +171,7 @@ def test_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
     assert "cast_precision_loss" in finding
 
 
-def test_F1_drift_fails_helpfully_without_its_inputs(
+def test_R18_2_F1_drift_fails_helpfully_without_its_inputs(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git = shutil.which("git")
@@ -215,7 +217,7 @@ def test_F1_drift_fails_helpfully_without_its_inputs(
     assert "from the root of a git repository" in done.stderr
 
 
-def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> None:
+def test_R18_1_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> None:
     rows = [
         "`mentalc/src/cache.rs` | `clippy::unwrap_used`",
         "`**/tests/**` | `clippy::unwrap_used`",
@@ -247,7 +249,7 @@ def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> Non
     assert "remove it from the row" in gone
 
 
-def test_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
+def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
     api = "use std::fmt;\n\n#[allow(clippy::cast_precision_loss)]\nfn ratio() {}\n"
     files = {
         "mentalc/src/backend/api.rs": api,
@@ -302,7 +304,7 @@ def test_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> Non
     assert not on_line(right.stdout, "tools/gen.py:1", "opt-out-without-row")
 
 
-def test_F4_rows_that_name_no_lint_need_only_a_path(
+def test_R18_1_F4_rows_that_name_no_lint_need_only_a_path(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = [
@@ -324,7 +326,7 @@ def test_F4_rows_that_name_no_lint_need_only_a_path(
 PYPROJECT = '[tool.ruff.lint.per-file-ignores]\n"tools/gen.py" = ["F401"]\n'
 
 
-def test_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
+def test_R18_1_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = [
@@ -471,7 +473,7 @@ MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "w
         ),
     ],
 )
-def test_F1_which_rust_lints_are_on(
+def test_R18_2_F1_which_rust_lints_are_on(
     tmp_path: Path,
     git_env: None,
     cargo: str | None,
@@ -489,7 +491,9 @@ def test_F1_which_rust_lints_are_on(
         assert off in finding
 
 
-def test_F3_drift_reads_only_the_code_it_should(tmp_path: Path, git_env: None) -> None:
+def test_R18_1_F3_drift_reads_only_the_code_it_should(
+    tmp_path: Path, git_env: None
+) -> None:
     root_component = (
         '\n[[components]]\nname = "kit"\npath = "."\nsource_globs = ["**/*.py"]\n'
     )
@@ -538,7 +542,7 @@ ESLINT = (
 )
 
 
-def test_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
+def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
     unbuilt = "- **Enforced by:** `traits_have_two_impls`, `no_such_lint_or_test`\n"
     files = {
         "docs/guidelines/README.md": CLAIMS,
@@ -575,7 +579,9 @@ def test_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
     assert "`collision`" in claim and "`ollisions`" in claim
 
 
-def test_F6_docs_map_entries_must_match_files(tmp_path: Path, git_env: None) -> None:
+def test_R18_4_F6_docs_map_entries_must_match_files(
+    tmp_path: Path, git_env: None
+) -> None:
     mapped = (
         '"mentalc/src/mcp.rs" = ["docs/specification.md"]\n'
         '"mentalc/src/cli.rs" = ["docs/specification.md"]\n'
@@ -609,6 +615,23 @@ def test_F6_docs_map_entries_must_match_files(tmp_path: Path, git_env: None) -> 
     assert "/alpha:update" in note
 
 
+def test_R18_4_F6_a_mapping_for_code_not_written_yet_is_a_note(
+    tmp_path: Path, git_env: None
+) -> None:
+    """A new project maps code it hasn't written yet: with neither the key nor
+    its docs matching a file, nothing disagrees."""
+    mapped = '\n[docs_map]\n"mentalc/src/routes/**" = ["docs/guide/**"]\n'
+    done = drift(project(tmp_path, {}, [], principles=MENTALC + mapped))
+    assert done.returncode == 0, done.stdout
+    assert done.stdout.splitlines() == [
+        "note: the docs map entry `mentalc/src/routes/**` matches no tracked "
+        "file yet, nor do its docs: it maps code not written yet.",
+        "note: mentalc has no docs mapping: no docs map key matches its source "
+        "files, so a change to them never asks for a docs update; map them with "
+        "/alpha:update (`documentation.mappings`).",
+    ]
+
+
 MODEL = """
 [[components]]
 name = "model"
@@ -640,7 +663,7 @@ CITING_PRINCIPLES = (
 )
 
 
-def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
+def test_R18_4_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
     done = drift(project(tmp_path, CITING, [], principles=CITING_PRINCIPLES))
     assert done.returncode == 1
     [comment, entry] = findings(done.stdout)
@@ -672,7 +695,9 @@ def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> Non
     assert long.startswith(f"tools.toml:6: drift/dead-citation: `docs/{'a' * 300}`")
 
 
-def test_F8_a_row_excuses_one_path_and_rule(tmp_path: Path, git_env: None) -> None:
+def test_R18_1_F8_a_row_excuses_one_path_and_rule(
+    tmp_path: Path, git_env: None
+) -> None:
     rows = [
         "`model/tests/format.rs` | `drift/dead-citation`",
         "`.betterleaksignore` | `drift/enforced-by`",
