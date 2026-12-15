@@ -39,7 +39,7 @@ CLIPPY_TOKEN = re.compile(r"clippy::[\w-]+")
 CRATE_LEVEL = re.compile(r"^[ \t]*#!\[\s*(warn|deny|forbid)\s*\(([^)]*)\)", re.M)
 MARKDOWN = (".md", ".mdx")
 CLAIM = "Enforced by"
-CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
 CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")

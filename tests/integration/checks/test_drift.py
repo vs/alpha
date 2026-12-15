@@ -593,14 +593,17 @@ def test_R18_3_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> N
         "``Enforced by: `x` `` is the claim's form.\n"
         "The form is `Enforced by: reviewer`; Enforced by: `no_such_check`\n"
         "``Enforced by: `x` `` and Enforced by: `no_such_a`\n"
+        "``Enforced by: `no_such_f`\n"
     )
     done = drift(project(tmp_path, {"docs/guidelines/README.md": doc}, []))
     assert done.returncode == 1
-    beside_single, beside_double = findings(done.stdout)
+    beside_single, beside_double, after_unclosed = findings(done.stdout)
     assert beside_single.startswith("docs/guidelines/README.md:4: drift/enforced-by:")
     assert "`no_such_check`" in beside_single and "reviewer" not in beside_single
     assert beside_double.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
     assert "(no file but Markdown holds `no_such_a`)" in beside_double
+    assert after_unclosed.startswith("docs/guidelines/README.md:6: drift/enforced-by:")
+    assert "(no file but Markdown holds `no_such_f`)" in after_unclosed
 
 
 def test_R18_4_F6_docs_map_entries_must_match_files(
