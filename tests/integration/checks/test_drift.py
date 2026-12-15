@@ -385,6 +385,13 @@ MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "w
             id="crate-attribute",
         ),
         pytest.param(
+            LINTS,
+            {"mentalc/src/main.rs": "#![warn(missing_docs)]\n" + MAIN},
+            "missing_docs",
+            None,
+            id="rustc-crate-attribute",
+        ),
+        pytest.param(
             WORKSPACE,
             {"mentalc/Cargo.toml": MEMBER_LINTS},
             "clippy::print_stderr",
