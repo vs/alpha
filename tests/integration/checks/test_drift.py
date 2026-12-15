@@ -655,7 +655,8 @@ def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> Non
         "docs/notes": "a file, not a folder\n",
         ".gitignore": "docs/build\n",
         "tools.toml": 'see = "docs/handbook/a.md"\nbuilt = "docs/build/a.md"\n'
-        'out = "docs/build"\nnote = "docs/notes/a.md"\nsub = "docs/sub/a.md"\n',
+        'out = "docs/build"\nnote = "docs/notes/a.md"\nsub = "docs/sub/a.md"\n'
+        f'long = "docs/{"a" * 300}"\n',
     }
     root = project(tmp_path / "linked", linked, [])
     (root / "docs" / "handbook").symlink_to("../handbook")
@@ -666,8 +667,9 @@ def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> Non
     subprocess.run([*submodule, f"160000,{'1' * 40},docs/sub"], cwd=root, check=True)
     done = drift(root)
     assert (done.returncode, done.stderr) == (1, "")
-    [note] = findings(done.stdout)
+    [note, long] = findings(done.stdout)
     assert note.startswith("tools.toml:4: drift/dead-citation: `docs/notes/a.md`")
+    assert long.startswith(f"tools.toml:6: drift/dead-citation: `docs/{'a' * 300}`")
 
 
 def test_F8_a_row_excuses_one_path_and_rule(tmp_path: Path, git_env: None) -> None:

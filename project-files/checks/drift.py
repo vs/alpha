@@ -491,7 +491,7 @@ def citations(project: Project) -> list[Finding]:
         """Whether git refuses to judge a path through `prefix`: a symlink,
         ignored or not, or a submodule."""
         path = project.root / prefix
-        return path.is_symlink() or (prefix in files and path.is_dir())
+        return os.path.islink(path) or (prefix in files and os.path.isdir(path))
 
     cited: list[tuple[str, int, str]] = []
     for rel in project.tracked:
