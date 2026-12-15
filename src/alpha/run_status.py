@@ -34,7 +34,7 @@ _ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
 _AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
 _RULING = re.compile(
     rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling (\d+) "
-    r"\[(product|build) (none|low|medium|high)\]: (.*)$",
+    r"\[(product|principle|build) (none|low|medium|high)\]: (.*)$",
     re.M,
 )
 _COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
@@ -44,13 +44,13 @@ _RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$",
 
 _RULING_START = re.compile(r"Task R?\d+: Ruling\b")
 _RULING_IN = re.compile(
-    r"Task (R?\d+): Ruling (\[(?:product|build) (?:none|low|medium|high)\]: "
-    r".+ — .+ — .+)"
+    r"Task (R?\d+): Ruling "
+    r"(\[(?:product|principle|build) (?:none|low|medium|high)\]: .+ — .+ — .+)"
 )
 _RULING_FORM = (
     "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
-    "<scope> product or build, <class> none, low, medium or high, and no number "
-    "(record numbers it)"
+    "<scope> product, principle or build, <class> none, low, medium or high, "
+    "and no number (record numbers it)"
 )
 _CHECKED = (
     (
@@ -65,7 +65,7 @@ _CHECKED = (
         "`Q<n>: <task>: <kind>: <question> — provisional: <what the build does "
         "meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
         "before: … — after: …`, then ` — covers: Task <N> ruling <k>, …` for the "
-        "product rulings it asks about",
+        "product and principle rulings it asks about",
     ),
 )
 _UNCHECKED = re.compile(
@@ -97,7 +97,8 @@ class Ledger:
     complete: frozenset[str]
     blocked: dict[str, str]  # only the tasks blocked now
     questions: list[str]  # the open ones, as written or as last amended
-    user_rulings: list[str]  # product rulings no question covers, costliest first
+    # product and principle rulings no question covers, costliest first
+    user_rulings: list[str]
     interrupted: str | None  # the step, when the last Run: line says interrupted
 
 
@@ -129,8 +130,8 @@ def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
     task's `complete` line ends its block, and an answer ends every block,
     since the resumed run writes a fresh `blocked` line for a task still
-    blocked. A `product` ruling waits for the user until the `covers:`
-    clause of a question, or of an amended one, names it."""
+    blocked. A `product` or `principle` ruling waits for the user until the
+    `covers:` clause of a question, or of an amended one, names it."""
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
@@ -150,9 +151,9 @@ def read_ledger(text: str) -> Ledger:
     }
     rulings = sorted(
         (
-            (CLASSES.index(cost), f"Task {task}: Ruling {k} [product {cost}]: {rest}")
+            (CLASSES.index(cost), f"Task {task}: Ruling {k} [{scope} {cost}]: {rest}")
             for task, k, scope, cost, rest in _RULING.findall(text)
-            if scope == "product" and (task, k) not in covered
+            if scope in ("product", "principle") and (task, k) not in covered
         ),
         key=lambda ruling: ruling[0],
     )
