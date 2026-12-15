@@ -536,7 +536,7 @@ CLAIMS = """\
 - **Enforced by** clippy `needless_return` and `clippy::pedantic`; `mentalc/src/`
 - **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`, `src/main.rs:2`
 - **Enforced by:** the `collisions` fixtures in `tests/fixtures/collisions/`
-- **Enforced by:** test `mentalc::cache::tests::evicts_stale`, task `check:drift`
+- **Enforced by:** `mentalc::cache::tests::evicts_stale`, `check:drift`, `Makefile:2`
 """
 ESLINT = (
     'export default [{ rules: { "@typescript-eslint/no-explicit-any": "error" } }];\n'
@@ -563,7 +563,7 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
     assert "reword" in claim
     assert crate_path.startswith("docs/guidelines/README.md:11: drift/enforced-by:")
     assert "`mentalc::cache::tests::evicts_stale`" in crate_path
-    assert "`check:drift`" in crate_path
+    assert "`check:drift`" in crate_path and "`Makefile:2`" in crate_path
 
     built = {
         **files,
@@ -572,6 +572,7 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
         "clippy.toml": 'disallowed-types = ["std::collections::HashMap"]\n',
         "mentalc/src/cache.rs": "mod tests {\n    fn evicts_stale() {}\n}\n",
         "mise.toml": '[tasks."check:drift"]\nrun = "python3 drift.py"\n',
+        "Makefile": "check:\n\tmise run check\n",
     }
     done = drift(project(tmp_path / "built", built, []))
     assert (done.returncode, done.stdout) == (0, "")

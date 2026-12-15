@@ -374,7 +374,9 @@ def claims(
     test, a rule, a command) no file but Markdown holds and no tracked path
     holds as whole segments (a path within a crate, `step/tests.rs`, or a
     folder's name). `<path>:<line>` and `<path>::<item>` name `<path>` when it
-    holds a `/` or a `.`; else `crate::module::item` names `item`."""
+    holds a `/` or a `.`, and `<path>:<line>` when `<path>` is a tracked
+    top-level file or folder (`Makefile:12`); else `crate::module::item`
+    names `item`."""
     top = {rel.split("/")[0] for rel in project.tracked}
     plain = [
         rel
@@ -387,8 +389,8 @@ def claims(
         if table is not None and (key in table.defaults or key in table.groups):
             on = lint_on(key, table, levels, config)
             return None if on else f"`{name}` is a lint that is off"
-        head = name.split(":")[0]
-        if "/" in head or "." in head:
+        head, _, number = name.partition(":")
+        if "/" in head or "." in head or (head in top and number.isdigit()):
             if head.split("/")[0] in top:
                 found = any(_common.covers(head, rel) for rel in project.tracked)
                 return None if found else f"no tracked file matches `{name}`"
