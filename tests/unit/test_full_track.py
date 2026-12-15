@@ -1680,6 +1680,7 @@ def test_R8_8_confirmations_are_one_multi_select_and_decisions_one_by_one():
     ask = next(s for s in _steps(_launcher_section(3)) if s.startswith("Ask every"))
     for part in (
         "each `decision` and `principle`, one per dialog",
+        "or the override a `principle` asks for, the others",
         "every `confirmation` together, as multi-select questions of up to four",
         "unticked one is `kept`",
         "asked again on its own as a `decision`",
@@ -1903,6 +1904,9 @@ def test_R8_5_rulings_carry_scope_and_cost_class():
     assert "each `product` or `principle` one followed by its `Q<n>` line" in (
         _execute_file("subagents")
     )
+    for agent in ("implementer", "task-reviewer"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        assert "`<scope>` `product`, `principle` or `build`" in text, agent
     deviation = next(q for q in re.findall(r"`(Q\d+: [^`]+)`", stops) if "Q3" in q)
     assert check_line(deviation, "") == deviation
     assert deviation.rsplit(" — ", 1)[1].startswith("covers: ")
