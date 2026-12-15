@@ -499,6 +499,8 @@ def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
         p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
     )
     cited["statement"] = "The same inputs give the same bytes (G6, G7)."
+    unlisted = next(p for p in data["principles"] if p is not cited)
+    unlisted.update(active=False, statement="Seeds are parameters (G8).")
     project.write_principles(data)
     project.write("docs/guidelines/README.md", GUIDELINES)
     stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
@@ -506,11 +508,16 @@ def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
     project.write("notes/rules.md", "## G7 A not-code copy\n\nNot code.\n")
     project.write("docs/rules.md", "## G7 Twice defined\n\nThe second copy.\n")
     project.set_not_code("notes")
+    project.write(
+        "mentalvm/src/run.rs",
+        "fn run() {}\n/// shortcut: removed\n/// shortcut: kept\nfn hash() {}\n",
+    )
     on_a_branch(project)
     commit(
         project,
         "mentalvm/src/run.rs",
-        "fn run() {}\n\n/// shortcut: not cryptographic; switch later\nfn hash() {}\n",
+        "fn run() {}\n/// shortcut: kept\nfn mid() {}\n"
+        "/// shortcut: not cryptographic; switch later\nfn hash() {}\n",
     )
     text = review.brief(project.root)
     rules = text.split("## Rules the principles cite\n\n")[1].split("\n## ")[0]
@@ -542,7 +549,44 @@ def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
     ]
     shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
     assert shortcuts.splitlines() == [
-        "- mentalvm/src/run.rs:3: shortcut: not cryptographic; switch later"
+        "- mentalvm/src/run.rs:4: shortcut: not cryptographic; switch later"
+    ]
+
+
+def test_F11_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
+    project.git("config", "diff.noprefix", "true")
+    on_a_branch(project)
+    commit(project, "mentalvm/src/run.rs", "/// shortcut: not cryptographic\n")
+    text = review.brief(project.root)
+    shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
+    assert shortcuts.splitlines() == [
+        "- mentalvm/src/run.rs:1: shortcut: not cryptographic"
+    ]
+    assert "diff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs" in text
+
+
+def test_F11_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
+    """Python's splitlines also breaks at U+2028 and form feeds, which git
+    counts as part of a line."""
+    data = project.principles()
+    cited = next(
+        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+    )
+    cited["statement"] = "Ordered output (G6)."
+    project.write_principles(data)
+    rules = "# Rules\n\nA line\u2028with a separator and a \f feed.\n\n"
+    heading = "## G6 Ordered\u2028always\n"
+    project.write("docs/rules.md", rules + heading + "\nSort.\n\n## G7 Hashes\n")
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    text = review.brief(project.root)
+    quoted = text.split("## Rules the principles cite\n\n")[1].split("\n## ")[0]
+    assert quoted.rstrip("\n").split("\n") == [
+        "### G6, docs/rules.md:5",
+        "",
+        "> ## G6 Ordered\u2028always",
+        ">",
+        "> Sort.",
     ]
 
 

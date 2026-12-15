@@ -57,13 +57,16 @@ def _run(
 ) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(  # quotepath off: non-ASCII names as they are;
-            # showSignature off: no signature checks in log output
+            # showSignature off: no signature checks in log output; noprefix
+            # off: diffs name files as a/<path> and b/<path>
             [
                 "git",
                 "-c",
                 "core.quotepath=false",
                 "-c",
                 "log.showSignature=false",
+                "-c",
+                "diff.noprefix=false",
                 *args,
             ],
             cwd=root,
@@ -470,7 +473,7 @@ def cited_rules(
     pattern = f"^#{{1,6}}[[:space:]]+({'|'.join(ids)})([^[:alnum:]]|$)"
     out = _git(root, "grep", "-z", "-n", "-E", pattern, "--", "*.md") or ""
     found: dict[str, list[tuple[str, int]]] = {}
-    for hit in out.splitlines():
+    for hit in filter(None, out.split("\n")):
         rel, number, text = hit.split("\0", 2)
         heading = RULE_ID.search(text)
         if (
@@ -485,7 +488,8 @@ def cited_rules(
     for rule_id in ids:
         for rel, number in found.get(rule_id, []):
             if rel not in texts:
-                texts[rel] = (root / rel).read_text("utf-8", "replace").splitlines()
+                content = (root / rel).read_text("utf-8", "replace")
+                texts[rel] = [line.rstrip("\r") for line in content.split("\n")]
             quoted = (f"> {line}".rstrip() for line in _section(texts[rel], number - 1))
             lines += [f"### {rule_id}, {rel}:{number}", "", *quoted, ""]
     return lines[:-1]
@@ -503,7 +507,7 @@ def added_shortcuts(root: Path, old: str, new: str, files: list[str]) -> list[st
     out = _git(root, "diff", "--no-renames", "-U0", old, new, "--", *only) or ""
     found: list[str] = []
     path, number, header = "", 0, False
-    for line in out.splitlines():
+    for line in out.split("\n"):
         hunk = HUNK.match(line)
         if line.startswith("diff --git "):
             header = True
