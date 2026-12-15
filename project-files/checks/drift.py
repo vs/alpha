@@ -478,7 +478,7 @@ def citations(project: Project) -> list[Finding]:
     test file, only on its comment lines) that no tracked file or folder is at
     and git doesn't ignore. A path with a placeholder (`docs/<area>.md`) or
     one git can't judge, as it climbs out (`docs/../x`) or runs through a
-    tracked file (a symlink), isn't one; principles.toml's paths are the docs
+    symlink or a submodule, isn't one; principles.toml's paths are the docs
     map's."""
     known = {
         "/".join(parts[:k])
@@ -486,6 +486,13 @@ def citations(project: Project) -> list[Finding]:
         for k in range(1, len(parts) + 1)
     }
     files = set(project.tracked)
+
+    def unjudged(prefix: str) -> bool:
+        """Whether git refuses to judge a path through `prefix`: a symlink,
+        ignored or not, or a submodule."""
+        path = project.root / prefix
+        return path.is_symlink() or (prefix in files and path.is_dir())
+
     cited: list[tuple[str, int, str]] = []
     for rel in project.tracked:
         if (
@@ -506,7 +513,9 @@ def citations(project: Project) -> list[Finding]:
                 if not (
                     token in known
                     or ".." in parts
-                    or any("/".join(parts[:k]) in files for k in range(1, len(parts)))
+                    or any(
+                        unjudged("/".join(parts[:k])) for k in range(1, len(parts) + 1)
+                    )
                 ):
                     cited.append((rel, n, token))
     asked = sorted({form for _, _, t in cited for form in (t, f"{t}/")})
