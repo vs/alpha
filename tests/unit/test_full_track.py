@@ -152,6 +152,7 @@ def test_R8_4_plan_has_interfaces_expected_output_and_review_focus():
         "Run needs.",
         "Generated files.",
         "First reader.",
+        "Principles.",
         "Text checks.",
     ]
     paths = _self_review_check("Paths and references.")
@@ -942,7 +943,8 @@ def test_R8_5_the_final_review_confirms_its_note():
     steps = _steps(_skill("execute").split("## 5. ")[1].split("\n## ")[0])
     for step in (steps[1], steps[3]):
         for part in (
-            "`git notes --ref=alpha-review show HEAD^{tree}`",
+            "`python3 .claude/alpha/hooks/review.py parts`",
+            "`all parts recorded`",
             "once more",
             "from the checkout that holds the branch",
             "`Review: not recorded` with why",

@@ -842,3 +842,76 @@ def test_the_reviewer_needs_a_concrete_case_and_checks_visuals() -> None:
         assert lens in text
     assert "When the brief lists `design-language`" in text
     assert "The design language guides, it isn't a wall" in text
+
+
+def test_F16_the_kit_says_the_drift_rules() -> None:
+    """In an adopted project the docs drifted from the code while every check,
+    hook and review passed: the reviewer, the audit and the skills each say
+    the rule that would have caught their part of it."""
+    reviewer = (PLUGIN_ROOT / "project-files/agents/principles-reviewer.md").read_text()
+    for part in (
+        "a finding against that principle unless its override allows it",
+        "needs no harm case: its case is the rule's text and the line that breaks it",
+        "a statement anywhere that the change makes false",
+        "older drift the change doesn't touch stays out",
+        "`python3 .claude/alpha/hooks/review.py brief --part <k>`",
+        'add `"part": <k>`',
+        "naming a part isn't narrowing it",
+        "the lines under `## Lines the commits since changed`",
+        "`## Rules the principles cite`",
+        "`## Shortcuts added`",
+    ):
+        assert part in reviewer, part
+    audit = (PLUGIN_ROOT / "project-files/skills/audit/SKILL.md").read_text()
+    assert "a finding against that principle unless its override allows it" in audit
+    review = _section("plan/SKILL.md", "3. Self-review")
+    for part in (
+        "**Principles.**",
+        "the active principles and the rules they cite",
+        "asks the user at the approval for an override with the decision skill",
+        "never a `shortcut:` note",
+    ):
+        assert part in review, part
+    execute = _text("execute/SKILL.md")
+    assert "the build keeps the principle" in _section(
+        "execute/SKILL.md", "2. Rulings, not stalls"
+    )
+    starters = [
+        _section("execute/SKILL.md", "5. The final principles review"),
+        _text("execute/checkpoints.md"),
+        _text("execute/autopilot.md"),
+    ]
+    for text in starters:
+        for part in (
+            "`python3 .claude/alpha/hooks/review.py parts`",
+            "one principles-reviewer per part, in parallel",
+            "`all parts recorded`",
+        ):
+            assert part in text, part
+        assert "alpha-review show" not in text
+    assert "alpha-review show" not in execute
+    adopt = _text("install/adopt.md")
+    checks = next(b for b in adopt.splitlines() if b.startswith("- Repository checks:"))
+    for part in ("`drift`", "`bootstrap --capture-baselines`", "`p5-baseline-drift`"):
+        assert part in checks, part
+    assert "before its file and its opt-out exist" in adopt
+    assessment = _section("install/adopt.md", "5. Assessment")
+    for part in (
+        "an `Enforced by` line",
+        "an Exceptions row with no opt-out behind it",
+        "a repo rule that restates an alpha principle or stack rule",
+        "by reading and searching",
+        "build the named check or reword the claim",
+        "`= alpha <id>`",
+        "never a new principle",
+    ):
+        assert part in assessment, part
+    update = _text("update/SKILL.md")
+    for part in (
+        "`python3 .claude/alpha/checks/drift.py`",
+        "adding `drift` to `adoption.baselines`",
+        f"`{CLI} adopt gaps <target> --save`",
+        f"`{CLI} baseline capture <target> --check drift`",
+        "fix each finding in the update's branch",
+    ):
+        assert part in update, part
