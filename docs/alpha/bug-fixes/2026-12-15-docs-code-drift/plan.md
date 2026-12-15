@@ -187,3 +187,32 @@ None.
   5. Run `mise run check`. Expected: exit 0.
   6. Commit CONTRIBUTING.md and README.md (two commits) before step 3: `update` refuses uncommitted changes to a file it merges; then the update with `bin/alpha commit . --body "<why>" --trailer "<each attribution line>"`.
   7. Check mental read-only: `bin/alpha update /Users/vs/workspace/mental --dry-run`. Expected: the drift check, its mise task and CI step, the new hooks and reviewer listed, no file written (`git -C /Users/vs/workspace/mental status --porcelain` unchanged). Then run `python3 project-files/checks/drift.py` with `/Users/vs/workspace/mental` as the working directory and record what it reports, per rule, for the reply; it writes nothing there.
+
+## Rework 1
+
+The user's answers of 2026-12-15 keep every choice the build made but two: Q11 adds `drift` to CLAUDE.md's list of what `mise run ci` runs (final-review finding F-e1349b), and Q6 rewrites the branch so its history never holds the `.idea/` files the spec commit took. R2 rewrites the commits R1 makes, so it runs last.
+
+## Task R1: CLAUDE.md names drift among the checks CI runs
+
+`docs: Name drift among the checks CI runs`
+
+- Files: change `CLAUDE.md`.
+- Interfaces: none.
+- Steps:
+  1. Run `git grep -n "action pins, review dates"`. Expected: only `CLAUDE.md:7`, so the line is hand-written and no render source in `src/alpha/render/` changes with it.
+  2. In `CLAUDE.md` line 7, write "drift" after "agent config" in the list of what `mise run ci` runs. No test: a one-word docs edit, which `mise run check:markdown` checks.
+  3. Run `mise run check:markdown`. Expected: exit 0.
+  4. Commit by the commit skill, the body naming the user's answer to Q11 and the finding F-e1349b it closes.
+
+## Task R2: The branch's history holds no IDE files
+
+`docs(spec): Spec the fix for docs and code drift`
+
+- Files: none; the history only. The rewritten spec commit keeps 1ae0a5d's subject and message, and no new commit is made.
+- Interfaces: consumes Task R1's commit, which the rewrite replays.
+- Steps:
+  1. In the worktree, with a clean tree, note `before=$(git rev-parse HEAD^{tree})` and `count=$(git rev-list --count main..HEAD)`.
+  2. Build the spec commit without `.idea/`: in a temporary index under the run's scratch, `GIT_INDEX_FILE=<scratch>/index git read-tree 1ae0a5d`, then `GIT_INDEX_FILE=<scratch>/index git rm -r --cached -q .idea`, then `tree=$(GIT_INDEX_FILE=<scratch>/index git write-tree)`; then `fixed=$(git log -1 --format=%B 1ae0a5d | GIT_AUTHOR_NAME=… GIT_AUTHOR_EMAIL=… GIT_AUTHOR_DATE=… git commit-tree "$tree" -p 1ae0a5d^)`, the author fields from `git log -1 --format='%an%n%ae%n%aI' 1ae0a5d`.
+  3. Replay the rest onto it, non-interactively: `git rebase --empty=drop --onto "$fixed" 1ae0a5d fix/docs-code-drift`. bd95375, which only removed `.idea/`, becomes empty and is dropped.
+  4. Check: `git rev-parse HEAD^{tree}` equals `$before`; `git rev-list --count main..HEAD` is `$count - 1`; `git log --oneline main..HEAD -- .idea` prints nothing; `git show --stat HEAD~$((count - 2))` lists only the spec's `research.md` and `specification.md`. Expected: all four hold; on any other result, `git reset --hard ORIG_HEAD` restores the branch.
+  5. Push nothing: the rewrite is local, and the branch has never been pushed. The main checkout's untracked `.idea/` stays as it is.
