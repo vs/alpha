@@ -1,0 +1,444 @@
+"""Fail when CONTRIBUTING.md's Exceptions table and the code drift apart.
+
+Usage, from the repo root: drift.py
+Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
+(never those under .claude/, alpha's own), the Exceptions table and
+docs/alpha/principles.toml; in a project with a Cargo.toml, also its lints
+tables, clippy.toml, crate attributes and `clippy-driver -W help`. Writes
+nothing. Prints one `<file>:<line>: drift/<rule>: <message>` per finding,
+then `note:` lines, and exits 1 on a finding.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NamedTuple, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+import _common
+
+ALPHA = ".claude/"
+MANIFEST = "Cargo.toml"
+CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
+LINT_LIST_TIMEOUT = 30
+LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
+ON = ("warn", "deny", "forbid")
+# Clippy lints that find nothing until clippy.toml lists what they forbid.
+LISTED = ("disallowed_methods", "disallowed_types", "disallowed_macros")
+LINT_NAME = re.compile(r"[\w:-]+")
+CLIPPY_TOKEN = re.compile(r"clippy::[\w-]+")
+CRATE_LEVEL = re.compile(r"^[ \t]*#!\[\s*(warn|deny|forbid)\s*\(([^)]*)\)", re.M)
+
+
+class Finding(NamedTuple):
+    file: str
+    line: int
+    rule: str
+    message: str
+
+
+class LintTable(NamedTuple):
+    """`clippy-driver -W help`, by `rule_key`: each lint's default level and
+    each group's members."""
+
+    defaults: dict[str, str]
+    groups: dict[str, frozenset[str]]
+
+
+class DriftError(Exception):
+    """An input drift can't read; its message says how to fix it."""
+
+
+def parse_lint_list(text: str) -> LintTable:
+    defaults: dict[str, str] = {}
+    groups: dict[str, frozenset[str]] = {}
+    section = ""
+    for line in text.splitlines():
+        if line.startswith("Lint "):
+            section = "groups" if line.startswith("Lint groups") else "lints"
+            continue
+        words = line.split(None, 1)
+        if len(words) < 2 or words[0] in ("name", "----"):
+            continue
+        name, rest = _common.rule_key(words[0]), words[1]
+        if section == "lints" and rest.split()[0] in LEVELS:
+            defaults[name] = rest.split()[0]
+        elif section == "groups":
+            members = [m.strip() for m in rest.split(",")]
+            groups[name] = frozenset(
+                _common.rule_key(m) for m in members if LINT_NAME.fullmatch(m)
+            )
+    return LintTable(defaults, groups)
+
+
+def lint_on(
+    name: str,
+    table: LintTable | None,
+    levels: dict[str, str],
+    clippy_config: dict[str, Any],
+) -> bool:
+    """Whether a Rust lint is on: set to warn, deny or forbid by its own entry,
+    else by a group that holds it (Cargo's `all` is clippy's `default`), else
+    by its default level. Without the lint list, none is."""
+    key = _common.rule_key(name)
+    if table is None:
+        return False
+    if key in LISTED and not any(
+        _common.rule_key(k) == key and v for k, v in clippy_config.items()
+    ):
+        return False
+    if key in levels:
+        return levels[key] in ON
+    set_by_groups = [
+        levels[group]
+        for group in (
+            "all" if g == "default" else g
+            for g, members in table.groups.items()
+            if key in members
+        )
+        if group in levels
+    ]
+    if set_by_groups:
+        return any(level in ON for level in set_by_groups)
+    return table.defaults.get(key) in ON
+
+
+@dataclass
+class Project:
+    root: Path
+    principles: dict[str, Any]
+    tracked: list[str]
+    texts: dict[str, str | None]
+    found: dict[str, list[_common.OptOut]]
+
+    def scanned(self, rel: str) -> bool:
+        """Whether drift reads the file: not alpha's own, not in a folder the
+        answers list as holding no code."""
+        return not rel.startswith(ALPHA) and not _common.not_code(rel, self.principles)
+
+    def is_code(self, rel: str) -> bool:
+        return any(
+            _common.is_source(rel, c) or _common.is_test(rel, c)
+            for c in self.principles.get("components", [])
+        )
+
+    def text(self, rel: str) -> str | None:
+        if rel not in self.texts:
+            try:
+                self.texts[rel] = (self.root / rel).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                self.texts[rel] = None
+        return self.texts[rel]
+
+    def opt_outs(self, rel: str) -> list[_common.OptOut]:
+        if rel not in self.found:
+            text = (
+                self.text(rel)
+                if self.scanned(rel) and not rel.endswith(_common.PROSE_SUFFIXES)
+                else None
+            )
+            self.found[rel] = _common.opt_outs(text) if text is not None else []
+        return self.found[rel]
+
+
+def tracked_files(root: Path) -> list[str]:
+    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    try:
+        done = subprocess.run(
+            command,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=_common.GIT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise DriftError(f"`git ls-files` failed in {root}: {e}") from e
+    if done.returncode != 0:
+        raise DriftError(f"`git ls-files` failed in {root}: {done.stderr.strip()}")
+    listed = {p for p in done.stdout.split("\0") if p}
+    return sorted(p for p in listed if os.path.lexists(root / p))
+
+
+def read_principles(root: Path) -> dict[str, Any]:
+    path = root / _common.PRINCIPLES
+    if not path.is_file():
+        raise DriftError(
+            f"{_common.PRINCIPLES} is missing, so drift can't tell the project's "
+            "components: run drift from the project's root, or write the file "
+            "with /alpha:update."
+        )
+    try:
+        return _common.read_toml(path)
+    except (OSError, ValueError) as e:
+        raise DriftError(
+            f"{_common.PRINCIPLES} can't be read ({e}): fix it, or restore it with "
+            "/alpha:update."
+        ) from e
+
+
+def _strongest(levels: dict[str, str], name: str, level: str) -> None:
+    """Keep the strongest level any manifest or crate gives a lint: an opt-out
+    in a crate where the lint is on suppresses something."""
+    key = _common.rule_key(name)
+    if level in LEVELS and LEVELS[level] >= LEVELS.get(levels.get(key, ""), -1):
+        levels[key] = level
+
+
+def configured_levels(project: Project, manifests: list[str]) -> dict[str, str]:
+    """The lint levels the lints tables of every Cargo.toml and the crate
+    attributes in every .rs file set, by `rule_key`."""
+    levels: dict[str, str] = {}
+    for rel in manifests:
+        try:
+            data = _common.read_toml(project.root / rel)
+        except (OSError, ValueError) as e:
+            raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+        workspace: object = data.get("workspace")
+        tables: list[object] = [
+            data.get("lints"),
+            cast("dict[str, Any]", workspace).get("lints")
+            if isinstance(workspace, dict)
+            else None,
+        ]
+        for lints in tables:
+            if not isinstance(lints, dict):
+                continue
+            for tool in ("clippy", "rust"):
+                entries: object = cast("dict[str, Any]", lints).get(tool)
+                if not isinstance(entries, dict):
+                    continue
+                for name, value in cast("dict[str, Any]", entries).items():
+                    level: object = (
+                        cast("dict[str, Any]", value).get("level")
+                        if isinstance(value, dict)
+                        else value
+                    )
+                    if isinstance(level, str):
+                        _strongest(levels, name, level)
+    for rel in project.tracked:
+        text = (
+            project.text(rel) if rel.endswith(".rs") and project.scanned(rel) else None
+        )
+        for m in CRATE_LEVEL.finditer(text or ""):
+            for item in m[2].split(","):
+                if LINT_NAME.fullmatch(item.strip()):
+                    _strongest(levels, item.strip(), m[1])
+    return levels
+
+
+def clippy_config(project: Project) -> dict[str, Any]:
+    config: dict[str, Any] = {}
+    for rel in project.tracked:
+        if Path(rel).name in CLIPPY_CONFIGS and project.scanned(rel):
+            try:
+                data = _common.read_toml(project.root / rel)
+            except (OSError, ValueError) as e:
+                raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+            config.update({k: v for k, v in data.items() if v})
+    return config
+
+
+def lint_list(project: Project, manifest: str) -> LintTable | Finding:
+    """The lint list from `clippy-driver -W help`, or the finding that says how
+    to install it."""
+    setups = [
+        str(c.get("commands", {}).get("setup") or "")
+        for c in _common.components_for(manifest, project.principles)
+    ]
+    setup = next((s for s in setups if s), "")
+    how = (
+        f"run the Rust component's setup command (`{setup}`), which installs "
+        "clippy, then run drift again"
+        if setup
+        else "install clippy (`rustup component add clippy`), then run drift again"
+    )
+    try:
+        done = subprocess.run(
+            ["clippy-driver", "-W", "help"],
+            cwd=project.root,
+            capture_output=True,
+            text=True,
+            timeout=LINT_LIST_TIMEOUT,
+            check=False,
+        )
+    except FileNotFoundError:
+        problem = "clippy-driver isn't on the PATH"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        problem = f"`clippy-driver -W help` failed ({e})"
+    else:
+        if done.returncode == 0:
+            return parse_lint_list(done.stdout)
+        problem = f"`clippy-driver -W help` failed ({done.stderr.strip()})"
+    return Finding(
+        manifest,
+        1,
+        "lint-list",
+        f"{problem}, so drift can't tell which Rust lints are on: {how}.",
+    )
+
+
+def numbered_rows(text: str) -> list[tuple[int, _common.ExceptionRow]]:
+    """The Exceptions table's rows with their lines in CONTRIBUTING.md;
+    parse_exceptions keeps the rows in the file's order."""
+    lines = text.splitlines()
+    found: list[tuple[int, _common.ExceptionRow]] = []
+    n = 0
+    for row in _common.parse_exceptions(text):
+        n = next(i for i in range(n, len(lines)) if lines[i].strip() == row.row) + 1
+        found.append((n, row))
+    return found
+
+
+def _named(opt: _common.OptOut) -> tuple[str, ...]:
+    """The rules an opt-out names, or its marker when it names none."""
+    return opt.rules or (opt.marker,)
+
+
+def _configures(project: Project, rel: str, row: _common.ExceptionRow) -> bool:
+    """Whether a config file holds both the row's path and one of its rules (a
+    per-file ignore, a tool's exclude list)."""
+    text = project.text(rel)
+    if text is None or row.path.rstrip("/") not in text:
+        return False
+    plain = text.lower().replace("-", "_")
+    return any(
+        re.search(rf"(?<!\w){re.escape(rule)}(?!\w)", plain)
+        for rule in _common.row_rules(row.check)
+    )
+
+
+def scan(root: Path) -> tuple[list[Finding], list[str]]:
+    principles = read_principles(root)
+    project = Project(root, principles, tracked_files(root), {}, {})
+    numbered = numbered_rows(project.text(_common.CONTRIBUTING) or "")
+    rows = [row for _, row in numbered]
+    findings: list[Finding] = []
+
+    manifests = [
+        rel
+        for rel in project.tracked
+        if Path(rel).name == MANIFEST and project.scanned(rel)
+    ]
+    table: LintTable | None = None
+    if manifests:
+        listed = lint_list(project, manifests[0])
+        if isinstance(listed, Finding):
+            findings.append(listed)
+        else:
+            table = listed
+    judge = table is not None or not manifests
+    levels = configured_levels(project, manifests) if manifests else {}
+    config = clippy_config(project) if manifests else {}
+    workspace = [m for m in manifests if "[workspace" in (project.text(m) or "")]
+    home = min([*workspace, *manifests], key=len, default="")
+    lints_table = "[workspace.lints.clippy]" if workspace else "[lints.clippy]"
+
+    code = [rel for rel in project.tracked if project.is_code(rel)]
+    configs = [
+        rel
+        for rel in project.tracked
+        if project.scanned(rel)
+        and not rel.endswith(_common.PROSE_SUFFIXES)
+        and not project.is_code(rel)
+    ]
+    for line, row in numbered:
+        covered = [rel for rel in project.tracked if _common.rows_for([row], rel)]
+        if not covered:
+            findings.append(
+                Finding(
+                    _common.CONTRIBUTING,
+                    line,
+                    "exception-path",
+                    f"the row's path `{row.path}` matches no tracked file: remove "
+                    "the row, or add its code first.",
+                )
+            )
+            continue
+        if not _common.row_rules(row.check):
+            continue
+        backed = any(
+            _common.names_rule(row.check, rule)
+            for rel in covered
+            for opt in project.opt_outs(rel)
+            for rule in _named(opt)
+        ) or any(_configures(project, rel, row) for rel in configs)
+        if not backed:
+            findings.append(
+                Finding(
+                    _common.CONTRIBUTING,
+                    line,
+                    "exception-unbacked",
+                    f"the row excuses `{row.check}` in `{row.path}`, but no "
+                    "opt-out there and no config file names it: add the opt-out "
+                    "to the code, or remove the row.",
+                )
+            )
+            continue
+        if not judge:
+            continue
+        for token in CLIPPY_TOKEN.findall(row.check):
+            key = _common.rule_key(token)
+            if lint_on(key, table, levels, config):
+                continue
+            fix = (
+                f'turn it on in `{lints_table}` of `{home}` (`{key} = "warn"`), '
+                "or remove the opt-out and the row"
+                if home
+                else "this project tracks no Cargo.toml to turn it on in, so "
+                "remove the opt-out and the row"
+            )
+            findings.append(
+                Finding(
+                    _common.CONTRIBUTING,
+                    line,
+                    "lint-off",
+                    f"`clippy::{key}` is off, so the opt-out the row excuses "
+                    f"suppresses nothing: {fix}.",
+                )
+            )
+
+    for rel in code:
+        for opt in project.opt_outs(rel):
+            excusing = _common.rows_for(rows, rel)
+            missing = [
+                rule
+                for rule in _named(opt)
+                if not any(_common.names_rule(r.check, rule) for r in excusing)
+            ]
+            if missing:
+                names = ", ".join(f"`{rule}`" for rule in missing)
+                findings.append(
+                    Finding(
+                        rel,
+                        opt.line,
+                        "opt-out-without-row",
+                        f"{names} suppressed here without an Exceptions row: add a "
+                        f"row to {_common.CONTRIBUTING} naming `{rel}` and {names} "
+                        "with the reason, or remove the opt-out.",
+                    )
+                )
+    return sorted(findings, key=lambda f: (f.file, f.line, f.rule)), []
+
+
+def main() -> None:
+    _common.check_python(1)
+    try:
+        findings, notes = scan(Path.cwd())
+    except DriftError as e:
+        print(f"drift: {e}", file=sys.stderr)
+        sys.exit(1)
+    for f in findings:
+        print(f"{f.file}:{f.line}: drift/{f.rule}: {f.message}")
+    for note in notes:
+        print(f"note: {note}")
+    sys.exit(1 if findings else 0)
+
+
+if __name__ == "__main__":
+    main()

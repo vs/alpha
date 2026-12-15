@@ -181,16 +181,21 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+def read_toml(path: Path) -> dict[str, Any]:
+    """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
+    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
+
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     path = root / "docs" / "alpha" / "principles.toml"
     if not path.is_file():
         return None
-    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
-
     try:
-        with path.open("rb") as f:
-            return tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
+        return read_toml(path)
+    except ValueError as e:
         print(
             f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
             "the single source of truth for alpha's checks), or restore it with "
