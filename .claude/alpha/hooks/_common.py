@@ -32,6 +32,9 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 UNINSTALL = "/alpha:uninstall"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+FULL_TRACK_FOLDERS = tuple(
+    f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
+)
 NOT_FOUND = 127
 TAIL_LINES = 60
 
@@ -181,16 +184,21 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+def read_toml(path: Path) -> dict[str, Any]:
+    """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
+    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
+
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     path = root / "docs" / "alpha" / "principles.toml"
     if not path.is_file():
         return None
-    import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
-
     try:
-        with path.open("rb") as f:
-            return tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
+        return read_toml(path)
+    except ValueError as e:
         print(
             f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
             "the single source of truth for alpha's checks), or restore it with "
@@ -385,15 +393,21 @@ def state_path(root: Path, name: str) -> Path:
 
 
 @contextlib.contextmanager
-def state_lock(root: Path, name: str) -> Generator[None]:
-    """Hold an exclusive lock for a state file while it is read and written
-    back; without fcntl, none."""
+def file_lock(path: Path) -> Generator[None]:
+    """Hold an exclusive lock on path while what it guards is read and
+    written back; without fcntl, none."""
     if fcntl is None:
         yield
         return
-    with state_path(root, f"{name}.lock").open("a") as handle:
+    with path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
+
+
+def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]:
+    """Hold an exclusive lock for a state file while it is read and written
+    back."""
+    return file_lock(state_path(root, f"{name}.lock"))
 
 
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
@@ -489,18 +503,34 @@ def newly_excepted(now: str, before: str, check: str) -> bool:
     )
 
 
-def _row_covers(path: str, rel: str) -> bool:
+def covers(path: str, rel: str) -> bool:
+    """Whether a row's path covers `rel`: the file itself, a folder holding it,
+    or a glob (a path with `*`) matching it. A path without `*` is literal, so
+    `web/[id].tsx` names that file only."""
     folder = path.rstrip("/")
     if "*" in path:
         return matches(rel, [path, f"{folder}/**"])
     return rel == folder or rel.startswith(f"{folder}/")
 
 
+_BACKTICKED = re.compile(r"`([^`]+)`")
+
+
+def row_cells(row: ExceptionRow) -> list[str]:
+    """A row's cells as written, backticks kept."""
+    return [c.strip() for c in row.row.strip().strip("|").split("|")]
+
+
+def row_paths(row: ExceptionRow) -> list[str]:
+    """The paths a row's path cell names: each backticked one, or the whole
+    cell when none is. `<path>::<item>` (a test in a file) names `<path>`."""
+    cell = row_cells(row)[0]
+    return [p.strip().split("::")[0] for p in _BACKTICKED.findall(cell) or [cell]]
+
+
 def rows_for(rows: list[ExceptionRow], rel: str) -> list[ExceptionRow]:
-    """The rows whose path covers `rel`: the file itself, a folder holding it,
-    or a glob (a path with `*`) matching it. A path without `*` is literal, so
-    `web/[id].tsx` names that file only."""
-    return [r for r in rows if _row_covers(r.path, rel)]
+    """The rows with a path that covers `rel`."""
+    return [r for r in rows if any(covers(p, rel) for p in row_paths(r))]
 
 
 PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
@@ -609,30 +639,40 @@ def rule_key(name: str) -> str:
     return name.strip().lower().replace("-", "_").removeprefix("clippy::")
 
 
-_LINT_TOKEN = re.compile(
-    r"clippy::[\w-]+|\b[A-Z]+[0-9]+\b|\breport[A-Z]\w*|@?[\w-]+(?:/[\w-]+)+"
-)
+_LINT_TOKEN = re.compile(r"clippy::[\w-]+|\b[A-Z]+[0-9]{3,}\b|\breport[A-Z]\w*")
+_PLUGIN_RULE = re.compile(r"@?[\w-]+(?:/[\w-]+)+")
 
 
-def row_rules(check: str) -> set[str]:
+def cell_tokens(row: ExceptionRow) -> list[str]:
+    """The backticked tokens of a row's check cell, the only form in which a
+    bare name (`dead_code`, `no-console`, a `plugin/rule`) counts: a plain word
+    of prose (`deprecated`, `ruff excludes all of it`) isn't one."""
+    return [t.strip() for t in _BACKTICKED.findall(row_cells(row)[1])]
+
+
+def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, `plugin/rule`) or a suppression
-    marker; an empty set for a row about no lint (a tool's exclude, a slow
-    test, a `drift/<rule>` excuse)."""
-    tokens = [t for t in _LINT_TOKEN.findall(check) if not t.startswith("drift/")]
-    markers = [_marker(m) for m in _OPT_OUT.finditer(check)]
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
+    suppression marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
+    plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
+    tokens = [
+        t
+        for t in [*_LINT_TOKEN.findall(row.check), *plugin]
+        if not t.startswith("drift/")
+    ]
+    markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
     return {rule_key(t) for t in [*tokens, *markers]}
 
 
-def names_rule(check: str, rule: str) -> bool:
-    """Whether a row's check cell names the rule: by `row_rules`, or by a whole
-    backticked token of the cell equal to the rule by `rule_key`, the only form
-    a rustc lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy
-    code has. `parse_exceptions` strips the cell's outer backticks, so each
-    piece of the cell between backticks, or the whole cell when it holds none,
-    is a token; a plain word inside prose (`ruff excludes all of it`) isn't."""
+def names_rule(row: ExceptionRow, rule: str) -> bool:
+    """Whether a row's check cell names the rule: by `row_rules`, or by a
+    backticked token equal to the rule by `rule_key`, the only form a rustc
+    lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy code has."""
     key = rule_key(rule)
-    return key in row_rules(check) or key in {rule_key(p) for p in check.split("`")}
+    return key in row_rules(row) or key in {rule_key(t) for t in cell_tokens(row)}
 
 
 def overrides_in_effect(principles: dict[str, Any]) -> list[str]:
