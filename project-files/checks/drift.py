@@ -26,6 +26,7 @@ ALPHA = ".claude/"
 MANIFEST = "Cargo.toml"
 CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
 LINT_LIST_TIMEOUT = 30
+GIT_FIX = "Run drift from the root of a git repository, with git installed."
 LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
 ON = ("warn", "deny", "forbid")
 # Clippy lints that find nothing until clippy.toml lists what they forbid.
@@ -158,9 +159,11 @@ def tracked_files(root: Path) -> list[str]:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise DriftError(f"`git ls-files` failed in {root}: {e}") from e
+        raise DriftError(f"`git ls-files` failed in {root}: {e}. {GIT_FIX}") from e
     if done.returncode != 0:
-        raise DriftError(f"`git ls-files` failed in {root}: {done.stderr.strip()}")
+        raise DriftError(
+            f"`git ls-files` failed in {root}: {done.stderr.strip()}. {GIT_FIX}"
+        )
     listed = {p for p in done.stdout.split("\0") if p}
     return sorted(p for p in listed if os.path.lexists(root / p))
 
@@ -300,17 +303,28 @@ def _named(opt: _common.OptOut) -> tuple[str, ...]:
     return opt.rules or (opt.marker,)
 
 
-def _configures(project: Project, rel: str, row: _common.ExceptionRow) -> bool:
-    """Whether a config file holds both the row's path and one of its rules (a
-    per-file ignore, a tool's exclude list)."""
+def _configures(
+    project: Project, rel: str, row: _common.ExceptionRow, rules: set[str]
+) -> bool:
+    """Whether a config file holds both one of the row's paths and one of its
+    rules (a per-file ignore, a tool's exclude list)."""
     text = project.text(rel)
-    if text is None or row.path.rstrip("/") not in text:
+    if text is None or not any(p.rstrip("/") in text for p in _common.row_paths(row)):
         return False
     plain = text.lower().replace("-", "_")
-    return any(
-        re.search(rf"(?<!\w){re.escape(rule)}(?!\w)", plain)
-        for rule in _common.row_rules(row.check)
-    )
+    return any(re.search(rf"(?<!\w){re.escape(rule)}(?!\w)", plain) for rule in rules)
+
+
+def rust_lints(check: str, table: LintTable | None) -> dict[str, str]:
+    """The Rust lints a row's check cell names, each with the Cargo lints
+    table (`clippy` or `rust`) that sets it: its `clippy::` tokens, and its
+    whole tokens the lint list holds (`dead_code`)."""
+    found = {_common.rule_key(t): "clippy" for t in CLIPPY_TOKEN.findall(check)}
+    for token in _common.cell_tokens(check):
+        key = _common.rule_key(token)
+        if table is not None and key in table.defaults:
+            found.setdefault(key, "rust")
+    return found
 
 
 def scan(root: Path) -> tuple[list[Finding], list[str]]:
@@ -336,8 +350,8 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
     levels = configured_levels(project, manifests) if manifests else {}
     config = clippy_config(project) if manifests else {}
     workspace = [m for m in manifests if "[workspace" in (project.text(m) or "")]
-    home = min([*workspace, *manifests], key=len, default="")
-    lints_table = "[workspace.lints.clippy]" if workspace else "[lints.clippy]"
+    home = min(workspace or manifests, key=len, default="")
+    lints_table = "workspace.lints" if workspace else "lints"
 
     code = [rel for rel in project.tracked if project.is_code(rel)]
     configs = [
@@ -345,29 +359,40 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
         for rel in project.tracked
         if project.scanned(rel)
         and not rel.endswith(_common.PROSE_SUFFIXES)
+        and Path(rel).name not in (MANIFEST, *CLIPPY_CONFIGS)
         and not project.is_code(rel)
     ]
     for line, row in numbered:
-        covered = [rel for rel in project.tracked if _common.rows_for([row], rel)]
-        if not covered:
+        paths = _common.row_paths(row)
+        missing = [
+            path
+            for path in paths
+            if not any(_common.covers(path, rel) for rel in project.tracked)
+        ]
+        if missing:
+            names = ", ".join(f"`{path}`" for path in missing)
+            drop = "the row" if missing == paths else "it from the row"
             findings.append(
                 Finding(
                     _common.CONTRIBUTING,
                     line,
                     "exception-path",
-                    f"the row's path `{row.path}` matches no tracked file: remove "
-                    "the row, or add its code first.",
+                    f"the row's path {names} matches no tracked file: remove "
+                    f"{drop}, or add its code first.",
                 )
             )
             continue
-        if not _common.row_rules(row.check):
+        rust = rust_lints(row.check, table)
+        rules = _common.row_rules(row.check) | set(rust)
+        if not rules:
             continue
+        covered = [rel for rel in project.tracked if _common.rows_for([row], rel)]
         backed = any(
             _common.names_rule(row.check, rule)
             for rel in covered
             for opt in project.opt_outs(rel)
             for rule in _named(opt)
-        ) or any(_configures(project, rel, row) for rel in configs)
+        ) or any(_configures(project, rel, row, rules) for rel in configs)
         if not backed:
             findings.append(
                 Finding(
@@ -382,24 +407,29 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
             continue
         if not judge:
             continue
-        for token in CLIPPY_TOKEN.findall(row.check):
-            key = _common.rule_key(token)
+        for key, tool in rust.items():
             if lint_on(key, table, levels, config):
                 continue
-            fix = (
-                f'turn it on in `{lints_table}` of `{home}` (`{key} = "warn"`), '
-                "or remove the opt-out and the row"
-                if home
-                else "this project tracks no Cargo.toml to turn it on in, so "
-                "remove the opt-out and the row"
-            )
+            shown = f"clippy::{key}" if tool == "clippy" else key
+            if key in LISTED:
+                fix = (
+                    f"list what it forbids under `{key.replace('_', '-')}` in "
+                    "clippy.toml"
+                )
+            elif home:
+                fix = (
+                    f"turn it on in `[{lints_table}.{tool}]` of `{home}` "
+                    f'(`{key} = "warn"`)'
+                )
+            else:
+                fix = "this project tracks no Cargo.toml to turn it on in, so"
             findings.append(
                 Finding(
                     _common.CONTRIBUTING,
                     line,
                     "lint-off",
-                    f"`clippy::{key}` is off, so the opt-out the row excuses "
-                    f"suppresses nothing: {fix}.",
+                    f"`{shown}` is off, so the opt-out the row excuses suppresses "
+                    f"nothing: {fix}, or remove the opt-out and the row.",
                 )
             )
 

@@ -68,17 +68,19 @@ def project(
     root: Path,
     files: dict[str, str],
     rows: list[str],
-    cargo: str = LINTS,
+    cargo: str | None = LINTS,
     principles: str = PRINCIPLES,
 ) -> Path:
     """A git repo shaped like mental: one Rust component `mentalc`, a tracked
     workspace Cargo.toml and a CONTRIBUTING.md whose Exceptions table holds
-    `rows`, each `<path> | <check>`."""
+    `rows`, each `<path> | <check>`. With `cargo` None, no Cargo.toml."""
     table = "".join(f"| {row} | why |\n" for row in rows)
+    manifests = (
+        {} if cargo is None else {"Cargo.toml": cargo, "mentalc/Cargo.toml": MEMBER}
+    )
     files = {
         "docs/alpha/principles.toml": principles,
-        "Cargo.toml": cargo,
-        "mentalc/Cargo.toml": MEMBER,
+        **manifests,
         "mentalc/src/main.rs": MAIN,
         "CONTRIBUTING.md": "# Contributing\n\n## Exceptions\n\n"
         "| Path | Check | Why |\n|---|---|---|\n" + table,
@@ -181,6 +183,19 @@ def test_F1_drift_fails_helpfully_without_its_inputs(
     [finding] = [ln for ln in done.stdout.splitlines() if "drift/lint-list:" in ln]
     assert "rustup component add clippy" in finding
 
+    broken = tmp_path / "broken-clippy"
+    broken.mkdir()
+    (broken / "clippy-driver").write_text("#!/bin/sh\necho no toolchain >&2\nexit 1\n")
+    (broken / "clippy-driver").chmod(0o755)
+    root = project(
+        tmp_path / "broken", {"mentalc/src/main.rs": EXPECT + MAIN}, ROWS[:1]
+    )
+    monkeypatch.setenv("PATH", f"{broken}{os.pathsep}{only_git}")
+    done = drift(root)
+    assert done.returncode == 1
+    [finding] = done.stdout.splitlines()
+    assert "drift/lint-list:" in finding and "no toolchain" in finding
+
     bare = tmp_path / "bare"
     bare.mkdir()
     subprocess.run([git, "init", "-q"], cwd=bare, check=True)
@@ -196,6 +211,7 @@ def test_F1_drift_fails_helpfully_without_its_inputs(
     done = drift(no_repo)
     assert done.returncode == 1
     assert "git ls-files" in done.stderr
+    assert "from the root of a git repository" in done.stderr
 
 
 def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> None:
@@ -203,9 +219,13 @@ def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> Non
         "`mentalc/src/cache.rs` | `clippy::unwrap_used`",
         "`**/tests/**` | `clippy::unwrap_used`",
         "`**/fixtures/**` | `typos`",
+        "`mentalc/build.rs`, `mentalc/src/main.rs` | generated at build time",
+        "`mentalc/tests/api.rs::reads_all` | runs only in CI",
+        "`mentalc/build.rs`, `mentalc/src/gone.rs` | generated at build time",
     ]
     files = {
         "mentalc/tests/api.rs": "#[allow(clippy::unwrap_used)]\nfn t() {}\n",
+        "mentalc/build.rs": "fn main() {}\n",
     }
     cargo = LINTS + 'unwrap_used = "warn"\n'
     done = drift(project(tmp_path, files, rows, cargo=cargo))
@@ -219,6 +239,10 @@ def test_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> Non
         if ln.startswith(f"CONTRIBUTING.md:{FIRST_ROW + 1}:")
     ]
     assert on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 2}", "exception-path")
+    for n in (FIRST_ROW + 3, FIRST_ROW + 4):
+        assert f"CONTRIBUTING.md:{n}:" not in done.stdout
+    [gone] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 5}", "exception-path")
+    assert "mentalc/src/gone.rs" in gone and "mentalc/build.rs" not in gone
 
 
 def test_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
@@ -281,7 +305,8 @@ def test_F4_rows_that_name_no_lint_need_only_a_path(
 ) -> None:
     rows = [
         "`docs/research/x/results/` | `typos`",
-        "`mentalc/tests/report_jobs.rs` | runs only in CI",
+        "`mentalc/tests/report_jobs.rs` | heavy tests run in CI "
+        "([T19](docs/guidelines/testing.md#t19))",
     ]
     files = {
         "_typos.toml": '[files]\nextend-exclude = ["docs/research/x/results/"]\n',
@@ -290,3 +315,142 @@ def test_F4_rows_that_name_no_lint_need_only_a_path(
     }
     done = drift(project(tmp_path, files, rows))
     assert (done.returncode, done.stdout) == (0, "")
+
+
+PYPROJECT = '[tool.ruff.lint.per-file-ignores]\n"tools/gen.py" = ["F401"]\n'
+
+
+def test_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
+    tmp_path: Path, git_env: None
+) -> None:
+    rows = [
+        "`tools/gen.py` | ruff F401",
+        "`mentalc/` | `clippy::print_stderr`",
+        "`mentalc/src/main.rs` | `dead_code`",
+    ]
+    files = {"tools/gen.py": "import os\n", "pyproject.toml": PYPROJECT}
+    principles = PRINCIPLES + PYTHON_COMPONENT
+    cargo = LINTS + 'print_stderr = "warn"\n'
+    done = drift(project(tmp_path / "a", files, rows, cargo, principles))
+    assert f"CONTRIBUTING.md:{FIRST_ROW}:" not in done.stdout
+    for n in (FIRST_ROW + 1, FIRST_ROW + 2):
+        assert on_line(done.stdout, f"CONTRIBUTING.md:{n}", "exception-unbacked")
+
+    files["pyproject.toml"] = "[tool.ruff]\n"
+    done = drift(project(tmp_path / "b", files, rows[:1], cargo, principles))
+    assert on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "exception-unbacked")
+
+
+WORKSPACE = '[workspace]\nmembers = ["mentalc"]\n'
+MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "warn"\n'
+
+
+@pytest.mark.parametrize(
+    ("cargo", "files", "lint", "off"),
+    [
+        pytest.param(WORKSPACE, {}, "clippy::needless_return", None, id="default"),
+        pytest.param(
+            WORKSPACE + '[workspace.lints.clippy]\nall = "allow"\n',
+            {},
+            "clippy::needless_return",
+            '`needless_return = "warn"`',
+            id="all-is-default",
+        ),
+        pytest.param(
+            LINTS,
+            {"mentalc/src/main.rs": "#![warn(clippy::print_stderr)]\n" + MAIN},
+            "clippy::print_stderr",
+            None,
+            id="crate-attribute",
+        ),
+        pytest.param(
+            WORKSPACE,
+            {"mentalc/Cargo.toml": MEMBER_LINTS},
+            "clippy::print_stderr",
+            None,
+            id="member-table",
+        ),
+        pytest.param(
+            LINTS + 'print_stderr = "allow"\n',
+            {"mentalc/Cargo.toml": MEMBER_LINTS},
+            "clippy::print_stderr",
+            None,
+            id="strongest-level",
+        ),
+        pytest.param(LINTS, {}, "dead_code", None, id="rustc-default"),
+        pytest.param(
+            LINTS + '\n[workspace.lints.rust]\ndead_code = "allow"\n',
+            {},
+            "dead_code",
+            "`[workspace.lints.rust]`",
+            id="rustc-table",
+        ),
+        pytest.param(
+            LINTS,
+            {},
+            "clippy::disallowed_methods",
+            "`disallowed-methods` in clippy.toml",
+            id="disallowed-unlisted",
+        ),
+        pytest.param(
+            LINTS,
+            {"clippy.toml": 'disallowed-methods = ["std::env::var"]\n'},
+            "clippy::disallowed_methods",
+            None,
+            id="disallowed-listed",
+        ),
+        pytest.param(
+            '[package]\nname = "root"\n',
+            {"rust/Cargo.toml": "[workspace]\nmembers = []\n"},
+            "clippy::print_stderr",
+            "`[workspace.lints.clippy]` of `rust/Cargo.toml`",
+            id="workspace-home",
+        ),
+        pytest.param(
+            None, {}, "clippy::print_stderr", "no Cargo.toml", id="no-manifest"
+        ),
+    ],
+)
+def test_F1_which_rust_lints_are_on(
+    tmp_path: Path,
+    git_env: None,
+    cargo: str | None,
+    files: dict[str, str],
+    lint: str,
+    off: str | None,
+) -> None:
+    opt_out = {"mentalc/src/x.rs": f"#[expect({lint})]\nfn x() {{}}\n"}
+    rows = [f"`mentalc/src/x.rs` | `{lint}`"]
+    done = drift(project(tmp_path, {**opt_out, **files}, rows, cargo))
+    if off is None:
+        assert (done.returncode, done.stdout) == (0, "")
+    else:
+        [finding] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "lint-off")
+        assert off in finding
+
+
+def test_F3_drift_reads_only_the_code_it_should(tmp_path: Path, git_env: None) -> None:
+    root_component = (
+        '\n[[components]]\nname = "kit"\npath = "."\nsource_globs = ["**/*.py"]\n'
+    )
+    rows = [
+        "`docs/notes.md` | ruff F401",
+        "`mentalc/src/old.rs` | runs only in CI",
+        "`mentalc/src/new.rs` | runs only in CI",
+    ]
+    files = {
+        ".claude/alpha/hooks/x.py": f"import os  {NOQA}: F401\n",
+        "docs/notes.md": f"Write `import os  {NOQA}: F401` for a re-export.\n",
+        "web/a.ts": "// " + "eslint-" + "disable-next-line no-console\n",
+        "mentalc/src/old.rs": "fn old() {}\n",
+    }
+    root = project(tmp_path, files, rows, principles=PRINCIPLES + root_component)
+    (root / "mentalc/src/old.rs").unlink()
+    (root / "mentalc/src/new.rs").write_text("fn new() {}\n")
+    done = drift(root)
+    assert done.returncode == 1
+    assert on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "exception-unbacked")
+    [old] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 1}", "exception-path")
+    assert "mentalc/src/old.rs" in old
+    assert f"CONTRIBUTING.md:{FIRST_ROW + 2}:" not in done.stdout
+    assert len(done.stdout.splitlines()) == 2

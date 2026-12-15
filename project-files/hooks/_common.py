@@ -494,18 +494,29 @@ def newly_excepted(now: str, before: str, check: str) -> bool:
     )
 
 
-def _row_covers(path: str, rel: str) -> bool:
+def covers(path: str, rel: str) -> bool:
+    """Whether a row's path covers `rel`: the file itself, a folder holding it,
+    or a glob (a path with `*`) matching it. A path without `*` is literal, so
+    `web/[id].tsx` names that file only."""
     folder = path.rstrip("/")
     if "*" in path:
         return matches(rel, [path, f"{folder}/**"])
     return rel == folder or rel.startswith(f"{folder}/")
 
 
+_BACKTICKED = re.compile(r"`([^`]+)`")
+
+
+def row_paths(row: ExceptionRow) -> list[str]:
+    """The paths a row's path cell names: each backticked one, or the whole
+    cell when none is. `<path>::<item>` (a test in a file) names `<path>`."""
+    cell = row.row.strip().strip("|").split("|")[0].strip()
+    return [p.strip().split("::")[0] for p in _BACKTICKED.findall(cell) or [cell]]
+
+
 def rows_for(rows: list[ExceptionRow], rel: str) -> list[ExceptionRow]:
-    """The rows whose path covers `rel`: the file itself, a folder holding it,
-    or a glob (a path with `*`) matching it. A path without `*` is literal, so
-    `web/[id].tsx` names that file only."""
-    return [r for r in rows if _row_covers(r.path, rel)]
+    """The rows with a path that covers `rel`."""
+    return [r for r in rows if any(covers(p, rel) for p in row_paths(r))]
 
 
 PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
@@ -614,30 +625,39 @@ def rule_key(name: str) -> str:
     return name.strip().lower().replace("-", "_").removeprefix("clippy::")
 
 
-_LINT_TOKEN = re.compile(
-    r"clippy::[\w-]+|\b[A-Z]+[0-9]+\b|\breport[A-Z]\w*|@?[\w-]+(?:/[\w-]+)+"
-)
+_LINT_TOKEN = re.compile(r"clippy::[\w-]+|\b[A-Z]+[0-9]{3,}\b|\breport[A-Z]\w*")
+_PLUGIN_RULE = re.compile(r"@?[\w-]+(?:/[\w-]+)+")
+
+
+def cell_tokens(check: str) -> list[str]:
+    """A check cell's whole backticked tokens. `parse_exceptions` strips the
+    cell's outer backticks, so each piece of the cell between backticks, or the
+    whole cell when it holds none, is one; a plain word inside prose (`ruff
+    excludes all of it`) isn't."""
+    return [p.strip() for p in check.split("`")]
 
 
 def row_rules(check: str) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, `plugin/rule`) or a suppression
-    marker; an empty set for a row about no lint (a tool's exclude, a slow
-    test, a `drift/<rule>` excuse)."""
-    tokens = [t for t in _LINT_TOKEN.findall(check) if not t.startswith("drift/")]
+    `PLC0415`, `reportUnknownMemberType`, a whole token `plugin/rule`) or a
+    suppression marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
+    plugin = [t for t in cell_tokens(check) if _PLUGIN_RULE.fullmatch(t)]
+    tokens = [
+        t for t in [*_LINT_TOKEN.findall(check), *plugin] if not t.startswith("drift/")
+    ]
     markers = [_marker(m) for m in _OPT_OUT.finditer(check)]
     return {rule_key(t) for t in [*tokens, *markers]}
 
 
 def names_rule(check: str, rule: str) -> bool:
     """Whether a row's check cell names the rule: by `row_rules`, or by a whole
-    backticked token of the cell equal to the rule by `rule_key`, the only form
-    a rustc lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy
-    code has. `parse_exceptions` strips the cell's outer backticks, so each
-    piece of the cell between backticks, or the whole cell when it holds none,
-    is a token; a plain word inside prose (`ruff excludes all of it`) isn't."""
+    token of the cell equal to the rule by `rule_key`, the only form a rustc
+    lint (`dead_code`), an ESLint core rule (`no-console`) or a mypy code has."""
     key = rule_key(rule)
-    return key in row_rules(check) or key in {rule_key(p) for p in check.split("`")}
+    return key in row_rules(check) or key in {rule_key(t) for t in cell_tokens(check)}
 
 
 def overrides_in_effect(principles: dict[str, Any]) -> list[str]:

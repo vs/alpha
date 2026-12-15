@@ -250,6 +250,21 @@ def test_F10_a_row_for_a_folder_or_a_literal_path_covers_its_files(
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
+def test_F10_a_row_naming_several_paths_or_a_test_covers_each_file(
+    project: Project,
+) -> None:
+    exceptions(
+        project,
+        "| `api/a.py`, `api/b.py` | ruff E501 | long URLs |",
+        "| `api/c.py::test_url` | ruff E501 | a long URL |",
+    )
+    long_line = f"x = f()  {NOQA}: E501"
+    for rel in ("api/a.py", "api/b.py", "api/c.py"):
+        proc = edit(project, rel, "x = f()", long_line)
+        assert proc.returncode == 0 and proc.stdout == "", (rel, proc.stderr)
+    assert "api/d.py" in reason(edit(project, "api/d.py", "x = f()", long_line))
+
+
 def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) -> None:
     proc = edit(project, "api/a.py", "x", f"import x  # it's needed  {NOQA}: F401")
     assert "(F401)" in reason(proc)
