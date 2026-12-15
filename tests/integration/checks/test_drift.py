@@ -566,6 +566,14 @@ def test_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
     done = drift(project(tmp_path / "built", built, []))
     assert (done.returncode, done.stdout) == (0, "")
 
+    partial = {
+        "docs/guidelines/README.md": "- Enforced by: `collision`, `ollisions`\n",
+        "mentalc/tests/fixtures/collisions/a.json": "{}\n",
+    }
+    done = drift(project(tmp_path / "partial", partial, []))
+    [claim] = findings(done.stdout)
+    assert "`collision`" in claim and "`ollisions`" in claim
+
 
 def test_F6_docs_map_entries_must_match_files(tmp_path: Path, git_env: None) -> None:
     mapped = (
@@ -641,6 +649,13 @@ def test_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> Non
     assert entry.startswith("model/tests/format.rs:2: drift/dead-citation:")
     assert "`docs/plans/milestone-3-sample.md`" in entry
     assert "remove the citation" in entry
+
+    linked = {"handbook/a.md": "# A\n", "tools.toml": 'see = "docs/handbook/a.md"\n'}
+    root = project(tmp_path / "linked", linked, [])
+    (root / "docs" / "handbook").symlink_to("../handbook")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    done = drift(root)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
 def test_F8_a_row_excuses_one_path_and_rule(tmp_path: Path, git_env: None) -> None:

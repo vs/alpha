@@ -477,13 +477,15 @@ def citations(project: Project) -> list[Finding]:
     """The `docs/...` paths cited in files that aren't Markdown (in a code or
     test file, only on its comment lines) that no tracked file or folder is at
     and git doesn't ignore. A path with a placeholder (`docs/<area>.md`) or
-    one that climbs out (`docs/../x`) isn't one; principles.toml's paths are
-    the docs map's."""
+    one git can't judge, as it climbs out (`docs/../x`) or runs through a
+    tracked file (a symlink), isn't one; principles.toml's paths are the docs
+    map's."""
     known = {
         "/".join(parts[:k])
         for parts in (rel.split("/") for rel in project.tracked)
         for k in range(1, len(parts) + 1)
     }
+    files = set(project.tracked)
     cited: list[tuple[str, int, str]] = []
     for rel in project.tracked:
         if (
@@ -500,7 +502,12 @@ def citations(project: Project) -> list[Finding]:
                 if m.end() < len(line) and line[m.end()] in TEMPLATED:
                     continue
                 token = m[0].rstrip("./")
-                if token not in known and ".." not in token.split("/"):
+                parts = token.split("/")
+                if not (
+                    token in known
+                    or ".." in parts
+                    or any("/".join(parts[:k]) in files for k in range(1, len(parts)))
+                ):
                     cited.append((rel, n, token))
     asked = sorted({form for _, _, t in cited for form in (t, f"{t}/")})
     ignored: set[str] = set()
