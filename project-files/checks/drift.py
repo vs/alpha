@@ -373,7 +373,8 @@ def claims(
     is off, a path from the root no tracked file matches, or another name (a
     test, a rule, a command) no file but Markdown holds and no tracked path
     holds as whole segments (a path within a crate, `step/tests.rs`, or a
-    folder's name). `<path>:<line>` and `<path>::<item>` name `<path>`."""
+    folder's name). `<path>:<line>` and `<path>::<item>` name `<path>` when it
+    holds a `/` or a `.`; else `crate::module::item` names `item`."""
     top = {rel.split("/")[0] for rel in project.tracked}
     plain = [
         rel
@@ -386,13 +387,17 @@ def claims(
         if table is not None and (key in table.defaults or key in table.groups):
             on = lint_on(key, table, levels, config)
             return None if on else f"`{name}` is a lint that is off"
-        path = name.split(":")[0]
-        if path.split("/")[0] in top:
-            found = any(_common.covers(path, rel) for rel in project.tracked)
-            return None if found else f"no tracked file matches `{name}`"
-        segments = f"/{path.rstrip('/')}/"
+        head = name.split(":")[0]
+        if "/" in head or "." in head:
+            if head.split("/")[0] in top:
+                found = any(_common.covers(head, rel) for rel in project.tracked)
+                return None if found else f"no tracked file matches `{name}`"
+            whole, held = head, name
+        else:
+            whole = held = name.split("::")[-1]
+        segments = f"/{whole.rstrip('/')}/"
         found = any(segments in f"/{rel}/" for rel in project.tracked) or any(
-            name in (project.text(rel) or "") for rel in plain
+            held in (project.text(rel) or "") for rel in plain
         )
         return None if found else f"no file but Markdown holds `{name}`"
 
@@ -425,8 +430,9 @@ def claims(
 def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
     """The docs map's entries that name a key or doc no tracked file matches,
     at the key's line in principles.toml, and a note for each component whose
-    source files no key matches. An entry neither of whose sides matches a
-    file maps code not written yet, as a new project's do: a note."""
+    source files no key matches. An entry whose key is a glob (with `*`) that
+    matches no file maps code not written yet, as a new project's do: a note,
+    whatever its docs match."""
     mapping: dict[str, Any] = project.principles.get("docs_map", {})
     lines: dict[str, int] = {}
     inside = False
@@ -447,23 +453,31 @@ def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
             for g in globs
             if not any(_common.matches(rel, [g]) for rel in project.tracked)
         ]
-        if missing == globs:
+        if key in missing and "*" in key:
             notes.append(
-                f"the docs map entry `{key}` matches no tracked file yet, nor do "
-                "its docs: it maps code not written yet."
+                f"the docs map entry `{key}` matches no tracked file yet: it maps "
+                "code not written yet."
             )
-        elif missing:
-            names = ", ".join(f"`{g}`" for g in missing)
-            findings.append(
-                Finding(
-                    _common.PRINCIPLES,
-                    lines.get(key, 1),
-                    "docs-map",
-                    f"the docs map entry `{key}` names {names}, and no tracked file "
-                    "matches: change `documentation.mappings` with /alpha:update so "
-                    "the entry names files that exist, or drop it.",
-                )
+            continue
+        if not missing:
+            continue
+        names = ", ".join(f"`{g}`" for g in missing)
+        fix = (
+            "change `documentation.mappings` with /alpha:update so the entry "
+            "names files that exist, or drop it"
+            if key in missing
+            else f"write the doc the entry names ({names}), or change "
+            "`documentation.mappings` with /alpha:update"
+        )
+        findings.append(
+            Finding(
+                _common.PRINCIPLES,
+                lines.get(key, 1),
+                "docs-map",
+                f"the docs map entry `{key}` names {names}, and no tracked file "
+                f"matches: {fix}.",
             )
+        )
     for comp in project.principles.get("components", []):
         sources = [
             rel

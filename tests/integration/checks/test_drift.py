@@ -536,6 +536,7 @@ CLAIMS = """\
 - **Enforced by** clippy `needless_return` and `clippy::pedantic`; `mentalc/src/`
 - **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`, `src/main.rs:2`
 - **Enforced by:** the `collisions` fixtures in `tests/fixtures/collisions/`
+- **Enforced by:** test `mentalc::cache::tests::evicts_stale`, task `check:drift`
 """
 ESLINT = (
     'export default [{ rules: { "@typescript-eslint/no-explicit-any": "error" } }];\n'
@@ -555,17 +556,22 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
     }
     done = drift(project(tmp_path / "unbuilt", files, []))
     assert done.returncode == 1
-    [claim] = findings(done.stdout)
+    claim, crate_path = findings(done.stdout)
     assert claim.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
     assert "`traits_have_two_impls`" in claim and "`disallowed-types`" in claim
     assert "no tracked file matches `mentalc/tests/graph.rs`" in claim
     assert "reword" in claim
+    assert crate_path.startswith("docs/guidelines/README.md:11: drift/enforced-by:")
+    assert "`mentalc::cache::tests::evicts_stale`" in crate_path
+    assert "`check:drift`" in crate_path
 
     built = {
         **files,
         "mentalc/tests/tidy.rs": "#[test]\nfn traits_have_two_impls() {}\n",
         "mentalc/tests/graph.rs": "#[test]\nfn one_way() {}\n",
         "clippy.toml": 'disallowed-types = ["std::collections::HashMap"]\n',
+        "mentalc/src/cache.rs": "mod tests {\n    fn evicts_stale() {}\n}\n",
+        "mise.toml": '[tasks."check:drift"]\nrun = "python3 drift.py"\n',
     }
     done = drift(project(tmp_path / "built", built, []))
     assert (done.returncode, done.stdout) == (0, "")
@@ -596,9 +602,12 @@ def test_R18_4_F6_docs_map_entries_must_match_files(
     [key] = on_line(done.stdout, f"docs/alpha/principles.toml:{key_line}", "docs-map")
     assert "`mentalc/src/mcp.rs`" in key
     assert "documentation.mappings" in key and "/alpha:update" in key
+    assert "drop it" in key and "write the doc" not in key
     doc_line = lines.index(mapped.splitlines()[2]) + 1
     [doc] = on_line(done.stdout, f"docs/alpha/principles.toml:{doc_line}", "docs-map")
     assert "`docs/gone.md`" in doc
+    assert "write the doc the entry names (`docs/gone.md`)" in doc
+    assert "documentation.mappings" in doc and "drop it" not in doc
     assert len(findings(done.stdout)) == 2
 
     mentalvm = (
@@ -625,11 +634,51 @@ def test_R18_4_F6_a_mapping_for_code_not_written_yet_is_a_note(
     assert done.returncode == 0, done.stdout
     assert done.stdout.splitlines() == [
         "note: the docs map entry `mentalc/src/routes/**` matches no tracked "
-        "file yet, nor do its docs: it maps code not written yet.",
+        "file yet: it maps code not written yet.",
         "note: mentalc has no docs mapping: no docs map key matches its source "
         "files, so a change to them never asks for a docs update; map them with "
         "/alpha:update (`documentation.mappings`).",
     ]
+
+
+def test_R18_4_F6_each_entry_is_judged_by_its_own_code(
+    tmp_path: Path, git_env: None
+) -> None:
+    """Two entries share a doc glob, as web-ts-plus-python-api's routes and
+    pages do: once a route and its guide exist, the pages entry still maps
+    code not written yet. A literal key names one file, which must exist."""
+    mapped = (
+        "\n[docs_map]\n"
+        '"mentalc/src/routes/**" = ["docs/guide/**"]\n'
+        '"mentalc/src/pages/**" = ["docs/guide/**"]\n'
+        '"mentalc/src/mcp.rs" = ["docs/mcp.md"]\n'
+    )
+    principles = MENTALC + mapped
+    lines = principles.splitlines()
+    routes, pages, mcp = (lines.index(m) + 1 for m in mapped.splitlines()[2:])
+    files = {"mentalc/src/routes/users.rs": "fn users() {}\n"}
+    done = drift(project(tmp_path / "undocumented", files, [], principles=principles))
+    assert done.returncode == 1
+    [guide] = on_line(done.stdout, f"docs/alpha/principles.toml:{routes}", "docs-map")
+    assert "write the doc the entry names (`docs/guide/**`)" in guide
+    [literal] = on_line(done.stdout, f"docs/alpha/principles.toml:{mcp}", "docs-map")
+    assert "`mentalc/src/mcp.rs`" in literal and "`docs/mcp.md`" in literal
+    assert len(findings(done.stdout)) == 2
+    assert not on_line(done.stdout, f"docs/alpha/principles.toml:{pages}", "docs-map")
+    assert (
+        "note: the docs map entry `mentalc/src/pages/**` matches no tracked "
+        "file yet: it maps code not written yet."
+    ) in done.stdout.splitlines()
+
+    files = {
+        **files,
+        "docs/guide/users.md": "# Users\n",
+        "mentalc/src/mcp.rs": "fn mcp() {}\n",
+        "docs/mcp.md": "# MCP\n",
+    }
+    done = drift(project(tmp_path / "documented", files, [], principles=principles))
+    assert done.returncode == 0, done.stdout
+    assert findings(done.stdout) == []
 
 
 MODEL = """
