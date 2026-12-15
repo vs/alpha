@@ -141,6 +141,33 @@ def test_an_exceptions_row_naming_the_file_lets_it_through(project: Project) -> 
     assert "api/b.py" in reason(other)
 
 
+def test_F10_an_opt_out_needs_a_row_naming_its_rule(project: Project) -> None:
+    main = "mentalc/src/main.rs"
+    attribute = '#[expect(clippy::print_stdout, reason = "x")]\nfn main() {}'
+    exceptions(project, f"| `{main}` | `clippy::exit` | x |")
+    blocked = reason(edit(project, main, "fn main() {}", attribute))
+    assert f"This edit weakens a check (clippy::print_stdout) in {main}." in blocked
+    exceptions(
+        project,
+        f"| `{main}` | `clippy::exit` | x |",
+        f"| `{main}` | `clippy::print_stdout` | the CLI prints its report |",
+    )
+    proc = edit(project, main, "fn main() {}", attribute)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, "| `**/tests/**` | `clippy::unwrap_used` | tests may panic |")
+    proc = edit(project, "api/tests/a.rs", "fn t() {}", "#[allow(clippy::unwrap_used)]")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    exceptions(project, f"| `{main}` | `dead_code` | kept for the next milestone |")
+    proc = edit(project, main, "fn f() {}", "#[allow(dead_code)]\nfn f() {}")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+def test_F10_prose_is_not_scanned_for_opt_outs(project: Project) -> None:
+    comment = "# no" + "qa"
+    proc = edit(project, "docs/notes.md", "x = f()", f"x = f()  {comment}: E501")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
 def test_a_row_must_name_the_exact_path(project: Project) -> None:
     """A longer path that ends in this one, or a reason that mentions it, isn't
     an exception for it."""

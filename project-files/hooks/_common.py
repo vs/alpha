@@ -489,6 +489,133 @@ def newly_excepted(now: str, before: str, check: str) -> bool:
     )
 
 
+def rows_for(rows: list[ExceptionRow], rel: str) -> list[ExceptionRow]:
+    """The rows whose path, a file, a folder or a glob, covers `rel`."""
+    return [
+        r
+        for r in rows
+        if r.path == rel or matches(rel, [r.path, f"{r.path.rstrip('/')}/**"])
+    ]
+
+
+PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
+
+
+class OptOut(NamedTuple):
+    """A suppression in code: its line, its marker and the rules it names."""
+
+    line: int
+    marker: str
+    rules: tuple[str, ...]
+
+
+_OPT_OUT = re.compile(
+    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
+)
+_JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
+_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_BRACKETED = re.compile(r"\[([^\]\n]*)\]")
+_BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
+_ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_RUST_LINT = re.compile(r"[\w:]+")
+
+
+def _marker(m: re.Match[str]) -> str:
+    if m["py"]:
+        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+    if m["js"]:
+        return m["js"]
+    return f"#{m['bang']}[{m['rs']}]"
+
+
+def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
+    end = m.end()
+    if m["rs"]:
+        args = _ATTRIBUTE_ARGS.match(text, end)
+        items = _STRING.sub("", args[1]).split(",") if args else []
+        return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
+    newline = text.find("\n", end)
+    rest = text[end : None if newline < 0 else newline]
+    if m["py"] and m["py"].lower() == "noqa":
+        codes = _NOQA_CODES.match(rest)
+        return tuple(codes[1].replace(",", " ").split()) if codes else ()
+    if m["py"]:
+        listed = _BRACKETED.match(rest)
+        items = listed[1].split(",") if listed else []
+        return tuple(i.strip() for i in items if i.strip())
+    if m["js"].startswith("eslint"):
+        rest = rest.split("*/")[0].split("--")[0]
+        return tuple(r.strip() for r in rest.split(",") if r.strip())
+    rule = _BIOME_RULE.match(rest) if m["js"].startswith("biome") else None
+    return (rule[1],) if rule else ()
+
+
+def _in_string(prefix: str) -> bool:
+    """Whether a `"` or `'` string opened in `prefix` is still open at its end."""
+    quote = ""
+    escaped = False
+    for char in prefix:
+        if escaped:
+            escaped = False
+        elif quote and char == "\\":
+            escaped = True
+        elif char == quote:
+            quote = ""
+        elif not quote and char in "\"'":
+            quote = char
+    return bool(quote)
+
+
+def opt_outs(text: str) -> list[OptOut]:
+    """The suppressions in a file's text: Python's noqa, type-ignore and
+    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
+    the TypeScript directives and Rust's allow and expect attributes, each at
+    its first line. One inside a string literal isn't one."""
+    found: list[OptOut] = []
+    for m in _OPT_OUT.finditer(text):
+        start = text.rfind("\n", 0, m.start()) + 1
+        prefix = text[start : m.start()]
+        if _in_string(prefix) or (m["js"] and not _JS_COMMENT.search(prefix)):
+            continue
+        line = text.count("\n", 0, m.start()) + 1
+        found.append(OptOut(line, _marker(m), _rules(m, text)))
+    return found
+
+
+def rule_key(name: str) -> str:
+    """A rule's name as rows and opt-outs compare it: `-` and `_` alike, with or
+    without `clippy::`."""
+    return name.strip().lower().replace("-", "_").removeprefix("clippy::")
+
+
+_LINT_TOKEN = re.compile(
+    r"clippy::[\w-]+|\b[A-Z]+[0-9]+\b|\breport[A-Z]\w*|@?[\w-]+(?:/[\w-]+)+"
+)
+_WORD = re.compile(r"[\w@:/-]+")
+
+
+def row_rules(check: str) -> set[str]:
+    """The rules a row's check cell names by a lint's form (`clippy::exit`,
+    `PLC0415`, `reportUnknownMemberType`, `plugin/rule`) or a suppression
+    marker; an empty set for a row about no lint (a tool's exclude, a slow
+    test, a `drift/<rule>` excuse)."""
+    tokens = [t for t in _LINT_TOKEN.findall(check) if not t.startswith("drift/")]
+    markers = [_marker(m) for m in _OPT_OUT.finditer(check)]
+    return {rule_key(t) for t in [*tokens, *markers]}
+
+
+def names_rule(check: str, rule: str) -> bool:
+    """Whether a row's check cell names the rule: by `row_rules`, or as one of
+    its words, the only form of a rustc lint (`dead_code`), an ESLint core
+    rule (`no-console`) or a mypy code."""
+    key = rule_key(rule)
+    return key in row_rules(check) or key in {rule_key(w) for w in _WORD.findall(check)}
+
+
 def overrides_in_effect(principles: dict[str, Any]) -> list[str]:
     return [
         f"{p.get('id')}: {p['override']}"

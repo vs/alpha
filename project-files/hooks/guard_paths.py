@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -17,13 +18,6 @@ WEAKENING: list[tuple[str, re.Pattern[str]]] = (
             "@pytest.mark.skip",
             "pytest.skip(",
             "@unittest.skip",
-            "# type: ignore",
-            "# pyright: ignore",
-            "# noqa",
-            "biome-ignore",
-            "eslint-disable",
-            "@ts-ignore",
-            "@ts-expect-error",
             '"strict": false',
             'typeCheckingMode = "basic"',
             'typeCheckingMode = "off"',
@@ -106,6 +100,23 @@ def weakened(old: str, new: str) -> list[str]:
     ]
 
 
+def unexcused_opt_outs(
+    old: str, new: str, rows: list[_common.ExceptionRow]
+) -> list[str]:
+    """The rules, or the markers of those naming none, of the opt-outs the edit
+    adds that no row names."""
+    added = Counter((o.marker, o.rules) for o in _common.opt_outs(new)) - Counter(
+        (o.marker, o.rules) for o in _common.opt_outs(old)
+    )
+    labels: list[str] = []
+    for marker, rules in added:
+        for label in rules or (marker,):
+            named = any(_common.names_rule(r.check, label) for r in rows)
+            if not named and label not in labels:
+                labels.append(label)
+    return labels
+
+
 def ask(reason: str) -> NoReturn:
     print(
         json.dumps(
@@ -167,13 +178,16 @@ def main() -> None:
         )
     comp = _common.component_for(rel, principles)
     name = None if comp is None else str(comp.get("name"))
-    if _common.not_code(rel, principles) or not _common.principle_applies(
-        principles, "never-weaken-checks", name
+    if (
+        rel.lower().endswith(_common.PROSE_SUFFIXES)
+        or _common.not_code(rel, principles)
+        or not _common.principle_applies(principles, "never-weaken-checks", name)
     ):
         sys.exit(0)
     old, new = texts(str(tool), args, root / rel)
-    found = weakened(old, new)
-    if found and not recorded_exception(root, rel):
+    rows = _common.rows_for(_common.exception_rows(root), rel)
+    found = [*([] if rows else weakened(old, new)), *unexcused_opt_outs(old, new, rows)]
+    if found:
         _common.block(
             f"This edit weakens a check ({', '.join(found)}) in {rel}. Principle "
             "never-weaken-checks: fix the cause instead. If the check is wrong "
@@ -182,10 +196,6 @@ def main() -> None:
             "checks that reason."
         )
     sys.exit(0)
-
-
-def recorded_exception(root: Path, rel: str) -> bool:
-    return any(e.path == rel for e in _common.exception_rows(root))
 
 
 if __name__ == "__main__":
