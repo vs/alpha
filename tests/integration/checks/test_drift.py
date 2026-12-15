@@ -586,6 +586,20 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
     assert "`collision`" in claim and "`ollisions`" in claim
 
 
+def test_R18_3_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> None:
+    doc = (
+        "A line with no backticked name (`Enforced by: reviewer`) passes.\n"
+        "Report each `Enforced by` line, as `Audit: <target>` says.\n"
+        "``Enforced by: `x` `` is the claim's form.\n"
+        "The form is `Enforced by: reviewer`; Enforced by: `no_such_check`\n"
+    )
+    done = drift(project(tmp_path, {"docs/guidelines/README.md": doc}, []))
+    assert done.returncode == 1
+    [claim] = findings(done.stdout)
+    assert claim.startswith("docs/guidelines/README.md:4: drift/enforced-by:")
+    assert "`no_such_check`" in claim and "reviewer" not in claim
+
+
 def test_R18_4_F6_docs_map_entries_must_match_files(
     tmp_path: Path, git_env: None
 ) -> None:

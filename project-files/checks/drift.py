@@ -373,7 +373,9 @@ def claims(
     folder's name). `<path>:<line>` and `<path>::<item>` name `<path>` when it
     holds a `/` or a `.`, and `<path>:<line>` when `<path>` is a tracked
     top-level file or folder (`Makefile:12`); else `crate::module::item`
-    names `item`."""
+    names `item`. "Enforced by" inside a backticked name quotes the claim's
+    form: such a name is no name, and a line that holds the words only there
+    makes no claim."""
     top = {rel.split("/")[0] for rel in project.tracked}
     plain = [
         rel
@@ -409,9 +411,10 @@ def claims(
         ):
             continue
         for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
-            if CLAIM not in line:
+            if CLAIM not in BACKTICKED.sub("", line):
                 continue
-            problems = [p for p in map(problem, BACKTICKED.findall(line)) if p]
+            names = [n for n in BACKTICKED.findall(line) if CLAIM not in n]
+            problems = [p for p in map(problem, names) if p]
             if problems:
                 findings.append(
                     Finding(
