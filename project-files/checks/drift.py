@@ -39,7 +39,7 @@ CLIPPY_TOKEN = re.compile(r"clippy::[\w-]+")
 CRATE_LEVEL = re.compile(r"^[ \t]*#!\[\s*(warn|deny|forbid)\s*\(([^)]*)\)", re.M)
 MARKDOWN = (".md", ".mdx")
 CLAIM = "Enforced by"
-BACKTICKED = re.compile(r"`([^`]+)`")
+CODE_SPAN = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
 CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
@@ -411,9 +411,10 @@ def claims(
         ):
             continue
         for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
-            if CLAIM not in BACKTICKED.sub("", line):
+            if CLAIM not in CODE_SPAN.sub("", line):
                 continue
-            names = [n for n in BACKTICKED.findall(line) if CLAIM not in n]
+            spans = [m.group(2) for m in CODE_SPAN.finditer(line)]
+            names = [name for name in spans if CLAIM not in name]
             problems = [p for p in map(problem, names) if p]
             if problems:
                 findings.append(
