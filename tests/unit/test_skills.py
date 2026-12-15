@@ -862,8 +862,14 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
         "`## Shortcuts added`",
     ):
         assert part in reviewer, part
-    audit = (PLUGIN_ROOT / "project-files/skills/audit/SKILL.md").read_text()
-    assert "a finding against that principle unless its override allows it" in audit
+    for skill in ("audit", "review-change"):
+        text = (PLUGIN_ROOT / f"project-files/skills/{skill}/SKILL.md").read_text()
+        assert (
+            "a decision only when it breaks no principle, stack rule or rule a "
+            "principle cites and the expected load doesn't cross its limit; otherwise "
+            "it is a finding against that principle unless its override allows it"
+        ) in text, skill
+        assert "is a decision, not a finding" not in text, skill
     review = _section("plan/SKILL.md", "3. Self-review")
     for part in (
         "**Principles.**",
@@ -890,9 +896,19 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
             assert part in text, part
         assert "alpha-review show" not in text
     assert "alpha-review show" not in execute
+    checkpoints = _text("execute/checkpoints.md")
+    for part in (
+        "again as step 1 says, one for each part still `waiting`,",
+        "as the fix check, one per part as step 1 says,",
+    ):
+        assert part in checkpoints, part
     adopt = _text("install/adopt.md")
     checks = next(b for b in adopt.splitlines() if b.startswith("- Repository checks:"))
-    for part in ("`drift`", "`bootstrap --capture-baselines`", "`p5-baseline-drift`"):
+    for part in (
+        "and `drift` when its docs claim checks or list exceptions",
+        "`bootstrap --capture-baselines`",
+        "`p5-baseline-drift`",
+    ):
         assert part in checks, part
     assert "before its file and its opt-out exist" in adopt
     assessment = _section("install/adopt.md", "5. Assessment")
@@ -902,6 +918,8 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
         "a repo rule that restates an alpha principle or stack rule",
         "by reading and searching",
         "build the named check or reword the claim",
+        "for each Exceptions row with no opt-out, whether to remove it; each answer "
+        "is a P4 step",
         "`= alpha <id>`",
         "never a new principle",
     ):
@@ -911,6 +929,7 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
         "`python3 .claude/alpha/checks/drift.py`",
         "adding `drift` to `adoption.baselines`",
         f"`{CLI} adopt gaps <target> --save`",
+        "then step 6's update again,",
         f"`{CLI} baseline capture <target> --check drift`",
         "fix each finding in the update's branch",
     ):
