@@ -652,6 +652,7 @@ def cli(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
+    project.set_not_code("examples")
     large_change(project)
     assert diff_lines(project, list(LARGE)) == 2424
     parts = review.parts(project.root)
@@ -683,6 +684,32 @@ def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None
     refused = cli(project, "brief")
     assert refused.returncode == 1 and "review.py parts" in refused.stderr
     assert cli(project, "brief", "--part", "2").stdout == second
+    # An entry of the same tree with other parts keeps none of their hand-outs.
+    store = project.root / ".git/alpha/briefs.json"
+    entries = json.loads(store.read_text())
+    entries[-1].update(part_files={"1": ["api/src/old.py"]}, handed=[1, 2])
+    store.write_text(json.dumps(entries))
+    tree = second.splitlines()[0].removeprefix("Tree: ")
+    review.brief(project.root, 1)
+    entry = next(b for b in review.briefs(project.root) if b["tree"] == tree)
+    assert entry["handed"] == [1]
+    # A file after one over the budget starts the next part; only part 1
+    # lists the not-code files.
+    project.write("docs/zz.md", "z\n")
+    project.write("examples/app.py", "x = 1\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "docs: Add zz")
+    assert review.parts(project.root)[1:] == [["docs/reference.md"], ["docs/zz.md"]]
+    assert "## Not code (not reviewed)\n\n- examples/app.py" in review.brief(
+        project.root, 1
+    )
+    assert "Not code" not in review.brief(project.root, 3)
+    # A note on this tree from an older review records none of these parts.
+    head = review.tree_of(project.root, "HEAD")
+    stale = {"kind": "fix-check", "branch": "feature", "base": "0" * 40}
+    review.write_note(project.root, head, {**stale, "findings": []})
+    status = review.parts_status(project.root)
+    assert all(f"\n{k} waiting: " in status for k in (1, 2, 3))
     # A change under the budget is one part, briefed as before.
     project.git("switch", "-q", "-c", "small", "refs/remotes/origin/main")
     commit(project, "api/src/b.py", lines("b", 10))

@@ -242,6 +242,13 @@ def part_report(tree: str, part: int, findings: list[dict[str, Any]]) -> str:
 
 def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
     tree = twelve_parts(project)
+    older = {**FINDING, "file": "api/src/m03.py", "id": "F-000003", "part": 3}
+    review.write_note(  # a partial note an older review of this tree left
+        project.root,
+        tree,
+        {"kind": "review", "base": "0" * 40, "parts": 12, "recorded_parts": [3]}
+        | {"findings": [{**older, "status": "open"}]},
+    )
     first = {**FINDING, "file": "api/src/m01.py", "problem": "Part 1's problem."}
     assert record(project, part_report(tree, 1, [first])).stdout == ""
     recorded = note(project, tree)
@@ -261,4 +268,50 @@ def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
     assert [(f["part"], f["problem"]) for f in recorded["findings"]] == [
         (1, "Part 1's problem."),
         (2, "The second report's."),
+    ]
+
+
+def module(k: int) -> dict[str, Any]:
+    return {**FINDING, "file": f"api/src/m{k:02}.py", "problem": f"m{k} problem."}
+
+
+def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
+    """A review in 12 parts, a finding on each module; a fix rewrites m01
+    and m07, so the fix check has 2 parts of 6 findings each."""
+    tree = twelve_parts(project)
+    for k in range(1, 13):
+        assert record(project, part_report(tree, k, [module(k)])).stdout == ""
+    for k in (1, 7):
+        project.write(
+            f"api/src/m{k:02}.py", "".join(f"f_{i} = {i}\n" for i in range(400))
+        )
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Rewrite m01 and m07")
+    assert len(review.parts(project.root)) == 2
+    texts = [review.brief(project.root, k) for k in (1, 2)]
+    fix_tree = texts[0].splitlines()[0].removeprefix("Tree: ")
+    for text, ks in zip(texts, (range(1, 7), range(7, 13)), strict=True):
+        assert "Kind: fix-check" in text
+        listed = text.split("## Findings to check")[1].split("\n\n")[1]
+        assert listed.splitlines() == [
+            f"- {finding_id(module(k))} fail-helpfully api/src/m{k:02}.py:3: "
+            f"m{k} problem."
+            for k in ks
+        ]
+    every = [{"id": finding_id(module(k)), "status": "fixed"} for k in range(1, 13)]
+    body = {"tree": fix_tree, "part": 1, "checked": every, "findings": []}
+    assert record(project, f"```json\n{json.dumps(body)}\n```").stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [f["file"] for f in recorded["findings"]] == [
+        f"api/src/m{k:02}.py" for k in range(1, 7)
+    ]
+    m07 = [{"id": finding_id(module(7)), "status": "fixed"}]
+    body = {"tree": fix_tree, "part": 2, "checked": m07, "findings": []}
+    assert record(project, f"```json\n{json.dumps(body)}\n```").stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [(f["file"][-6:-3], f["status"]) for f in recorded["findings"]] == [
+        *((f"m{k:02}", "fixed") for k in range(1, 8)),
+        *((f"m{k:02}", "open") for k in range(8, 13)),
     ]
