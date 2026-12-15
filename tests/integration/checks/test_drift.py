@@ -526,11 +526,12 @@ CLAIMS = """\
 
 ## G1. A trait has two implementations
 
-- **Enforced by:** tidy test `traits_have_two_impls`; clippy `disallowed-types`
+- **Enforced by:** `traits_have_two_impls`, `disallowed-types`, `mentalc/tests/graph.rs`
 - **Enforced by:** reviewer.
 - Enforced by: ESLint `@typescript-eslint/no-explicit-any` in `eslint.config.js`
 - **Enforced by** clippy `needless_return` and `clippy::pedantic`; `mentalc/src/`
-- **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`
+- **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`, `src/main.rs:2`
+- **Enforced by:** the `collisions` fixtures in `tests/fixtures/collisions/`
 """
 ESLINT = (
     'export default [{ rules: { "@typescript-eslint/no-explicit-any": "error" } }];\n'
@@ -545,17 +546,21 @@ def test_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
         "docs/alpha/features/2026-01-01-traits/specification.md": unbuilt,
         "mentalc/src/generated/README.md": unbuilt,
         ".claude/alpha/hooks/tidy.py": "def traits_have_two_impls(): ...\n",
+        "mentalc/tests/fixtures/collisions/a.json": "{}\n",
+        "mentalc/src/lib.rs": "// Enforced by: `mentalc/tests/missing.rs`\n",
     }
     done = drift(project(tmp_path / "unbuilt", files, []))
     assert done.returncode == 1
     [claim] = findings(done.stdout)
     assert claim.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
     assert "`traits_have_two_impls`" in claim and "`disallowed-types`" in claim
+    assert "no tracked file matches `mentalc/tests/graph.rs`" in claim
     assert "reword" in claim
 
     built = {
         **files,
         "mentalc/tests/tidy.rs": "#[test]\nfn traits_have_two_impls() {}\n",
+        "mentalc/tests/graph.rs": "#[test]\nfn one_way() {}\n",
         "clippy.toml": 'disallowed-types = ["std::collections::HashMap"]\n',
     }
     done = drift(project(tmp_path / "built", built, []))
@@ -613,7 +618,8 @@ CITING = {
     ".gitignore": "docs/local/\n",
     "tools.toml": 'pages = "docs/areas/<area>.md"\nnotes = "docs/local/notes.md"\n'
     'spec = "docs/specification.md"\nguides = "docs/guides/."\n'
-    'shell = "docs/areas/$AREA/x.md"\n',
+    'shell = "docs/areas/$AREA/x.md"\nboth = "docs/areas/{a,b}.md"\n'
+    'every = "docs/areas/*.md"\nup = "docs/../../etc/passwd"\n',
     "docs/specification.md": "# Spec\n",
     "docs/guides/setup.md": "# Setup\n",
 }

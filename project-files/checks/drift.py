@@ -370,10 +370,10 @@ def claims(
 ) -> list[Finding]:
     """The "Enforced by" lines of the Markdown files outside the full-track
     folders whose backticked names name nothing that exists: a Rust lint that
-    is off, a path from the root no tracked file matches (`<path>:<line>` and
-    `<path>::<item>` name `<path>`), or another name (a test, a rule, a
-    command) no file but Markdown holds and no tracked path ends with (a path
-    within a crate, `step/tests.rs`)."""
+    is off, a path from the root no tracked file matches, or another name (a
+    test, a rule, a command) no file but Markdown holds and no tracked path
+    holds as whole segments (a path within a crate, `step/tests.rs`, or a
+    folder's name). `<path>:<line>` and `<path>::<item>` name `<path>`."""
     top = {rel.split("/")[0] for rel in project.tracked}
     plain = [
         rel
@@ -390,7 +390,8 @@ def claims(
         if path.split("/")[0] in top:
             found = any(_common.covers(path, rel) for rel in project.tracked)
             return None if found else f"no tracked file matches `{name}`"
-        found = any(rel.endswith(f"/{name}") for rel in project.tracked) or any(
+        segments = f"/{path.rstrip('/')}/"
+        found = any(segments in f"/{rel}/" for rel in project.tracked) or any(
             name in (project.text(rel) or "") for rel in plain
         )
         return None if found else f"no file but Markdown holds `{name}`"
@@ -475,8 +476,9 @@ def docs_map(project: Project) -> tuple[list[Finding], list[str]]:
 def citations(project: Project) -> list[Finding]:
     """The `docs/...` paths cited in files that aren't Markdown (in a code or
     test file, only on its comment lines) that no tracked file or folder is at
-    and git doesn't ignore. A path with a placeholder (`docs/<area>.md`) isn't
-    one; principles.toml's paths are the docs map's."""
+    and git doesn't ignore. A path with a placeholder (`docs/<area>.md`) or
+    one that climbs out (`docs/../x`) isn't one; principles.toml's paths are
+    the docs map's."""
     known = {
         "/".join(parts[:k])
         for parts in (rel.split("/") for rel in project.tracked)
@@ -498,7 +500,7 @@ def citations(project: Project) -> list[Finding]:
                 if m.end() < len(line) and line[m.end()] in TEMPLATED:
                     continue
                 token = m[0].rstrip("./")
-                if token not in known:
+                if token not in known and ".." not in token.split("/"):
                     cited.append((rel, n, token))
     asked = sorted({form for _, _, t in cited for form in (t, f"{t}/")})
     ignored: set[str] = set()
