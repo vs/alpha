@@ -23,6 +23,8 @@ jobs:
           cache: true
       - name: "mise run scheduled"
         run: "mise run --continue-on-error scheduled"
+        env:
+          GITHUB_TOKEN: "${{ github.token }}"
       - name: "mise run check:toolchain"
         if: "${{ !cancelled() }}"
         run: "mise run check:toolchain"
