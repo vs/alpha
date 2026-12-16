@@ -43,6 +43,7 @@ None: 6 tasks or fewer.
      - Section 4 (`text.split("## 4. ")[1].split("\n## ")[0]`) contains `checkpoints`, `move` and `drop`.
 
      Run `uv run pytest tests/unit/test_full_track.py -k "R8_4 or R8_9"`. Expected: both fail, on the missing `Checkpoints.` check and the missing template section.
+
   2. In `skills/plan/SKILL.md`:
      - The template gets the section after Review Focus: `## Checkpoints`, a blank line, `- After Task <N>: <one-line reason>`, a blank line, `<or instead, in a plan of 6 tasks or fewer:> None: 6 tasks or fewer.` (step 1's test needs the empty form in the template).
      - Step 1's test also pins the new sentences: check 5 contains `last task`, section 4 contains `accept the checkpoints, move them or drop them`, and the `**Reply:**` line contains `checkpoints`.
@@ -50,11 +51,14 @@ None: 6 tasks or fewer.
      - Section 3 gets check 5, `**Checkpoints.**`, before Proportion: the count rule holds, each checkpoint has its reason, none follows the last task.
      - Section 4 step 1 lists the checkpoints with the tasks, and says the user can accept, move or drop them. A move or drop edits the plan; dropping them all writes `None: dropped by the user.`.
      - The Reply line names the checkpoints.
+
   3. In `docs/specification.md`:
      - R8.4's acceptance check names the Checkpoints section after Review Focus, the sixth self-review check and the checkpoints at approval.
      - The **plan** bullet in the workflow section names the Checkpoints section.
      - Add row R8.9 after R8.8. Requirement: "`plan` marks principles-review checkpoints in a long plan, and `execute` reviews at each one." Acceptance: F1's check from the spec. Test: `tests/unit/test_full_track.py::test_R8_9_plan_marks_checkpoints` (unit).
+
   4. Run `uv run pytest tests/unit/test_full_track.py` and `mise run check:markdown`. Expected: all pass, `Success: No issues found`.
+
   5. Commit by the commit skill.
 
 ## Task 2: Review at each checkpoint in the execute skill
@@ -72,8 +76,10 @@ None: 6 tasks or fewer.
      - The frontmatter `description` contains `checkpoint`.
 
      Write `test_R8_9_a_resumed_run_skips_a_finished_checkpoint`: the text holds each of the three ledger lines verbatim in backticks, and section 1 contains `never run again` and `` no `fixed` line ``. Run `uv run pytest tests/unit/test_full_track.py -k R8_9`. Expected: both new tests fail, on `**Checkpoints.**` and on the missing ledger lines.
+
   2. In `skills/execute/SKILL.md`:
      - **Section 1, ledger bullets:** a checkpoint with a `complete` line is never run again. One whose task is complete but which has no `complete` line runs before the next task; with a `review` line already, it fixes the findings with no `fixed` line, then runs the fix check. Rework 1 (R1) settles a `review` line that says `none` or `not recorded`.
+
      - **Section 3:** a `**Checkpoints.**` paragraph between `**Subagents.**` and `**Autopilot.**`. It applies in Native, Subagents and Autopilot, after a task named by a `- After Task <N>:` line has its `complete` line and before the next task. A plan with no such line (no section, or a `None:` line) has none, and `## Rework <n>` tasks get none. Its five steps are the spec's Design, section "The execute skill", steps (1) to (5):
        1. Everything committed; a fresh principles-reviewer, as section 5 step 2 says; the `review` line.
        2. No findings, or `not recorded`: the `complete` line.
@@ -82,16 +88,23 @@ None: 6 tasks or fewer.
        5. The `complete` line.
 
        It also says: no full suites run at a checkpoint; a checkpoint on a task the plan doesn't have, or on the last task, is skipped with a Ruling; a checkpoint after a blocked task still runs.
+
      - **Autopilot mode:** Convert first's plan picks checkpoints by the plan skill's rules, each a Ruling. "Run sections 4 and 5 as written: one review and one fix check per run" becomes the final review's, with the checkpoints' reviews besides.
+
      - **Section 5:** retitled `## 5. The final principles review`. Its first sentence says it covers what changed since the last checkpoint, or the whole branch when the plan has none; step 2 drops "over the branch", which that range contradicts.
+
      - **Section 6 and the Reply:** copy every `Checkpoint` line too.
+
      - **Frontmatter description:** "run the principles review once" becomes "run the principles review at each checkpoint the plan marks and at the end".
+
   3. In `docs/specification.md`:
      - The execute row of the Commands table follows the new description.
      - R8.6 becomes "`execute` ends with the final principles review, over what changed since the last checkpoint, and reports its rulings", with its acceptance check worded to match.
      - R8.9's acceptance check adds F2, F3, F5 and F6, and its Test cell adds both new tests.
      - The **execute** bullet names the checkpoint step, the ledger lines, and the final review's range; its Autopilot part says "each checkpoint's review and fix check, then one review and one fix check"; R8.9 says the checkpoint checks that everything is committed.
+
   4. Run `uv run pytest tests/unit/test_full_track.py` and `mise run check:markdown`. Expected: all pass (`test_R8_6_execute_ends_with_one_principles_review` included), `Success: No issues found`.
+
   5. Commit by the commit skill.
 
 ## Task 3: Pin the review range after a checkpoint
@@ -112,8 +125,11 @@ None: 6 tasks or fewer.
      - Assert that the brief holds `Kind: fix-check` and `- F-000000 fail-helpfully api/src/a.py:1`, and that its `## Review afresh` list is `["- api/src/b.py"]`.
 
      Run `uv run pytest tests/integration/hooks/test_review.py -k R8_9`. Expected: both pass at once. They pin behavior the hooks already have (research.md), so passing before any change is correct here, not a finding about the tests.
+
   2. In `docs/specification.md`, R8.9's acceptance check adds F4's hook case and the open-finding case the second test pins, and its Test cell adds both tests (integration).
+
   3. Run `mise run check:markdown`. Expected: `Success: No issues found`.
+
   4. Commit by the commit skill.
 
 ## Task 4: Say the review also runs at checkpoints

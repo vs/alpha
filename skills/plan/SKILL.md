@@ -132,7 +132,9 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
    The user can accept the checkpoints, move them or drop them: a move or a drop edits the plan's Checkpoints section, and dropping them all writes `None: dropped by the user.` there. On changes, edit the plan and ask again.
 
    Ask each Run needs line that says `asks` in the same round as the approval, one dialog per line (`AskUserQuestion` when it's in your tool list): the need with its cost the recommended option, and its `instead:` the other when it has one. Write the answer on the line in place of `asks`: `approved by the user on <date>: "<their words>"` or `declined by the user on <date>: "<their words>"`. A declined line changes the plan to its alternative, or, with none, to a change the user agrees to, before the approval completes.
+
 2. Set its Status, and commit `plan.md`, with `specification.md` when the plan changed a row of it, as one `docs` commit by the commit skill (`.claude/skills/commit/SKILL.md`).
+
 3. Hand off to `/alpha:execute` with the folder: invoke the `alpha:execute` skill, and no other. With Autopilot, hand off to `/alpha:autopilot` with the folder instead: invoke the `alpha:autopilot` skill.
 
 **Reply:** the plan's path, its tasks in one line each, the Review Focus, the checkpoints, the run needs with their answers, the mode the user chose, and the hand-off to `/alpha:execute` or `/alpha:autopilot`.

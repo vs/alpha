@@ -34,6 +34,7 @@ and the status counts.
 - `project_root` (`project-files/hooks/_common.py:170-179`) takes the hook
   input's `cwd` first, and falls back to `CLAUDE_PROJECT_DIR` only when `cwd`
   is missing.
+
 - Claude Code's docs:
   - `cwd` is the current working directory when the hook runs. It moves with
     a `cd` and with EnterWorktree.
@@ -43,11 +44,13 @@ and the status counts.
   Sources: <https://code.claude.com/docs/en/hooks.md> (common input fields),
   <https://code.claude.com/docs/en/worktrees.md> ("Hook paths don't follow the
   worktree").
+
 - So preferring `cwd` is what makes the hooks follow a session that
   EnterWorktree moved into a worktree, the way Native and Subagents builds
   work in a worktree. `CLAUDE_PROJECT_DIR` would check the main checkout
   instead. A `cd` that stays in the session looks the same as EnterWorktree
   to the hook, and no field tells them apart.
+
 - In the user's run, the launcher ran `cd <worktree> && git log …`. The
   harness carries a `cd` into later calls when it ends inside the working
   directories, and the run's worktree is under `.claude/worktrees/`. The main
@@ -55,10 +58,12 @@ and the status counts.
   worktree, uncommitted edits included. That is the orchestrator's work in
   progress, and its own stops go through the SubagentStop path
   (`stop_checks.py:931-966`).
+
 - An autopilot run's worktree holds `.claude/alpha/notes/heartbeat`
   (`run_status.py:12`). The launcher writes it at dispatch
   (`skills/autopilot/SKILL.md` section 2) and deletes it when the loop ends
   (section 4 step 3). No other mode writes one.
+
 - The launcher skill already says to read a run's progress with
   `alpha status --run`, not by hand (section 2's last paragraph). Nothing says
   not to `cd`.
@@ -105,6 +110,7 @@ and the status counts.
 - When the account's limit hits, no agent can take another turn: not the
   orchestrator, its subagents or the launcher. So no skill text can record why
   the run stopped. Only code that runs without the model can.
+
 - Claude Code has a `StopFailure` hook event. It fires when "the turn ends due
   to an API error", and the docs list these inputs:
   - the common fields;
@@ -117,17 +123,21 @@ and the status counts.
   whether it fires for a subagent's turn, and give no reset-time field.
   Source: <https://code.claude.com/docs/en/hooks.md> (events table, StopFailure
   input).
+
 - A plan-limit message carries its reset time in the text, e.g. "You've hit
   your weekly limit · resets Mon 12:00am"
   (<https://code.claude.com/docs/en/errors.md>). A capacity 429 has none.
+
 - A background subagent that dies on an API error is marked failed, and the
   parent gets a completion notification that names the error, with the
   subagent's last output (<https://code.claude.com/docs/en/sub-agents.md>).
+
 - `CronCreate` schedules a prompt in the session, one-shot or recurring. It
   fires only while Claude Code is running and idle. A missed fire runs once
   when the session is next idle, and `--resume` restores the session's
   scheduled tasks (<https://code.claude.com/docs/en/scheduled-tasks.md>). What
   happens to a fire during a usage limit isn't documented.
+
 - `alpha status --run` already prints the reason a run was interrupted:
   `_state` (`run_status.py:89-95`) shows `interrupted at <text>` from the last
   `Run: interrupted — <text>` line.

@@ -54,14 +54,19 @@ Leave out `proven`: a drafted recipe is always less proven, and alpha marks it s
    - The Dependabot ecosystem name.
 
    If the toolchain isn't installed, tell the user how to install it and wait.
+
 2. **Draft** the whole recipe. Use the strictest settings the stack offers (warnings as errors, strict type checks). The setup test asserts the toolchain works, e.g. that a trivial expression compiles and runs.
    - `bootstrap` and `setup` must not create source files: no `cargo init`, `go mod init` with a main file, `dotnet new`, `swift package init` or `gradle init` that writes code. Write the manifest as a template instead. `recipe try` fails when the commands create a file matching `source_globs`.
    - Turn the stack's well-known rules for agents and reviewers (no escape hatches from the type checker, no blanket lint suppressions, no catch-all error handling, no commented-out code) into linter and compiler settings in the templates. Add a `rules` entry only for what no tool can check, such as how dependencies are added or how external input becomes typed data: at most about five, each one that holds for every project on the stack. Don't repeat alpha's principles, which already apply.
    - `test_globs` must follow the stack's test convention (e.g. `**/*_test.go`, `src/test/**`): the Stop hook asks for a test change whenever a source file changes, and only files matching `test_globs` count.
+
 3. **Show it** to the user in plain words: what each check runs, which files the skeleton gets, which stack rules it adds, what CI installs, and that it's less proven than the kit's own recipes. Ask: "Use this recipe?" Change it until they agree.
+
 4. **Save** it, sending `recipes` whole (keep any other drafted recipe), on one line in single quotes (write each `'` inside it as `'\''`, and newlines in templates as `\n`):
    `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '{"recipes": {"<stack>": {…}}}'`
+
 5. **Check** it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe check <target> <stack>` prints `ok`, or the field to fix. Fix, save, check again.
+
 6. **Try** it: `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe try <target> <stack>` writes the skeleton files in a scratch folder and runs the bootstrap and every check. It prints `ok: <stack> recipe proven`, or the failing command with its output. Fix the recipe, then show the user what changed (a new or changed command, especially one that downloads or installs something) and wait for their yes before trying again; ask too when the fix is a choice, e.g. dropping a check. Save and try again until it's proven. Any later edit needs another try; generating refuses a recipe that wasn't proven in its current form.
 
 ## Adopting a repo's tools

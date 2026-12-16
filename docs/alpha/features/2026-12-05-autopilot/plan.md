@@ -47,8 +47,11 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
 - Interfaces: consumes task 1's path. Produces, in `skills/execute/SKILL.md`: a paragraph that starts `**Autopilot.**` at the end of section 3, after `**Subagents.**`; the ledger lines and Status strings of the Global constraints; the report the launcher reads, whose lines are `Folder: <path>`, `Review: recorded | not recorded`, then every `Ruling:`, every open `Q<n>:` and every `blocked` line, then the findings the fix check left open.
 - Steps:
   1. Write `test_R8_7_autopilot_mode_never_stops_and_queues_questions` in `tests/unit/test_full_track.py`, with `mode = text.split("**Autopilot.**")[1].split("\n## ")[0]` over `_skill("execute")`. Assert in `mode`: `"one task at a time"`, `"`review-change`"`, `"weakened, skipped or edited to pass"`, `"five fix rounds"`, `"writes no code"`, `"never performed or asked about"`, `"risk path"`, `"`Review: not recorded`"`, `"leaves the ledger"`. Assert in `text`: `"`Q<n>: Task <N>: <question> — provisional: <what was built> — affects: <tasks and commits>`"`, `"`Task <N>: blocked — <why>`"`, `"**Native.**"`, `"**Subagents.**"`. Assert that section 6 (`text.split("## 6. ")[1]`) says `"Autopilot"` and `"report"`.
+
   2. Write `test_R8_7_autopilot_converts_a_foreign_plan`: in `mode`, assert `"approved in place"`, `"`source.md`"`, `"docs/alpha/<features|bug-fixes|refactorings|perf>/<YYYY-MM-DD>-<slug>/"`, `"empty or unreadable"`, `"Ruling"` and `"Q<n>"`. In `text`, assert the two Status strings of the Global constraints, each wrapped in backticks. In section 1 (`text.split("## 1. ")[1].split("\n## ")[0]`), assert `"converted from"` and `"Autopilot"`.
+
   3. Run `uv run pytest tests/unit/test_full_track.py -q`. Expected: the two new tests fail on `IndexError` or a missing phrase; the rest pass.
+
   4. In `skills/execute/SKILL.md`:
      - Section 1: in Autopilot mode, a plan whose Status is `converted from <source> by autopilot on <date>`, or one the launcher approved in place, counts as approved.
      - Section 2, a new paragraph after the four stops: in Autopilot mode none of them stops you (`never-block-on-the-human`).
@@ -62,8 +65,11 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
      - Section 6: in Autopilot mode, hand back the report (Interfaces) instead of the reply, and leave the ledger.
 
      Keep the file at most 150 lines.
+
   5. In `docs/specification.md`: change the `execute` row of the skills table to name the Autopilot mode; add row R8.7 after R8.6: requirement "`autopilot` builds a plan to the end in the background, converting a foreign plan and queuing what only the user can decide", acceptance check from the spec's F2 and F3, tests the two above; add the Autopilot mode's sentence to the execute paragraph under "update, do and the full track".
+
   6. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: all pass, including R8.5, R8.6 and `test_docs_stay_short[execute/SKILL.md]`. Run `mise run check`. Expected: exits 0.
+
   7. Commit by the commit skill.
 
 ## Task 3: The autopilot launcher
@@ -74,13 +80,18 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
 - Interfaces: consumes task 2's `**Autopilot.**` mode, ledger lines and report. Produces the skill `autopilot` (frontmatter `name: autopilot`, a description over 40 chars that starts "Build any plan to the end in the background", no `disable-model-invocation`) with sections `## 1. Check the project and the input`, `## 2. Launch the orchestrator`, `## 3. The questions`, `## 4. Rework`, and a last line starting `**Reply:**`.
 - Steps:
   1. In `tests/unit/test_full_track.py`, set `FULL_TRACK = ["brainstorm", "plan", "execute", "autopilot"]`. In `tests/unit/test_skills.py`, set `TASK_SKILLS = ["do", "brainstorm", "plan", "execute", "autopilot"]`.
+
   2. Write `test_R8_7_autopilot_launches_one_background_orchestrator`, with `section(n)` returning `## n.`'s text from `_skill("autopilot")`:
      - In the whole text: `"section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`"`.
      - In section 1: `"15 minutes"`, `"built by autopilot"`, `"auto mode"`, and no `"git worktree add"` (task 6 replaces the checkout assertions).
      - In section 2: `"exactly one background"`, `"general-purpose"`, `"`${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md`"`, `"Autopilot mode"`, `"can't ask the user"`, `"completion"`.
+
   3. Write `test_R8_8_autopilot_asks_only_at_the_end`. In section 3, assert: `"ledger"`, `"one round"`, `"`AskUserQuestion`"`, `"four"`, `"provisional"`, `"recommended"`, `"blocked"`, `"fix check"`, `"`Review: not recorded`"`, `"section 5"`. In section 1, assert `"open question"` (a ledger with open questions and no task left goes straight to section 3).
+
   4. Write `test_R8_8_answers_drive_a_rework_run`. In section 4, assert: `"`Q<n>: answered — <answer> — kept | rework`"`, `"`decision` skill"`, `"again"`, `"delete"` and `"ledger"`, and `"never pushes, opens a pull request or merges"`. In `_skill("execute")`'s Autopilot paragraph, assert `"`## Rework <n>`"` and `"`Task R<m>: complete"`. The last line of the autopilot skill starts with `"**Reply:**"` and contains `"question"`.
+
   5. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: fails with `FileNotFoundError` on `skills/autopilot/SKILL.md`.
+
   6. Write `skills/autopilot/SKILL.md`: superpowers' credit; the task line `Plan: `$ARGUMENTS``; the four sections by F1, F4 and F5 of the spec, naming (`never-block-on-the-human`) and (`evidence-before-done`) (the ledger, not the report, is the evidence). Section 1 resolves the input in this order:
      - a full-track folder;
      - a `plan.md`;
@@ -88,8 +99,11 @@ Add `/alpha:autopilot`, a launcher skill that starts one background orchestrator
      - nothing: the newest folder whose plan isn't built.
 
      Whatever matched, a draft `plan.md` is passed on for the orchestrator to approve in place (task 2's mode does it, so one place approves drafts), and an approved one gets its Status mode set to `built by autopilot`, so pickup routes it back here. A ledger with an open question or a `blocked` line and no task left goes to section 3. The skill is at most 150 lines.
+
   7. In `docs/specification.md`: add an `autopilot` row to the skills table after `execute`; append the launcher test to R8.7's tests and add F1's acceptance to it; add row R8.8 ("autopilot asks only when the run is done, and reworks from the answers", acceptance from F4 and F5, the two R8_8 tests); add an `autopilot` paragraph under "update, do and the full track"; add `autopilot` to the `skills/` line of the layout block.
+
   8. Run `uv run pytest tests/unit/test_full_track.py tests/unit/test_skills.py -q`. Expected: all pass. Run `mise run check`. Expected: exits 0.
+
   9. Commit by the commit skill.
 
 ## Task 4: Route plan, pickup and pause to autopilot

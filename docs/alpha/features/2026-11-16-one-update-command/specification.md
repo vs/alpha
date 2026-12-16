@@ -34,6 +34,7 @@ No new data and no CLI change: the answers, `areas` and `alpha update` stay as t
 **The update skill** (`skills/update/SKILL.md`), in sections:
 
 1. Target and checks: `<target>` is a folder in `$ARGUMENTS`, else the working directory; `status` must be `installed` or `hooks-off`. `update --dry-run` first: an update waiting to be committed is merged and committed first; answers saved but not applied are shown and applied on a yes.
+
 2. Route the request:
 
    | Request | Job |
@@ -45,8 +46,11 @@ No new data and no CLI change: the answers, `areas` and `alpha update` stay as t
    | unclear | one question: which area it belongs to |
 
 3. Settle a product area: research what the code and docs imply and the kit default, two or three options, grilling, `answers write`, `done`, the guide's check.
+
 4. Change a component or an install answer: extend's rules today (current answers as recommendations, `overrides` sent whole, the user moves app code with `git mv`), and the "Revisit the area" and "Fix project.json" loop.
+
 5. Preview and confirm: the dry run's list, the diffs of `CLAUDE.md`, `CONTRIBUTING.md`, `docs/alpha/principles.toml` and the specification, each conflict, and a kit upgrade named before the yes.
+
 6. Apply and merge, bootstrap new or moved components, ask before deleting stale files, commit, report (a new session to load the rules, the areas still open, a drafted recipe to save).
 
 **Install**: after the ten install areas and before the summary, `new-project.md` and `adopt.md` ask per product area, in `areas.PRODUCT_AREAS` order and only for areas that can apply (the guides' own "ask nothing" rule for UI, accessibility, design language and data), `Settle <area> now, or skip it for later?`, Skip recommended. In an adoption, Settle is recommended for an area the repo's docs describe, naming the doc. A picked area is settled as update's section 3 says. The summary and the final report list the settled areas and each open one with its `/alpha:update <area>` request. `install/SKILL.md`'s rule "never settle one here" becomes "settle one only when the user picks it".
