@@ -60,18 +60,25 @@ def test_a_command_without_a_snapshot_records_nothing(project: Project) -> None:
 def test_R13_1_what_another_session_records_meanwhile_stays_its_own(
     project: Project,
 ) -> None:
-    """Session s1 runs a long command while session s2 edits a file: the
-    edit is s2's. A file s2 recorded before the command started, which the
-    command then changes, is s1's too."""
+    """Session s1 runs a long command while session s2 edits files: the
+    edits are s2's, one s2 had edited before too. A file s2 recorded before
+    the command started, which the command then changes, is s1's too."""
     project.git("commit", "-q", "--allow-empty", "-m", "chore: Baseline")
-    earlier = project.write("shared.md", "x\n")
-    edit = {"tool_name": "Write", "session_id": "s2"}
-    project.run_hook(
-        "post_edit.py", {**edit, "tool_input": {"file_path": str(earlier)}}
-    )
+
+    def s2_writes(rel: str, text: str) -> None:
+        path = project.write(rel, text)
+        payload = {
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(path)},
+            "session_id": "s2",
+        }
+        assert project.run_hook("post_edit.py", payload).returncode == 0
+
+    s2_writes("shared.md", "x\n")
+    s2_writes("again.md", "x\n")
     bash(project, "PreToolUse")
-    theirs = project.write("readme.md", "theirs\n")
-    project.run_hook("post_edit.py", {**edit, "tool_input": {"file_path": str(theirs)}})
+    s2_writes("readme.md", "theirs\n")
+    s2_writes("again.md", "theirs again\n")
     project.write("mine.txt", "x\n")
     project.write("shared.md", "y\n")
     bash(project, "PostToolUse")

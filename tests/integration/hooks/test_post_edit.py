@@ -163,9 +163,9 @@ def test_post_edit_records_subagent_files(project: Project) -> None:
     run_as(project, "api/src/x.py", "a1")
     run_as(project, "docs/notes.md", "a1")
     state = project.root / ".claude/alpha/state"
-    files = {"files": ["api/src/x.py", "docs/notes.md"]}
-    assert json.loads((state / "agent-a1.json").read_text()) == files
-    assert json.loads((state / "session-files-s1").read_text()) == files
+    files = ["api/src/x.py", "docs/notes.md"]
+    assert json.loads((state / "agent-a1.json").read_text())["files"] == files
+    assert json.loads((state / "session-files-s1").read_text())["files"] == files
 
 
 def test_main_session_edits_are_not_recorded_as_a_subagent_s(project: Project) -> None:

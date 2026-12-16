@@ -1,9 +1,8 @@
 """Record the files a shell command changes, for its session's Stop and its
-subagent's SubagentStop: PreToolUse notes HEAD, the checkout's uncommitted
-files and what the other sessions have recorded; PostToolUse (or
-PostToolUseFailure) records the files whose state moved since, and those
-between the two HEADs when the command moved it, leaving out the files
-another session recorded meanwhile.
+subagent's SubagentStop: PreToolUse notes the time, HEAD and the checkout's
+uncommitted files; PostToolUse (or PostToolUseFailure) records the files
+whose state moved since, and those between the two HEADs when the command
+moved it, leaving out the files another session recorded meanwhile.
 
 shortcut: a file another session's shell command changes while this one runs,
 both still running, counts as this session's too, since neither has recorded
@@ -15,6 +14,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, cast
 
@@ -73,24 +73,16 @@ def committed_between(root: Path, before: object, after: str | None) -> list[str
     return git_paths(root, "diff", "--name-only", "--no-renames", old, after)
 
 
-def others_records(root: Path, session: str) -> dict[str, list[str]]:
-    """What every other session in the checkout has recorded, by record."""
+def others_since(root: Path, session: str, since: object) -> set[str]:
+    """The files every other session in the checkout recorded at or after
+    `since`, the command's start."""
+    if not isinstance(since, int):
+        return set()
     own = _common.session_files_path(root, session).name if session else ""
-    return {
-        path.name: _common.recorded_files(path)
-        for path in (root / _common.STATE_DIR).glob("session-files-*")
-        if not path.name.endswith(".lock") and path.name != own
-    }
-
-
-def recorded_meanwhile(before: object, now: dict[str, list[str]]) -> set[str]:
-    """The files the other sessions recorded since `before` was taken."""
-    old = cast("dict[str, object]", before) if isinstance(before, dict) else {}
     found: set[str] = set()
-    for name, files in now.items():
-        earlier = old.get(name)
-        known = cast("list[object]", earlier) if isinstance(earlier, list) else []
-        found |= set(files) - set(known)
+    for path in (root / _common.STATE_DIR).glob("session-files-*"):
+        if not path.name.endswith(".lock") and path.name != own:
+            found |= _common.recorded_since(path, since)
     return found
 
 
@@ -112,11 +104,11 @@ def main() -> None:
     if principles is None:
         sys.exit(0)
     snapshot = _common.bash_snapshot_path(root, tool_use)
+    started = time.time_ns()
     head = stop_checks.head_sha(root)
     now = uncommitted(root, principles)
-    others = others_records(root, session)
     if inp.get("hook_event_name") == "PreToolUse":
-        saved = {"head": head, "files": now, "others": others}
+        saved = {"started": started, "head": head, "files": now}
         snapshot.write_text(json.dumps(saved))
         sys.exit(0)
     try:
@@ -133,7 +125,7 @@ def main() -> None:
         if before.get(rel, CLEAN) != now.get(rel, CLEAN)
     ]
     moved += committed_between(root, saved.get("head"), head)
-    theirs = recorded_meanwhile(saved.get("others"), others)
+    theirs = others_since(root, session, saved.get("started"))
     mine = [rel for rel in moved if rel not in theirs]
     if mine:
         _common.record_edit(root, inp, mine)

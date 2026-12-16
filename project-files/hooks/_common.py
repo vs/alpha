@@ -775,16 +775,35 @@ def bash_snapshot_path(root: Path, tool_use_id: str) -> Path:
     return state_path(root, f"bash-{_safe_id(tool_use_id)}.json")
 
 
-def recorded_files(path: Path) -> list[str]:
-    """The files a session's or subagent's record lists."""
+def _record(path: Path) -> tuple[list[str], dict[str, int]]:
+    """A session's or subagent's record: its files in the order first
+    recorded, and when each was last recorded (time.time_ns)."""
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
-        return []
+        return [], {}
     if not isinstance(data, dict):
-        return []
-    files: object = cast("dict[str, Any]", data).get("files")
-    return [str(f) for f in cast("list[Any]", files)] if isinstance(files, list) else []
+        return [], {}
+    record = cast("dict[str, Any]", data)
+    files: object = record.get("files")
+    listed = cast("list[Any]", files) if isinstance(files, list) else []
+    at: object = record.get("at")
+    times = cast("dict[str, Any]", at) if isinstance(at, dict) else {}
+    return (
+        [str(f) for f in listed],
+        {str(k): v for k, v in times.items() if isinstance(v, int)},
+    )
+
+
+def recorded_files(path: Path) -> list[str]:
+    """The files a session's or subagent's record lists."""
+    return _record(path)[0]
+
+
+def recorded_since(path: Path, since: int) -> set[str]:
+    """The files a record got, again or for the first time, at or after
+    `since` (time.time_ns)."""
+    return {rel for rel, at in _record(path)[1].items() if at >= since}
 
 
 def agent_files(root: Path, agent_id: str) -> list[str]:
@@ -795,10 +814,10 @@ def record_files(path: Path, rels: list[str]) -> None:
     """Add files to a record, under a lock: a session's parallel tool calls
     and its subagents write the same record at once."""
     with file_lock(path.with_name(f"{path.name}.lock")):
-        files = recorded_files(path)
-        new = [rel for rel in dict.fromkeys(rels) if rel not in files]
-        if new:
-            path.write_text(json.dumps({"files": [*files, *new]}))
+        files, at = _record(path)
+        files += [rel for rel in dict.fromkeys(rels) if rel not in files]
+        at.update(dict.fromkeys(rels, time.time_ns()))
+        path.write_text(json.dumps({"files": files, "at": at}))
 
 
 def record_edit(root: Path, inp: dict[str, Any], rels: list[str]) -> None:
