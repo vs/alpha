@@ -12,13 +12,13 @@ run_auto_install = false  # don't install missing tools of the global config
 [tools]
 python = "3.14.9"  # the same as .python-version, which uv reads
 uv = "0.13.7"
-jactionlint = "2.5.0"
-"github:betterleaks/betterleaks" = "1.10.0"
+jactionlint = "2.7.2"
+"github:betterleaks/betterleaks" = "1.10.1"
 osv-scanner = "2.7.1"
-typos = "1.52.0"
-rumdl = "0.3.2"
+typos = "1.53.0"
+rumdl = "0.4.2"
 lychee = "0.24.2"
-"github:agent-sh/agnix" = "0.61.0"
+"github:agent-sh/agnix" = "0.66.1"
 
 [tasks."check:actions"]
 run = "jactionlint"
