@@ -20,6 +20,7 @@ FAIL = "python3 -c \"import sys; print('boom'); sys.exit(1)\""
 PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
 AWS_KEY = "AKIA" + "A" * 16
 PASSWORD = "hunter2" * 2
+MIGRATION = "api/migrations/versions/0001_init.sql"
 
 
 EVERY_STEP = tuple(stop_checks.COMMAND_PRINCIPLES)
@@ -874,6 +875,99 @@ def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
+def session_stop(
+    project: Project, session: str, env: dict[str, str | None] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return project.run_hook(
+        "stop_checks.py", {**PAYLOAD, "session_id": session}, env=env
+    )
+
+
+def shell(project: Project, session: str, tool_use: str, change: Any) -> None:
+    """A session's shell command that runs `change`, between the hooks that
+    record what it changed."""
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "true"},
+        "tool_use_id": tool_use,
+        "session_id": session,
+    }
+
+    def hook(event: str) -> None:
+        proc = project.run_hook("bash_files.py", {**payload, "hook_event_name": event})
+        assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+    hook("PreToolUse")
+    change()
+    hook("PostToolUse")
+
+
+def blocks_of(project: Project, session: str) -> int:
+    path = project.root / ".claude" / "alpha" / "state" / f"stop-blocks-{session}"
+    return json.loads(path.read_text())["count"] if path.exists() else 0
+
+
+def test_R13_1_a_session_is_not_checked_on_another_session_s_changes(
+    project: Project,
+) -> None:
+    """Two sessions in one checkout: each is held to its own changes only,
+    the other's secret, untested source, migration and Markdown included."""
+    enable_repo_checks(project, "markdown")
+    project.write(MIGRATION, "create table t (id int);\n")
+    commit_all(project)
+    env = fake_mise(project, code=2)
+
+    def other_work() -> None:
+        project.write(MIGRATION, "create table t (id bigint);\n")
+        project.write("api/src/app.py", "x = 1\n")
+        project.write("README.md", "hello\n")
+        project.write("notes.txt", f"key = {AWS_KEY}\n")
+
+    shell(project, "other", "toolu_1", other_work)
+    mine = "api/tests/test_mine.py"
+    shell(project, "mine", "toolu_2", lambda: project.write(mine, "x = 1\n"))
+    proc = session_stop(project, "mine", env)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+    assert calls(project) == []
+    text = reason(session_stop(project, "other", env))
+    assert "notes.txt:1: looks like a secret" in text
+    assert "api: source changed (api/src/app.py)" in text
+    assert f"{MIGRATION} existed before this session" in text
+    assert "repo check markdown failed" in text
+    project.write("notes.txt", "key = from the environment\n")
+    reason(session_stop(project, "other", env))
+    assert blocks_of(project, "other") == 1
+    assert blocks_of(project, "mine") == 0
+
+
+def test_a_session_s_commit_is_still_checked_as_its_own(project: Project) -> None:
+    commit_all(project)
+    for session in ("mine", "other"):
+        project.run_hook(
+            "session_start.py",
+            {
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "session_id": session,
+            },
+        )
+    edit = project.write("api/src/app.py", "x = 1\n")
+    project.run_hook(
+        "post_edit.py",
+        {
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(edit)},
+            "session_id": "mine",
+        },
+    )
+    shell(project, "mine", "toolu_1", lambda: commit_all(project))
+    assert "api: source changed (api/src/app.py)" in reason(
+        session_stop(project, "mine")
+    )
+    proc = session_stop(project, "other")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+
 def run_worktree(project: Project) -> Path:
     """An autopilot run's worktree whose orchestrator is `abc`: a failing
     typecheck, a changed source file and test. Returns the heartbeat."""
@@ -946,9 +1040,6 @@ def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
         "ends:\n1. api: typecheck failed"
     )
     assert "the main session's Stop still checks them" not in message
-
-
-MIGRATION = "api/migrations/versions/0001_init.sql"
 
 
 def committed_migration(project: Project) -> str:

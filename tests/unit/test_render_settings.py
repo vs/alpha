@@ -55,6 +55,7 @@ def test_key_order_is_deterministic():
         "SessionStart",
         "PreToolUse",
         "PostToolUse",
+        "PostToolUseFailure",
         "Stop",
         "StopFailure",
         "SubagentStart",
@@ -74,9 +75,14 @@ def test_R12_6_settings_wire_each_hook():
     assert entries("PreToolUse") == [
         {"matcher": "Bash", "hooks": [cmd("guard_bash.py")]},
         {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("guard_paths.py")]},
+        {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
     ]
     assert entries("PostToolUse") == [
-        {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("post_edit.py")]}
+        {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("post_edit.py")]},
+        {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
+    ]
+    assert entries("PostToolUseFailure") == [
+        {"matcher": "Bash", "hooks": [cmd("bash_files.py")]}
     ]
     assert entries("Stop") == [{"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]}]
     assert entries("StopFailure") == [{"hooks": [cmd("stop_failure.py")]}]
@@ -106,7 +112,7 @@ def test_every_hook_command_names_an_existing_script():
         for entry in group
         for h in entry["hooks"]
     ]
-    assert len(commands) == 10
+    assert len(commands) == 13
     for command in commands:
         match = re.search(r"/([a-z_]+\.py)$", command)
         assert match, command

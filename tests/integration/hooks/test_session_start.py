@@ -1,4 +1,6 @@
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -166,15 +168,29 @@ def test_real_old_python_warns_that_hooks_are_off(project: Project) -> None:
     assert "alpha needs Python 3.11+ (found 3." in text
 
 
-def test_startup_clears_subagent_records_left_behind(project: Project) -> None:
+def test_startup_clears_only_stale_records(project: Project) -> None:
+    """A crashed session or subagent never removes its records; another
+    session's live ones, in the same checkout, must stay."""
     state = project.root / ".claude/alpha/state"
     state.mkdir(parents=True, exist_ok=True)
-    (state / "agent-a1.json").write_text('{"files": ["api/src/x.py"]}')
-    (state / "agent-a1-blocks").write_text('{"count": 2}')
+    stale = [
+        state / "agent-a1.json",
+        state / "agent-a1-blocks",
+        state / "session-files-old.json",
+        state / "session-base-old",
+        state / "bash-toolu_1.json",
+    ]
+    live = [state / "agent-a2.json", state / "session-files-other.json"]
+    for path in [*stale, *live]:
+        path.write_text("{}")
+    month_ago = time.time() - 31 * 86400
+    for path in stale:
+        os.utime(path, (month_ago, month_ago))
     project.run_hook("session_start.py", {"source": "resume"})
-    assert (state / "agent-a1.json").exists()
+    assert all(path.exists() for path in stale)
     project.run_hook("session_start.py", {"source": "startup"})
-    assert not list(state.glob("agent-*"))
+    assert not any(path.exists() for path in stale)
+    assert all(path.exists() for path in live)
 
 
 def _chained(project: Project) -> None:

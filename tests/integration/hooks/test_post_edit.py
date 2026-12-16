@@ -152,6 +152,7 @@ def run_as(project: Project, rel: str, agent: str) -> None:
             "tool_input": {"file_path": str(target)},
             "agent_id": agent,
             "agent_type": "general-purpose",
+            "session_id": "s1",
         },
     )
     assert proc.returncode == 0, proc.stderr
@@ -161,11 +162,13 @@ def test_post_edit_records_subagent_files(project: Project) -> None:
     run_as(project, "api/src/x.py", "a1")
     run_as(project, "api/src/x.py", "a1")
     run_as(project, "docs/notes.md", "a1")
-    state = project.root / ".claude/alpha/state/agent-a1.json"
-    assert json.loads(state.read_text()) == {"files": ["api/src/x.py", "docs/notes.md"]}
+    state = project.root / ".claude/alpha/state"
+    files = {"files": ["api/src/x.py", "docs/notes.md"]}
+    assert json.loads((state / "agent-a1.json").read_text()) == files
+    assert json.loads((state / "session-files-s1").read_text()) == files
 
 
-def test_main_session_edits_are_not_recorded(project: Project) -> None:
+def test_main_session_edits_are_not_recorded_as_a_subagent_s(project: Project) -> None:
     run(project, "api/src/x.py")
     assert not list((project.root / ".claude/alpha/state").glob("agent-*"))
 

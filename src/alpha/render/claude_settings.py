@@ -62,8 +62,13 @@ def alpha_hooks() -> dict[str, Any]:
         "PreToolUse": [
             _entry(_hook("guard_bash.py"), "Bash"),
             _entry(_hook("guard_paths.py"), _EDIT_TOOLS),
+            _entry(_hook("bash_files.py"), "Bash"),
         ],
-        "PostToolUse": [_entry(_hook("post_edit.py"), _EDIT_TOOLS)],
+        "PostToolUse": [
+            _entry(_hook("post_edit.py"), _EDIT_TOOLS),
+            _entry(_hook("bash_files.py"), "Bash"),
+        ],
+        "PostToolUseFailure": [_entry(_hook("bash_files.py"), "Bash")],
         "Stop": [_entry(_hook("stop_checks.py", _STOP_TIMEOUT_SECONDS))],
         "StopFailure": [_entry(_hook("stop_failure.py"))],
         "SubagentStart": [_entry(_hook("subagent_start.py"))],

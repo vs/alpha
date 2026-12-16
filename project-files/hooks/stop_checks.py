@@ -75,8 +75,8 @@ def is_state(rel: str) -> bool:
     return rel.startswith(_common.STATE_DIR + "/")
 
 
-def session_base(root: Path) -> str | None:
-    base = _common.read_baseline(root)
+def session_base(root: Path, session: str) -> str | None:
+    base = _common.read_baseline(root, session)
     if base is None:
         return None
     try:
@@ -157,8 +157,17 @@ def changed_since(
             for n in _common.changed_files(root)
             if not any(n.startswith(f"{f}/") for f in folders)
         ]
-    names = git_lines(root, "diff", "--name-only", base) or []
+    names = git_lines(root, "diff", "--name-only", "--no-renames", base) or []
     return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)]
+
+
+def own_changes(root: Path, changed: list[str], session: str) -> list[str]:
+    """The changed files this session's tool calls made; every one when the
+    hook input names no session."""
+    if not session:
+        return changed
+    made = set(_common.recorded_files(_common.session_files_path(root, session)))
+    return [rel for rel in changed if rel in made]
 
 
 def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
@@ -207,7 +216,8 @@ def added_lines(
     found = parse_added(diff or [])
     for rel in untracked(root, principles)[0]:
         found.extend(whole_file_lines(root, rel))
-    return found
+    wanted = set(changed)
+    return [line for line in found if line[0] in wanted]
 
 
 def component_name(rel: str, principles: dict[str, Any]) -> str | None:
@@ -680,9 +690,11 @@ def existed_at(root: Path, ref: str, rel: str) -> bool:
     return git_lines(root, "cat-file", "-e", f"{ref}:{rel}") is not None
 
 
-def session_start(root: Path, base: str | None) -> str | None:
+def session_start(root: Path, base: str | None, session: str) -> str | None:
     try:
-        start = _common.state_path(root, "session-start").read_text().strip()
+        start = (
+            _common.session_state(root, "session-start", session).read_text().strip()
+        )
     except OSError:
         start = ""
     if (
@@ -694,7 +706,11 @@ def session_start(root: Path, base: str | None) -> str | None:
 
 
 def migration_problems(
-    root: Path, principles: dict[str, Any], base: str | None
+    root: Path,
+    principles: dict[str, Any],
+    changed: list[str],
+    base: str | None,
+    session: str,
 ) -> list[str]:
     data = principles.get("data")
     raw = (
@@ -703,15 +719,19 @@ def migration_problems(
         else None
     )
     globs = [str(g) for g in cast("list[Any]", raw)] if isinstance(raw, list) else []
-    ref = session_start(root, base)
+    ref = session_start(root, base, session)
     if not globs or ref is None:
         return []
     # Without renames, a moved migration counts as its old path deleted.
-    changed = git_lines(root, "diff", "--name-only", "--no-renames", ref) or []
+    moved = git_lines(root, "diff", "--name-only", "--no-renames", ref) or []
     problems: list[str] = []
-    for rel in changed:
-        if not _common.matches(rel, globs) or not _common.principle_applies(
-            principles, "safe-migrations", component_name(rel, principles)
+    for rel in moved:
+        if (
+            rel not in changed
+            or not _common.matches(rel, globs)
+            or not _common.principle_applies(
+                principles, "safe-migrations", component_name(rel, principles)
+            )
         ):
             continue
         if existed_at(root, ref, rel):
@@ -813,6 +833,7 @@ def find_problems(
     principles: dict[str, Any],
     changed: list[str],
     base: str | None,
+    session: str,
     run_commands: bool = True,
 ) -> list[str]:
     problems: list[str] = []
@@ -866,7 +887,7 @@ def find_problems(
                 ):
                     problems.append(problem)
 
-    problems += migration_problems(root, principles, base)
+    problems += migration_problems(root, principles, changed, base, session)
 
     docs_map: dict[str, Any] = principles.get("docs_map", {})
     every_doc = [str(d) for docs in docs_map.values() for d in docs]
@@ -929,34 +950,51 @@ def numbered(problems: list[str]) -> str:
 
 
 def stop_problems(
-    root: Path, principles: dict[str, Any], changed: list[str], base: str | None
+    root: Path,
+    principles: dict[str, Any],
+    changed: list[str],
+    base: str | None,
+    session: str,
 ) -> tuple[list[str], list[str]]:
-    """The main session's Stop checks on the checkout: the secrets found,
-    which block every time, and every other problem."""
-    secrets = secret_problems(root, principles, changed, base) if changed else []
+    """The main session's Stop checks on the files it changed: the secrets
+    found, which block every time, and every other problem. An untracked
+    dependency folder is named only then, since it holds back the repository
+    checks of a change."""
+    if not changed:
+        return [], []
+    secrets = secret_problems(root, principles, changed, base)
     others = [
-        *(find_problems(root, principles, changed, base) if changed else []),
+        *find_problems(root, principles, changed, base, session),
         *(folder_problem(f) for f in untracked(root, principles)[1]),
     ]
     return secrets, others
 
 
-def subagent_stop(root: Path, principles: dict[str, Any], agent: str) -> NoReturn:
+def subagent_stop(
+    root: Path, principles: dict[str, Any], agent: str, session: str
+) -> NoReturn:
     """Check the files the subagent edited. A run's orchestrator gets the
-    main session's Stop checks, which that Stop leaves to it in the run's
-    worktree."""
+    main session's Stop checks on every file the run's worktree changed,
+    which that Stop leaves to it."""
     orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
-    base = session_base(root)
+    base = session_base(root, session)
     changed = changed_since(root, base, principles)
     mine = changed if orchestrator else [f for f in changed if f in files]
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
     if orchestrator:
-        secrets, others = stop_problems(root, principles, changed, base)
+        secrets, others = stop_problems(root, principles, changed, base, session)
     elif mine:
         secrets = secret_problems(root, principles, mine, base)
-        found = find_problems(root, principles, changed, base, run_commands=False)
+        found = find_problems(
+            root,
+            principles,
+            own_changes(root, changed, session),
+            base,
+            session,
+            run_commands=False,
+        )
         others = [p for p in found if any(f in p for f in mine)]
         others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
     else:
@@ -1007,11 +1045,12 @@ def main() -> None:
     principles = _common.load_principles(root)
     if principles is None:
         sys.exit(0)
+    session = _common.session_of(inp)
     if inp.get("hook_event_name") == "SubagentStop":
         agent = inp.get("agent_id")
         if not isinstance(agent, str) or not agent:
             sys.exit(0)
-        subagent_stop(root, principles, agent)
+        subagent_stop(root, principles, agent, session)
     if (root / _common.HEARTBEAT).is_file():
         ledger = _common.newest_ledger(root)
         slug = "unknown" if ledger is None else ledger.parent.name
@@ -1020,18 +1059,18 @@ def main() -> None:
             "agents check their own work there. Read it with alpha status --run "
             "or git -C, not cd."
         )
-    base = session_base(root)
-    changed = changed_since(root, base, principles)
-    counter = _common.state_path(root, "stop-blocks")
-    secrets, others = stop_problems(root, principles, changed, base)
+    base = session_base(root, session)
+    changed = own_changes(root, changed_since(root, base, principles), session)
+    counter = _common.session_state(root, "stop-blocks", session)
+    secrets, others = stop_problems(root, principles, changed, base, session)
     problems = secrets + others
-    accepted = _common.state_path(root, "stop-accepted")
+    accepted = _common.session_state(root, "stop-accepted", session)
     if not problems:
         write_count(counter, 0)
         accepted.unlink(missing_ok=True)
         head = head_sha(root)
         if head is not None:
-            _common.write_baseline(root, head)
+            _common.write_baseline(root, head, session)
         sys.exit(0)
     listing = numbered(problems)
     if secrets:
