@@ -8,7 +8,7 @@ from typing import Any, cast
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
-TOOLS = {"Edit", "Write", "MultiEdit"}
+TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 TIMEOUT = 60
 TimedOut = _common.TimedOut
 NOT_FOUND = _common.NOT_FOUND
@@ -26,7 +26,7 @@ def main() -> None:
     if tool not in TOOLS or not isinstance(tool_input, dict):
         sys.exit(0)
     args = cast("dict[str, Any]", tool_input)
-    file_path = args.get("file_path")
+    file_path = args.get("notebook_path" if tool == "NotebookEdit" else "file_path")
     if not isinstance(file_path, str) or not file_path:
         sys.exit(0)
     root = _common.project_root(inp, file_path)

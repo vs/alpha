@@ -968,6 +968,21 @@ def test_a_session_s_commit_is_still_checked_as_its_own(project: Project) -> Non
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
+def test_a_notebook_edit_is_checked_at_its_session_s_stop(project: Project) -> None:
+    commit_all(project)
+    notebook = project.write("analysis.ipynb", f'{{"cells": ["k = {AWS_KEY}"]}}\n')
+    project.run_hook(
+        "post_edit.py",
+        {
+            "tool_name": "NotebookEdit",
+            "tool_input": {"notebook_path": str(notebook), "new_source": "k"},
+            "session_id": "mine",
+        },
+    )
+    text = reason(session_stop(project, "mine"))
+    assert "analysis.ipynb:1: looks like a secret" in text
+
+
 def run_worktree(project: Project) -> Path:
     """An autopilot run's worktree whose orchestrator is `abc`: a failing
     typecheck, a changed source file and test. Returns the heartbeat."""

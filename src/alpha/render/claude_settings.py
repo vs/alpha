@@ -22,6 +22,7 @@ _DENY = [
     "Read(**/*.key)",
 ]
 _EDIT_TOOLS = "Edit|Write|MultiEdit"
+_RECORDED_EDIT_TOOLS = f"{_EDIT_TOOLS}|NotebookEdit"
 _STOP_TIMEOUT_SECONDS = 1200
 _PROMPT_TIMEOUT_SECONDS = 10
 
@@ -65,7 +66,7 @@ def alpha_hooks() -> dict[str, Any]:
             _entry(_hook("bash_files.py"), "Bash"),
         ],
         "PostToolUse": [
-            _entry(_hook("post_edit.py"), _EDIT_TOOLS),
+            _entry(_hook("post_edit.py"), _RECORDED_EDIT_TOOLS),
             _entry(_hook("bash_files.py"), "Bash"),
         ],
         "PostToolUseFailure": [_entry(_hook("bash_files.py"), "Bash")],

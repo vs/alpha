@@ -27,22 +27,27 @@ def test_R13_1_a_shell_command_s_changes_are_recorded_for_its_session(
     project: Project,
 ) -> None:
     """Only the files the command moved: an uncommitted file it left alone
-    is not its session's, a deleted one is, and so is one it committed."""
+    is not its session's; a deleted one is, one with a space in its name,
+    one it committed, and one it wrote and committed in the same command."""
     project.write("kept.txt", "a\n")
     project.write("gone.txt", "a\n")
     project.write("committed.txt", "a\n")
+    project.write("my module.py", "a\n")
     project.git("add", "-A")
     project.git("commit", "-q", "-m", "chore: Baseline")
     project.write("kept.txt", "dirty before\n")
     project.write("committed.txt", "b\n")
     bash(project, "PreToolUse", agent_id="a1")
     project.write("new.md", "x\n")
+    project.write("my module.py", "b\n")
     (project.root / "gone.txt").unlink()
-    project.git("commit", "-q", "-m", "chore: Commit", "--", "committed.txt")
+    project.write("made.py", "x\n")
+    project.git("add", "made.py")
+    project.git("commit", "-q", "-m", "chore: Commit", "--", "committed.txt", "made.py")
     bash(project, "PostToolUseFailure", agent_id="a1")
-    files = ["committed.txt", "gone.txt", "new.md"]
-    assert recorded(project, "session-files-s1") == files
-    assert recorded(project, "agent-a1.json") == files
+    files = ["committed.txt", "gone.txt", "made.py", "my module.py", "new.md"]
+    assert sorted(recorded(project, "session-files-s1")) == files
+    assert sorted(recorded(project, "agent-a1.json")) == files
     assert not list((project.root / STATE).glob("bash-*"))
 
 

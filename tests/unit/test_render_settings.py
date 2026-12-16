@@ -78,7 +78,10 @@ def test_R12_6_settings_wire_each_hook():
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
     ]
     assert entries("PostToolUse") == [
-        {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("post_edit.py")]},
+        {
+            "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+            "hooks": [cmd("post_edit.py")],
+        },
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
     ]
     assert entries("PostToolUseFailure") == [
