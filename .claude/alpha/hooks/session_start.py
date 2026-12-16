@@ -129,15 +129,19 @@ def main() -> None:
     problem = principles_problem(principles)
     if problem:
         warnings.append(problem)
+    session = _common.session_of(inp)
     if inp.get("source") == "startup":
-        for stale in (root / _common.STATE_DIR).glob("agent-*"):
-            stale.unlink(missing_ok=True)
-    if inp.get("source") == "startup" or _common.read_baseline(root) is None:
+        _common.prune_state(root)
+    if inp.get("source") == "startup" or _common.read_baseline(root, session) is None:
         head = git_out(root, "rev-parse", "--verify", "-q", "HEAD")
         if head:
-            _common.write_baseline(root, head)
-            _common.state_path(root, "session-start").write_text(head + "\n")
-        _common.state_path(root, "stop-blocks").write_text(json.dumps({"count": 0}))
+            _common.write_baseline(root, head, session)
+            _common.session_state(root, "session-start", session).write_text(
+                head + "\n"
+            )
+        _common.session_state(root, "stop-blocks", session).write_text(
+            json.dumps({"count": 0})
+        )
     parts: list[str] = []
     if problem is None:
         loaded = _common.load_principles(root)
