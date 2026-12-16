@@ -362,7 +362,10 @@ def test_generated_hooks_enforce_the_generated_principles(
         (target / rel).parent.mkdir(parents=True, exist_ok=True)
         (target / rel).write_text("x\n")
         edit["tool_input"]["file_path"] = str(target / rel)
-        assert hook("PostToolUse", "Edit|Write|MultiEdit", edit).returncode == 0
+        assert (
+            hook("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", edit).returncode
+            == 0
+        )
     assert log.read_text().splitlines() == [
         "api: uv run ruff format main.py",
         "api: uv run ruff check main.py",

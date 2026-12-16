@@ -447,16 +447,53 @@ def first_word(command: str) -> str:
     return words[0] if words else command
 
 
-def read_baseline(root: Path) -> str | None:
+def session_of(inp: dict[str, Any]) -> str:
+    """The hook input's session, as a file-name-safe ID; "" when the input
+    names none, whose Stop then checks the whole checkout."""
+    session = inp.get("session_id")
+    return _safe_id(session) if isinstance(session, str) else ""
+
+
+def session_state(root: Path, name: str, session: str) -> Path:
+    """A state file of one session: `<name>-<session>`, so sessions sharing
+    a checkout keep apart; plain `<name>` without a session."""
+    return state_path(root, f"{name}-{session}" if session else name)
+
+
+SESSION_STATE = (
+    "session-base",
+    "session-start",
+    "session-files",
+    "stop-blocks",
+    "stop-accepted",
+)
+STALE_DAYS = 30
+
+
+def prune_state(root: Path) -> None:
+    """Remove the sessions', subagents' and shell commands' records that no
+    hook wrote for STALE_DAYS: a session or subagent that crashed never
+    removes its own, and another session's live ones must stay."""
+    folder = root / STATE_DIR
+    cutoff = time.time() - STALE_DAYS * 86400
+    patterns = ["agent-*", "bash-*", *(f"{name}-*" for name in SESSION_STATE)]
+    for pattern in patterns:
+        for path in folder.glob(pattern):
+            with contextlib.suppress(OSError):
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+
+
+def read_baseline(root: Path, session: str) -> str | None:
     try:
-        text = state_path(root, "session-base").read_text().strip()
+        text = session_state(root, "session-base", session).read_text().strip()
     except OSError:
         return None
     return text or None
 
 
-def write_baseline(root: Path, sha: str) -> None:
-    state_path(root, "session-base").write_text(sha + "\n")
+def write_baseline(root: Path, sha: str, session: str) -> None:
+    session_state(root, "session-base", session).write_text(sha + "\n")
 
 
 CONTRIBUTING = "CONTRIBUTING.md"
@@ -730,22 +767,68 @@ def agent_files_path(root: Path, agent_id: str) -> Path:
     return state_path(root, f"agent-{_safe_id(agent_id)}.json")
 
 
-def agent_files(root: Path, agent_id: str) -> list[str]:
+def session_files_path(root: Path, session: str) -> Path:
+    return session_state(root, "session-files", session)
+
+
+def bash_snapshot_path(root: Path, tool_use_id: str) -> Path:
+    return state_path(root, f"bash-{_safe_id(tool_use_id)}.json")
+
+
+def _record(path: Path) -> tuple[list[str], dict[str, int]]:
+    """A session's or subagent's record: its files in the order first
+    recorded, and when each was last recorded (time.time_ns)."""
     try:
-        data = json.loads(agent_files_path(root, agent_id).read_text())
+        data = json.loads(path.read_text())
     except (OSError, ValueError):
-        return []
+        return [], {}
     if not isinstance(data, dict):
-        return []
-    files: object = cast("dict[str, Any]", data).get("files")
-    return [str(f) for f in cast("list[Any]", files)] if isinstance(files, list) else []
+        return [], {}
+    record = cast("dict[str, Any]", data)
+    files: object = record.get("files")
+    listed = cast("list[Any]", files) if isinstance(files, list) else []
+    at: object = record.get("at")
+    times = cast("dict[str, Any]", at) if isinstance(at, dict) else {}
+    return (
+        [str(f) for f in listed],
+        {str(k): v for k, v in times.items() if isinstance(v, int)},
+    )
 
 
-def record_agent_file(root: Path, agent_id: str, rel: str) -> None:
-    files = agent_files(root, agent_id)
-    if rel not in files:
-        files.append(rel)
-        agent_files_path(root, agent_id).write_text(json.dumps({"files": files}))
+def recorded_files(path: Path) -> list[str]:
+    """The files a session's or subagent's record lists."""
+    return _record(path)[0]
+
+
+def recorded_since(path: Path, since: int) -> set[str]:
+    """The files a record got, again or for the first time, at or after
+    `since` (time.time_ns)."""
+    return {rel for rel, at in _record(path)[1].items() if at >= since}
+
+
+def agent_files(root: Path, agent_id: str) -> list[str]:
+    return recorded_files(agent_files_path(root, agent_id))
+
+
+def record_files(path: Path, rels: list[str]) -> None:
+    """Add files to a record, under a lock: a session's parallel tool calls
+    and its subagents write the same record at once."""
+    with file_lock(path.with_name(f"{path.name}.lock")):
+        files, at = _record(path)
+        files += [rel for rel in dict.fromkeys(rels) if rel not in files]
+        at.update(dict.fromkeys(rels, time.time_ns()))
+        path.write_text(json.dumps({"files": files, "at": at}))
+
+
+def record_edit(root: Path, inp: dict[str, Any], rels: list[str]) -> None:
+    """Record files a tool call changed: for its session's Stop, and for its
+    subagent's SubagentStop when a subagent made it."""
+    session = session_of(inp)
+    if session:
+        record_files(session_files_path(root, session), rels)
+    agent = inp.get("agent_id")
+    if isinstance(agent, str) and agent:
+        record_files(agent_files_path(root, agent), rels)
 
 
 def heartbeat_orchestrator(root: Path) -> str | None:
