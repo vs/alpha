@@ -187,7 +187,9 @@ def _repo_job(registry: Registry) -> dict[str, object]:
 
 def _scheduled_job(registry: Registry) -> dict[str, object]:
     steps: list[object] = [_checkout(registry, full_history=False)]
-    steps += _mise_steps(registry, "scheduled")
+    # lychee checks github.com links through the API with a token: without
+    # one, GitHub rate-limits the shared runners' requests.
+    steps += _mise_steps(registry, "scheduled", {"GITHUB_TOKEN": "${{ github.token }}"})
     # Pinned tools fall behind almost weekly: after the scans, whatever they
     # found, so it never stops them.
     toolchain = f"mise run check:{TOOLCHAIN}"

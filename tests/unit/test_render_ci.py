@@ -226,6 +226,14 @@ def test_scheduled_workflow():
     assert SCHEDULED not in render_ci(PRINCIPLES, "none")
 
 
+def test_R12_4_scheduled_scans_get_a_github_token():
+    # Unauthenticated, lychee's github.com requests from shared runners draw
+    # 429 and 503 answers, failing the weekly run on links that work.
+    scans = scheduled()["jobs"]["scheduled"]["steps"][2]
+    assert scans["name"] == "mise run scheduled"
+    assert scans["env"] == {"GITHUB_TOKEN": "${{ github.token }}"}
+
+
 def test_workflows_meet_actionlint_profile():
     files = render_ci(PRINCIPLES, "github-actions")
     for path, cancel in ((WORKFLOW, True), (SCHEDULED, False)):

@@ -417,6 +417,14 @@ def test_real_betterleaks_passes_ignored_secrets_only(tmp_path: Path, git_env: N
     assert "leaks found: 1" in found.stdout + found.stderr
 
 
+def test_R12_4_lychee_retries_rate_limited_links(tmp_path: Path):
+    # readthedocs and github.com answer a weekly run from a shared runner with
+    # 429 or 503 now and then; lychee's default (3 retries, 1 s apart) gives up.
+    config = tomllib.loads(texts(tmp_path, "python-ml-single")["lychee.toml"])
+    assert config["max_retries"] == 5
+    assert config["retry_wait_time"] == 5
+
+
 def test_root_component_excludes_match_any_depth(tmp_path: Path):
     out = texts(tmp_path, "python-ml-single")
     typos = tomllib.loads(out["_typos.toml"])["files"]["extend-exclude"]
