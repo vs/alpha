@@ -17,7 +17,7 @@ Date: 2026-11-16
 |---|---|---|
 | Copier | `copier update` re-applies a newer template; `copier update --defaults --data key=value` changes one answer and keeps the rest; `--vcs-ref` changes answers without a template upgrade; `copier recopy` re-applies without the smart merge. ([docs](https://copier.readthedocs.io/en/latest/updating/)) | One update command both syncs the template and changes chosen answers. The answers file is never edited by hand, since that would break the merge base. |
 | cruft | `cruft update` syncs a cookiecutter template; `--variables-to-update '{…}'` changes chosen variables in the same run. A known gap: once in sync, it doesn't re-ask a variable. ([repo](https://github.com/cruft/cruft), [PyPI](https://pypi.org/project/cruft)) | The same single-command shape; changing an answer has to be a request of its own, not a side effect of re-running. |
-| Claude Code skills | `$ARGUMENTS` carries the whole request; a skill with several jobs is commonly a short router in SKILL.md that hands each job to its own file. Conditional loading of sections is only a feature request. ([issue](https://claudeissues.com/issue/49090-feature-conditional-section-loading-in-skills-based-on-arguments)) | A router plus per-job files keeps each run's context small. alpha's area guides already are those per-job files. |
+| Claude Code skills | `$ARGUMENTS` carries the whole request; a skill with several jobs is commonly a short router in SKILL.md that hands each job to its own file. Conditional loading of sections is only a feature request. ([issue](https://github.com/anthropics/claude-code/issues/49090)) | A router plus per-job files keeps each run's context small. alpha's area guides already are those per-job files. |
 
 ## Options
 
