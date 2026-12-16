@@ -13,7 +13,7 @@ limitations = "created in October 2026 and run by one maintainer; parity with zi
 last_reviewed = 2026-11-09
 [tools.jactionlint.pin]
 mise = "jactionlint"
-version = "2.5.0"
+version = "2.7.2"
 command = "jactionlint"
 fails_with = 1
 
@@ -130,7 +130,7 @@ limitations = "finds only known misspellings. Verified in alpha: Config file `_t
 last_reviewed = 2026-11-09
 [tools.typos.pin]
 mise = "typos"
-version = "1.52.0"
+version = "1.53.0"
 command = "typos"
 fails_with = 2
 
@@ -261,7 +261,7 @@ limitations = "created February 2026; the stable line is v1.9.0 while v2 is in r
 last_reviewed = 2026-11-13
 [tools.betterleaks.pin]
 mise = "github:betterleaks/betterleaks"
-version = "1.10.0"
+version = "1.10.1"
 command = "betterleaks dir --no-banner --no-color"
 fails_with = 1
 
@@ -366,7 +366,7 @@ limitations = "created January 2026, one main maintainer; rules track fast-chang
 last_reviewed = 2026-11-09
 [tools.agnix.pin]
 mise = "github:agent-sh/agnix"
-version = "0.61.0"
+version = "0.66.1"
 command = "agnix --strict"
 fails_with = 1
 
@@ -510,7 +510,7 @@ limitations = "Pre-1.0 (v0.3.0). Compatibility with markdownlint is the project'
 last_reviewed = 2026-11-09
 [tools.rumdl.pin]
 mise = "rumdl"
-version = "0.3.2"
+version = "0.4.2"
 command = "rumdl check ."
 fails_with = 1
 

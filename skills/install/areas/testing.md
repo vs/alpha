@@ -28,8 +28,11 @@ Run this with the `alpha:grilling` skill (invoke it with the Skill tool and foll
   - keep `end-to-end` for the component users drive (UI, CLI), testing whole flows from the acceptance checks.
 
   Explain each level in a few words: `unit` (one piece, no I/O), `integration` (with its real database, files or services), `end-to-end` (a whole user flow), `contract` (both sides keep to the contract file). Restate the acceptance convention in one line.
+
 - **Exhaustive testing** - ask whether to test this project exhaustively, with one line on what it demands and what it costs (see Purpose). Recommend `defaults.testing.exhaustive`, or yes when the user already asked for it (e.g. "extremely well tested", "tested like SQLite").
+
 - **Diff coverage** - say in one line that pull requests must cover at least `diff_coverage`% of the lines they change (0 turns this off), and recommend `defaults.testing.diff_coverage`. Ask it in the same round, as the threshold that holds if exhaustive testing stays off; when the user turns exhaustive testing on, pull requests must cover every line and branch they change, and `diff_coverage` isn't saved.
+
 - **When the full suite runs** - say in one line that alpha's hooks run each changed component's full test suite once, before Claude's work reaches main; nothing to decide.
 
 When a kind's levels differ from the default (not just this project's additions above), follow the grilling skill's override protocol (key `testing.levels.<kind>`, e.g. `testing.levels.backend`). An answer for `diff_coverage` or `exhaustive` that differs from the default goes through it too, with key `testing.diff_coverage` or `testing.exhaustive`.
