@@ -6,8 +6,8 @@ version = "v7.0.1"
 sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 
 [actions."jdx/mise-action"]
-version = "v5.5.0"
-sha = "7e2b3c3d1450331892809a84e22e30e3f52c1e92"
+version = "v5.6.0"
+sha = "138657d3802327733c2c415677eb495ff96a46ca"
 
 [actions."astral-sh/setup-uv"]
 version = "v10.4.2"
@@ -26,5 +26,5 @@ version = "v2.0.1"
 sha = "a188e68d0fd2bd36ad51dccb2b07ba6e75105f30"
 
 [actions."taiki-e/install-action"]
-version = "v2.90.12"
-sha = "43dc658ea8a4fa76c68a84c0acd17c34169b6e2a"
+version = "v2.90.18"
+sha = "ddbdb3c12fbe943b2930a6348dda5ca57d70454f"
