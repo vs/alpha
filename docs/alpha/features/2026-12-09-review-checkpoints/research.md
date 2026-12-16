@@ -54,7 +54,7 @@ Collected by a research subagent; each claim with its source.
 
 ### Failure modes
 
-- The "later fixes cost 10x/100x" curve has weak evidence ([Techwell](https://techwell.com/2013/10/what-does-it-really-cost-fix-software-defect); [Menzies et al., arXiv 1609.04886](https://arxiv.org/abs/1609.04886), 171 projects, "no evidence for the delayed issue effect"). The case for checkpoints rests on rework of the dependent tasks, not on a general cost curve.
+- The "later fixes cost 10x/100x" curve has weak evidence ([Techwell](https://web.archive.org/web/20150710130321/http://www.techwell.com/2013/10/what-does-it-really-cost-fix-software-defect); [Menzies et al., arXiv 1609.04886](https://arxiv.org/abs/1609.04886), 171 projects, "no evidence for the delayed issue effect"). The case for checkpoints rests on rework of the dependent tasks, not on a general cost curve.
 - Incremental review can miss what only shows across the whole branch. alpha's reviewer reads the callers of every changed function and searches the whole tree before calling code unused (`project-files/agents/principles-reviewer.md`, section 2). An ordinary review may raise a finding on any file, so a helper whose last caller goes after a checkpoint can still be reported.
 
 ## Options
