@@ -41,14 +41,15 @@ One word per concept. A word in a term's Avoid list is not used for it in alpha'
 | hook | A script Claude Code or git runs on an event. | | `project-files/hooks/` |
 | guard | A hook that refuses a tool call before it runs: the command guard (shell) and the file guard (edits). | blocker | `guard_bash.py`, `guard_paths.py` |
 | merge gate | The command guard's rule before a push to main or a pull request merge: the tree is reviewed with no open findings and its suites passed. | merge guard | `check_review` |
-| check | A command that passes or fails on the project: a component check or a repository check. | gate, lint (for a check in general), verification | |
+| check | A command that passes or fails on the project: a component check or a repository check. | lint (for a check in general), verification | |
 | component check | A check of one component: format, lint, type check, structure or test suite. | step (for the command slot) | `commands` |
 | repository check | A check of the whole repository, such as secrets, spelling or consistency. | repo check (in prose) | `repo_checks.py` |
 | finding | One problem a check or a review reports at a file and line. | issue, violation, problem (for the record) | |
 | opt-out | A marker in code that turns a rule off at one place: a noqa, type-ignore or disable comment, a Rust `allow` or `expect` attribute. | suppression, skip marker, ignore comment | `opt_outs` |
+| scanner ignore | An entry that tells the vulnerability or secrets scan to pass one finding, with a reason and a review date. | security suppression | `osv-scanner.toml`, `.betterleaksignore` |
 | exception | A row of CONTRIBUTING.md's Exceptions table that excuses one path from one rule, with its reason. | waiver (for this), suppression row | `ExceptionRow` |
 | waiver | Claude's recorded reason that a change needs no test (a test waiver) or no doc update (a doc waiver), valid until the file changes. | untested note | `untested.py` |
-| recorded reason | Any sanctioned departure from a rule: an override, an exception, an opt-out, a waiver, an accepted finding, a baseline, a `shortcut:` note or a ruling. | escape hatch | |
+| recorded reason | Any sanctioned departure from a rule: an override, an exception, an opt-out, a scanner ignore, a waiver, an accepted finding, a baseline, a `shortcut:` note or a ruling. | escape hatch | |
 | remembered result | A check's or review's result kept so it isn't run again while what it judged is unchanged. | cache (alone), evidence | |
 | glossary | A project's terms, each with its meaning, the words to avoid for it and the code names that realize it. | dictionary | `area_docs.glossary` |
 | docs map | Code paths and the docs that must change with them. | | `docs_map` |
@@ -193,6 +194,7 @@ Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wron
 | override | the answers | a principle's demand | the user | the user changes it |
 | exception | CONTRIBUTING.md's Exceptions table | one path from one rule | Claude, judged by review | its path or rule no longer exists |
 | opt-out | the code | one place from one rule | an exception naming it | its rule stops firing |
+| scanner ignore | `osv-scanner.toml` beside its lockfile, `.betterleaksignore` | one vulnerability or secret finding | Claude, with a reason and a review date | its review date passes |
 | test waiver, doc waiver | `.claude/alpha/state/` | a change from needing a test or a doc | Claude, judged by review | the file changes or reaches main |
 | accepted finding | the review note | one finding | Claude by an `Accepts:` trailer the follow-up review upholds; on a risk path only the user | never |
 | baseline | `.claude/alpha/baselines/` | legacy findings | the adoption | each count falls |
