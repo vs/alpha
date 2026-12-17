@@ -1,0 +1,107 @@
+==> 01 $ alpha status <tmp>/project (exit 0) <==
+stdout:
+installed
+stderr:
+
+==> 02 $ alpha update <tmp>/project --dry-run (exit 0) <==
+stdout:
+alpha update: nothing to change
+stderr:
+
+==> 03 $ alpha update <tmp>/project --dry-run (exit 0) <==
+stdout:
+alpha update: 3 files to change
+  change    CLAUDE.md
+  change    CONTRIBUTING.md
+  change    docs/alpha/principles.toml
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -97,7 +97,7 @@
+ 
+ ## Commits
+ 
+-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: ml, or another area it touches, enforced by the commit-msg hook.
++Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: ml, docs, or another area it touches, enforced by the commit-msg hook.
+ 
+ ## Docs
+ 
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -64,7 +64,7 @@
+ Conventional commits: `type(scope): description`.
+ 
+ - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
+-- Scopes: `ml`, or another area the commit touches
++- Scopes: `ml`, `docs`, or another area the commit touches
+ - The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
+ - Body lines wrap at 72 characters.
+ 
+--- a/docs/alpha/principles.toml
++++ b/docs/alpha/principles.toml
+@@ -21,7 +21,7 @@
+ [git]
+ convention = "conventional"
+ types = ["feat", "fix", "docs", "style", "refactor", "test", "build", "chore", "perf", "ci", "revert"]
+-scopes = ["ml"]
++scopes = ["ml", "docs"]
+ branching = "trunk"
+ 
+ [docs_map]
+stderr:
+
+==> 04 $ alpha update <tmp>/project (exit 0) <==
+stdout:
+alpha update: 3 files to change
+  change    CLAUDE.md
+  change    CONTRIBUTING.md
+  change    docs/alpha/principles.toml
+Next: "alpha commit <tmp>/project --body '<why>'" commits these files in one commit and records this render as the base of the next update; don't commit them by hand.
+stderr:
+
+==> 05 $ alpha commit <tmp>/project --body pin (exit 0) <==
+stdout:
+Committed 1 commits in <tmp>/project:
+<hash> chore: Update alpha's files
+stderr:
+
+==> 06 $ alpha update <tmp>/clone --dry-run (exit 0) <==
+stdout:
+alpha update: 0 files to change
+New components: ml. Then run: alpha bootstrap <tmp>/clone --component ml
+stderr:
+
+==> 07 $ alpha session-start <tmp>/project (exit 0) <==
+stdout:
+stderr:
+
+==> 08 $ alpha update-branch <tmp>/project (exit 0) <==
+stdout:
+here
+stderr:
+
+==> 09 $ alpha plan check <tmp>/project/docs/alpha/features/<date>-pin (exit 0) <==
+stdout:
+ok: every path, task reference and commit subject in the plan checks out
+stderr:
+
+==> 10 $ alpha uninstall <tmp>/project (exit 0) <==
+stdout:
+removed alpha's hook entries from .claude/settings.json
+unset core.hooksPath (.claude/alpha/githooks)
+stderr:
+
+==> 11 $ alpha hooks on <tmp>/project (exit 0) <==
+stdout:
+put alpha's hook entries back into .claude/settings.json
+set core.hooksPath to .claude/alpha/githooks
+stderr:
+
+==> 12 $ alpha purge <tmp>/project (exit 0) <==
+stdout:
+Committed 1 commits in <tmp>/project:
+<hash> chore: Remove alpha
+removed alpha's hook entries from .claude/settings.json
+unset core.hooksPath (.claude/alpha/githooks)
+These repository checks ran alpha's scripts and are gone: drift, review-dates.
+stderr:
+

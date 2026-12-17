@@ -4,17 +4,26 @@ alpha shows up as a diff of a file under tests/fixtures/golden/."""
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
-from helpers import PLUGIN_ROOT, SCENARIOS, generated_repo, git
+from helpers import (
+    PLUGIN_ROOT,
+    SCENARIOS,
+    adoption_answers,
+    existing_repo,
+    generated_repo,
+    git,
+    run_cli,
+)
 
 GOLDEN = PLUGIN_ROOT / "tests" / "fixtures" / "golden"
 KIT_VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())[
     "version"
 ]
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-HASH = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
+HASH = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 RERECORD = "; if the change is intended, rerun with ALPHA_GOLDEN=record"
 HEADER = re.compile(r"^==> (.+) <==\n", re.MULTILINE)
 
@@ -68,12 +77,12 @@ def check_pin(name: str, entries: dict[str, str]) -> None:
 
 def test_F4_normalize_keeps_what_isnt_volatile(tmp_path: Path):
     text = (
-        f"made 2026-10-19 by {KIT_VERSION} at 1a2b3c4 in {tmp_path}/x.py\n"
-        "colour #0b5fff, deadline R12\n"
+        f"made 2026-10-19 by {KIT_VERSION} at 1a2b3c4 and 4486364 in {tmp_path}/x.py\n"
+        "colour #0b5fff, deadline R12, defaced\n"
     )
     assert normalize(text, tmp_path) == (
-        "made <date> by <kit-version> at <hash> in <tmp>/x.py\n"
-        "colour #0b5fff, deadline R12\n"
+        "made <date> by <kit-version> at <hash> and <hash> in <tmp>/x.py\n"
+        "colour #0b5fff, deadline R12, defaced\n"
     )
 
 
@@ -112,3 +121,66 @@ def test_F4_generated_files_match_their_pins(
             if not path.startswith(ALPHAS_OWN)
         },
     )
+
+
+PLAN = """# Pin: plan
+
+## Task 1: Add a note
+
+`docs: Add a note`
+
+- Files: create `NOTE.md`.
+
+## Task 2: Extend the note
+
+`docs: Extend the note`
+
+- Files: change `NOTE.md`.
+"""
+
+
+def _run(entries: dict[str, str], root: Path, *args: str) -> None:
+    done = run_cli(*args)
+    key = f"{len(entries) + 1:02} $ alpha {' '.join(args)} (exit {done.returncode})"
+    out = f"stdout:\n{done.stdout}stderr:\n{done.stderr}"
+    entries[normalize(key, root)] = normalize(out, root)
+
+
+@pytest.mark.parametrize("scenario", sorted(p.stem for p in SCENARIOS.glob("*.json")))
+def test_F4_commands_match_their_pins(tmp_path: Path, scenario: str, git_env: None):
+    project = generated_repo(tmp_path / "project", scenario)
+    entries: dict[str, str] = {}
+    _run(entries, tmp_path, "status", str(project))
+    _run(entries, tmp_path, "update", str(project), "--dry-run")
+    answers = project / ".claude" / "alpha" / "project.json"
+    data = json.loads(answers.read_text())
+    data["git"]["scopes"].append("docs")
+    answers.write_text(json.dumps(data, indent=2))
+    _run(entries, tmp_path, "update", str(project), "--dry-run")
+    _run(entries, tmp_path, "update", str(project))
+    _run(entries, tmp_path, "commit", str(project), "--body", "pin")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(project), str(clone))
+    _run(entries, tmp_path, "update", str(clone), "--dry-run")
+    _run(entries, tmp_path, "session-start", str(project))
+    _run(entries, tmp_path, "update-branch", str(project))
+    folder = project / "docs" / "alpha" / "features" / "2026-10-19-pin"
+    folder.mkdir(parents=True)
+    (folder / "plan.md").write_text(PLAN)
+    _run(entries, tmp_path, "plan", "check", str(folder))
+    shutil.rmtree(folder)
+    _run(entries, tmp_path, "uninstall", str(project))
+    _run(entries, tmp_path, "hooks", "on", str(project))
+    _run(entries, tmp_path, "purge", str(project))
+    check_pin(f"{scenario}/commands", entries)
+
+
+def test_F4_adoption_commands_match_their_pin(tmp_path: Path, git_env: None):
+    repo = existing_repo(tmp_path / "legacy")
+    adoption_answers(repo)
+    entries: dict[str, str] = {}
+    _run(entries, tmp_path, "adopt", "survey", str(repo))
+    _run(entries, tmp_path, "apply", str(repo), "--dry-run")
+    _run(entries, tmp_path, "apply", str(repo))
+    _run(entries, tmp_path, "commit", str(repo))
+    check_pin("adoption/commands", entries)
