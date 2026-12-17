@@ -114,6 +114,152 @@ Each rule holds everywhere alpha acts. The tables and requirements below don't r
 
 ## Families
 
+Each table lists every case of its kind; a case not in its table doesn't exist.
+
+### Folder states
+
+| State | When | install does |
+|---|---|---|
+| `empty` | Nothing but `.DS_Store` and `.claude/settings.local.json`, in a plain folder, a repo with no commits, or a folder inside another repo | Sets up a new project on `main` |
+| `interview` | Answers saved, nothing installed | Resumes the interview at the first area not done |
+| `existing` | A repo with commits, a clean tree, HEAD on a branch, nothing installed | Adopts it on `chore/adopt-alpha` |
+| `adopting` | `chore/adopt-alpha` exists and isn't checked out | Says to switch to it |
+| `uncommitted` | Files but no commit, a dirty tree, or a detached HEAD | Refuses, saying to commit or switch to a branch |
+| `not-a-repo` | Files but no git repository | Refuses, saying to run `git init` and commit |
+| `old-kit` | Set up by an alpha before 1.0 | Refuses, naming the steps by hand |
+| `older-kit` | Set up by alpha 2.x | Migrates it to 3.0 by `/alpha:update` |
+| `hooks-off` | Installed, wiring not in place (a fresh clone too) | Switches the hooks on, asking nothing |
+| `installed` | Installed, hooks on | Carries out the next compliance step, or points to `/alpha:update` |
+
+### Areas
+
+| Area | Kind | Settles |
+|---|---|---|
+| identity, components, testing, documentation, build, security, dependencies, releases, git, agent workflow | install | what is written at install |
+| requirements, architecture (with the glossary), errors, design language, ui, accessibility, observability, data, performance, auth | product | the principles whose `settled_by` names it |
+
+### Files by owner
+
+| Files | Owner | A sync |
+|---|---|---|
+| `.claude/alpha/hooks/`, `checks/`, `githooks/`, alpha's agents and skills under `.claude/` | alpha | replaces; deletes one the kit retired |
+| alpha's hook entries and permissions in `.claude/settings.json` | alpha | replaces those entries, keeps the user's |
+| `CLAUDE.md`, `README.md`, `LICENSE`, `CONTRIBUTING.md`, `docs/alpha/*.md`, `docs/alpha/principles.toml`, `mise.toml`, tool configs, CI workflows, component scaffolding | shared | merges three ways; a conflict is a proposal |
+| `.gitignore` | shared | merges by lines |
+| the answers files under `.claude/alpha/` | alpha's record, written only through `alpha answers write` and the commands | |
+| everything else, and a path the repo had before adoption that alpha would own | the user | never writes; proposes for the second |
+
+A merge's outcome per file is one of: `new`, `change`, `merge` (the user's edits kept), `conflict` (a proposal), `deleted` (retired by the kit), `stale` (no longer rendered: the user deletes it), `skipped` (the user deleted it).
+
+### Checks
+
+| Check | Scope | Runs |
+|---|---|---|
+| format, lint (with the complexity measures) | component | on each edit of its files, in CI |
+| type check, structure | component | at a session's stop, in CI |
+| test suite | component | before main (remembered pass), in CI |
+| diff coverage | component, when the testing answers gate it | in CI on a pull request, `mise run coverage:diff` locally |
+| secrets | repository | at stop on added lines, in CI over the tree |
+| spelling, Markdown, links, agent config, consistency, review dates | repository | at stop when a changed file matches, in CI |
+| duplication, dead code | repository | in CI |
+| actions, vulnerabilities, toolchain and registry freshness, online links | repository | in CI, weekly |
+| immutable migrations, SQL lint | repository, once data is settled with migration paths | at stop, in CI |
+| palette | repository, once the design language enforces one | in CI |
+| commit message | git hook | on each commit |
+
+Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wrong and how to fix it>` and exits 1 on any finding.
+
+### Hooks
+
+| Event | Hook | Job |
+|---|---|---|
+| SessionStart | session start | records the session's start; says where the docs, exceptions and overrides are and the code-writing principles; warns when the wiring or the principles file is broken |
+| SessionStart (plugin) | plugin session start | asks before updating a project behind the plugin |
+| PreToolUse Bash | command guard, shell record | refuses what Rule 10 names and the merge gate's misses; notes the files before the command; moves the heartbeat |
+| PreToolUse Edit, Write | file guard | refuses writes to protected paths, the wiring and alpha's files, an opt-out without its exception, and a subagent's edit of Claude Code's settings |
+| PreToolUse AskUserQuestion, Stop | names check | refuses a question, or asks Claude to follow up a message, that names an id without its name |
+| PostToolUse Edit, Write | post-edit | formats and lints the file, records it for the session |
+| PostToolUse Bash | shell record | records the files the command changed for the session |
+| Stop, SubagentStop | stop checks | runs the stop checks on the session's or subagent's own files, blocking at most three times |
+| SubagentStop of a reviewer | review record | records the review note |
+| SubagentStart, StopFailure | build record | records a build's running agents and an orchestrator's API failure |
+| UserPromptSubmit | accept | marks a risk-path finding accepted on the user's exact `accept F-<id>` |
+| commit-msg (git) | commit message | refuses a message that breaks the convention |
+
+### Recorded reasons
+
+| Reason | Kept in | Excuses | Granted by | Lapses when |
+|---|---|---|---|---|
+| override | the answers | a principle's demand | the user | the user changes it |
+| exception | CONTRIBUTING.md's Exceptions table | one path from one rule | Claude, judged by review | its path or rule no longer exists |
+| opt-out | the code | one place from one rule | an exception naming it | its rule stops firing |
+| test waiver, doc waiver | `.claude/alpha/state/` | a change from needing a test or a doc | Claude, judged by review | the file changes or reaches main |
+| accepted finding | the review note | one finding | Claude by an `Accepts:` trailer the follow-up review upholds; on a risk path only the user | never |
+| baseline | `.claude/alpha/baselines/` | legacy findings | the adoption | each count falls |
+| `shortcut:` note | the code | a deliberate limit, never a principle | Claude, judged by review | the expected load crosses its limit |
+| ruling | the ledger, then the build log | a build's departure from its plan | Claude; the user for product and principle | never |
+
+### Remembered results
+
+| Result | Kept in | Judged | Void when |
+|---|---|---|---|
+| review note | `refs/notes/alpha-review` | a tree | never; a newer tree needs its own |
+| test pass | `.claude/alpha/state/` | a component's files and commands | either changes |
+| component check pass | `.claude/alpha/state/` | a component's files and commands | either changes |
+| repository check result | `.claude/alpha/state/` | the tree and the command | either changes |
+| proof | `.claude/alpha/state/proofs.json` | a recipe | the recipe changes |
+| render base | `refs/alpha/rendered`, `refs/notes/alpha-rendered` | the render | the next committed sync |
+| brief | `<git common dir>/alpha/briefs.json` | a tree and its parts | the tree is reviewed |
+
+### Build states and stops
+
+| State | When |
+|---|---|
+| `live` | an agent's shell command, a commit, an edit, a ledger line or the heartbeat moved in the last 20 minutes |
+| `stopped` | none moved for 20 minutes, with a task left: autopilot resumes it without asking |
+| `interrupted` | the last `Build:` line says so: an API failure, a hand-back, or run needs not yet met |
+| done | every task complete or blocked |
+
+A build stops for: an irreversible or destructive action, a security-sensitive action, a side effect outside the checkout, a plan broken beyond guessing, a run need not met, a denied action, a task blocked after five fix rounds (with the tasks that consume it), and disk under the 10 GiB floor until its scratch is cleaned.
+
+### Ledger lines
+
+Every line after the first `# Ledger: <plan path>` is written by `alpha build record`, which stamps the UTC time, numbers rulings and refuses a line of no known form.
+
+| Line | Form |
+|---|---|
+| task done | `Task <N> (<name>): complete (commits <a>..<b>, tests: <command> → <result>)` |
+| ruling | `Task <N> (<name>): Ruling <k> (<name>) [<product, principle or build> <none, low, medium or high>]: <what> — <why> — <cost if wrong>` |
+| delta | `Task <N> (<name>): Delta: <spec or plan> <anchor>: "<before>" -> "<after>"` |
+| question | `Q<n> (<name>): <task>: <confirmation, deviation, decision or principle>: <question> — provisional: <what was built> — affects: <tasks> — covers: <rulings>`, amended by `Q<n> amended:`, closed by `Q<n>: answered` |
+| blocked, denied, paused | `Task <N> (<name>): blocked — <why>`, `… denied — <tool and target> — <reason>`, `… paused — <branch>` |
+| orchestrator fix | `Task <N> (<name>): orchestrator fix <commit> — <why>` |
+| pre-flight | `Pre-flight: Task <M> consumes Task <N>'s <name>: match` or `mismatch — <how>` |
+| checkpoint | `Checkpoint after Task <N>: review — <findings> — recorded` or `not recorded`, `… fixed <id> — <test>`, `Checkpoint review after Task <N>: complete — …` |
+| final review | `Final: fixed <id> — <test>` |
+| build state | `Build: interrupted — <why>`, `Build: resumed` |
+| run need | `Run need: added <rule> to <file>` |
+
+### Branches and worktrees
+
+| Kind | Name |
+|---|---|
+| task branch | `<conventional type>/<two to four words>`; a full-track task's is its folder's name without the date |
+| update branch | `chore/update-alpha`, from main |
+| adoption branch | `chore/adopt-alpha` |
+| build worktree | `.claude/worktrees/<branch name without its type>` |
+| side-by-side worktree | `.claude/worktrees/<name>-<part>` |
+| check tree | `<git dir>/alpha/tmp/<task folder name>/<role>` |
+
+### Stored data
+
+| Where | What |
+|---|---|
+| committed | the answers, `docs/alpha/`, the root docs, `mise.toml`, tool configs, CI, `.gitignore`, `.claude/settings.json`, alpha's own files, baselines, component scaffolding |
+| local git, never pushed | render bases, review notes, `core.hooksPath` |
+| gitignored, per clone | `.claude/alpha/state/` (proofs, waivers, saved wiring, proposals, stop counters and remembered results, session records), ledgers and the heartbeat under `.claude/alpha/notes/`, `<git common dir>/alpha/` (briefs and locks), scratch |
+| outside the project | the kit, the user layer |
+
 ## Requirements
 
 ## Commands
