@@ -47,6 +47,10 @@ def _change_rows() -> list[list[str]]:
 
 def test_F2_change_list_accounts_for_every_old_id():
     old_ids = set(OLD_ID.findall(SPEC.read_text("utf-8")))
+    assert len(old_ids) == 70, (
+        "docs/specification.md no longer holds the 2.14.1 specification's 70 ids: "
+        "read it with git show a5393a7:docs/specification.md instead"
+    )
     new_spec = (OVERHAUL / "new-specification.md").read_text("utf-8")
     requirements = set(re.findall(r"^\| (R\d+) \(", new_spec, re.MULTILINE))
     rules = set(re.findall(r"^(\d+)\. \*\*", new_spec, re.MULTILINE))
