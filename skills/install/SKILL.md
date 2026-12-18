@@ -24,7 +24,6 @@ Folder argument: `$ARGUMENTS`
 | `installed` | alpha is installed with its hooks on. When the detail names the adoption plan's next step, carry it out as `adopt.md`'s "The plan" says. When it says the plan can't be read, show the user the reason it gives, which names the fix, and stop. Otherwise tell the user it's installed, and that `/alpha:update` with no request brings it to a newer alpha, and with one changes a component or a setup answer or settles a product area. |
 | `adopting` | Show the detail: the branch `chore/adopt-alpha` exists, so switch to it and run `/alpha:install` again. Stop. |
 | `uncommitted`, `not-a-repo`, `missing` | Show the detail, which says what to do first (commit, stash, switch to a branch, `git init`, create the folder), and stop. |
-| `old-kit` | An alpha before 1.0 set it up. Show the detail and point to the by-hand steps in the "Upgrading a project an alpha before 1.0 set up" section of alpha's `docs/specification.md`; don't change anything. Stop. |
 
 ## Rules for every path
 

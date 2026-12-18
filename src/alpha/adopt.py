@@ -21,7 +21,7 @@ from alpha.answers import (
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import RecipeBook, matches
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
@@ -46,12 +46,6 @@ def _refuse_alpha(target: Path) -> None:
     top = read_project_json(target)
     if top is None:
         return
-    if "manifest" in top and "installed" not in top:
-        raise AdoptError(
-            f"An older alpha set {target} up (its {PROJECT_JSON} has a manifest). "
-            "This alpha doesn't upgrade it on its own: follow "
-            f"{OLD_KIT_STEPS}."
-        )
     if "installed" in top:
         raise AdoptError(
             f"alpha is already installed in {target}. Change it with /alpha:update "

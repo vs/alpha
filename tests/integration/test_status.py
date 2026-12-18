@@ -62,7 +62,7 @@ def test_R1_2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
     data = json.loads(path.read_text())
     data["manifest"] = {"kit_version": "0.8.0"}
     path.write_text(json.dumps(data))
-    assert name(old) == "old-kit"
+    assert name(old) == "interview"
     out = run_cli("status", str(loose))
     assert out.returncode == 0
     assert out.stdout.startswith("not-a-repo: run git init")

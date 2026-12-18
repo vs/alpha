@@ -48,7 +48,7 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.principles import workspace_members
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
@@ -104,12 +104,6 @@ def _project_json(target: Path) -> dict[str, Any]:
         raise GenerateError(
             f"{target} has no alpha answers ({PROJECT_JSON}). Run /alpha:install "
             "there first."
-        )
-    if "manifest" in top and "installed" not in top:
-        raise GenerateError(
-            f"An older alpha set {target} up (its {PROJECT_JSON} has a manifest). "
-            "This alpha doesn't upgrade it on its own: follow "
-            f"{OLD_KIT_STEPS}, then run alpha apply."
         )
     return top
 

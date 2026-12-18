@@ -377,13 +377,6 @@ def test_a_decisions_list_is_refused(tmp_path: Path):
         check(tmp_path, d)
 
 
-def test_a_pre_1_0_manifest_points_to_the_by_hand_steps(tmp_path: Path):
-    d = valid()
-    d["manifest"] = {"kit_version": "0.8.0"}
-    with pytest.raises(AnswersError, match=r"manifest: is from an alpha before 1\.0"):
-        check(tmp_path, d)
-
-
 def test_missing_field_names_path(tmp_path: Path):
     d = valid()
     del d["requirements"]["items"][1]["acceptance"]

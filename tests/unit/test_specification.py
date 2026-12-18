@@ -1,12 +1,11 @@
-"""The spec's Requirements table names tests that exist, and the sections
-alpha's messages point to are there."""
+"""The spec's Requirements table names tests that exist, and the overhaul's
+change list accounts for every id of the old spec."""
 
 import re
 
 from helpers import NEEDS_APPROVAL, change_rows
 
 from alpha.cli import PLUGIN_ROOT
-from alpha.project_json import UPGRADE_SECTION
 
 SPEC = PLUGIN_ROOT / "docs" / "specification.md"
 ROW = re.compile(r"^\| (R\d+\.\d+) \|(.*)$", re.MULTILINE)
@@ -31,11 +30,6 @@ def test_each_requirement_names_tests_that_exist():
             elif not re.search(rf"^def {name}\(", file.read_text("utf-8"), re.M):
                 problems.append(f"{rid}: {path} has no {name}")
     assert problems == []
-
-
-def test_the_old_kit_messages_point_to_a_section_the_spec_has():
-    headings = re.findall(r"^#+ (.+)$", SPEC.read_text("utf-8"), re.MULTILINE)
-    assert UPGRADE_SECTION in headings
 
 
 OVERHAUL = PLUGIN_ROOT / "docs" / "alpha" / "features" / "2026-12-17-alpha-overhaul"

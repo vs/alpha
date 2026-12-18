@@ -53,7 +53,6 @@ STATES = [
     "uncommitted",
     "not-a-repo",
     "missing",
-    "old-kit",
 ]
 
 

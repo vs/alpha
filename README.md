@@ -174,8 +174,7 @@ uv run pytest -m slow   # real projects; needs pnpm, mise, cargo, network
 ```
 
 [docs/specification.md](docs/specification.md) describes what alpha does in
-full. It also explains how to upgrade a project that an alpha before 1.0 set
-up.
+full.
 
 ## Setup, test and run
 

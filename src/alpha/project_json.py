@@ -7,10 +7,6 @@ from typing import Any, cast
 from alpha.validate import AnswersError
 
 PROJECT_JSON = ".claude/alpha/project.json"
-UPGRADE_SECTION = "Upgrading a project an alpha before 1.0 set up"
-OLD_KIT_STEPS = (
-    f"the by-hand steps in alpha's docs/specification.md ({UPGRADE_SECTION})"
-)
 
 
 def read_project_json(target: Path) -> dict[str, Any] | None:

@@ -158,9 +158,6 @@ def test_survey_refusals(tmp_path: Path):
         survey(root / "sub", SOURCE)
     project = root / ".claude/alpha/project.json"
     project.parent.mkdir(parents=True)
-    project.write_text(json.dumps({"manifest": {}}))
-    with pytest.raises(AdoptError, match="An older alpha .* by-hand steps"):
-        survey(root, SOURCE)
     project.write_text(json.dumps({"installed": {}}))
     with pytest.raises(AdoptError, match="/alpha:update"):
         survey(root, SOURCE)
