@@ -1,6 +1,7 @@
 """Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
 rows and the opt-outs in the code, "Enforced by" claims, the docs map, the
-`docs/...` paths files cite, and the glossary's avoided words and code names.
+`docs/...` paths files cite, the glossary's avoided words and code names, and
+the requirement ids cited and tested.
 
 Usage, from the repo root: consistency.py
 Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
@@ -15,6 +16,7 @@ excuses (its path and `consistency/<rule>`) isn't printed.
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import os
 import re
@@ -51,8 +53,12 @@ CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 TEMPLATED = "<{*$"
 EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
-GLOSSARY = "| Term | Meaning | Avoid |"
+GLOSSARY = ["Term", "Meaning", "Avoid"]
 CHANGELOG = "CHANGELOG.md"
+REQUIREMENT = re.compile(r"R(\d+) \(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)")
+CITED_ID = re.compile(r"\bR\d+(?:\.\d+)?\b")
+TEST_OF = re.compile(r"test_R(\d+)_")
+NOT_TESTED_YET = ("planned: stage", "Checked by: review")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PROSE_WORD = re.compile(r"[a-z0-9]+")
@@ -91,6 +97,7 @@ LEXERS = {
         None,
     ),
 }
+READABLE = (*MARKDOWN, ".py", *LEXERS)
 
 
 class Finding(NamedTuple):
@@ -116,6 +123,17 @@ class Term(NamedTuple):
     term: str
     avoid: tuple[str, ...]
     code: tuple[str, ...]
+    file: str
+    line: int
+
+
+class Requirement(NamedTuple):
+    """A requirement row (`| R<n> (<name>) |`): its number, its name and its
+    Test cell, at its line."""
+
+    number: int
+    name: str
+    test_cell: str
     file: str
     line: int
 
@@ -639,36 +657,62 @@ def citations(project: Project) -> list[Finding]:
     ]
 
 
+def table_rows(project: Project) -> Iterator[tuple[str, int, list[str], list[str]]]:
+    """The body rows of the Markdown tables outside fenced blocks, in the
+    files that aren't records: each row's file and line, its table's header
+    cells and its own cells."""
+    for rel in project.tracked:
+        if not rel.endswith(MARKDOWN) or not project.scanned(rel) or is_record(rel):
+            continue
+        header: list[str] = []
+        for n, line in markdown_lines(project.text(rel) or ""):
+            if not line.startswith("|"):
+                header = []
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if not header:
+                header = cells
+            elif line.strip("|-: "):
+                yield rel, n, header, cells
+
+
 def glossary(project: Project) -> list[Term]:
     """The rows of every glossary table (a Markdown table whose header starts
     `| Term | Meaning | Avoid |`) in the files the glossary rules read."""
     terms: list[Term] = []
-    for rel in project.tracked:
-        if not rel.endswith(MARKDOWN) or not project.scanned(rel) or is_record(rel):
-            continue
-        text = project.text(rel) or ""
-        if GLOSSARY not in text:
-            continue
-        inside = False
-        for n, line in markdown_lines(text):
-            if line.startswith(GLOSSARY):
-                inside = True
-            elif not line.startswith("|"):
-                inside = False
-            elif inside and line.strip("|-: "):
-                cells = [c.strip() for c in line.strip().strip("|").split("|")]
-                term, _, avoid, code = (cells + [""] * 3)[:4]
-                words = tuple(w.strip() for w in avoid.split(",") if w.strip())
-                names = tuple(m[2] for m in CODE_SPAN.finditer(code))
-                terms.append(Term(term, words, names, rel, n))
+    for rel, n, header, cells in table_rows(project):
+        if header[:3] == GLOSSARY:
+            term, _, avoid, code = (cells + [""] * 3)[:4]
+            words = tuple(w.strip() for w in avoid.split(",") if w.strip())
+            names = tuple(m[2] for m in CODE_SPAN.finditer(code))
+            terms.append(Term(term, words, names, rel, n))
     return terms
 
 
-def _python(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
+def requirements(project: Project) -> dict[int, Requirement]:
+    """The requirement rows, by number, of the tables with a `Test` column in
+    the files the id rules read: a row whose first cell is `R<n> (<name>)`,
+    the name two or three kebab-case words. The first row of a number wins."""
+    found: dict[int, Requirement] = {}
+    for rel, n, header, cells in table_rows(project):
+        row = REQUIREMENT.fullmatch(cells[0])
+        if row and "Test" in header:
+            test_cell = (cells + [""] * len(header))[header.index("Test")]
+            found.setdefault(
+                int(row[1]), Requirement(int(row[1]), row[2], test_cell, rel, n)
+            )
+    return found
+
+
+@functools.cache
+def _python(
+    text: str,
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, str], ...]]:
     """Python's prose (its comments, and the strings that are a statement of
     their own: docstrings) and the names it defines (`def`, `class`, a
     module-level `UPPER_CASE` assignment), read by the tokenizer so a string
-    stays a string. A file that stops tokenizing keeps what came before."""
+    stays a string. A file that stops tokenizing keeps what came before.
+    Cached, as each rule that reads prose and names reads every file."""
     prose: list[tuple[int, str]] = []
     names: list[tuple[int, str]] = []
     last: tokenize.TokenInfo | None = None
@@ -690,7 +734,7 @@ def _python(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
                 if assigned:
                     names.append((tok.start[0], assigned[0]))
             last = tok
-    return prose, names
+    return tuple(prose), tuple(names)
 
 
 def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
@@ -699,7 +743,7 @@ def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
     TypeScript, Rust and TOML. Other files have none."""
     suffix = Path(path).suffix
     if suffix == ".py":
-        return _python(text)[0]
+        return list(_python(text)[0])
     if suffix in MARKDOWN:
         return [
             (n, LINK_TARGET.sub("]", CODE_SPAN.sub("", line)))
@@ -722,7 +766,7 @@ def defined_names(path: str, text: str) -> list[tuple[int, str]]:
     and string literals are blanked first."""
     suffix = Path(path).suffix
     if suffix == ".py":
-        return _python(text)[1]
+        return list(_python(text)[1])
     lexer, defines = LEXERS.get(suffix, (None, None))
     if lexer is None or defines is None:
         return []
@@ -801,7 +845,6 @@ def vocabulary(project: Project) -> list[Finding]:
             )
             findings.append(Finding(rel, n, "avoided-term", message))
 
-    readable = (*MARKDOWN, ".py", *LEXERS)
     for rel in project.tracked:
         if not project.scanned(rel) or is_record(rel):
             continue
@@ -811,7 +854,7 @@ def vocabulary(project: Project) -> list[Finding]:
             if path not in seen:
                 seen.add(path)
                 read(path, 1, _name_words(part), part)
-        text = project.text(rel) if rel.endswith(readable) else None
+        text = project.text(rel) if rel.endswith(READABLE) else None
         for n, line in prose_lines(rel, text) if text else ():
             row = rows.get((rel, n))
             if row:
@@ -854,6 +897,65 @@ def vocabulary(project: Project) -> list[Finding]:
                 )
             )
     return findings
+
+
+def requirement_ids(project: Project) -> list[Finding]:
+    """Without named requirements, nothing. With them, `dead-id` for each
+    requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or the
+    `R<n>` of a defined name `test_R<n>_…`) that names no requirement, and
+    `untested-requirement` at each row no test file defines a `test_R<n>_…`
+    for and whose Test cell holds neither `planned: stage` nor `Checked by:
+    review`."""
+    found = requirements(project)
+    if not found:
+        return []
+    where = ", ".join(sorted({r.file for r in found.values()}))
+    components = project.principles.get("components", [])
+    tested: set[int] = set()
+    findings: list[Finding] = []
+    for rel in project.tracked:
+        if not project.scanned(rel) or is_record(rel) or not rel.endswith(READABLE):
+            continue
+        text = project.text(rel) or ""
+        in_tests = any(_common.is_test(rel, c) for c in components)
+        cited = [
+            (n, m[0])
+            for n, line in prose_lines(rel, text)
+            for m in CITED_ID.finditer(line)
+        ]
+        for n, name in defined_names(rel, text):
+            test = TEST_OF.match(name)
+            if test:
+                cited.append((n, f"R{test[1]}"))
+                if in_tests:
+                    tested.add(int(test[1]))
+        for n, cited_id in dict.fromkeys(cited):
+            if "." in cited_id:
+                problem = (
+                    f"`{cited_id}` is a numbered id, and requirement ids are "
+                    "`R<n> (<name>)`: cite the requirement it became by its id"
+                )
+            elif int(cited_id[1:]) not in found:
+                problem = (
+                    f"`{cited_id}` is cited here, but no requirement in {where} "
+                    "has that number: cite one that exists, or add its row"
+                )
+            else:
+                continue
+            findings.append(Finding(rel, n, "dead-id", problem + "."))
+    return findings + [
+        Finding(
+            r.file,
+            r.line,
+            "untested-requirement",
+            f"R{r.number} ({r.name}) has no test: name one `test_R{r.number}_"
+            "<words>` in a test file, or mark its Test cell `planned: stage <n>` "
+            "or `Checked by: review`.",
+        )
+        for r in found.values()
+        if r.number not in tested
+        and not any(mark in r.test_cell for mark in NOT_TESTED_YET)
+    ]
 
 
 def scan(root: Path) -> tuple[list[Finding], list[str]]:
@@ -988,6 +1090,7 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
     findings += claims(project, table, levels, config)
     mapped, notes = docs_map(project)
     findings += mapped + citations(project) + vocabulary(project)
+    findings += requirement_ids(project)
     kept = [
         f
         for f in findings

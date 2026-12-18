@@ -813,16 +813,24 @@ def test_R29_consistency_runs_within_its_budget() -> None:
     assert time.monotonic() - start < 2
 
 
-def glossary(*rows: str) -> str:
-    """A specification whose Concepts table holds `rows`, the first on line 7."""
-    return (
-        "# Spec\n\n## Concepts\n\n"
-        "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
-        + "".join(f"{row}\n" for row in rows)
+def table(header: str, *rows: str) -> str:
+    """A specification whose one table, under `header`, holds `rows`, the
+    first on line 7."""
+    return f"# Spec\n\n## Section\n\n{header}\n|---|---|---|---|\n" + "".join(
+        f"{row}\n" for row in rows
     )
 
 
+def glossary(*rows: str) -> str:
+    return table("| Term | Meaning | Avoid | Code |", *rows)
+
+
+def requirements(*rows: str) -> str:
+    return table("| ID | Requirement | Acceptance check | Test |", *rows)
+
+
 GLOSSARY_ROW = 7
+REQUIREMENT_ROW = 7
 
 
 def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None:
@@ -933,3 +941,110 @@ def test_R29_other_codes_names_and_literals_are_not_read(
     }
     done = consistency(project(tmp_path, files, [], cargo=None))
     assert (done.returncode, done.stdout) == (0, "")
+
+
+KIT = """
+[[components]]
+name = "kit"
+path = "."
+stack = "python"
+source_globs = ["tools/**/*.py"]
+test_globs = ["tests/**/*.py"]
+"""
+FRESH_CLONE = "| R3 (fresh-clone-update) | A clone updates. | Given a clone. | {} |"
+
+
+def id_findings(out: str, rule: str) -> list[str]:
+    """The `file:line` of each finding of `rule`."""
+    return [
+        line.split(": consistency/")[0]
+        for line in findings(out)
+        if f": consistency/{rule}:" in line
+    ]
+
+
+def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("planned: stage 2")),
+        "CLAUDE.md": "# Project\n\nThe pins follow R7 (pin-graph).\n"
+        "A clone updates (R3 (fresh-clone-update)); see R3, not `R5`.\n",
+        "tools/x.py": "# Holds R1.4 and R3.\nx = 1\n",
+        "tests/test_x.py": "def test_R9_x():\n    pass\n\n\n"
+        "def test_R3_x():\n    pass\n",
+        "docs/alpha/features/2026-01-01-x/specification.md": requirements(
+            "| R7 (pin-graph) | Pins. | Given pins. | planned: stage 1 |"
+        )
+        + "R8 and R1.2.\n",
+        "CHANGELOG.md": "- R8 (gone-id) went.\n",
+        "docs/notes.md": "| ID | Note |\n|---|---|\n| R4 (some-note) | Not one. |\n",
+    }
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path, files, [], cargo=None, principles=principles))
+    assert done.returncode == 1
+    assert id_findings(done.stdout, "dead-id") == [
+        "CLAUDE.md:3",
+        "docs/notes.md:3",
+        "tests/test_x.py:1",
+        "tools/x.py:1",
+    ]
+    assert not id_findings(done.stdout, "untested-requirement")
+    [pin] = on_line(done.stdout, "CLAUDE.md:3", "dead-id")
+    assert "`R7`" in pin and "no requirement" in pin
+    [numbered] = on_line(done.stdout, "tools/x.py:1", "dead-id")
+    assert "`R1.4`" in numbered and "R<n> (<name>)" in numbered
+    [test] = on_line(done.stdout, "tests/test_x.py:1", "dead-id")
+    assert "`R9`" in test
+
+
+def test_R29_an_untested_requirement_is_a_finding(
+    tmp_path: Path, git_env: None
+) -> None:
+    untested = {
+        "docs/specification.md": requirements(
+            FRESH_CLONE.format("`integration/test_update.py`")
+        ),
+        "tools/helper.py": "def test_R3_x():\n    pass\n",
+    }
+    principles = PRINCIPLES + KIT
+    root = project(tmp_path / "untested", untested, [], None, principles)
+    done = consistency(root)
+    assert done.returncode == 1
+    [finding] = findings(done.stdout)
+    assert finding.startswith(
+        f"docs/specification.md:{REQUIREMENT_ROW}: consistency/untested-requirement:"
+    )
+    assert "R3 (fresh-clone-update)" in finding and "`test_R3_" in finding
+    assert "planned: stage" in finding and "Checked by: review" in finding
+
+    tested = {**untested, "tests/test_x.py": "def test_R3_x():\n    pass\n"}
+    done = consistency(project(tmp_path / "tested", tested, [], None, principles))
+    assert findings(done.stdout) == []
+
+    spec = requirements(FRESH_CLONE.format("Checked by: review"))
+    reviewed = {**untested, "docs/specification.md": spec}
+    done = consistency(project(tmp_path / "reviewed", reviewed, [], None, principles))
+    assert findings(done.stdout) == []
+
+
+def test_R29_no_named_requirements_no_id_findings(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": requirements(
+            "| R1 | A clone updates. | Given a clone. | `integration/test_update.py` |"
+        ),
+        "CLAUDE.md": "See R9 and R1.4.\n",
+        "tests/test_x.py": "def test_R9_x():\n    pass\n",
+    }
+    root = project(tmp_path, files, [], cargo=None, principles=PRINCIPLES + KIT)
+    assert findings(consistency(root).stdout) == []
+
+
+def test_R29_an_id_inside_a_word_is_not_an_id(tmp_path: Path, git_env: None) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("Checked by: review")),
+        "docs/guide.md": "ER2, R2D2 and r2 aren't ids.\nR2 is.\n",
+        "tests/test_x.py": "def test_ER2_x():\n    pass\n",
+    }
+    root = project(tmp_path, files, [], cargo=None, principles=PRINCIPLES + KIT)
+    assert id_findings(consistency(root).stdout, "dead-id") == ["docs/guide.md:2"]
