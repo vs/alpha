@@ -176,13 +176,18 @@ def _branch_base() -> str:
     base_ref = os.environ.get("GITHUB_BASE_REF")
     if not base_ref:
         return git(PLUGIN_ROOT, "merge-base", "HEAD", "main")
-    if shallow():
-        fetch_from_origin(
-            f"the history of {base_ref} to check this branch's pins",
-            "--unshallow",
-            "origin",
-            f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
-        )
+    fetch_from_origin(
+        f"the history of {base_ref} to check this branch's pins",
+        lambda: (
+            [
+                "--unshallow",
+                "origin",
+                f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
+            ]
+            if shallow()
+            else None
+        ),
+    )
     return f"origin/{base_ref}"
 
 

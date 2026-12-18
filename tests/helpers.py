@@ -85,15 +85,20 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def fetch_from_origin(what: str, *args: str) -> None:
+def fetch_from_origin(what: str, needed: Callable[[], list[str] | None]) -> None:
     """`git fetch <args>` from origin into this checkout, which CI clones at
-    depth 1, failing with git's error and the command to run by hand."""
-    command = ["git", "fetch", "-q", "--no-tags", *args]
+    depth 1, failing with git's error and the command to run by hand.
+    `needed` reads the checkout under the lock and gives the fetch's
+    arguments, or None when it has what it needs."""
     git_dir = PLUGIN_ROOT / git(PLUGIN_ROOT, "rev-parse", "--git-common-dir")
     with (git_dir / "alpha-tests-fetch.lock").open("w") as lock:
         # The test workers share this checkout, and git refuses a fetch while
         # another one updates the shallow file.
         fcntl.flock(lock, fcntl.LOCK_EX)
+        args = needed()
+        if args is None:
+            return
+        command = ["git", "fetch", "-q", "--no-tags", *args]
         fetch = subprocess.run(
             command, cwd=PLUGIN_ROOT, capture_output=True, text=True, timeout=120
         )
@@ -109,12 +114,23 @@ def shallow() -> bool:
 
 
 def history_file(ref: str, path: str) -> str:
-    """The file at `path` in the tag `ref`, which a shallow checkout fetches
-    first."""
-    if shallow():
-        fetch_from_origin(
-            f"the tag {ref}", "--depth=1", "origin", f"refs/tags/{ref}:refs/tags/{ref}"
+    """The file at `path` in the tag `ref`, fetched first when the checkout
+    lacks it: at depth 1 in a shallow checkout, whole in a full one, which a
+    depth-1 fetch would make shallow."""
+    tag = f"refs/tags/{ref}"
+
+    def needed() -> list[str] | None:
+        has_tag = subprocess.run(
+            ["git", "rev-parse", "-q", "--verify", tag],
+            cwd=PLUGIN_ROOT,
+            capture_output=True,
         )
+        if has_tag.returncode == 0:
+            return None
+        depth = ["--depth=1"] if shallow() else []
+        return [*depth, "origin", f"{tag}:{tag}"]
+
+    fetch_from_origin(f"the tag {ref}", needed)
     return git(PLUGIN_ROOT, "show", f"{ref}:{path}")
 
 
