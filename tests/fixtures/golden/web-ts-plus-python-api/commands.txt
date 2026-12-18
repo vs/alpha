@@ -102,6 +102,6 @@ Committed 1 commits in <tmp>/project:
 <hash> chore: Remove alpha
 removed alpha's hook entries from .claude/settings.json
 unset core.hooksPath (.claude/alpha/githooks)
-These repository checks ran alpha's scripts and are gone: drift, migrations, review-dates.
+These repository checks ran alpha's scripts and are gone: consistency, migrations, review-dates.
 stderr:
 

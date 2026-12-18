@@ -691,14 +691,14 @@ def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
     `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
     suppression marker; an empty set for a row about no lint (a tool's
-    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
+    exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
     TypeScript code has three digits or more, so a guideline's `T19` isn't
     one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
     plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
     tokens = [
         t
         for t in [*_LINT_TOKEN.findall(row.check), *plugin]
-        if not t.startswith("drift/")
+        if not t.startswith("consistency/")
     ]
     markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
     return {rule_key(t) for t in [*tokens, *markers]}

@@ -23,9 +23,16 @@ NOT_BASELINED = {
     "format_check": "formatting is fixed once, in one commit, instead of baselined",
 }
 # Repository checks whose tool can name each finding's file and rule (the
-# registry pin's `baseline`, or for drift, alpha's own check, DRIFT_BASELINE
-# in alpha.repo_checks), by the check id the answers use.
-REPO_BASELINED = ("actions", "typos", "markdown", "links", "agent-config", "drift")
+# registry pin's `baseline`, or for consistency, alpha's own check,
+# CONSISTENCY_BASELINE in alpha.repo_checks), by the check id the answers use.
+REPO_BASELINED = (
+    "actions",
+    "typos",
+    "markdown",
+    "links",
+    "agent-config",
+    "consistency",
+)
 REPO_NOT_BASELINED = {
     "secrets": "a secret is rotated, or a false positive goes in .betterleaksignore",
     "vulns": "a known vulnerability gets an osv-scanner.toml exception with a "

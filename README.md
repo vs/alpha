@@ -82,10 +82,10 @@ change was made.
 | When | What is checked |
 |---|---|
 | After every edit | The file is formatted and linted. |
-| When Claude stops | No secret was added. Changed code has tests, or a written reason why it needs none. The docs that cover changed code were updated with it. Each new dependency has a written reason. No database migration was changed after the fact. Each changed component passes its type and structure checks. The docs still match the code: each Exceptions row in `CONTRIBUTING.md` has its file and the opt-out it excuses, each opt-out in the code has a row, and each claim of what enforces a rule, each docs map entry and each `docs/` path a file cites names something that exists (the `drift` check). |
+| When Claude stops | No secret was added. Changed code has tests, or a written reason why it needs none. The docs that cover changed code were updated with it. Each new dependency has a written reason. No database migration was changed after the fact. Each changed component passes its type and structure checks. The docs still match the code: each Exceptions row in `CONTRIBUTING.md` has its file and the opt-out it excuses, each opt-out in the code has a row, and each claim of what enforces a rule, each docs map entry and each `docs/` path a file cites names something that exists (the `consistency` check). |
 | Every commit, by anyone | The commit message follows the project's convention. Git's `commit-msg` hook checks it. |
 | Before main (a push to main, or merging a pull request) | Each changed component runs its full test suite. The principles reviewer reads what changed since its last review, the project rules its principles cite by ID (`(G6, G7)`), and the `shortcut:` notes the change adds. A change over 1,500 diff lines is reviewed in parts, one reviewer each, and counts as reviewed once every part's report is recorded. |
-| In CI | Every component's checks. Secrets, vulnerabilities, typos, Markdown, links, pinned actions, agent config and drift between the docs and the code. How much of the changed lines the tests cover. |
+| In CI | Every component's checks. Secrets, vulnerabilities, typos, Markdown, links, pinned actions, agent config and the consistency of the docs with the code. How much of the changed lines the tests cover. |
 
 The reviewer saves its result as a git note on the code it reviewed. The note
 stays in your local clone. When Claude can show that a finding is wrong, it can

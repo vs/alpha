@@ -2,14 +2,14 @@
 rows and the opt-outs in the code, "Enforced by" claims, the docs map and the
 `docs/...` paths files cite.
 
-Usage, from the repo root: drift.py
+Usage, from the repo root: consistency.py
 Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
 (never those under .claude/, alpha's own), the Exceptions table and
 docs/alpha/principles.toml; in a project with a Cargo.toml, also its lints
 tables, clippy.toml, crate attributes and `clippy-driver -W help`. Writes
-nothing. Prints one `<file>:<line>: drift/<rule>: <message>` per finding,
+nothing. Prints one `<file>:<line>: consistency/<rule>: <message>` per finding,
 then `note:` lines, and exits 1 on a finding. A finding an Exceptions row
-excuses (its path and `drift/<rule>`) isn't printed.
+excuses (its path and `consistency/<rule>`) isn't printed.
 """
 
 from __future__ import annotations
@@ -29,7 +29,9 @@ ALPHA = ".claude/"
 MANIFEST = "Cargo.toml"
 CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
 LINT_LIST_TIMEOUT = 30
-GIT_FIX = "Run drift from the root of a git repository, with git installed."
+GIT_FIX = (
+    "Run the consistency check from the root of a git repository, with git installed."
+)
 LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
 ON = ("warn", "deny", "forbid")
 # Clippy lints that find nothing until clippy.toml lists what they forbid.
@@ -44,7 +46,7 @@ DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
 CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 TEMPLATED = "<{*$"
-EXCUSE = re.compile(r"\bdrift/([\w-]+)")
+EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
 
 
 class Finding(NamedTuple):
@@ -63,8 +65,8 @@ class LintTable(NamedTuple):
     clippy: frozenset[str]
 
 
-class DriftError(Exception):
-    """An input drift can't read; its message says how to fix it."""
+class ConsistencyError(Exception):
+    """An input the consistency check can't read; its message says how to fix it."""
 
 
 def parse_lint_list(text: str) -> LintTable:
@@ -133,7 +135,7 @@ class Project:
     found: dict[str, list[_common.OptOut]]
 
     def scanned(self, rel: str) -> bool:
-        """Whether drift reads the file: not alpha's own, not in a folder the
+        """Whether the check reads the file: not alpha's own, not in a folder the
         answers list as holding no code."""
         return not rel.startswith(ALPHA) and not _common.not_code(rel, self.principles)
 
@@ -179,9 +181,11 @@ def git(
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise DriftError(f"{name} failed in {root}: {e}. {GIT_FIX}") from e
+        raise ConsistencyError(f"{name} failed in {root}: {e}. {GIT_FIX}") from e
     if done.returncode not in ok:
-        raise DriftError(f"{name} failed in {root}: {done.stderr.strip()}. {GIT_FIX}")
+        raise ConsistencyError(
+            f"{name} failed in {root}: {done.stderr.strip()}. {GIT_FIX}"
+        )
     return done.stdout
 
 
@@ -193,15 +197,15 @@ def tracked_files(root: Path) -> list[str]:
 def read_principles(root: Path) -> dict[str, Any]:
     path = root / _common.PRINCIPLES
     if not path.is_file():
-        raise DriftError(
-            f"{_common.PRINCIPLES} is missing, so drift can't tell the project's "
-            "components: run drift from the project's root, or write the file "
-            "with /alpha:update."
+        raise ConsistencyError(
+            f"{_common.PRINCIPLES} is missing, so the consistency check can't "
+            "tell the project's components: run it from the project's root, or "
+            "write the file with /alpha:update."
         )
     try:
         return _common.read_toml(path)
     except (OSError, ValueError) as e:
-        raise DriftError(
+        raise ConsistencyError(
             f"{_common.PRINCIPLES} can't be read ({e}): fix it, or restore it with "
             "/alpha:update."
         ) from e
@@ -232,7 +236,7 @@ def configured_levels(
         try:
             data = _common.read_toml(project.root / rel)
         except (OSError, ValueError) as e:
-            raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+            raise ConsistencyError(f"{rel} can't be read ({e}): fix it.") from e
         workspace: object = data.get("workspace")
         tables: list[object] = [
             data.get("lints"),
@@ -274,7 +278,7 @@ def clippy_config(project: Project) -> dict[str, Any]:
             try:
                 data = _common.read_toml(project.root / rel)
             except (OSError, ValueError) as e:
-                raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+                raise ConsistencyError(f"{rel} can't be read ({e}): fix it.") from e
             config.update({k: v for k, v in data.items() if v})
     return config
 
@@ -289,9 +293,10 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
     setup = next((s for s in setups if s), "")
     how = (
         f"run the Rust component's setup command (`{setup}`), which installs "
-        "clippy, then run drift again"
+        "clippy, then run the consistency check again"
         if setup
-        else "install clippy (`rustup component add clippy`), then run drift again"
+        else "install clippy (`rustup component add clippy`), then run the "
+        "consistency check again"
     )
     try:
         done = subprocess.run(
@@ -314,7 +319,8 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
         manifest,
         1,
         "lint-list",
-        f"{problem}, so drift can't tell which Rust lints are on: {how}.",
+        f"{problem}, so the consistency check can't tell which Rust lints are "
+        f"on: {how}.",
     )
 
 
@@ -707,11 +713,11 @@ def main() -> None:
     _common.check_python(1)
     try:
         findings, notes = scan(Path.cwd())
-    except DriftError as e:
-        print(f"drift: {e}", file=sys.stderr)
+    except ConsistencyError as e:
+        print(f"consistency: {e}", file=sys.stderr)
         sys.exit(1)
     for f in findings:
-        print(f"{f.file}:{f.line}: drift/{f.rule}: {f.message}")
+        print(f"{f.file}:{f.line}: consistency/{f.rule}: {f.message}")
     for note in notes:
         print(f"note: {note}")
     sys.exit(1 if findings else 0)

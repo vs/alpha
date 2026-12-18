@@ -1,0 +1,3 @@
+.betterleaksignore:1: consistency/dead-citation: `docs/research/r/results/a.jsonl.gz` is cited here, but no tracked file or folder is at that path: point the citation at the doc that replaced it, or remove the citation.
+CONTRIBUTING.md:7: consistency/exception-path: the row's path `api/src/cache.py` matches no tracked file: remove the row, or add its code first.
+note: web has no docs mapping: no docs map key matches its source files, so a change to them never asks for a docs update; map them with /alpha:update (`documentation.mappings`).

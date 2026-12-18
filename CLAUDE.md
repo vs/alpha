@@ -4,7 +4,7 @@ alpha is a Claude Code plugin that puts a development process into a project: pr
 
 ## Dev commands
 
-- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, drift, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
+- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, consistency, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
 - `uv run pytest`, `uv run ruff check`, `uv run ruff format`, `uv run pyright`.
 - `bin/alpha status <folder>`: the folder's state, which `/alpha:install` routes on (empty, interview, existing, adopting, uncommitted, not-a-repo, old-kit, hooks-off, installed). `bin/alpha status [<folder>] --run [<slug>]`: how a full-track build is going (tasks, current task and its age, last commit, heartbeat, running agents, scratch folder, open questions, rulings for the user, blocked tasks) and whether it is `live`, `stopped` or `interrupted`.
 - `bin/alpha session-start <folder>`: what the plugin's SessionStart hook prints for a project behind or ahead of the plugin (a `systemMessage` for the user and an `additionalContext` for Claude, as JSON), or nothing. A behind project gets a question before the first request; one whose update waits on `chore/update-alpha` gets that branch named instead.

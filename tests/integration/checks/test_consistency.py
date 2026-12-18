@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).parents[3]
-SCRIPT = REPO / "project-files" / "checks" / "drift.py"
+SCRIPT = REPO / "project-files" / "checks" / "consistency.py"
 # `clippy-driver -W help` of clippy 0.1.100; re-record it when the pinned
 # Rust toolchain moves.
 LINT_LIST = REPO / "tests" / "fixtures" / "clippy-lints.txt"
@@ -97,7 +97,7 @@ def project(
     return root
 
 
-def drift(root: Path) -> subprocess.CompletedProcess[str]:
+def consistency(root: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT)], cwd=root, capture_output=True, text=True
     )
@@ -106,7 +106,9 @@ def drift(root: Path) -> subprocess.CompletedProcess[str]:
 def on_line(out: str, where: str, rule: str) -> list[str]:
     """The output lines of findings of `rule` at `where` (`file:line`)."""
     return [
-        line for line in out.splitlines() if line.startswith(f"{where}: drift/{rule}:")
+        line
+        for line in out.splitlines()
+        if line.startswith(f"{where}: consistency/{rule}:")
     ]
 
 
@@ -123,13 +125,13 @@ def test_R18_1_F1_rows_for_lints_that_are_off_fail(
     stderr_row = f"CONTRIBUTING.md:{FIRST_ROW}"
     exit_row = f"CONTRIBUTING.md:{FIRST_ROW + 1}"
 
-    done = drift(project(tmp_path / "unbacked", {}, ROWS))
+    done = consistency(project(tmp_path / "unbacked", {}, ROWS))
     assert done.returncode == 1
     for row in (stderr_row, exit_row):
         [finding] = on_line(done.stdout, row, "exception-unbacked")
         assert "add the opt-out" in finding and "remove the row" in finding
 
-    backed = drift(
+    backed = consistency(
         project(
             tmp_path / "backed",
             {"mentalc/src/main.rs": EXPECT + MAIN},
@@ -140,7 +142,9 @@ def test_R18_1_F1_rows_for_lints_that_are_off_fail(
     assert not [ln for ln in backed.stdout.splitlines() if ln.startswith(stderr_row)]
     assert on_line(backed.stdout, exit_row, "exception-unbacked")
 
-    off = drift(project(tmp_path / "off", {"mentalc/src/main.rs": EXPECT + MAIN}, ROWS))
+    off = consistency(
+        project(tmp_path / "off", {"mentalc/src/main.rs": EXPECT + MAIN}, ROWS)
+    )
     assert off.returncode == 1
     [finding] = on_line(off.stdout, stderr_row, "lint-off")
     assert "print_stderr" in finding and "[workspace.lints.clippy]" in finding
@@ -155,10 +159,10 @@ def test_R18_2_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
         "mentalc/src/stats.rs": "#[expect(clippy::cast_precision_loss)]\n"
         "fn mean(n: u64) -> f64 {\n    n as f64\n}\n"
     }
-    on = drift(project(tmp_path / "on", stats, rows))
+    on = consistency(project(tmp_path / "on", stats, rows))
     assert (on.returncode, on.stdout) == (0, "")
 
-    off = drift(
+    off = consistency(
         project(
             tmp_path / "off",
             stats,
@@ -171,7 +175,7 @@ def test_R18_2_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
     assert "cast_precision_loss" in finding
 
 
-def test_R18_2_F1_drift_fails_helpfully_without_its_inputs(
+def test_R18_2_F1_consistency_fails_helpfully_without_its_inputs(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git = shutil.which("git")
@@ -181,9 +185,11 @@ def test_R18_2_F1_drift_fails_helpfully_without_its_inputs(
     (only_git / "git").symlink_to(git)
     root = project(tmp_path / "rust", {}, [])
     monkeypatch.setenv("PATH", str(only_git))
-    done = drift(root)
+    done = consistency(root)
     assert done.returncode == 1
-    [finding] = [ln for ln in done.stdout.splitlines() if "drift/lint-list:" in ln]
+    [finding] = [
+        ln for ln in done.stdout.splitlines() if "consistency/lint-list:" in ln
+    ]
     assert "rustup component add clippy" in finding
 
     broken = tmp_path / "broken-clippy"
@@ -194,15 +200,15 @@ def test_R18_2_F1_drift_fails_helpfully_without_its_inputs(
         tmp_path / "broken", {"mentalc/src/main.rs": EXPECT + MAIN}, ROWS[:1]
     )
     monkeypatch.setenv("PATH", f"{broken}{os.pathsep}{only_git}")
-    done = drift(root)
+    done = consistency(root)
     assert done.returncode == 1
     [finding] = done.stdout.splitlines()
-    assert "drift/lint-list:" in finding and "no toolchain" in finding
+    assert "consistency/lint-list:" in finding and "no toolchain" in finding
 
     bare = tmp_path / "bare"
     bare.mkdir()
     subprocess.run([git, "init", "-q"], cwd=bare, check=True)
-    done = drift(bare)
+    done = consistency(bare)
     assert done.returncode == 1
     assert "docs/alpha/principles.toml" in done.stderr
     assert "/alpha:update" in done.stderr
@@ -211,7 +217,7 @@ def test_R18_2_F1_drift_fails_helpfully_without_its_inputs(
     (no_repo / "docs" / "alpha").mkdir(parents=True)
     (no_repo / "docs" / "alpha" / "principles.toml").write_text(PRINCIPLES)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    done = drift(no_repo)
+    done = consistency(no_repo)
     assert done.returncode == 1
     assert "git ls-files" in done.stderr
     assert "from the root of a git repository" in done.stderr
@@ -231,7 +237,7 @@ def test_R18_1_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) 
         "mentalc/build.rs": "fn main() {}\n",
     }
     cargo = LINTS + 'unwrap_used = "warn"\n'
-    done = drift(project(tmp_path, files, rows, cargo=cargo))
+    done = consistency(project(tmp_path, files, rows, cargo=cargo))
     assert done.returncode == 1
     [missing] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "exception-path")
     assert "mentalc/src/cache.rs" in missing
@@ -261,7 +267,7 @@ def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) 
     }
     principles = PRINCIPLES + PYTHON_COMPONENT
 
-    none = drift(project(tmp_path / "none", files, [], principles=principles))
+    none = consistency(project(tmp_path / "none", files, [], principles=principles))
     assert none.returncode == 1
     [finding] = on_line(
         none.stdout, "mentalc/src/backend/api.rs:3", "opt-out-without-row"
@@ -277,7 +283,7 @@ def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) 
     assert "mentalc/src/text.rs" not in none.stdout
     assert "mentalc/src/generated" not in none.stdout
 
-    wrong = drift(
+    wrong = consistency(
         project(
             tmp_path / "wrong",
             files,
@@ -287,7 +293,7 @@ def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) 
     )
     assert on_line(wrong.stdout, "mentalc/src/backend/api.rs:3", "opt-out-without-row")
 
-    right = drift(
+    right = consistency(
         project(
             tmp_path / "right",
             files,
@@ -312,14 +318,14 @@ def test_R18_1_F4_rows_that_name_no_lint_need_only_a_path(
         "`mentalc/tests/report_jobs.rs` | heavy tests run in CI "
         "([T19](docs/guidelines/testing.md#t19))",
         "`mentalc/src/main.rs` | deprecated",
-        "`mentalc/src/main.rs` | `drift/dead-citation`",
+        "`mentalc/src/main.rs` | `consistency/dead-citation`",
     ]
     files = {
         "_typos.toml": '[files]\nextend-exclude = ["docs/research/x/results/"]\n',
         "docs/research/x/results/a.jsonl": "{}\n",
         "mentalc/tests/report_jobs.rs": "#[test]\nfn slow() {}\n",
     }
-    done = drift(project(tmp_path, files, rows))
+    done = consistency(project(tmp_path, files, rows))
     assert (done.returncode, done.stdout) == (0, "")
 
 
@@ -347,7 +353,7 @@ def test_R18_1_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
     }
     principles = PRINCIPLES + PYTHON_COMPONENT
     cargo = LINTS + 'print_stderr = "warn"\nprint_stdout = "warn"\n'
-    done = drift(project(tmp_path / "a", files, rows, cargo, principles))
+    done = consistency(project(tmp_path / "a", files, rows, cargo, principles))
     for n in (FIRST_ROW, FIRST_ROW + 1):
         assert f"CONTRIBUTING.md:{n}:" not in done.stdout
     for n in range(FIRST_ROW + 2, FIRST_ROW + 6):
@@ -361,7 +367,7 @@ def test_R18_1_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
     )
 
     files["pyproject.toml"] = "[tool.ruff]\n"
-    done = drift(project(tmp_path / "b", files, rows[:1], cargo, principles))
+    done = consistency(project(tmp_path / "b", files, rows[:1], cargo, principles))
     assert on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "exception-unbacked")
 
 
@@ -466,8 +472,8 @@ MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "w
             None,
             {},
             "clippy::print_stderr",
-            "CONTRIBUTING.md:7: drift/lint-off: `clippy::print_stderr` is off, so "
-            "the opt-out the row excuses suppresses nothing: this project tracks "
+            "CONTRIBUTING.md:7: consistency/lint-off: `clippy::print_stderr` is off, "
+            "so the opt-out the row excuses suppresses nothing: this project tracks "
             "no Cargo.toml to turn it on in, so remove the opt-out and the row.",
             id="no-manifest",
         ),
@@ -483,7 +489,7 @@ def test_R18_2_F1_which_rust_lints_are_on(
 ) -> None:
     opt_out = {"mentalc/src/x.rs": f"#[expect({lint})]\nfn x() {{}}\n"}
     rows = [f"`mentalc/src/x.rs` | `{lint}`"]
-    done = drift(project(tmp_path, {**opt_out, **files}, rows, cargo))
+    done = consistency(project(tmp_path, {**opt_out, **files}, rows, cargo))
     if off is None:
         assert (done.returncode, done.stdout) == (0, "")
     else:
@@ -491,7 +497,7 @@ def test_R18_2_F1_which_rust_lints_are_on(
         assert off in finding
 
 
-def test_R18_1_F3_drift_reads_only_the_code_it_should(
+def test_R18_1_F3_consistency_reads_only_the_code_it_should(
     tmp_path: Path, git_env: None
 ) -> None:
     root_component = (
@@ -511,7 +517,7 @@ def test_R18_1_F3_drift_reads_only_the_code_it_should(
     root = project(tmp_path, files, rows, principles=PRINCIPLES + root_component)
     (root / "mentalc/src/old.rs").unlink()
     (root / "mentalc/src/new.rs").write_text("fn new() {}\n")
-    done = drift(root)
+    done = consistency(root)
     assert done.returncode == 1
     assert on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW}", "exception-unbacked")
     [old] = on_line(done.stdout, f"CONTRIBUTING.md:{FIRST_ROW + 1}", "exception-path")
@@ -522,7 +528,7 @@ def test_R18_1_F3_drift_reads_only_the_code_it_should(
 
 def findings(out: str) -> list[str]:
     """The output's finding lines, without its notes."""
-    return [line for line in out.splitlines() if ": drift/" in line]
+    return [line for line in out.splitlines() if ": consistency/" in line]
 
 
 CLAIMS = """\
@@ -536,7 +542,7 @@ CLAIMS = """\
 - **Enforced by** clippy `needless_return` and `clippy::pedantic`; `mentalc/src/`
 - **Enforced by:** `main` in `src/main.rs`, `mentalc/src/main.rs:2`, `src/main.rs:2`
 - **Enforced by:** the `collisions` fixtures in `tests/fixtures/collisions/`
-- **Enforced by:** `mentalc::cache::tests::evicts_stale`, `check:drift`, `Makefile:2`
+- **Enforced by:** `mentalc::cache::tests::evicts_stale`, `check:docs`, `Makefile:2`
 """
 ESLINT = (
     'export default [{ rules: { "@typescript-eslint/no-explicit-any": "error" } }];\n'
@@ -554,16 +560,18 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
         "mentalc/tests/fixtures/collisions/a.json": "{}\n",
         "mentalc/src/lib.rs": "// Enforced by: `mentalc/tests/missing.rs`\n",
     }
-    done = drift(project(tmp_path / "unbuilt", files, []))
+    done = consistency(project(tmp_path / "unbuilt", files, []))
     assert done.returncode == 1
     claim, crate_path = findings(done.stdout)
-    assert claim.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
+    assert claim.startswith("docs/guidelines/README.md:5: consistency/enforced-by:")
     assert "`traits_have_two_impls`" in claim and "`disallowed-types`" in claim
     assert "no tracked file matches `mentalc/tests/graph.rs`" in claim
     assert "reword" in claim
-    assert crate_path.startswith("docs/guidelines/README.md:11: drift/enforced-by:")
+    assert crate_path.startswith(
+        "docs/guidelines/README.md:11: consistency/enforced-by:"
+    )
     assert "`mentalc::cache::tests::evicts_stale`" in crate_path
-    assert "`check:drift`" in crate_path and "`Makefile:2`" in crate_path
+    assert "`check:docs`" in crate_path and "`Makefile:2`" in crate_path
 
     built = {
         **files,
@@ -571,17 +579,17 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
         "mentalc/tests/graph.rs": "#[test]\nfn one_way() {}\n",
         "clippy.toml": 'disallowed-types = ["std::collections::HashMap"]\n',
         "mentalc/src/cache.rs": "mod tests {\n    fn evicts_stale() {}\n}\n",
-        "mise.toml": '[tasks."check:drift"]\nrun = "python3 drift.py"\n',
+        "mise.toml": '[tasks."check:docs"]\nrun = "python3 consistency.py"\n',
         "Makefile": "check:\n\tmise run check\n",
     }
-    done = drift(project(tmp_path / "built", built, []))
+    done = consistency(project(tmp_path / "built", built, []))
     assert (done.returncode, done.stdout) == (0, "")
 
     partial = {
         "docs/guidelines/README.md": "- Enforced by: `collision`, `ollisions`\n",
         "mentalc/tests/fixtures/collisions/a.json": "{}\n",
     }
-    done = drift(project(tmp_path / "partial", partial, []))
+    done = consistency(project(tmp_path / "partial", partial, []))
     [claim] = findings(done.stdout)
     assert "`collision`" in claim and "`ollisions`" in claim
 
@@ -595,14 +603,20 @@ def test_R18_3_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> N
         "``Enforced by: `x` `` and Enforced by: `no_such_a`\n"
         "``Enforced by: `no_such_f`\n"
     )
-    done = drift(project(tmp_path, {"docs/guidelines/README.md": doc}, []))
+    done = consistency(project(tmp_path, {"docs/guidelines/README.md": doc}, []))
     assert done.returncode == 1
     beside_single, beside_double, after_unclosed = findings(done.stdout)
-    assert beside_single.startswith("docs/guidelines/README.md:4: drift/enforced-by:")
+    assert beside_single.startswith(
+        "docs/guidelines/README.md:4: consistency/enforced-by:"
+    )
     assert "`no_such_check`" in beside_single and "reviewer" not in beside_single
-    assert beside_double.startswith("docs/guidelines/README.md:5: drift/enforced-by:")
+    assert beside_double.startswith(
+        "docs/guidelines/README.md:5: consistency/enforced-by:"
+    )
     assert "(no file but Markdown holds `no_such_a`)" in beside_double
-    assert after_unclosed.startswith("docs/guidelines/README.md:6: drift/enforced-by:")
+    assert after_unclosed.startswith(
+        "docs/guidelines/README.md:6: consistency/enforced-by:"
+    )
     assert "(no file but Markdown holds `no_such_f`)" in after_unclosed
 
 
@@ -617,7 +631,7 @@ def test_R18_4_F6_docs_map_entries_must_match_files(
     principles = MENTALC + "\n[docs_map]\n" + mapped
     lines = principles.splitlines()
     files = {"mentalc/src/cli.rs": "fn cli() {}\n", "docs/specification.md": "# S\n"}
-    done = drift(project(tmp_path / "dead", files, [], principles=principles))
+    done = consistency(project(tmp_path / "dead", files, [], principles=principles))
     assert done.returncode == 1
     key_line = lines.index(mapped.splitlines()[0]) + 1
     [key] = on_line(done.stdout, f"docs/alpha/principles.toml:{key_line}", "docs-map")
@@ -638,7 +652,7 @@ def test_R18_4_F6_docs_map_entries_must_match_files(
     mapped = '\n[docs_map]\n"mentalc/src/**" = ["docs/specification.md"]\n'
     principles = MENTALC + mentalvm + mapped
     files = {"mentalvm/src/lib.rs": "fn vm() {}\n", "docs/specification.md": "# S\n"}
-    done = drift(project(tmp_path / "unmapped", files, [], principles=principles))
+    done = consistency(project(tmp_path / "unmapped", files, [], principles=principles))
     assert done.returncode == 0
     [note] = done.stdout.splitlines()
     assert note.startswith("note: mentalvm has no docs mapping")
@@ -651,7 +665,7 @@ def test_R18_4_F6_a_mapping_for_code_not_written_yet_is_a_note(
     """A new project maps code it hasn't written yet: with neither the key nor
     its docs matching a file, nothing disagrees."""
     mapped = '\n[docs_map]\n"mentalc/src/routes/**" = ["docs/guide/**"]\n'
-    done = drift(project(tmp_path, {}, [], principles=MENTALC + mapped))
+    done = consistency(project(tmp_path, {}, [], principles=MENTALC + mapped))
     assert done.returncode == 0, done.stdout
     assert done.stdout.splitlines() == [
         "note: the docs map entry `mentalc/src/routes/**` matches no tracked "
@@ -678,7 +692,9 @@ def test_R18_4_F6_each_entry_is_judged_by_its_own_code(
     lines = principles.splitlines()
     routes, pages, mcp = (lines.index(m) + 1 for m in mapped.splitlines()[2:])
     files = {"mentalc/src/routes/users.rs": "fn users() {}\n"}
-    done = drift(project(tmp_path / "undocumented", files, [], principles=principles))
+    done = consistency(
+        project(tmp_path / "undocumented", files, [], principles=principles)
+    )
     assert done.returncode == 1
     [guide] = on_line(done.stdout, f"docs/alpha/principles.toml:{routes}", "docs-map")
     assert "write the doc the entry names (`docs/guide/**`)" in guide
@@ -697,7 +713,9 @@ def test_R18_4_F6_each_entry_is_judged_by_its_own_code(
         "mentalc/src/mcp.rs": "fn mcp() {}\n",
         "docs/mcp.md": "# MCP\n",
     }
-    done = drift(project(tmp_path / "documented", files, [], principles=principles))
+    done = consistency(
+        project(tmp_path / "documented", files, [], principles=principles)
+    )
     assert done.returncode == 0, done.stdout
     assert findings(done.stdout) == []
 
@@ -734,12 +752,12 @@ CITING_PRINCIPLES = (
 
 
 def test_R18_4_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
-    done = drift(project(tmp_path, CITING, [], principles=CITING_PRINCIPLES))
+    done = consistency(project(tmp_path, CITING, [], principles=CITING_PRINCIPLES))
     assert done.returncode == 1
     [comment, entry] = findings(done.stdout)
-    assert comment.startswith(".betterleaksignore:2: drift/dead-citation:")
+    assert comment.startswith(".betterleaksignore:2: consistency/dead-citation:")
     assert "`docs/research/r/results/a.jsonl.gz`" in comment
-    assert entry.startswith("model/tests/format.rs:2: drift/dead-citation:")
+    assert entry.startswith("model/tests/format.rs:2: consistency/dead-citation:")
     assert "`docs/plans/milestone-3-sample.md`" in entry
     assert "remove the citation" in entry
 
@@ -758,21 +776,23 @@ def test_R18_4_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) 
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     submodule = ["git", "update-index", "--add", "--cacheinfo"]
     subprocess.run([*submodule, f"160000,{'1' * 40},docs/sub"], cwd=root, check=True)
-    done = drift(root)
+    done = consistency(root)
     assert (done.returncode, done.stderr) == (1, "")
     [note, long] = findings(done.stdout)
-    assert note.startswith("tools.toml:4: drift/dead-citation: `docs/notes/a.md`")
-    assert long.startswith(f"tools.toml:6: drift/dead-citation: `docs/{'a' * 300}`")
+    assert note.startswith("tools.toml:4: consistency/dead-citation: `docs/notes/a.md`")
+    assert long.startswith(
+        f"tools.toml:6: consistency/dead-citation: `docs/{'a' * 300}`"
+    )
 
 
 def test_R18_1_F8_a_row_excuses_one_path_and_rule(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = [
-        "`model/tests/format.rs` | `drift/dead-citation`",
-        "`.betterleaksignore` | `drift/enforced-by`",
+        "`model/tests/format.rs` | `consistency/dead-citation`",
+        "`.betterleaksignore` | `consistency/enforced-by`",
     ]
-    done = drift(project(tmp_path, CITING, rows, principles=CITING_PRINCIPLES))
+    done = consistency(project(tmp_path, CITING, rows, principles=CITING_PRINCIPLES))
     assert done.returncode == 1
     [left] = findings(done.stdout)
-    assert left.startswith(".betterleaksignore:2: drift/dead-citation:")
+    assert left.startswith(".betterleaksignore:2: consistency/dead-citation:")

@@ -500,7 +500,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links | Relative links in docs resolve (lychee) | pull request, at Stop |
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
-| drift | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
+| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -1439,8 +1439,8 @@ globs = ["CLAUDE.md", ".claude/**"]
 stop = true
 
 [[repo_checks]]
-id = "drift"
-command = "mise run check:drift"
+id = "consistency"
+command = "mise run check:consistency"
 globs = ["**"]
 stop = true
 
@@ -1556,8 +1556,8 @@ run = "lychee --no-progress ."
 [tasks."check:agent-config"]
 run = "agnix --strict"
 
-[tasks."check:drift"]
-run = "python3 .claude/alpha/checks/drift.py"
+[tasks."check:consistency"]
+run = "python3 .claude/alpha/checks/consistency.py"
 
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
@@ -1571,7 +1571,7 @@ run = ["uv sync", "uv run ruff format --check", "uv run ruff check", "uv run pyr
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:drift", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

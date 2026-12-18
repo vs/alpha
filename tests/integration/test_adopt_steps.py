@@ -25,7 +25,7 @@ from alpha.generate import load_project_principles, render_project
 from alpha.gitops import PROPOSALS, commit
 from alpha.principles import build_principles
 from alpha.registry import default_registry
-from alpha.repo_checks import DRIFT_BASELINE
+from alpha.repo_checks import CONSISTENCY_BASELINE
 from alpha.shell import GitError
 
 PROJECT = ".claude/alpha/project.json"
@@ -158,18 +158,20 @@ def test_gaps_from_baselines_and_recipe(tmp_path: Path):
     assert [s.id for s in _load(tmp_path, data).steps] == list(by_id)
 
 
-def test_R18_1_F9_a_drift_baseline_gets_a_plan_step(tmp_path: Path):
-    a = _load(tmp_path, gap_answers(tmp_path, baselines=["drift"]))
+def test_R18_1_F9_a_consistency_baseline_gets_a_plan_step(tmp_path: Path):
+    a = _load(tmp_path, gap_answers(tmp_path, baselines=["consistency"]))
     principles = build_principles(DEFAULTS, a, "0.1.0")
     assert principles["baselines"] == [
-        {"id": "drift", "dir": ".", **DRIFT_BASELINE.to_data()}
+        {"id": "consistency", "dir": ".", **CONSISTENCY_BASELINE.to_data()}
     ]
-    assert DRIFT_BASELINE.pattern == (
-        r"^(?P<file>[^:\n]+):\d+: drift/(?P<rule>[\w-]+):"
+    assert CONSISTENCY_BASELINE.pattern == (
+        r"^(?P<file>[^:\n]+):\d+: consistency/(?P<rule>[\w-]+):"
     )
     found = {s["id"]: s for s in gaps(a, DEFAULTS)}
-    assert found["p5-baseline-drift"]["acceptance"] == [{"no_baseline": "drift"}]
-    assert found["p5-baseline-drift"]["principles"] == ["docs-with-code"]
+    assert found["p5-baseline-consistency"]["acceptance"] == [
+        {"no_baseline": "consistency"}
+    ]
+    assert found["p5-baseline-consistency"]["principles"] == ["docs-with-code"]
 
 
 def test_chain_gap(tmp_path: Path):

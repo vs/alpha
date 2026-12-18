@@ -25,11 +25,11 @@ _BASELINES = "python3 .claude/alpha/checks/diff_checks.py baselines"
 _SECRET_SCAN = "python3 .claude/alpha/checks/secret_scan.py"
 PALETTE = "palette"
 _PALETTE = "python3 .claude/alpha/checks/palette.py"
-DRIFT = "drift"
+CONSISTENCY = "consistency"
 # alpha's own check, so its baseline lives here rather than in a registry pin.
-DRIFT_BASELINE = Baseline(
-    command="python3 .claude/alpha/checks/drift.py",
-    pattern=r"^(?P<file>[^:\n]+):\d+: drift/(?P<rule>[\w-]+):",
+CONSISTENCY_BASELINE = Baseline(
+    command="python3 .claude/alpha/checks/consistency.py",
+    pattern=r"^(?P<file>[^:\n]+):\d+: consistency/(?P<rule>[\w-]+):",
 )
 # Exact pins never fall behind their own request, so compare against the
 # newest release (--bump), and only for the project's tools (--no-global).
@@ -185,9 +185,9 @@ def repo_checks(
             "CLAUDE.md and .claude/ configuration",
         ),
         RepoCheck(
-            DRIFT,
+            CONSISTENCY,
             None,
-            DRIFT_BASELINE.command,
+            CONSISTENCY_BASELINE.command,
             ("**",),
             True,
             "pr",

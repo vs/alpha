@@ -905,9 +905,9 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
     adopt = _text("install/adopt.md")
     checks = next(b for b in adopt.splitlines() if b.startswith("- Repository checks:"))
     for part in (
-        "and `drift` when its docs claim checks or list exceptions",
+        "and `consistency` when its docs claim checks or list exceptions",
         "`bootstrap --capture-baselines`",
-        "`p5-baseline-drift`",
+        "`p5-baseline-consistency`",
     ):
         assert part in checks, part
     assert "before its file and its opt-out exist" in adopt
@@ -926,11 +926,11 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
         assert part in assessment, part
     update = _text("update/SKILL.md")
     for part in (
-        "`python3 .claude/alpha/checks/drift.py`",
-        "adding `drift` to `adoption.baselines`",
+        "`python3 .claude/alpha/checks/consistency.py`",
+        "adding `consistency` to `adoption.baselines`",
         f"`{CLI} adopt gaps <target> --save`",
         "then step 6's update again,",
-        f"`{CLI} baseline capture <target> --check drift`",
+        f"`{CLI} baseline capture <target> --check consistency`",
         "fix each finding in the update's branch",
     ):
         assert part in update, part
