@@ -63,6 +63,19 @@ def place_answers(target: Path, scenario: str) -> Path:
     return dest
 
 
+NEEDS_APPROVAL = ("changed", "dropped", "renamed")
+
+
+def change_rows(change_list: Path) -> list[list[str]]:
+    """The cells of each row of an overhaul change list, `| C<n> (<name>) | …`."""
+    lines = change_list.read_text("utf-8").splitlines()
+    return [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in lines
+        if line.startswith("| C")
+    ]
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, capture_output=True, text=True, check=True

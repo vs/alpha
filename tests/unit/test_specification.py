@@ -3,6 +3,8 @@ alpha's messages point to are there."""
 
 import re
 
+from helpers import NEEDS_APPROVAL, change_rows
+
 from alpha.cli import PLUGIN_ROOT
 from alpha.project_json import UPGRADE_SECTION
 
@@ -40,11 +42,6 @@ OVERHAUL = PLUGIN_ROOT / "docs" / "alpha" / "features" / "2026-12-17-alpha-overh
 OLD_ID = re.compile(r"\bR[0-9]+\.[0-9]+\b")
 
 
-def _change_rows() -> list[list[str]]:
-    lines = (OVERHAUL / "change-list.md").read_text("utf-8").splitlines()
-    return [line.strip("|").split("|") for line in lines if line.startswith("| C")]
-
-
 def test_F2_change_list_accounts_for_every_old_id():
     old_ids = set(OLD_ID.findall(SPEC.read_text("utf-8")))
     assert len(old_ids) == 70, (
@@ -55,17 +52,17 @@ def test_F2_change_list_accounts_for_every_old_id():
     requirements = set(re.findall(r"^\| (R\d+) \(", new_spec, re.MULTILINE))
     rules = set(re.findall(r"^(\d+)\. \*\*", new_spec, re.MULTILINE))
     families = set(re.findall(r"^### (.+)$", new_spec, re.MULTILINE))
-    rows = _change_rows()
+    rows = change_rows(OVERHAUL / "change-list.md")
     assert rows, "no change rows found in change-list.md"
     problems: list[str] = []
     seen: dict[str, str] = {}
     for row in rows:
-        cid, verdict, old, new, _why, approved = (cell.strip() for cell in row)
+        cid, verdict, old, new, _why, approved = row
         for old_id in OLD_ID.findall(old):
             if old_id in seen:
                 problems.append(f"{old_id}: in {seen[old_id]} and {cid}")
             seen[old_id] = cid
-        if verdict in ("changed", "dropped", "renamed") and not re.fullmatch(
+        if verdict in NEEDS_APPROVAL and not re.fullmatch(
             r"\d{4}-\d{2}-\d{2}", approved
         ):
             problems.append(f"{cid}: {verdict} but not approved")
