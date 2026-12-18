@@ -978,6 +978,7 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
         + "R8 and R1.2.\n",
         "CHANGELOG.md": "- R8 (gone-id) went.\n",
         "docs/notes.md": "| ID | Note |\n|---|---|\n| R4 (some-note) | Not one. |\n",
+        "docs/upgrade.md": requirements(FRESH_CLONE.replace("fresh-clone", "other")),
     }
     principles = PRINCIPLES + KIT
     done = consistency(project(tmp_path, files, [], cargo=None, principles=principles))
@@ -986,12 +987,16 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
         "CLAUDE.md:3",
         "CLAUDE.md:5",
         "docs/notes.md:3",
+        f"docs/upgrade.md:{REQUIREMENT_ROW}",
         "tests/test_x.py:1",
         "tools/x.py:1",
     ]
     assert not id_findings(done.stdout, "untested-requirement")
     [pin] = on_line(done.stdout, "CLAUDE.md:3", "dead-id")
     assert "`R7 (pin-graph)`" in pin and "no requirement" in pin
+    assert "Exceptions row for `consistency/dead-id`" in pin
+    [second] = on_line(done.stdout, f"docs/upgrade.md:{REQUIREMENT_ROW}", "dead-id")
+    assert "`R3 (other-update)`" in second and "a number of its own" in second
     [renamed] = on_line(done.stdout, "CLAUDE.md:5", "dead-id")
     assert "`R3 (wrong-name)`" in renamed and "`R3 (fresh-clone-update)`" in renamed
     [numbered] = on_line(done.stdout, "tools/x.py:1", "dead-id")
@@ -1024,9 +1029,17 @@ def test_R29_an_untested_requirement_is_a_finding(
     done = consistency(project(tmp_path / "tested", tested, [], None, principles))
     assert findings(done.stdout) == []
 
-    spec = requirements(FRESH_CLONE.format("Checked by: review"))
-    reviewed = {**untested, "docs/specification.md": spec}
-    done = consistency(project(tmp_path / "reviewed", reviewed, [], None, principles))
+    for cell in ("Checked by: review", "`a.py`; planned: stage 2"):
+        spec = requirements(FRESH_CLONE.format(cell))
+        exempt = {**untested, "docs/specification.md": spec}
+        done = consistency(project(tmp_path / cell[:3], exempt, [], None, principles))
+        assert findings(done.stdout) == []
+
+    escaped = (
+        "| R3 (fresh-clone-update) | A clone. | Given `a \\| b`. | Checked by: review |"
+    )
+    piped = {**untested, "docs/specification.md": requirements(escaped)}
+    done = consistency(project(tmp_path / "piped", piped, [], None, principles))
     assert findings(done.stdout) == []
 
 
@@ -1048,7 +1061,10 @@ def test_R29_an_id_inside_a_word_is_not_an_id(tmp_path: Path, git_env: None) -> 
     files = {
         "docs/specification.md": requirements(FRESH_CLONE.format("Checked by: review")),
         "docs/guide.md": "ER2, R2D2 and r2 aren't ids.\nR2 is.\n",
-        "tests/test_x.py": "def test_ER2_x():\n    pass\n",
+        "docs/registers.md": "The R5 register holds a word.\n",
+        "tests/test_x.py": "def test_ER2_x():\n    pass\n\n\n"
+        "def helper_test_R9_x():\n    pass\n",
     }
-    root = project(tmp_path, files, [], cargo=None, principles=PRINCIPLES + KIT)
+    rows = ["`docs/registers.md` | `consistency/dead-id`"]
+    root = project(tmp_path, files, rows, cargo=None, principles=PRINCIPLES + KIT)
     assert id_findings(consistency(root).stdout, "dead-id") == ["docs/guide.md:2"]

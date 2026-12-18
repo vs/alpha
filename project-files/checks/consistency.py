@@ -53,6 +53,7 @@ CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 TEMPLATED = "<{*$"
 EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
+CELL_BORDER = re.compile(r"(?<!\\)\|")
 GLOSSARY = ["Term", "Meaning", "Avoid"]
 CHANGELOG = "CHANGELOG.md"
 ID_NAME = r"\(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)"
@@ -670,7 +671,7 @@ def table_rows(project: Project) -> Iterator[tuple[str, int, list[str], list[str
             if not line.startswith("|"):
                 header = []
                 continue
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            cells = [c.strip() for c in CELL_BORDER.split(line.strip().strip("|"))]
             if not header:
                 header = cells
             elif line.strip("|-: "):
@@ -942,13 +943,16 @@ def requirement_ids(project: Project) -> list[Finding]:
             elif meant is None:
                 problem = (
                     f"`{cited_id}` is cited here, but no requirement in {where} "
-                    "has that number: cite one that exists, or add its row"
+                    "has that number: cite one that exists, or add its row; if "
+                    "it isn't a requirement id, write it as code in Markdown, or "
+                    "excuse it with an Exceptions row for `consistency/dead-id`"
                 )
             elif name and name != meant.name:
                 problem = (
                     f"`{cited_id}` is cited here, but R{number} is "
-                    f"`R{number} ({meant.name})` in {meant.file}: cite it by "
-                    "that name, or cite the requirement meant"
+                    f"`R{number} ({meant.name})` at {meant.file}:{meant.line}: "
+                    "cite it by that name or cite the requirement meant; a second "
+                    "requirement row needs a number of its own"
                 )
             else:
                 continue

@@ -307,7 +307,7 @@ alpha apply (adoption): 44 files to change
 +Use `"findings": []` when the changes comply. In a review, `checked` is `[]`; in a fix check, it holds one entry per finding under "Findings to check", with its id and `fixed`, `accepted` or `open`. The `tree` must be the brief's `Tree:` value, or the review isn't recorded. If you hand your report back to the agent that started you instead of replying, the report you hand back ends with that same json block.
 --- a/.claude/alpha/checks/consistency.py
 +++ b/.claude/alpha/checks/consistency.py
-@@ -0,0 +1,1130 @@
+@@ -0,0 +1,1134 @@
 +"""Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
 +rows and the opt-outs in the code, "Enforced by" claims, the docs map, the
 +`docs/...` paths files cite, the glossary's avoided words and code names, and
@@ -363,6 +363,7 @@ alpha apply (adoption): 44 files to change
 +COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 +TEMPLATED = "<{*$"
 +EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
++CELL_BORDER = re.compile(r"(?<!\\)\|")
 +GLOSSARY = ["Term", "Meaning", "Avoid"]
 +CHANGELOG = "CHANGELOG.md"
 +ID_NAME = r"\(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)"
@@ -980,7 +981,7 @@ alpha apply (adoption): 44 files to change
 +            if not line.startswith("|"):
 +                header = []
 +                continue
-+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
++            cells = [c.strip() for c in CELL_BORDER.split(line.strip().strip("|"))]
 +            if not header:
 +                header = cells
 +            elif line.strip("|-: "):
@@ -1252,13 +1253,16 @@ alpha apply (adoption): 44 files to change
 +            elif meant is None:
 +                problem = (
 +                    f"`{cited_id}` is cited here, but no requirement in {where} "
-+                    "has that number: cite one that exists, or add its row"
++                    "has that number: cite one that exists, or add its row; if "
++                    "it isn't a requirement id, write it as code in Markdown, or "
++                    "excuse it with an Exceptions row for `consistency/dead-id`"
 +                )
 +            elif name and name != meant.name:
 +                problem = (
 +                    f"`{cited_id}` is cited here, but R{number} is "
-+                    f"`R{number} ({meant.name})` in {meant.file}: cite it by "
-+                    "that name, or cite the requirement meant"
++                    f"`R{number} ({meant.name})` at {meant.file}:{meant.line}: "
++                    "cite it by that name or cite the requirement meant; a second "
++                    "requirement row needs a number of its own"
 +                )
 +            else:
 +                continue
