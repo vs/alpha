@@ -298,7 +298,7 @@ def test_R14_session_start_is_silent_otherwise(tmp_path: Path, git_env: None):
     silent(current)
     off = generated_repo(tmp_path / "off", "python-ml-single")
     set_kit_version(off, "0.0.1")
-    assert run_cli("uninstall", str(off)).returncode == 0
+    assert run_cli("hooks", "off", str(off)).returncode == 0
     silent(off)
     bare = tmp_path / "bare"
     bare.mkdir()

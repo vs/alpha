@@ -34,9 +34,9 @@ from alpha.gitops import UPDATE_STATE, status_paths, update_waiting
 from alpha.hooks_wiring import (
     HOOKS_STATE,
     hook_files,
+    hooks_off,
     hooks_on,
     marked_block,
-    uninstall,
     unmarked_calls,
 )
 from alpha.merge import strip_alpha_hooks
@@ -626,10 +626,11 @@ def _without_own_rules(
 def purge(
     target: Path, plugin_root: Path, source: Source, today: date, trailers: list[str]
 ) -> tuple[str, list[str]]:
-    """Plan, then uninstall, write and commit; returns the commit and notes."""
+    """Plan, then switch the hooks off, write and commit; returns the commit
+    and notes."""
     was_off = (target / HOOKS_STATE).exists() or (target / CHAIN_STATE).exists()
     if was_off:
-        hooks_on(target)  # put back what uninstall took out, so it's committed
+        hooks_on(target)  # put back what hooks off took out, so it's committed
     planned = False
     try:
         p = plan(target, plugin_root, source, today)
@@ -644,8 +645,8 @@ def purge(
         planned = True
     finally:
         if was_off and not planned:  # a refusal of any kind leaves them off
-            uninstall(target)
-    notes = uninstall(target)
+            hooks_off(target)
+    notes = hooks_off(target)
     for rel, text in p.edits.items():
         (target / rel).write_text(text, encoding="utf-8")
     for rel in p.deletions:

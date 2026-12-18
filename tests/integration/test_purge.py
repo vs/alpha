@@ -224,9 +224,9 @@ def test_purge_needs_an_installed_project(tmp_path: Path) -> None:
     assert "nothing to purge" in done.stderr
 
 
-def test_uninstall_then_purge_removes_alpha_in_one_commit(project: Path) -> None:
+def test_hooks_off_then_purge_removes_alpha_in_one_commit(project: Path) -> None:
     before = git(project, "rev-parse", "HEAD")
-    assert run_cli("uninstall", str(project)).returncode == 0
+    assert run_cli("hooks", "off", str(project)).returncode == 0
     done = run_cli("purge", str(project))
     assert done.returncode == 0, done.stderr
     assert git(project, "rev-parse", "HEAD~1") == before
@@ -282,7 +282,7 @@ def test_purge_keeps_the_repos_own_permission_rules(
 
 
 def test_a_refused_purge_leaves_the_hooks_off(project: Path) -> None:
-    assert run_cli("uninstall", str(project)).returncode == 0
+    assert run_cli("hooks", "off", str(project)).returncode == 0
     claude = project / "CLAUDE.md"
     claude.write_text(claude.read_text() + "\n- Uncommitted rule.\n")
     done = run_cli("purge", str(project))
@@ -303,8 +303,8 @@ def test_a_depends_on_a_task_outside_mise_toml_stays(project: Path) -> None:
 
 def test_a_purge_refused_by_the_answers_leaves_the_hooks_off(project: Path) -> None:
     """A refusal from outside alpha's own error type (here the answers'
-    check) undoes nothing of the uninstall either."""
-    assert run_cli("uninstall", str(project)).returncode == 0
+    check) undoes nothing of hooks off either."""
+    assert run_cli("hooks", "off", str(project)).returncode == 0
     path = project / ".claude/alpha/project.json"
     data = json.loads(path.read_text())
     data["decisions"] = []

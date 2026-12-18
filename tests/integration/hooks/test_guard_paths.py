@@ -507,7 +507,7 @@ def test_R17_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     ):
         result = run(project, tool, args)
         assert result.returncode == 2, (tool, args, result.stderr)
-        assert "/alpha:uninstall" in result.stderr
+        assert "/alpha:hooks-off" in result.stderr
     assert path.read_text() == text
 
 

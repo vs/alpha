@@ -89,13 +89,13 @@ stderr:
 exit 2
 stdout:
 stderr:
-.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
 
 ==> guard_bash.py alpha-file-protected <==
 exit 2
 stdout:
 stderr:
-.claude/alpha/hooks/guard_bash.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+.claude/alpha/hooks/guard_bash.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
 
 ==> guard_bash.py amend-on-remote-main <==
 exit 2
@@ -131,19 +131,19 @@ git push sends HEAD~1 to main, but the review and test gates judge this checkout
 exit 2
 stdout:
 stderr:
-.claude/alpha/state/review.json is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:uninstall switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+.claude/alpha/state/review.json is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
 
 ==> guard_bash.py hook-wiring-protected <==
 exit 2
 stdout:
 stderr:
-.claude/settings.json wires alpha's hooks, so a shell command may not write it; only /alpha:uninstall switches the hooks off. Edit it with the Edit tool (a permission, say), or ask the user.
+.claude/settings.json wires alpha's hooks, so a shell command may not write it; only /alpha:hooks-off switches the hooks off. Edit it with the Edit tool (a permission, say), or ask the user.
 
 ==> guard_bash.py hooks-path-changed <==
 exit 2
 stdout:
 stderr:
-Changing core.hooksPath switches off the project's commit checks. Keep it at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. If the hook itself is wrong, tell the user.
+Changing core.hooksPath switches off the project's commit checks. Keep it at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. If the hook itself is wrong, tell the user.
 
 ==> guard_bash.py lease-push-to-main <==
 exit 2
@@ -256,13 +256,13 @@ Nothing reaches main untested: the tests of ml haven't passed on the files as th
 exit 2
 stdout:
 stderr:
-.claude/alpha/hooks/guard_paths.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+.claude/alpha/hooks/guard_paths.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
 
 ==> guard_paths.py answers-file <==
 exit 2
 stdout:
 stderr:
-.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
 
 ==> guard_paths.py baseline-protected <==
 exit 2
@@ -291,7 +291,7 @@ deploy/prod.env.json is protected (`deploy/prod.env.json` in docs/alpha/principl
 exit 2
 stdout:
 stderr:
-.claude/alpha/state/stop-blocks-pin-session is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:uninstall switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+.claude/alpha/state/stop-blocks-pin-session is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
 
 ==> guard_paths.py lockfile-protected <==
 exit 2
@@ -315,13 +315,13 @@ stderr:
 exit 2
 stdout:
 stderr:
-disableAllHooks in .claude/settings.local.json switches every hook off. Only /alpha:uninstall switches alpha's hooks off; ask the user to run it if that is what they want.
+disableAllHooks in .claude/settings.local.json switches every hook off. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
 
 ==> guard_paths.py settings-hook-entries <==
 exit 2
 stdout:
 stderr:
-the edit changes alpha's hook entries in .claude/settings.json. Only /alpha:uninstall switches alpha's hooks off; ask the user to run it if that is what they want.
+the edit changes alpha's hook entries in .claude/settings.json. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
 
 ==> guard_paths.py subagent-settings-refused <==
 exit 2

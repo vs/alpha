@@ -194,7 +194,7 @@ WORKFLOW = [
     "/alpha:install",
     "/alpha:update [request]",
     "/alpha:do <task>",
-    "/alpha:uninstall",
+    "/alpha:hooks-off",
     "/alpha:purge",
 ]
 
@@ -440,7 +440,7 @@ WORKING_RULES = [
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
     "- Run the principles-reviewer agent when the merge guard asks for it "

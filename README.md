@@ -91,7 +91,7 @@ The reviewer saves its result as a git note on the code it reviewed. The note
 stays in your local clone. When Claude can show that a finding is wrong, it can
 accept the finding with an `Accepts:` line. A finding on a risky path needs
 you instead: you reply `accept F-…`. The hooks block the usual ways of
-switching them off. The only way is `/alpha:uninstall`.
+switching them off. The only way is `/alpha:hooks-off`.
 
 ## Set up a project
 
@@ -159,7 +159,7 @@ changes, Claude merges them with you.
 you change a default, alpha can save it in `~/.config/alpha/` for your next
 projects.
 
-`/alpha:uninstall` switches alpha's hooks off and deletes nothing.
+`/alpha:hooks-off` switches alpha's hooks off and deletes nothing.
 `/alpha:install` switches them back on. `/alpha:purge` removes alpha in one
 commit, and the project still builds and tests afterwards. Claude runs these
 two only when you ask.

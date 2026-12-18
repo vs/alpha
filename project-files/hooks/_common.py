@@ -29,7 +29,7 @@ HEARTBEAT = f"{NOTES_DIR}/heartbeat"
 AGENTS_DIR = f"{NOTES_DIR}/agents"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
-UNINSTALL = "/alpha:uninstall"
+HOOKS_OFF = "/alpha:hooks-off"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
 FULL_TRACK_FOLDERS = tuple(
@@ -992,19 +992,19 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
         )
         return (
             f"{rel} is alpha's own ({ALPHA_DIR}/): its hooks, checks and answers, "
-            f"which only {UNINSTALL} switches off.{how} Ask the user if it's wrong."
+            f"which only {HOOKS_OFF} switches off.{how} Ask the user if it's wrong."
         )
     if rel in SHELL_WIRING:
         return (
             f"{rel} wires alpha's hooks, so a shell command may not write it; only "
-            f"{UNINSTALL} switches the hooks off. Edit it with the Edit tool (a "
+            f"{HOOKS_OFF} switches the hooks off. Edit it with the Edit tool (a "
             "permission, say), or ask the user."
         )
     if glob == STATE_GLOB:
         return (
             f"{rel} is protected: alpha's hooks keep their state there "
             f"({STATE_DIR}/), and nothing else may "
-            "write or delete it; only /alpha:uninstall switches alpha's hooks off. "
+            f"write or delete it; only {HOOKS_OFF} switches alpha's hooks off. "
             "Read it if you need to; ask the user if it's wrong."
         )
     head = (

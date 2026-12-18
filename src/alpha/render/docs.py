@@ -49,7 +49,7 @@ _WORKING_RULES = (
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
     "- Run the principles-reviewer agent when the merge guard asks for it "
@@ -429,7 +429,7 @@ def _workflow_section(a: Answers) -> list[str]:
         "`/alpha:execute` builds it and runs the principles review, or "
         "`/alpha:autopilot` builds it in the background and asks its questions "
         "at the end.",
-        "- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` "
+        "- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` "
         "switches them back on; `/alpha:purge` removes alpha in one commit.",
     ]
 

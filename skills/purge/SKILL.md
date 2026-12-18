@@ -1,6 +1,6 @@
 ---
 name: purge
-description: Remove alpha from a project altogether - uninstall its hooks, delete its files, docs, agents and skills, take out what points at them from the files kept, and commit the removal as one commit. Run only when the user asks, as /alpha:purge [folder].
+description: Remove alpha from a project altogether - switch its hooks off, delete its files, docs, agents and skills, take out what points at them from the files kept, and commit the removal as one commit. Run only when the user asks, as /alpha:purge [folder].
 disable-model-invocation: true
 allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/alpha" *)
 ---

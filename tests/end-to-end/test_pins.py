@@ -172,7 +172,7 @@ def test_F4_commands_match_their_pins(tmp_path: Path, scenario: str, git_env: No
     (folder / "plan.md").write_text(PLAN)
     _run(entries, tmp_path, "plan", "check", str(folder))
     shutil.rmtree(folder)
-    _run(entries, tmp_path, "uninstall", str(project))
+    _run(entries, tmp_path, "hooks", "off", str(project))
     _run(entries, tmp_path, "hooks", "on", str(project))
     _run(entries, tmp_path, "purge", str(project))
     check_pin(f"{scenario}/commands", entries)

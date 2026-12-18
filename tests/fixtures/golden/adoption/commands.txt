@@ -2672,7 +2672,7 @@ alpha apply (adoption): 44 files to change
 +AGENTS_DIR = f"{NOTES_DIR}/agents"
 +SETTINGS = ".claude/settings.json"
 +LOCAL_SETTINGS = ".claude/settings.local.json"
-+UNINSTALL = "/alpha:uninstall"
++HOOKS_OFF = "/alpha:hooks-off"
 +BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 +PRINCIPLES = "docs/alpha/principles.toml"
 +FULL_TRACK_FOLDERS = tuple(
@@ -3635,19 +3635,19 @@ alpha apply (adoption): 44 files to change
 +        )
 +        return (
 +            f"{rel} is alpha's own ({ALPHA_DIR}/): its hooks, checks and answers, "
-+            f"which only {UNINSTALL} switches off.{how} Ask the user if it's wrong."
++            f"which only {HOOKS_OFF} switches off.{how} Ask the user if it's wrong."
 +        )
 +    if rel in SHELL_WIRING:
 +        return (
 +            f"{rel} wires alpha's hooks, so a shell command may not write it; only "
-+            f"{UNINSTALL} switches the hooks off. Edit it with the Edit tool (a "
++            f"{HOOKS_OFF} switches the hooks off. Edit it with the Edit tool (a "
 +            "permission, say), or ask the user."
 +        )
 +    if glob == STATE_GLOB:
 +        return (
 +            f"{rel} is protected: alpha's hooks keep their state there "
 +            f"({STATE_DIR}/), and nothing else may "
-+            "write or delete it; only /alpha:uninstall switches alpha's hooks off. "
++            f"write or delete it; only {HOOKS_OFF} switches alpha's hooks off. "
 +            "Read it if you need to; ask the user if it's wrong."
 +        )
 +    head = (
@@ -4108,7 +4108,7 @@ alpha apply (adoption): 44 files to change
 +COMMIT_VALUE_LETTERS = "mFCct"
 +HOOKS_CONFIG_MESSAGE = (
 +    "Changing core.hooksPath switches off the project's commit checks. Keep it "
-+    "at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. "
++    "at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. "
 +    "If the hook itself is wrong, tell the user."
 +)
 +HOOKS_PATH = ".claude/alpha/githooks"
@@ -5052,7 +5052,7 @@ alpha apply (adoption): 44 files to change
 +        problem = wiring_problem(rel, before, edited(str(tool), args, before))
 +        if problem:
 +            _common.block(
-+                f"{problem}. Only {_common.UNINSTALL} switches alpha's hooks off; "
++                f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
 +                "ask the user to run it if that is what they want."
 +            )
 +    if rel == _common.PRINCIPLES:
@@ -8718,7 +8718,7 @@ alpha apply (adoption): 44 files to change
 +- Remove dead code and replaced internal APIs without asking, but ask before removing code or behavior that looks intentional.
 +- Commit only the files you changed for the work, staged by path. Other changes in the tree may be the user's or another session's, so don't stage, stash or reset them.
 +- Subagents work under the same principles, docs and checks.
-+- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.
++- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
 +- Before you report work as done, re-read every changed file top to bottom as a stranger would.
 +- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 +- When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
@@ -8791,7 +8791,7 @@ alpha apply (adoption): 44 files to change
 +- `/alpha:update [request]` keeps it current: with no request it brings alpha's files to the installed kit; with one it adds or changes a component or a setup answer, or settles a product area (`/alpha:update performance`).
 +- `/alpha:do <task>` works a task on the light track: by a playbook, straight into the work, with no spec files.
 +- `/alpha:brainstorm <task>` starts the full track: research and a design spec the user approves, then `/alpha:plan` writes the plan and `/alpha:execute` builds it and runs the principles review, or `/alpha:autopilot` builds it in the background and asks its questions at the end.
-+- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
++- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
 +
 +## One-time setup
 +

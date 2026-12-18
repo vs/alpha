@@ -1,4 +1,4 @@
-"""alpha uninstall and alpha hooks on (spec, R15 (hooks-off) and
+"""alpha hooks off and alpha hooks on (spec, R15 (hooks-off) and
 R16 (hooks-on))."""
 
 import json
@@ -86,10 +86,10 @@ def chained(tmp_path: Path, git_env: None) -> Path:
     return repo
 
 
-def test_R15_uninstall_removes_only_the_hook_wiring(project: Path) -> None:
+def test_R15_hooks_off_removes_only_the_hook_wiring(project: Path) -> None:
     before = json.loads((project / SETTINGS).read_text())
     head = git(project, "rev-parse", "HEAD")
-    done = run_cli("uninstall", str(project))
+    done = run_cli("hooks", "off", str(project))
     assert done.returncode == 0, done.stderr
     assert "removed alpha's hook entries" in done.stdout
     after = json.loads((project / SETTINGS).read_text())
@@ -100,15 +100,15 @@ def test_R15_uninstall_removes_only_the_hook_wiring(project: Path) -> None:
     assert git(project, "status", "--porcelain") == f"M {SETTINGS}"
     assert git(project, "rev-parse", "HEAD") == head
     assert status(project).name == "hooks-off"
-    again = run_cli("uninstall", str(project))
+    again = run_cli("hooks", "off", str(project))
     assert again.returncode == 0 and "already off" in again.stdout
 
 
-def test_R16_hooks_on_restores_what_uninstall_removed(
+def test_R16_hooks_on_restores_what_hooks_off_removed(
     project: Path, chained: Path
 ) -> None:
     original = (project / SETTINGS).read_text()
-    assert run_cli("uninstall", str(project)).returncode == 0
+    assert run_cli("hooks", "off", str(project)).returncode == 0
     done = run_cli("hooks", "on", str(project))
     assert done.returncode == 0, done.stderr
     assert (project / SETTINGS).read_text() == original
@@ -117,7 +117,7 @@ def test_R16_hooks_on_restores_what_uninstall_removed(
     assert status(project).name == "installed"
 
     assert bad_commit(chained).returncode != 0  # alpha's check runs, chained
-    assert run_cli("uninstall", str(chained)).returncode == 0
+    assert run_cli("hooks", "off", str(chained)).returncode == 0
     assert run_cli("hooks", "on", str(chained)).returncode == 0
     assert (chained / ".husky/commit-msg").read_text() == CHAINED
     assert not (chained / ".claude/alpha/state/chain.json").exists()
@@ -125,7 +125,7 @@ def test_R16_hooks_on_restores_what_uninstall_removed(
 
 
 def test_hooks_on_merges_into_settings_changed_since(project: Path) -> None:
-    assert run_cli("uninstall", str(project)).returncode == 0
+    assert run_cli("hooks", "off", str(project)).returncode == 0
     settings = json.loads((project / SETTINGS).read_text())
     settings["permissions"]["allow"].append("Bash(just *)")
     (project / SETTINGS).write_text(json.dumps(settings, indent=2) + "\n")
@@ -140,7 +140,7 @@ def test_hooks_on_merges_into_settings_changed_since(project: Path) -> None:
 
 
 def test_R15_a_chained_repo_keeps_its_hooks_path(chained: Path) -> None:
-    done = run_cli("uninstall", str(chained))
+    done = run_cli("hooks", "off", str(chained))
     assert done.returncode == 0, done.stderr
     assert "took alpha's call out of .husky/commit-msg" in done.stdout
     assert hooks_path(chained) == ".husky"
@@ -150,10 +150,10 @@ def test_R15_a_chained_repo_keeps_its_hooks_path(chained: Path) -> None:
     assert status(chained).name == "hooks-off"
 
 
-def test_uninstall_names_a_hook_file_that_isnt_utf8(chained: Path) -> None:
+def test_hooks_off_names_a_hook_file_that_isnt_utf8(chained: Path) -> None:
     hook = chained / ".husky/commit-msg"
     hook.write_bytes(hook.read_bytes() + b"# caf\xe9\n")
-    done = run_cli("uninstall", str(chained))
+    done = run_cli("hooks", "off", str(chained))
     assert done.returncode == 1
     assert "Traceback" not in done.stderr
     assert done.stderr.startswith(f"{hook} isn't UTF-8 text")
@@ -164,7 +164,7 @@ def test_R15_an_unmarked_chained_call_is_left_to_the_user(chained: Path) -> None
         line for line in CHAINED.splitlines(keepends=True) if "alpha:" not in line
     )
     (chained / ".husky/commit-msg").write_text(unmarked)
-    done = run_cli("uninstall", str(chained))
+    done = run_cli("hooks", "off", str(chained))
     assert done.returncode == 0, done.stderr
     assert (
         ".husky/commit-msg:4: it calls it without the # alpha:begin and # alpha:end"
@@ -174,7 +174,7 @@ def test_R15_an_unmarked_chained_call_is_left_to_the_user(chained: Path) -> None
 
 
 def test_a_folder_without_alpha_has_no_hooks_to_switch(tmp_path: Path) -> None:
-    done = run_cli("uninstall", str(tmp_path))
+    done = run_cli("hooks", "off", str(tmp_path))
     assert done.returncode == 1
     assert "alpha isn't installed in" in done.stderr
 
@@ -188,7 +188,7 @@ def test_R15_husky_9_keeps_alphas_call_behind_its_launcher(chained: Path) -> Non
     launcher.chmod(0o755)
     git(chained, "config", "core.hooksPath", ".husky/_")  # no survey names it
     assert bad_commit(chained).returncode != 0
-    done = run_cli("uninstall", str(chained))
+    done = run_cli("hooks", "off", str(chained))
     assert "took alpha's call out of .husky/commit-msg" in done.stdout, done.stdout
     assert bad_commit(chained).returncode == 0
     assert run_cli("hooks", "on", str(chained)).returncode == 0

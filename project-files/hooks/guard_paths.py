@@ -167,7 +167,7 @@ def main() -> None:
         problem = wiring_problem(rel, before, edited(str(tool), args, before))
         if problem:
             _common.block(
-                f"{problem}. Only {_common.UNINSTALL} switches alpha's hooks off; "
+                f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
                 "ask the user to run it if that is what they want."
             )
     if rel == _common.PRINCIPLES:

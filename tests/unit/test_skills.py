@@ -20,8 +20,8 @@ from alpha.recipes import RecipeBook
 SKILLS = PLUGIN_ROOT / "skills"
 CLI = '"${CLAUDE_PLUGIN_ROOT}/bin/alpha"'
 ALLOWED_CLI = 'Bash("${CLAUDE_PLUGIN_ROOT}/bin/alpha" *)'
-ENTRY = ["install", "update", "uninstall", "purge"]
-USER_ONLY = ["install", "uninstall", "purge"]
+ENTRY = ["install", "update", "hooks-off", "purge"]
+USER_ONLY = ["install", "hooks-off", "purge"]
 TASK_SKILLS = ["do", "brainstorm", "plan", "execute", "autopilot"]
 ALL_SKILLS = ["grilling", "stack-recipe", *ENTRY, *TASK_SKILLS]
 CLI_SKILLS = [s for s in ALL_SKILLS if s not in TASK_SKILLS]
@@ -258,10 +258,10 @@ def test_frontmatter_names_and_describes_the_skill(skill: str) -> None:
 
 
 @pytest.mark.parametrize("skill", ALL_SKILLS)
-def test_only_install_uninstall_and_purge_are_user_invoked_only(skill: str) -> None:
+def test_only_install_hooks_off_and_purge_are_user_invoked_only(skill: str) -> None:
     flag = _frontmatter(skill).get("disable-model-invocation")
     assert flag == ("true" if skill in USER_ONLY else None)
-    if skill in ("uninstall", "purge"):
+    if skill in ("hooks-off", "purge"):
         assert "Run only when the user asks" in _frontmatter(skill)["description"]
 
 
@@ -309,7 +309,7 @@ def test_cli_calls_name_real_subcommands_and_options(rel: str) -> None:
 
 def test_skills_use_every_cli_command_alpha_needs() -> None:
     calls = [" ".join(c.split()[:2]) for rel in DOCS for c in _calls(rel)]
-    needed = ["status <target>", "hooks on", "uninstall <target>", "purge <target>"]
+    needed = ["status <target>", "hooks on", "hooks off", "purge <target>"]
     needed += ["defaults show", "defaults set", "answers check", "answers write"]
     needed += ["apply <target>", "update <target>", "bootstrap <target>"]
     needed += ["commit <target>", "recipe list", "recipe check", "recipe try"]
@@ -348,9 +348,9 @@ def test_answers_are_saved_with_one_line_answers_write(rel: str) -> None:
 REMOVED = re.compile(
     r"docs/(product|architecture|build|security|releases|ui|data|performance"
     r"|observability)\.md|/alpha:new-project|/alpha:adopt\b|alpha:adopt\b|/alpha:go\b"
-    r"|/alpha:extend\b|/alpha:specify\b"
+    r"|/alpha:extend\b|/alpha:specify\b|/alpha:uninstall\b"
 )
-REMOVED_COMMANDS = re.compile(r"/alpha:(extend|specify)\b")
+REMOVED_COMMANDS = re.compile(r"/alpha:(extend|specify|uninstall)\b")
 
 
 def test_no_kit_file_names_a_removed_doc_or_skill() -> None:
@@ -367,7 +367,7 @@ def test_no_kit_file_names_a_removed_doc_or_skill() -> None:
         assert not REMOVED_COMMANDS.search((PLUGIN_ROOT / doc).read_text()), doc
 
 
-# --- install, update, uninstall, purge ---
+# --- install, update, hooks-off, purge ---
 
 
 def test_new_project_creates_install_areas_pending_and_product_areas_open() -> None:
@@ -387,12 +387,12 @@ def test_new_project_runs_apply_bootstrap_commit_in_order() -> None:
     assert f"{CLI} recipe save <target> <stack>" in text
 
 
-def test_the_final_report_names_the_review_at_merge_and_uninstall() -> None:
+def test_the_final_report_names_the_review_at_merge_and_hooks_off() -> None:
     report = _section("install/new-project.md", "6. Final report")
     assert "Before its work reaches main" in report
     assert 'a finding on a risk path needs your "accept"' in report
     assert "batched" not in report
-    assert "Only `/alpha:uninstall` switches these hooks off" in report
+    assert "Only `/alpha:hooks-off` switches these hooks off" in report
     assert "`/alpha:update <area>` request" in report
 
 
@@ -414,10 +414,10 @@ def test_adopt_records_the_chain_markers_and_existing_docs() -> None:
     assert "It gets no adopted recipe and no baselines" in interview
 
 
-def test_uninstall_and_purge_say_what_they_keep() -> None:
-    uninstall = _text("uninstall/SKILL.md")
-    assert f"{CLI} uninstall <target>" in uninstall
-    assert "deletes no file and commits nothing" in uninstall
+def test_hooks_off_and_purge_say_what_they_keep() -> None:
+    hooks_off = _text("hooks-off/SKILL.md")
+    assert f"{CLI} hooks off <target>" in hooks_off
+    assert "deletes no file and commits nothing" in hooks_off
     purge = _text("purge/SKILL.md")
     assert f"{CLI} purge <target> --trailer" in purge
     assert "wait for a clear yes" in purge

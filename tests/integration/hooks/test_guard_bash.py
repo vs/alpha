@@ -610,7 +610,7 @@ def test_commands_that_name_their_files_pass(project: Project, command: str) -> 
     assert proc.returncode == 0, (command, proc.stderr)
 
 
-WIRING = "only /alpha:uninstall"
+WIRING = "only /alpha:hooks-off"
 
 
 @pytest.mark.parametrize(
@@ -644,7 +644,7 @@ def test_R17_shell_ways_to_switch_the_hooks_off_are_blocked(
 ) -> None:
     proc = bash(project, command)
     assert proc.returncode == 2, (command, proc.stderr)
-    assert "/alpha:uninstall" in proc.stderr
+    assert "/alpha:hooks-off" in proc.stderr
 
 
 def test_R17_the_guard_holds_without_the_principles_file(project: Project) -> None:
@@ -654,8 +654,8 @@ def test_R17_the_guard_holds_without_the_principles_file(project: Project) -> No
     assert proc.returncode == 2 and WIRING in proc.stderr
 
 
-def test_R17_alpha_uninstall_passes_the_guard(project: Project) -> None:
-    proc = bash(project, "/plugins/alpha/bin/alpha uninstall .")
+def test_R17_alpha_hooks_off_passes_the_guard(project: Project) -> None:
+    proc = bash(project, "/plugins/alpha/bin/alpha hooks off .")
     assert proc.returncode == 0, proc.stderr
 
 

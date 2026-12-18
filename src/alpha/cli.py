@@ -38,7 +38,6 @@ _PROJECT_COMMANDS = (
     "bootstrap",
     "commit",
     "update",
-    "uninstall",
     "hooks",
     "purge",
 )
@@ -234,19 +233,18 @@ def build_parser() -> argparse.ArgumentParser:
         "an install or adoption commits in groups and refuses it",
     )
     cm.add_argument("--trailer", action="append", default=[], help="commit trailer")
-    un = sub.add_parser(
-        "uninstall",
-        help="switch alpha's hooks off; deletes no file and commits nothing",
-    )
-    un.add_argument("target", type=Path, help="a project alpha is installed in")
     pu = sub.add_parser(
         "purge", help="remove alpha's hooks and files, and commit the removal"
     )
     pu.add_argument("target", type=Path, help="a project alpha is installed in")
     pu.add_argument("--trailer", action="append", default=[], help="commit trailer")
-    ho = sub.add_parser("hooks", help="switch alpha's hooks back on")
+    ho = sub.add_parser("hooks", help="switch alpha's hooks off or back on")
     hosub = ho.add_subparsers(dest="hooks_command", required=True)
-    hon = hosub.add_parser("on", help="put back what uninstall took out")
+    hoff = hosub.add_parser(
+        "off", help="switch alpha's hooks off; deletes no file and commits nothing"
+    )
+    hoff.add_argument("target", type=Path, help="a project alpha is installed in")
+    hon = hosub.add_parser("on", help="put back what hooks off took out")
     hon.add_argument("target", type=Path, help="a project alpha is installed in")
     up = sub.add_parser(
         "update", help="bring alpha's files to the answers and this kit"
@@ -576,7 +574,7 @@ def _apply(target: Path, dry_run: bool, updating: bool) -> None:
 
 
 def _wiring(target: Path, on: bool) -> None:
-    done = hooks_wiring.hooks_on(target) if on else hooks_wiring.uninstall(target)
+    done = hooks_wiring.hooks_on(target) if on else hooks_wiring.hooks_off(target)
     state = "on" if on else "off"
     print("\n".join(done) if done else f"alpha's hooks were already {state}.")
 
@@ -665,7 +663,8 @@ def _record_run(target: Path, slug: str) -> int:
 
 def _project(args: argparse.Namespace) -> int:
     target: Path = args.target
-    rerun = f'"alpha {args.command} {target}"'
+    command = f"hooks {args.hooks_command}" if args.command == "hooks" else args.command
+    rerun = f'"alpha {command} {target}"'
     try:
         if args.command in ("apply", "update"):
             _apply(target, args.dry_run, args.command == "update")
@@ -673,8 +672,8 @@ def _project(args: argparse.Namespace) -> int:
             _bootstrap(target, args.component, args.capture_baselines)
         elif args.command == "purge":
             _purge(target, args.trailer)
-        elif args.command in ("uninstall", "hooks"):
-            _wiring(target, args.command == "hooks")
+        elif args.command == "hooks":
+            _wiring(target, args.hooks_command == "on")
         else:
             _commit(target, args.trailer, args.body)
     except (

@@ -84,7 +84,7 @@ stdout:
 ok: every path, task reference and commit subject in the plan checks out
 stderr:
 
-==> 10 $ alpha uninstall <tmp>/project (exit 0) <==
+==> 10 $ alpha hooks off <tmp>/project (exit 0) <==
 stdout:
 removed alpha's hook entries from .claude/settings.json
 unset core.hooksPath (.claude/alpha/githooks)
