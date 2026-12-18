@@ -156,7 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
         "target", type=Path, nargs="?", default=Path("."), help="the folder"
     )
     st.add_argument(
-        "--run",
+        "--build",
         nargs="?",
         const="",
         metavar="SLUG",
@@ -175,31 +175,31 @@ def build_parser() -> argparse.ArgumentParser:
         "refuses what would bury work",
     )
     ub.add_argument("target", type=Path, help="a project alpha is installed in")
-    ru = sub.add_parser("run", help="a full-track build's notes")
-    rusub = ru.add_subparsers(dest="run_command", required=True)
-    rclean = rusub.add_parser(
+    bd = sub.add_parser("build", help="a full-track build's notes")
+    bdsub = bd.add_subparsers(dest="build_command", required=True)
+    bdclean = bdsub.add_parser(
         "clean",
         help="remove a finished build's ledger and its scratch folder under the "
         "git dir with the check trees in it, and the agent records and heartbeat "
         "once no other ledger is in its worktree; other notes, the worktree and "
         "its branch stay",
     )
-    rclean.add_argument("target", type=Path, help="any worktree of the repository")
-    rclean.add_argument("slug", help="the build's notes folder, or its end")
-    rclean.add_argument(
+    bdclean.add_argument("target", type=Path, help="any worktree of the repository")
+    bdclean.add_argument("slug", help="the build's notes folder, or its end")
+    bdclean.add_argument(
         "--scratch",
         action="store_true",
         help="remove only the check trees and scratch, keeping the ledger, "
         "reports, heartbeat and agent records; run it between tasks, while no "
         "subagent checks a commit",
     )
-    rrecord = rusub.add_parser(
+    bdrecord = bdsub.add_parser(
         "record",
         help="append one line to a build's ledger, read from stdin: checked, "
         "time-stamped, a ruling numbered; moves the heartbeat",
     )
-    rrecord.add_argument("target", type=Path, help="any worktree of the repository")
-    rrecord.add_argument("slug", help="the build's notes folder, or its end")
+    bdrecord.add_argument("target", type=Path, help="any worktree of the repository")
+    bdrecord.add_argument("slug", help="the build's notes folder, or its end")
     ap = sub.add_parser(
         "apply",
         help="write alpha's files: a new project, an adoption on chore/adopt-alpha, "
@@ -602,10 +602,10 @@ def _plan(given: Path) -> int:
     return 1 if problems else 0
 
 
-def _status(target: Path, run: str | None) -> int:
-    if run is not None:
+def _status(target: Path, build: str | None) -> int:
+    if build is not None:
         try:
-            print(run_status(target, run or None))
+            print(run_status(target, build or None))
         except RunError as e:
             print(e, file=sys.stderr)
             return 1
@@ -624,7 +624,7 @@ def _update_branch(target: Path) -> int:
     return 0
 
 
-def _clean_run(target: Path, slug: str, scratch_only: bool) -> int:
+def _clean_build(target: Path, slug: str, scratch_only: bool) -> int:
     try:
         removed, problems = clean_run(target, slug, scratch_only)
     except RunError as e:
@@ -637,10 +637,10 @@ def _clean_run(target: Path, slug: str, scratch_only: bool) -> int:
     return 1 if problems else 0
 
 
-def _record_run(target: Path, slug: str) -> int:
+def _record_build(target: Path, slug: str) -> int:
     how = (
         "Pass exactly one ledger line on stdin, in a quoted heredoc so no quoting "
-        f"breaks it: alpha run record {target} {slug} <<'EOF'"
+        f"breaks it: alpha build record {target} {slug} <<'EOF'"
     )
     try:
         lines = [line.strip() for line in sys.stdin.read().splitlines()]
@@ -722,15 +722,15 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "plan":
         return _plan(args.plan)
     if args.command == "status":
-        return _status(args.target, args.run)
+        return _status(args.target, args.build)
     if args.command == "session-start":
         return print_session_start(args.target)
     if args.command == "update-branch":
         return _update_branch(args.target)
-    if args.command == "run" and args.run_command == "record":
-        return _record_run(args.target, args.slug)
-    if args.command == "run":
-        return _clean_run(args.target, args.slug, args.scratch)
+    if args.command == "build" and args.build_command == "record":
+        return _record_build(args.target, args.slug)
+    if args.command == "build":
+        return _clean_build(args.target, args.slug, args.scratch)
     if args.command in _PROJECT_COMMANDS:
         return _project(args)
     return 2  # unreachable: argparse rejects unknown commands

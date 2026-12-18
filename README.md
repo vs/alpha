@@ -59,7 +59,7 @@ to check with you. It keeps a log, so it can resume after a break. It writes
 each choice it made for you to `build-log.md`. A choice that departs from a
 principle, a stack rule or a rule a principle cites keeps the principle in the
 build and asks you for the override it would need. It runs the principles
-review at the plan's checkpoints and again at the end. `alpha status --run`
+review at the plan's checkpoints and again at the end. `alpha status --build`
 shows how a build is going.
 
 ### Where decisions go

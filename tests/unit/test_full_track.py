@@ -32,7 +32,7 @@ def test_R40_the_heartbeat_tells_a_live_run_from_a_dead_one():
     launch = _launcher_section(2)
     assert "`orchestrator: <agent id>`" in launch
     assert "`<worktree>/.claude/alpha/notes/heartbeat`" in launch
-    assert "status <root> --run`" in launch and "by hand" in launch
+    assert "status <root> --build`" in launch and "by hand" in launch
     beat = next(line for line in _autopilot_mode().splitlines() if "heartbeat" in line)
     for part in (
         "`touch .claude/alpha/notes/heartbeat`",

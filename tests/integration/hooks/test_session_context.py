@@ -136,7 +136,7 @@ def subagent_stop(project: Project, agent: str) -> subprocess.CompletedProcess[s
 
 
 def test_R40_subagents_are_recorded_while_they_run(project: Project) -> None:
-    """`alpha status --run` names the agents a run is waiting on."""
+    """`alpha status --build` names the agents a run is waiting on."""
     agents = project.root / AGENTS
     project.write(".gitignore", ".claude/alpha/state/\n.claude/alpha/notes/\n")
     project.git("add", "-A")
@@ -193,7 +193,7 @@ def test_R40_an_agent_id_never_leaves_the_agents_folder(project: Project) -> Non
 def test_R40_an_agent_record_that_cant_be_written_fails_no_hook(
     project: Project,
 ) -> None:
-    """The record only feeds `alpha status --run`; the subagent still gets
+    """The record only feeds `alpha status --build`; the subagent still gets
     alpha's context and its stop."""
     project.write(LEDGER)
     project.write(AGENTS, "a file where the folder goes\n")

@@ -1,5 +1,5 @@
 """The state of a full-track build, read from its ledger in whichever worktree
-holds it: what `alpha status --run` prints."""
+holds it: what `alpha status --build` prints."""
 
 import contextlib
 import os
@@ -40,7 +40,7 @@ _RULING = re.compile(
 _COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
 _COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
 CLASSES = ("high", "medium", "low", "none")
-_RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+_BUILD = re.compile(rf"^(?:- )?{_STAMP}Build: (interrupted|resumed)(?: — (.*))?$", re.M)
 
 _RULING_START = re.compile(r"Task R?\d+: Ruling\b")
 _RULING_IN = re.compile(
@@ -72,7 +72,7 @@ _UNCHECKED = re.compile(
     r"Task R?\d+: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
     r"|Q\d+ amended: |Q\d+: answered\b"
     r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
-    r"|Final:|Pre-flight:|Run: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
+    r"|Final:|Pre-flight:|Build: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
 )
 _FORMS = (
     "`Task <N>: complete (commits <base>..<head>, tests: …)`, "
@@ -82,7 +82,7 @@ _FORMS = (
     "`Q<n>: <task>: <kind>: <question> — provisional: … — affects: …`, "
     "`Q<n> amended: …`, `Q<n>: answered — … — kept|rework`, "
     "`Checkpoint after Task <N>: …`, `Checkpoint review after Task <N>: complete`, "
-    "`Final: …`, `Pre-flight: …`, `Run: interrupted — …`, `Run: resumed`, "
+    "`Final: …`, `Pre-flight: …`, `Build: interrupted — …`, `Build: resumed`, "
     "`Run need: added …`"
 )
 
@@ -99,7 +99,7 @@ class Ledger:
     questions: list[str]  # the open ones, as written or as last amended
     # product and principle rulings no question covers, costliest first
     user_rulings: list[str]
-    interrupted: str | None  # the step, when the last Run: line says interrupted
+    interrupted: str | None  # the step, when the last Build: line says interrupted
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,7 @@ def read_ledger(text: str) -> Ledger:
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
-    runs = _RUN.findall(text)
+    builds = _BUILD.findall(text)
     blocked: dict[str, str] = {}
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
@@ -169,8 +169,8 @@ def read_ledger(text: str) -> Ledger:
             if n not in answered
         ],
         user_rulings=[line for _, line in rulings],
-        interrupted=(runs[-1][1] or "a step it didn't name")
-        if runs and runs[-1][0] == "interrupted"
+        interrupted=(builds[-1][1] or "a step it didn't name")
+        if builds and builds[-1][0] == "interrupted"
         else None,
     )
 
@@ -237,7 +237,7 @@ def _disk(run: Run) -> str:
         return f"Disk: {gib:.1f} GiB free"
     return (
         f"Disk: {min(gib, floor - 0.1):.1f} GiB free, under the {floor} GiB "
-        f"floor: run alpha run clean {run.worktree} {run.slug} --scratch "
+        f"floor: run alpha build clean {run.worktree} {run.slug} --scratch "
         "between tasks"
     )
 
@@ -245,7 +245,7 @@ def _disk(run: Run) -> str:
 def describe(run: Run, now: float) -> str:
     ledger = run.ledger
     lines = [
-        f"Run: {run.slug}",
+        f"Build: {run.slug}",
         f"Worktree: {run.worktree} (branch {run.branch})",
         f"Scratch: {run.scratch}/" if run.scratch else "Scratch: unknown",
         _disk(run),
@@ -509,7 +509,7 @@ def clean_run(
     ledger, tree = _one_ledger(target, slug)
     scratch = scratch_dir(tree, ledger.parent.name)
     flag = " --scratch" if scratch_only else ""
-    again = f"rerun `alpha run clean {target} {slug}{flag}`"
+    again = f"rerun `alpha build clean {target} {slug}{flag}`"
     rerun = f"remove it by hand, then {again}"
     removed: list[Path] = []
     problems: list[str] = []

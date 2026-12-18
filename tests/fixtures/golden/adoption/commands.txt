@@ -3496,7 +3496,7 @@ alpha apply (adoption): 44 files to change
 +def agent_running(root: Path, agent: str, kind: str) -> None:
 +    """Record a run's subagent while it works: the file's text is its type,
 +    its modification time when it started or was resumed. A record that
-+    can't be written is skipped: it only feeds `alpha status --run`."""
++    can't be written is skipped: it only feeds `alpha status --build`."""
 +    folder = root / AGENTS_DIR
 +    with contextlib.suppress(OSError):
 +        folder.mkdir(parents=True, exist_ok=True)
@@ -7781,7 +7781,7 @@ alpha apply (adoption): 44 files to change
 +        slug = "unknown" if ledger is None else ledger.parent.name
 +        flag(
 +            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
-+            "agents check their own work there. Read it with alpha status --run "
++            "agents check their own work there. Read it with alpha status --build "
 +            "or git -C, not cd."
 +        )
 +    base = session_base(root, session)
@@ -7851,7 +7851,7 @@ alpha apply (adoption): 44 files to change
 +RESETS = re.compile(r"\bresets\b([^·\n]*)")
 +# The stamp is alpha.run_status's _STAMP: the hooks run without the alpha
 +# package.
-+RUN_LINE = re.compile(r"^(?:- )?(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?(Run: .*)$", re.M)
++BUILD_LINE = re.compile(r"^(?:- )?(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?(Build: .*)$", re.M)
 +
 +
 +def field(inp: dict[str, Any], key: str) -> str:
@@ -7887,15 +7887,15 @@ alpha apply (adoption): 44 files to change
 +        # Claude Code's reset times hold a digit (3pm, Mon 12:00am); a
 +        # "connection resets." doesn't.
 +        if any(c.isdigit() for c in reset):
-+            return f"Run: interrupted — usage limit, resets {reset}"
-+    line = f"Run: interrupted — API error {field(inp, 'error')}"
++            return f"Build: interrupted — usage limit, resets {reset}"
++    line = f"Build: interrupted — API error {field(inp, 'error')}"
 +    why = " ".join((details or message).split())
 +    return f"{line}: {why}" if why else line
 +
 +
 +def already_interrupted(ledger: str) -> bool:
-+    runs = RUN_LINE.findall(ledger)
-+    return bool(runs) and runs[-1].startswith("Run: interrupted")
++    builds = BUILD_LINE.findall(ledger)
++    return bool(builds) and builds[-1].startswith("Build: interrupted")
 +
 +
 +def record(inp: dict[str, Any]) -> None:

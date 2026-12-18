@@ -853,7 +853,7 @@ def beat(root: Path) -> None:
 def agent_running(root: Path, agent: str, kind: str) -> None:
     """Record a run's subagent while it works: the file's text is its type,
     its modification time when it started or was resumed. A record that
-    can't be written is skipped: it only feeds `alpha status --run`."""
+    can't be written is skipped: it only feeds `alpha status --build`."""
     folder = root / AGENTS_DIR
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)

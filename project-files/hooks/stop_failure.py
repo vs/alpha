@@ -20,7 +20,7 @@ import _common
 RESETS = re.compile(r"\bresets\b([^·\n]*)")
 # The stamp is alpha.run_status's _STAMP: the hooks run without the alpha
 # package.
-RUN_LINE = re.compile(r"^(?:- )?(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?(Run: .*)$", re.M)
+BUILD_LINE = re.compile(r"^(?:- )?(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?(Build: .*)$", re.M)
 
 
 def field(inp: dict[str, Any], key: str) -> str:
@@ -56,15 +56,15 @@ def interrupted_line(inp: dict[str, Any]) -> str:
         # Claude Code's reset times hold a digit (3pm, Mon 12:00am); a
         # "connection resets." doesn't.
         if any(c.isdigit() for c in reset):
-            return f"Run: interrupted — usage limit, resets {reset}"
-    line = f"Run: interrupted — API error {field(inp, 'error')}"
+            return f"Build: interrupted — usage limit, resets {reset}"
+    line = f"Build: interrupted — API error {field(inp, 'error')}"
     why = " ".join((details or message).split())
     return f"{line}: {why}" if why else line
 
 
 def already_interrupted(ledger: str) -> bool:
-    runs = RUN_LINE.findall(ledger)
-    return bool(runs) and runs[-1].startswith("Run: interrupted")
+    builds = BUILD_LINE.findall(ledger)
+    return bool(builds) and builds[-1].startswith("Build: interrupted")
 
 
 def record(inp: dict[str, Any]) -> None:

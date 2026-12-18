@@ -1002,7 +1002,7 @@ def test_R20_stop_skips_a_run_worktree(project: Project) -> None:
         return (
             f"alpha: {project.root.resolve()} is the worktree of autopilot run "
             f"{slug}; the run's agents check their own work there. Read it with "
-            "alpha status --run or git -C, not cd."
+            "alpha status --build or git -C, not cd."
         )
 
     def skipped(proc: subprocess.CompletedProcess[str], slug: str) -> bool:

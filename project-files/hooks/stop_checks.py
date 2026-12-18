@@ -1056,7 +1056,7 @@ def main() -> None:
         slug = "unknown" if ledger is None else ledger.parent.name
         flag(
             f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
-            "agents check their own work there. Read it with alpha status --run "
+            "agents check their own work there. Read it with alpha status --build "
             "or git -C, not cd."
         )
     base = session_base(root, session)

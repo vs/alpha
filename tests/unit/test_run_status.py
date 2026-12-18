@@ -1,4 +1,4 @@
-"""alpha status --run: a build's state from its ledger (spec, R40
+"""alpha status --build: a build's state from its ledger (spec, R40
 (build-record))."""
 
 from dataclasses import replace
@@ -26,7 +26,7 @@ Task 2: complete (commits b2..c3, tests: uv run pytest → 5 passed)
 Q1: answered — Keep it — kept
 Task 3: blocked — the fake server never answers
 Q2: Task 3: decision: retry on 503? — provisional: no retry — affects: Task 3
-Run: interrupted — Task 4 step 2
+Build: interrupted — Task 4 step 2
 """
 
 PLAN = """# Parser: plan
@@ -45,7 +45,7 @@ PLAN = """# Parser: plan
 """
 
 NOW = 1_800_000_000.0
-RESUMED = read_ledger(LEDGER + "Run: resumed\n")
+RESUMED = read_ledger(LEDGER + "Build: resumed\n")
 RUN = Run(
     slug="2026-12-09-parser",
     worktree=Path("/repo/.claude/worktrees/parser"),
@@ -73,10 +73,11 @@ def test_R40_the_ledger_names_what_is_done_blocked_and_open():
     ]
     assert ledger.interrupted == "Task 4 step 2"
     assert RESUMED.interrupted is None
+    assert read_ledger("Run: interrupted — Task 4 step 2\n").interrupted is None
 
 
 def test_R40_stamped_lines_read_as_unstamped():
-    """`alpha run record` stamps each line; ledgers from before it, and the
+    """`alpha build record` stamps each line; ledgers from before it, and the
     build log's list items, carry none."""
     plain = LEDGER + (
         "Q2 amended: Task 3: decision: retry on 503 twice? — provisional: once\n"
@@ -109,7 +110,7 @@ def test_R40_stamped_lines_read_as_unstamped():
     assert read_ledger("\n".join([first, *stamped]) + "\n") == expected
     mixed = [stamped[k] if k % 2 else line for k, line in enumerate(rest)]
     assert read_ledger("\n".join([first, *mixed]) + "\n") == expected
-    resumed = read_ledger("\n".join([first, *stamped, at + "Run: resumed"]))
+    resumed = read_ledger("\n".join([first, *stamped, at + "Build: resumed"]))
     assert resumed.interrupted is None
 
 
@@ -125,7 +126,7 @@ def test_R40_plan_tasks_include_rework_tasks():
 
 def test_R40_a_run_with_recent_activity_is_live():
     assert describe(replace(RUN, ledger=RESUMED), NOW).splitlines() == [
-        "Run: 2026-12-09-parser",
+        "Build: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
         "Scratch: /repo/.git/worktrees/parser/alpha/tmp/2026-12-09-parser/",
         "Disk: 24.1 GiB free",
@@ -191,7 +192,7 @@ def test_R40_status_names_the_free_disk_and_the_floor():
     assert lines[scratch + 1] == "Disk: 24.1 GiB free"
     lines = describe(replace(RUN, free_disk=int(8.2 * 2**30)), NOW).splitlines()
     assert lines[scratch + 1] == (
-        "Disk: 8.2 GiB free, under the 10 GiB floor: run alpha run clean "
+        "Disk: 8.2 GiB free, under the 10 GiB floor: run alpha build clean "
         "/repo/.claude/worktrees/parser 2026-12-09-parser --scratch between tasks"
     )
     lines = describe(replace(RUN, free_disk=10 * 2**30 - 1), NOW).splitlines()
@@ -231,7 +232,7 @@ def test_R40_a_run_needs_stop_is_interrupted_though_fresh():
     stopped = read_ledger(
         "# Ledger: docs/alpha/features/2026-12-09-parser/plan.md\n"
         "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json\n"
-        "Run: interrupted — run needs\n"
+        "Build: interrupted — run needs\n"
     )
     fresh = replace(
         RUN, ledger=stopped, heartbeat=None, orchestrator=None, activity=NOW - 60
@@ -242,7 +243,7 @@ def test_R40_a_run_needs_stop_is_interrupted_though_fresh():
 
 
 def test_R40_a_finished_run_has_no_current_task():
-    done = LEDGER.replace("Run: interrupted — Task 4 step 2\n", "") + (
+    done = LEDGER.replace("Build: interrupted — Task 4 step 2\n", "") + (
         "Task 4: complete (commits c3..d4, tests: uv run pytest → 6 passed)\n"
         "Task R1: complete (commits d4..e5, tests: uv run pytest → 7 passed)\n"
     )
@@ -410,8 +411,8 @@ RECORDED = (
 )
 
 
-def test_R40_run_record_refuses_a_line_of_no_known_form():
-    """Every line `alpha run record` stores has a form status can read; a
+def test_R40_build_record_refuses_a_line_of_no_known_form():
+    """Every line `alpha build record` stores has a form status can read; a
     ruling gets the next number of its task, a rework task's apart."""
     assert stamp(1765621320.0) == "2025-12-13T10:22Z"
     ruling = "[build low]: one parse error — the spec doesn't name two — a rename"
@@ -448,16 +449,16 @@ def test_R40_run_record_refuses_a_line_of_no_known_form():
         "Pre-flight: Task 4 consumes Task 2's read_ledger: match",
         "Pre-flight: Task 5 consumes Task 3's stamp: mismatch — it takes an int",
         "Pre-flight: no shared interfaces",
-        "Run: interrupted — Task 4 step 2",
-        "Run: interrupted",
-        "Run: resumed",
+        "Build: interrupted — Task 4 step 2",
+        "Build: interrupted",
+        "Build: resumed",
         "Run need: added Bash(cargo *) to /repo/.claude/settings.local.json",
     ):
         assert check_line(line, RECORDED) == line
     stopped = "`Task <N>: blocked|denied|paused|orchestrator fix — …`"
     for line, form in (
         ("Did stuff", "`Task <N>: complete (commits <base>..<head>"),
-        ("2026-12-13T10:22Z Run: resumed", "without a time stamp"),
+        ("2026-12-13T10:22Z Build: resumed", "without a time stamp"),
         ("Task 3: Ruling: x — y — z", "`Task <N>: Ruling [<scope> <class>]:"),
         ("Task 3: Ruling [api low]: x — y — z", "<scope> product, principle or build"),
         ("Task 3: Ruling [build huge]: x — y — z", "none, low, medium or high"),
@@ -469,8 +470,9 @@ def test_R40_run_record_refuses_a_line_of_no_known_form():
         ('Task 3: Delta: anchor F2: "a" -> "b"', "<spec|plan>"),
         ("Task 3: blocked: x", stopped),
         ("Task 3: blocked", stopped),
-        ("Run: interrupted: x", "`Run: interrupted — …`"),
-        ("Run: resumed: x", "`Run: resumed`"),
+        ("Build: interrupted: x", "`Build: interrupted — …`"),
+        ("Build: resumed: x", "`Build: resumed`"),
+        ("Run: resumed", "`Build: resumed`"),
     ):
         with pytest.raises(RunError) as refused:
             check_line(line, RECORDED)

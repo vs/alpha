@@ -469,9 +469,9 @@ stderr:
 ==> stop_checks.py autopilot-worktree-notice <==
 exit 0
 stdout:
-{"systemMessage": "alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --run or git -C, not cd."}
+{"systemMessage": "alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd."}
 stderr:
-alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --run or git -C, not cd.
+alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd.
 
 ==> stop_checks.py checks-fail-thrice <==
 exit 0
