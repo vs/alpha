@@ -158,7 +158,7 @@ def test_gaps_from_baselines_and_recipe(tmp_path: Path):
     assert [s.id for s in _load(tmp_path, data).steps] == list(by_id)
 
 
-def test_R18_1_F9_a_consistency_baseline_gets_a_plan_step(tmp_path: Path):
+def test_R29_F9_a_consistency_baseline_gets_a_plan_step(tmp_path: Path):
     a = _load(tmp_path, gap_answers(tmp_path, baselines=["consistency"]))
     principles = build_principles(DEFAULTS, a, "0.1.0")
     assert principles["baselines"] == [
@@ -297,7 +297,7 @@ def test_run_condition_times_out(
     assert statuses(root) == {"p2-lint-ml": "pending"}
 
 
-def test_R12_3_a_step_is_done_only_when_its_acceptance_holds(
+def test_R4_a_step_is_done_only_when_its_acceptance_holds(
     tmp_path: Path, git_env: None
 ):
     root = plan_repo(tmp_path, [ok("p2-a")])

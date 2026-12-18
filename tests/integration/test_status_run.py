@@ -1,4 +1,5 @@
-"""alpha status --run on a real repo whose build runs in a worktree (spec, R8.11)."""
+"""alpha status --run on a real repo whose build runs in a worktree (spec,
+R40 (build-record) and R41 (build-clean))."""
 
 import os
 import re
@@ -40,9 +41,7 @@ def age(paths: list[Path], seconds: int) -> None:
         os.utime(path, (then, then))
 
 
-def test_R8_11_status_run_finds_the_build_in_its_worktree(
-    tmp_path: Path, git_env: None
-):
+def test_R40_status_run_finds_the_build_in_its_worktree(tmp_path: Path, git_env: None):
     repo, tree = build_in_a_worktree(tmp_path)
     git_dir = git(tree, "rev-parse", "--absolute-git-dir")
     agents = tree / ".claude/alpha/notes/agents"
@@ -77,7 +76,7 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
         )
 
 
-def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
+def test_R40_a_build_quiet_for_an_hour_is_stopped(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -97,7 +96,7 @@ def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
     assert any(line.startswith("State: live") for line in out.stdout.splitlines())
 
 
-def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
+def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
     """A rebase moved the commit a `complete` line names: the status still
     reports, only without the task's age."""
     repo, tree = build_in_a_worktree(tmp_path)
@@ -137,7 +136,7 @@ def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
     assert "Current: Task 3: CLI" in out.stdout.splitlines(), out.stdout
 
 
-def test_R8_11_no_build_is_an_error_that_says_where_it_looked(
+def test_R40_no_build_is_an_error_that_says_where_it_looked(
     tmp_path: Path, git_env: None
 ):
     repo = existing_repo(tmp_path / "repo")
@@ -166,7 +165,7 @@ def add_check_trees(tree: Path) -> tuple[Path, list[Path], list[Path]]:
     return scratch, inside, outside
 
 
-def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
+def test_R41_run_clean_removes_the_builds_notes_and_scratch(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -200,7 +199,7 @@ def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
     assert tree.is_dir() and git(tree, "branch", "--show-current") == "feat/parser"
 
 
-def test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand(
+def test_R41_run_clean_survives_a_check_tree_deleted_by_hand(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -218,7 +217,7 @@ def test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand(
     assert "git worktree list" in out.stderr
 
 
-def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: None):
+def test_R41_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: None):
     """`status --run` takes the newest match; clean wants one run, so an old
     build's slug never reaches a newer, live one."""
     repo, tree = build_in_a_worktree(tmp_path)
@@ -246,7 +245,7 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     assert (notes / "agents/a1").is_file()
 
 
-def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):
+def test_R41_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):
     """A path it can't remove is named with how to proceed, the others go,
     and the ledger stays so the rerun finds the run."""
     repo, tree = build_in_a_worktree(tmp_path)
@@ -267,7 +266,7 @@ def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None
     assert (notes / "2026-12-09-parser/progress.md").is_file()
 
 
-def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
+def test_R41_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     tmp_path: Path, git_env: None
 ):
     """git drops the tree's registration even when its files won't go, so
@@ -297,7 +296,7 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
 
 
-def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
+def test_R41_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
     """A running build frees its check trees and scratch; its ledger, reports,
     heartbeat and agent records stay, and every retry a stuck tree names keeps
     them too."""
@@ -376,7 +375,7 @@ def record(target: Path, slug: str, stdin: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None):
+def test_R40_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None):
     repo, tree = build_in_a_worktree(tmp_path)
     notes = tree / ".claude/alpha/notes"
     (notes / "2026-12-09-parser").rename(notes / "2026-12-13-parser")

@@ -1,4 +1,5 @@
-"""alpha apply on an empty folder: a new project's files (spec, R1.1)."""
+"""alpha apply on an empty folder: a new project's files (spec,
+R1 (new-project))."""
 
 import re
 from pathlib import Path
@@ -13,7 +14,7 @@ SCENARIO = "web-ts-plus-python-api"
 HASH = re.compile(r"sha256:|\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b|proven_hash")
 
 
-def test_R1_1_a_new_project_gets_the_layout(tmp_path: Path):
+def test_R1_a_new_project_gets_the_layout(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     written = install(tmp_path)
     for rel in (
@@ -40,7 +41,7 @@ def test_R1_1_a_new_project_gets_the_layout(tmp_path: Path):
     assert git(tmp_path, "branch", "--show-current") == "main"
 
 
-def test_R6_1_docs_go_to_contributing_and_docs_alpha(tmp_path: Path):
+def test_R6_docs_go_to_contributing_and_docs_alpha(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     written = install(tmp_path)
     in_docs = sorted(f for f in written if f.startswith("docs/"))
@@ -62,7 +63,7 @@ def test_R6_1_docs_go_to_contributing_and_docs_alpha(tmp_path: Path):
         assert heading in contributing, heading
 
 
-def test_R12_5_projects_get_the_agents_and_skills(tmp_path: Path):
+def test_R48_projects_get_the_agents_and_skills(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     install(tmp_path)
     copied = [f".claude/agents/{a}.md" for a in ("principles-reviewer", "committer")]
@@ -85,7 +86,7 @@ def test_R12_5_projects_get_the_agents_and_skills(tmp_path: Path):
     assert "`/alpha:update <area>`" in decision
 
 
-def test_R13_2_commit_msg_is_the_only_git_hook(tmp_path: Path):
+def test_R34_commit_msg_is_the_only_git_hook(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     install(tmp_path)
     hooks = sorted(p.name for p in (tmp_path / ".claude/alpha/githooks").iterdir())
@@ -93,7 +94,7 @@ def test_R13_2_commit_msg_is_the_only_git_hook(tmp_path: Path):
     assert git(tmp_path, "config", "core.hooksPath") == ".claude/alpha/githooks"
 
 
-def test_R16_1_no_committed_file_holds_file_hashes(tmp_path: Path, git_env: None):
+def test_R51_no_committed_file_holds_file_hashes(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = (target / PROJECT_JSON).read_text()
     assert "manifest" not in data

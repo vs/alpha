@@ -3,11 +3,17 @@ trailer, the approved row of the overhaul's change list that licenses it."""
 
 import os
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import NEEDS_APPROVAL, PLUGIN_ROOT, change_rows, git
+from helpers import (
+    NEEDS_APPROVAL,
+    PLUGIN_ROOT,
+    change_rows,
+    fetch_from_origin,
+    git,
+    shallow,
+)
 
 GOLDEN = "tests/fixtures/golden/"
 CHANGE_LIST = (
@@ -170,27 +176,13 @@ def _branch_base() -> str:
     base_ref = os.environ.get("GITHUB_BASE_REF")
     if not base_ref:
         return git(PLUGIN_ROOT, "merge-base", "HEAD", "main")
-    if git(PLUGIN_ROOT, "rev-parse", "--is-shallow-repository") == "true":
-        fetch = subprocess.run(
-            [
-                "git",
-                "fetch",
-                "-q",
-                "--no-tags",
-                "--unshallow",
-                "origin",
-                f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
-            ],
-            cwd=PLUGIN_ROOT,
-            capture_output=True,
-            text=True,
-            timeout=120,
+    if shallow():
+        fetch_from_origin(
+            f"the history of {base_ref} to check this branch's pins",
+            "--unshallow",
+            "origin",
+            f"+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}",
         )
-        if fetch.returncode != 0:
-            pytest.fail(
-                f"can't fetch the history of {base_ref} to check this branch's "
-                f"pins: {fetch.stderr.strip()}; check the network and rerun"
-            )
     return f"origin/{base_ref}"
 
 

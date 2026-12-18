@@ -309,7 +309,7 @@ def open_areas(*areas: str) -> Any:
     return mutate
 
 
-def test_R5_3_open_areas_keep_their_principles_off(tmp_path: Path):
+def test_R5_open_areas_keep_their_principles_off(tmp_path: Path):
     """A principle waits for the open area that holds its parameters."""
     done = build_principles(D, A, "0.1.0")
     assert all(principle(done, pid)["active"] for pid in GATED)
@@ -674,7 +674,7 @@ def test_a_single_component_is_no_workspace_member(tmp_path: Path):
     assert all("workspace" not in c for c in out["components"])
 
 
-def test_R17_1_not_code_reaches_the_principles(tmp_path: Path):
+def test_R35_not_code_reaches_the_principles(tmp_path: Path):
     assert build_principles(D, A, "0.1.0")["not_code"] == []
     folders = ["examples/report-jobs", "docs/research/*/experiments"]
 
@@ -720,7 +720,7 @@ def _shell_project(tmp_path: Path, recipe_run: str | None, run: str | None) -> A
         (None, "sh bin/serve.sh --port 8000", "sh bin/serve.sh --port 8000"),
     ],
 )
-def test_R17_2_the_run_command_comes_from_the_answer_then_the_recipe(
+def test_R49_the_run_command_comes_from_the_answer_then_the_recipe(
     tmp_path: Path, recipe_run: str | None, run: str | None, expected: str
 ):
     out = build_principles(D, _shell_project(tmp_path, recipe_run, run), "0.1.0")

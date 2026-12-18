@@ -1,34 +1,77 @@
-"""The spec's Requirements table names tests that exist, and the overhaul's
-change list accounts for every id of the old spec."""
+"""The specification keeps its shape, its Requirements table names tests that
+exist, and the overhaul's change list accounts for every id of the old spec."""
 
 import re
 
-from helpers import NEEDS_APPROVAL, change_rows
+from helpers import NEEDS_APPROVAL, change_rows, history_file
 
 from alpha.cli import PLUGIN_ROOT
 
 SPEC = PLUGIN_ROOT / "docs" / "specification.md"
-ROW = re.compile(r"^\| (R\d+\.\d+) \|(.*)$", re.MULTILINE)
-REF = re.compile(r"`(tests/[\w/.\-]+\.py)::(\w+)`")
+TESTS = PLUGIN_ROOT / "tests"
+REQUIREMENT_ROW = re.compile(r"^\| (R\d+[^|]*?) \|", re.MULTILINE)
+REQUIREMENT_ID = re.compile(r"R(\d+) \([a-z0-9]+(-[a-z0-9]+){1,2}\)")
+GLOSSARY_HEADER = "| Term | Meaning | Avoid |"
+NO_TEST = re.compile(r"planned: stage \d+|Checked by: review")
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def _glossary_rows(text: str) -> list[list[str]]:
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(GLOSSARY_HEADER))
+    rows: list[list[str]] = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append(_cells(line))
+    return rows
+
+
+def test_spec_shape():
+    text = SPEC.read_text("utf-8")
+    headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
+    assert headings == ["Concepts", "Rules", "Families", "Requirements", "Commands"]
+    assert len(text.split()) <= 9000
+    assert "approved by the user on" not in text
+    ids = REQUIREMENT_ROW.findall(text)
+    assert ids, "no requirement rows found in docs/specification.md"
+    assert [rid for rid in ids if not REQUIREMENT_ID.fullmatch(rid)] == []
+    glossary = _glossary_rows(text)
+    assert glossary, "docs/specification.md has no glossary rows"
+    assert [row for row in glossary if len(row) < 3 or not row[0] or not row[1]] == []
 
 
 def test_each_requirement_names_tests_that_exist():
-    rows = ROW.findall(SPEC.read_text("utf-8"))
+    """A Test cell's parts are separated by `;`; each names test files in
+    backticks, comma-separated, or holds `planned: stage <n>` or `Checked by:
+    review`."""
+    rows = [
+        _cells(line)
+        for line in SPEC.read_text("utf-8").splitlines()
+        if REQUIREMENT_ROW.match(line)
+    ]
     assert rows, "no requirement rows found in docs/specification.md"
     problems: list[str] = []
-    for rid, rest in rows:
-        refs = REF.findall(rest)
-        if not refs:
-            problems.append(f"{rid}: names no test")
-        prefix = f"test_{rid.replace('.', '_')}_"
-        for path, name in refs:
-            file = PLUGIN_ROOT / path
-            if not name.startswith(prefix):
-                problems.append(f"{rid}: {name} doesn't start with {prefix}")
-            if not file.is_file():
-                problems.append(f"{rid}: {path} doesn't exist")
-            elif not re.search(rf"^def {name}\(", file.read_text("utf-8"), re.M):
-                problems.append(f"{rid}: {path} has no {name}")
+    for row in rows:
+        rid, cell = row[0], row[-1]
+        number = rid.split()[0].removeprefix("R")
+        for part in cell.split(";"):
+            if NO_TEST.search(part):
+                continue
+            files = re.findall(r"`([^`]+)`", part)
+            if not files:
+                problems.append(f"{rid}: {part.strip()!r} names no test file")
+            for path in files:
+                file = TESTS / path
+                if not file.is_file():
+                    problems.append(f"{rid}: tests/{path} doesn't exist")
+                elif not re.search(
+                    rf"^def test_R{number}_[A-Za-z]", file.read_text("utf-8"), re.M
+                ):
+                    problems.append(f"{rid}: tests/{path} has no test_R{number}_ test")
     assert problems == []
 
 
@@ -37,12 +80,10 @@ OLD_ID = re.compile(r"\bR[0-9]+\.[0-9]+\b")
 
 
 def test_F2_change_list_accounts_for_every_old_id():
-    old_ids = set(OLD_ID.findall(SPEC.read_text("utf-8")))
-    assert len(old_ids) == 70, (
-        "docs/specification.md no longer holds the 2.14.1 specification's 70 ids: "
-        "read it with git show a5393a7:docs/specification.md instead"
-    )
-    new_spec = (OVERHAUL / "new-specification.md").read_text("utf-8")
+    old_spec = history_file("v2.14.1", "docs/specification.md")
+    old_ids = set(OLD_ID.findall(old_spec))
+    assert len(old_ids) == 70, "v2.14.1's docs/specification.md holds 70 ids"
+    new_spec = SPEC.read_text("utf-8")
     requirements = set(re.findall(r"^\| (R\d+) \(", new_spec, re.MULTILINE))
     rules = set(re.findall(r"^(\d+)\. \*\*", new_spec, re.MULTILINE))
     families = set(re.findall(r"^### (.+)$", new_spec, re.MULTILINE))

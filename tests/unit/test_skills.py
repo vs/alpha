@@ -1,5 +1,6 @@
-"""The plugin's skills and the area guides they read (spec, R1, R4, R5,
-R7 and R11)."""
+"""The plugin's skills and the area guides they read (spec,
+R4 (compliance-steps), R8 (update-keeps-edits), R13 (update-branch),
+R35 (not-code) and R49 (component-run))."""
 
 import argparse
 import re
@@ -15,7 +16,6 @@ import pytest
 from alpha import answers, areas, core_areas
 from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.recipes import RecipeBook
-from alpha.status import status
 
 SKILLS = PLUGIN_ROOT / "skills"
 CLI = '"${CLAUDE_PLUGIN_ROOT}/bin/alpha"'
@@ -42,17 +42,6 @@ AREA_SECTIONS = [
     "Questions",
     "Writing the answers",
     "Check",
-]
-STATES = [
-    "empty",
-    "interview",
-    "existing",
-    "hooks-off",
-    "installed",
-    "adopting",
-    "uncommitted",
-    "not-a-repo",
-    "missing",
 ]
 
 
@@ -150,29 +139,7 @@ def _settled_paths(guide: str) -> list[str]:
 # --- the named acceptance checks ---
 
 
-def test_R1_2_install_routes_each_state(tmp_path: Path) -> None:
-    table = _section("install/SKILL.md", "1. Target and state")
-    named = re.findall(r"^\| ([^|]+) \|", table, re.M)
-    routed = {s.strip(" `") for cell in named for s in cell.split(",")}
-    assert routed - {"State"} == set(STATES)
-    source = (PLUGIN_ROOT / "src/alpha/status.py").read_text()
-    for state in STATES:
-        assert f'Status("{state}"' in source or f'"{state}"' in source, state
-    assert status(tmp_path / "nowhere").name == "missing"
-    assert f"{CLI} status <target>" in table
-
-
-def test_R1_4_install_turns_hooks_on_without_asking() -> None:
-    row = next(
-        line
-        for line in _section("install/SKILL.md", "1. Target and state").splitlines()
-        if line.startswith("| `hooks-off`")
-    )
-    assert f"{CLI} hooks on <target>` without asking" in row
-    assert "It commits nothing." in row
-
-
-def test_R1_5_install_works_the_plan() -> None:
+def test_R4_install_works_the_plan() -> None:
     row = next(
         line
         for line in _section("install/SKILL.md", "1. Target and state").splitlines()
@@ -186,64 +153,7 @@ def test_R1_5_install_works_the_plan() -> None:
     assert "Never set a step's status any other way" in plan
 
 
-def test_R5_2_install_offers_each_product_area_defaulting_to_skip() -> None:
-    rules = _section("install/SKILL.md", "Rules for every path")
-    listed = re.findall(r"`(\w+)\.md`", rules)
-    assert listed == list(areas.INSTALL_AREAS)
-    assert "settle one only when the user picks it" in rules
-    assert "covers only the install areas" not in rules
-    assert "In the install areas, what the project is about may be asked" in rules
-    interview = _section("install/new-project.md", "3. Interview, area by area")
-    offer = interview.split("Then offer the product areas")[1]
-    assert "one question per area" in offer
-    assert "settle it right away, before the next question" in offer
-    assert "Skip for now (Recommended)" in offer and "Settle now" in offer
-    assert "as `/alpha:update` step 3 says" in offer
-    assert "`/alpha:update <area>`" in offer
-    for unless in ("has a UI", "deployed", "stores data or does ML"):
-        assert unless in offer, unless
-    summary = _section("install/new-project.md", "4. Summary and confirmation")
-    assert "the settled product areas" in summary
-    for rel, title in (
-        ("install/new-project.md", "1. Start or resume"),
-        ("install/adopt.md", "1. Resume"),
-    ):
-        resume = _section(rel, title)
-        assert "finish a product area marked `in_progress`" in resume, rel
-        assert "offer the ones after the last product area settled" in resume, rel
-    adopt = _section("install/adopt.md", "4. Interview")
-    assert "offer the product areas as `new-project.md` step 3 says" in adopt
-    assert "recommend Settle now for an area the repo's docs describe" in adopt
-    for guide in PRODUCT_GUIDES:
-        start = _section(guide, "Before you start")
-        assert "and `/alpha:install` when the user picks it" in start, guide
-        assert "Their rules win over this guide's" in start, guide
-
-
-def test_R7_2_only_install_and_update_settle_product_areas() -> None:
-    assert sorted(p.name for p in (SKILLS / "install/areas").iterdir()) == sorted(
-        f"{a}.md" for a in areas.AREAS
-    )
-    for gone in ("extend", "specify"):
-        assert not (SKILLS / gone).exists(), gone
-    playbooks = [
-        f"do/playbooks/{p.name}" for p in (SKILLS / "do/playbooks").glob("*.md")
-    ]
-    readers = [
-        rel
-        for rel in [*DOCS, *playbooks]
-        if "areas/" in _text(rel) and not rel.startswith(("install/", "update/"))
-    ]
-    assert readers == []
-    for guide in PRODUCT_GUIDES:
-        start = _section(guide, "Before you start")
-        assert "`/alpha:update` reads this guide" in start, guide
-        assert "Only `/alpha:install` and `/alpha:update` settle a product area" in (
-            start
-        ), guide
-
-
-def test_R4_1_update_changes_a_component_or_an_install_answer() -> None:
+def test_R8_update_changes_a_component_or_an_install_answer() -> None:
     change = _section("update/SKILL.md", "4. Change a component or an install answer")
     for part in (
         "${CLAUDE_PLUGIN_ROOT}/skills/install/areas/<area>.md",
@@ -255,19 +165,6 @@ def test_R4_1_update_changes_a_component_or_an_install_answer() -> None:
     text = _text("update/SKILL.md")
     assert f"{CLI} bootstrap <target> --component <name>" in text
     assert "offer the git area" in change
-
-
-def test_R7_1_update_settles_the_named_product_areas() -> None:
-    settle = _section("update/SKILL.md", "3. Settle a product area")
-    for part in (
-        "${CLAUDE_PLUGIN_ROOT}/skills/install/areas/<area>.md",
-        "Research first",
-        "two or three options",
-        "`alpha:grilling`",
-        "`done`",
-        f"{CLI} defaults show --json",
-    ):
-        assert part in settle, part
 
 
 def test_update_reads_every_dry_run_the_same_way() -> None:
@@ -298,63 +195,7 @@ def test_update_reads_every_dry_run_the_same_way() -> None:
     assert "`path` differs from its `path` in `git show HEAD:" in bootstrap
 
 
-def test_R11_4_update_routes_each_kind_of_request() -> None:
-    route = _section("update/SKILL.md", "2. Route the request")
-    rows = re.findall(r"^\| ([^|]+) \| ([^|]+) \|$", route, re.M)
-    kinds = [kind.strip() for kind, _ in rows[1:]]
-    assert [k.split(":")[0] for k in kinds] == [
-        "Empty",
-        "A product area",
-        "A component or an install answer",
-        "Several of these",
-        "Unclear",
-    ]
-    jobs = dict(zip(kinds, (job.strip() for _, job in rows[1:]), strict=True))
-    assert jobs["Empty"].startswith("Sync")
-    product = next(k for k in kinds if k.startswith("A product area"))
-    for area in areas.PRODUCT_AREAS:
-        assert area.replace("_", " ") in product.lower(), area
-    calls = _calls("update/SKILL.md")
-    assert calls.count("update <target>") == 1
-    assert [c for c in calls if c.startswith("commit <target>")] == [
-        'commit <target> --body "<why>" --trailer "<line>"'
-    ]
-    assert "steps 5 to 9 once" in jobs["Several of these"]
-
-
-def test_R11_4_every_update_commit_passes_a_why() -> None:
-    """alpha commit refuses an update without --body and an install or
-    adoption with one."""
-    for rel in ("install/new-project.md", "install/adopt.md"):
-        installs = [c for c in _calls(rel) if c.startswith("commit <target>")]
-        assert installs and not [c for c in installs if "--body" in c], rel
-    steps = re.findall(r"^\d+\. (.*)$", _section("install/adopt.md", "The plan"), re.M)
-    for step in steps[3:5]:
-        assert "update <target>" in step and '`--body "<why>"`' in step, step[:40]
-
-
-def test_R11_4_update_asks_about_the_new_components_principles() -> None:
-    """alpha update names the project's own principles a new component isn't
-    in and the docs-map rows it could copy; only the skill can act on them."""
-    change = _section("update/SKILL.md", "4. Change a component or an install answer")
-    for part in (
-        "isn't in the components of these principles alpha doesn't write",
-        "one multi-select question",
-        "`Docs map for <name>: <paths> → <docs>`",
-        f"{CLI} answers write <target> --json '{{\"documentation\": …}}'",
-        "the whole `documentation` object",
-        "run the dry run again",
-        "`Docs map for <name>, once <docs> exist: …`",
-        "step 9's report",
-    ):
-        assert part in change, part
-    edit = "`docs/alpha/principles.toml` by hand"
-    assert edit in _section("update/SKILL.md", "6. Apply and merge")
-    text = _text("update/SKILL.md")
-    assert text.index(edit) < text.index(f"{CLI} commit <target>")
-
-
-def test_R11_6_update_commits_on_its_own_branch_from_main() -> None:
+def test_R13_update_commits_on_its_own_branch_from_main() -> None:
     """In a project with feature branches the update builds on
     chore/update-alpha from main; every exit before the apply returns to the
     branch it started on without deleting a commit, and one after it waits
@@ -404,19 +245,6 @@ def test_R11_6_update_commits_on_its_own_branch_from_main() -> None:
         "once it is merged and main is pulled",
     ):
         assert part in report, part
-
-
-def test_R11_3_update_skill_merges_proposals() -> None:
-    text = _text("update/SKILL.md")
-    order = ["update <target> --dry-run", "update <target>`.", "commit <target>"]
-    found = [text.index(f"{CLI} {command}") for command in order]
-    assert found == sorted(found)
-    preview = _section("update/SKILL.md", "5. Preview and confirm")
-    assert "the project is up to date, and stop" in preview
-    assert "wait for a clear yes" in preview
-    merge = _section("update/SKILL.md", "6. Apply and merge")
-    assert "keeps both sides" in merge and "Never take only alpha's side" in merge
-    assert ".claude/alpha/state/update/<path>" in merge
 
 
 # --- every skill ---
@@ -663,7 +491,7 @@ def test_components_offers_any_stack() -> None:
     assert f"{CLI} recipe list" in text and "`alpha:stack-recipe`" in text
 
 
-def test_R17_1_components_guide_asks_for_not_code() -> None:
+def test_R35_components_guide_asks_for_not_code() -> None:
     questions = _section("install/areas/components.md", "Questions")
     asked = next(x for x in questions.splitlines() if "**Not code**" in x)
     for kind in ("examples", "fixtures", "reference data", "research"):
@@ -675,7 +503,7 @@ def test_R17_1_components_guide_asks_for_not_code() -> None:
     assert "`not_code`" in _text("install/adopt.md")
 
 
-def test_R17_2_components_guide_asks_for_the_run_command() -> None:
+def test_R49_components_guide_asks_for_the_run_command() -> None:
     guide = _text("install/areas/components.md")
     assert "`components[].run`" in guide
     question = next(

@@ -3681,9 +3681,10 @@ alpha apply (adoption): 44 files to change
 +    return f"{head} Secrets belong in the environment, never in files Claude edits."
 --- a/.claude/alpha/hooks/accept.py
 +++ b/.claude/alpha/hooks/accept.py
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +"""The user accepts review findings by replying `accept F-xxxxxx` and nothing
-+else: the only way to accept a finding on a risk path (alpha's spec, R9.4).
++else: the only way to accept a finding on a risk path (alpha's spec,
++R27 (risk-accept)).
 +
 +Claude Code runs this hook for every prompt, including subagent reports and
 +messages from other sessions, with no field telling them apart from the user;
@@ -5174,11 +5175,12 @@ alpha apply (adoption): 44 files to change
 +    main()
 --- a/.claude/alpha/hooks/review.py
 +++ b/.claude/alpha/hooks/review.py
-@@ -0,0 +1,1091 @@
+@@ -0,0 +1,1092 @@
 +"""alpha's principles review, kept in git notes on the trees it reviewed.
 +
 +The review runs before work reaches main, and at the checkpoints a
-+full-track plan marks (alpha's spec, R8.9, R9 and R10).
++full-track plan marks (alpha's spec, R22 (merge-gate) to
++R26 (review-notes)).
 +Reviewing a tree adds a note to that tree object under refs/notes/alpha-review.
 +The last review is HEAD's tree's, else the newer of the first noted tree
 +in the branch's history since main and the newest note recorded for the
@@ -7975,7 +7977,7 @@ alpha apply (adoption): 44 files to change
 +++ b/.claude/alpha/hooks/untested.py
 @@ -0,0 +1,140 @@
 +"""Notes that a source change needs no test, or no doc change (alpha's spec,
-+R12.6).
++R20 (stop-checks)).
 +
 +The Stop check asks for a test with every source change, and for the mapped
 +docs with every change to a documented path. A rename, a constant or wiring

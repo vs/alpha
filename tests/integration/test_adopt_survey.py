@@ -207,7 +207,7 @@ def test_survey_cli_refusal_exit_code(tmp_path: Path):
     assert done.returncode == 1 and "git init" in done.stderr
 
 
-def test_R17_1_the_survey_skips_not_code(tmp_path: Path):
+def test_R35_the_survey_skips_not_code(tmp_path: Path):
     root = _repo(
         tmp_path,
         {

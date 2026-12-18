@@ -74,7 +74,7 @@ def test_rust_components_of_a_monorepo_form_one_workspace(tmp_path: Path):
     assert 'include_str!("../Cargo.toml")' in setup  # its own [lints]
 
 
-def test_R17_2_a_workspace_member_runs_by_its_answer_and_keeps_its_workspace(
+def test_R49_a_workspace_member_runs_by_its_answer_and_keeps_its_workspace(
     tmp_path: Path,
 ):
     answers = place_rust_monorepo(tmp_path)

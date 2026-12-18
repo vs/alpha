@@ -61,7 +61,7 @@ def test_apply_dry_run_writes_nothing(repo: Path):
     assert "conflict  README.md" in done.stdout
 
 
-def test_R6_3_root_files_get_proposals(repo: Path):
+def test_R3_root_files_get_proposals(repo: Path):
     apply.write(repo, _plan(repo))
     settings = json.loads((repo / ".claude/settings.json").read_text())
     assert "Bash(make test:*)" in settings["permissions"]["allow"]  # JSON, re-laid
@@ -82,7 +82,7 @@ def test_the_repos_own_records_stay_and_alpha_adds_none(repo: Path):
     assert not [c.path for c in plan.changes if c.path.startswith("docs/decisions/")]
 
 
-def test_R1_3_adoption_installs_on_its_branch(repo: Path):
+def test_R3_adoption_installs_on_its_branch(repo: Path):
     step = {
         "id": "p2-lint-ml",
         "phase": "P2",

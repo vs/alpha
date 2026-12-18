@@ -1,5 +1,5 @@
-"""install on an empty folder, on real toolchains (spec, R1.1 and
-R12.2): uv, pnpm and mise, with network access."""
+"""install on an empty folder, on real toolchains (spec, R1 (new-project)
+and R33 (checks-wired)): uv, pnpm and mise, with network access."""
 
 import subprocess
 import tomllib
@@ -25,7 +25,7 @@ def mise_run(cwd: Path, task: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.slow
-def test_R1_1_empty_folder_becomes_a_checked_project(
+def test_R1_empty_folder_becomes_a_checked_project(
     tmp_path: Path, git_env: None
 ) -> None:
     target = tmp_path / "app"
@@ -82,7 +82,7 @@ def seeded(
 
 @pytest.mark.slow
 @pytest.mark.parametrize("seeded", list(SEEDS), indirect=True)
-def test_R12_2_each_check_fails_on_its_seed(seeded: tuple[str, Path]) -> None:
+def test_R33_each_check_fails_on_its_seed(seeded: tuple[str, Path]) -> None:
     check, project = seeded
     pin = load_registry(Source(PLUGIN_ROOT, True)).tool(SEEDS[check][0]).pin
     assert pin is not None

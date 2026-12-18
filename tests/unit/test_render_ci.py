@@ -51,7 +51,7 @@ def test_workflow_actions_pinned():
         assert re.search(r'@[0-9a-f]{40}" # v', line), line
 
 
-def test_R12_4_ci_runs_each_components_checks():
+def test_R33_ci_runs_each_components_checks():
     jobs = workflow(PRINCIPLES)["jobs"]
     assert list(jobs) == ["api", "web", "repo"]
     api = jobs["api"]
@@ -226,7 +226,7 @@ def test_scheduled_workflow():
     assert SCHEDULED not in render_ci(PRINCIPLES, "none")
 
 
-def test_R12_4_scheduled_scans_get_a_github_token():
+def test_R33_scheduled_scans_get_a_github_token():
     # Unauthenticated, lychee's github.com requests from shared runners draw
     # 429 and 503 answers, failing the weekly run on links that work.
     scans = scheduled()["jobs"]["scheduled"]["steps"][2]

@@ -1,6 +1,6 @@
 # alpha 3.0: change list
 
-Every requirement of the 2.14.1 specification (`git show a5393a7:docs/specification.md`), every carve-out family, defect and error the research found, and every rename the glossary makes, with what `new-specification.md` does with it.
+Every requirement of the 2.14.1 specification (`git show a5393a7:docs/specification.md`), every carve-out family, defect and error the research found, and every rename the glossary makes, with what the new specification, now `docs/specification.md`, does with it.
 
 - **kept**: the new specification states the same behavior.
 - **merged**: the behavior is kept, stated together with others in the requirement, rule or table New names.

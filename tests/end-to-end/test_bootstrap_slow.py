@@ -459,7 +459,7 @@ pub fn scratch() -> std::io::Result<std::fs::File> {
 
 
 @pytest.mark.slow
-def test_R12_1_rust_checks_run_offline_after_a_build(
+def test_R47_rust_checks_run_offline_after_a_build(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
     generate_scenario: GenerateScenario,
@@ -500,7 +500,7 @@ def test_R12_1_rust_checks_run_offline_after_a_build(
 
 
 @pytest.mark.slow
-def test_R11_4_an_added_member_builds_at_its_commit(
+def test_R11_an_added_member_builds_at_its_commit(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
 ):
     """An update's commits once split the workspace's root Cargo.toml, which

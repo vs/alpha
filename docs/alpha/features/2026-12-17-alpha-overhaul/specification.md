@@ -46,7 +46,7 @@ The work is six stages on the branch `feat/alpha-overhaul`. Each stage is one fu
 
 | Stage | Requirements | Gate before the next |
 |---|---|---|
-| A (new-spec) | Writes the new specification as `new-specification.md` and `change-list.md` in this folder (F2) | The user approves the new specification and every changed, dropped and renamed row |
+| A (new-spec) | Writes the new specification, now `docs/specification.md`, and `change-list.md` in this folder (F2) | The user approves the new specification and every changed, dropped and renamed row |
 | 0 (output-pins) | F4, F5 | Pins pass on unchanged code |
 | 1 (vocabulary) | F10; the `old-kit` state and its upgrade steps go (C2, C58); then the new specification replaces `docs/specification.md` (F1), tests are renamed to the new ids by the change list, F17, F6 | Pins changed only under renamed rows |
 | 2 (structural-merges) | F7 | Pins unchanged but for `fresh-clone-update`; complexity findings in alpha's code fall |

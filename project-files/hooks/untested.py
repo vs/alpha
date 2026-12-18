@@ -1,5 +1,5 @@
 """Notes that a source change needs no test, or no doc change (alpha's spec,
-R12.6).
+R20 (stop-checks)).
 
 The Stop check asks for a test with every source change, and for the mapped
 docs with every change to a documented path. A rename, a constant or wiring

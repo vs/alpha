@@ -1,9 +1,9 @@
-"""The version gap the session-start hook reports (spec, R11.5)."""
+"""The version gap the session-start hook reports (spec, R14 (version-gap))."""
 
 from alpha.status import kit_gap
 
 
-def test_R11_5_kit_gap_tells_behind_waiting_and_ahead():
+def test_R14_kit_gap_tells_behind_waiting_and_ahead():
     behind = kit_gap("2.8.0", "2.10.0", None)
     assert behind is not None and behind.state == "behind"
     for waiting in ("2.10.0", "2.9.0"):

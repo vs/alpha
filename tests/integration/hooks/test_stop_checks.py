@@ -108,7 +108,7 @@ def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-def test_R12_6_an_untested_note_holds_until_the_file_changes(
+def test_R20_an_untested_note_holds_until_the_file_changes(
     project: Project,
 ) -> None:
     commit_all(project)
@@ -180,7 +180,7 @@ def test_lockfile_without_dependency_log_blocks(project: Project) -> None:
     assert counter(project) == 0
 
 
-def test_R6_2_the_dependency_log_path_comes_from_the_principles(
+def test_R6_the_dependency_log_path_comes_from_the_principles(
     project: Project,
 ) -> None:
     data = project.principles()
@@ -457,7 +457,7 @@ def test_failing_check_blocks_with_tail(project: Project) -> None:
     assert "L99" in text and "L40" in text and "L39\n" not in text
 
 
-def test_R13_1_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
+def test_R20_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
     enable_repo_checks(project, "typos")
     project.set_commands(
         "api", typecheck=FAIL, structure=FAIL, test=marker_cmd("t.marker")
@@ -907,7 +907,7 @@ def blocks_of(project: Project, session: str) -> int:
     return json.loads(path.read_text())["count"] if path.exists() else 0
 
 
-def test_R13_1_a_session_is_not_checked_on_another_session_s_changes(
+def test_R20_a_session_is_not_checked_on_another_session_s_changes(
     project: Project,
 ) -> None:
     """Two sessions in one checkout: each is held to its own changes only,
@@ -994,7 +994,7 @@ def run_worktree(project: Project) -> Path:
     return project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
 
 
-def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+def test_R20_stop_skips_a_run_worktree(project: Project) -> None:
     heartbeat = run_worktree(project)
     ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
 
@@ -1037,7 +1037,7 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
     assert "api: typecheck failed" in reason(run(project))
 
 
-def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
+def test_R20_the_orchestrator_gives_up_without_a_later_check(
     project: Project,
 ) -> None:
     run_worktree(project)
@@ -1497,7 +1497,7 @@ def test_workspace_lockfile_needs_one_dependency_entry(project: Project) -> None
     assert proc.returncode == 0 and proc.stdout == ""
 
 
-def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
+def test_R20_stop_never_asks_for_a_review(project: Project) -> None:
     commit_all(project)
     project.git("switch", "-q", "-c", "feature")
     for i in range(40):
@@ -1508,7 +1508,7 @@ def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
     assert "principles-reviewer" not in proc.stdout + proc.stderr
 
 
-def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
+def test_R35_not_code_needs_no_tests_or_docs(project: Project) -> None:
     project.set_not_code("api/examples", "docs/research/*/experiments")
     project.set_commands("api", typecheck=FAIL, structure=FAIL)
     map_docs(project, {"api/**": ["docs/guide/**"], "docs/research/**": ["x.md"]})
@@ -1524,14 +1524,14 @@ def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
     assert "examples" not in text and "experiments" not in text
 
 
-def test_R17_1_secrets_are_found_in_not_code(project: Project) -> None:
+def test_R35_secrets_are_found_in_not_code(project: Project) -> None:
     project.set_not_code("api/examples")
     commit_all(project)
     project.write("api/examples/settings.py", f"KEY = '{AWS_KEY}'\n")
     assert "api/examples/settings.py:1" in reason(run(project))
 
 
-def test_R17_1_not_code_runs_no_test_suite(project: Project) -> None:
+def test_R35_not_code_runs_no_test_suite(project: Project) -> None:
     project.set_not_code("api/examples")
     project.set_commands("api", test=FAIL)
     commit_all(project)
@@ -1626,7 +1626,7 @@ def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> No
     assert set(json.loads(cache.read_text())) == {"api"}
 
 
-def test_R13_1_failures_are_not_cached(project: Project) -> None:
+def test_R20_failures_are_not_cached(project: Project) -> None:
     ready = project.root / ".claude" / "alpha" / "state" / "ready"
     fails_until_ready = (
         'python3 -c "import os; raise SystemExit(0 if os.path.exists('

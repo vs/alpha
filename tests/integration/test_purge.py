@@ -1,4 +1,5 @@
-"""alpha purge on real repositories (spec, R3.1, R3.3 and R3.4)."""
+"""alpha purge on real repositories (spec,
+R18 (purge-removes-alpha))."""
 
 import json
 import shutil
@@ -58,7 +59,7 @@ def project(tmp_path: Path, git_env: None) -> Path:
     return generated_repo(tmp_path / "p", "web-ts-plus-python-api")
 
 
-def test_R3_1_purge_removes_alpha_in_one_commit(project: Path) -> None:
+def test_R18_purge_removes_alpha_in_one_commit(project: Path) -> None:
     skill = project / ".claude/skills/commit/SKILL.md"
     skill.write_text(skill.read_text() + "\nOur own note.\n")
     spec = project / "docs/alpha/specification.md"
@@ -102,7 +103,7 @@ def test_R3_1_purge_removes_alpha_in_one_commit(project: Path) -> None:
     assert "xargs -0 -r betterleaks dir" in (project / "mise.toml").read_text()
 
 
-def test_R3_3_no_kept_file_names_a_deleted_path(project: Path) -> None:
+def test_R18_no_kept_file_names_a_deleted_path(project: Path) -> None:
     tracked = set(git(project, "ls-files").splitlines())
     assert run_cli("purge", str(project)).returncode == 0
     deleted = tracked - set(git(project, "ls-files").splitlines())
@@ -122,7 +123,7 @@ def test_purge_names_a_kept_file_that_isnt_utf8(project: Path) -> None:
     assert done.stderr.startswith(f"{readme} isn't UTF-8 text")
 
 
-def test_R3_3_an_uncleanable_file_stops_purge(project: Path) -> None:
+def test_R18_an_uncleanable_file_stops_purge(project: Path) -> None:
     mise = project / "mise.toml"
     text = mise.read_text()
     run = 'run = "python3 .claude/alpha/checks/review_dates.py"'
@@ -141,7 +142,7 @@ def test_R3_3_an_uncleanable_file_stops_purge(project: Path) -> None:
     assert hooks_path(project) == ".claude/alpha/githooks"
 
 
-def test_R3_4_purge_commits_only_alphas_paths(project: Path) -> None:
+def test_R18_purge_commits_only_alphas_paths(project: Path) -> None:
     (project / "README.md").write_text("Our own README, not yet committed.\n")
     (project / "notes.txt").write_text("scratch\n")
     claude = project / "CLAUDE.md"
@@ -158,7 +159,7 @@ def test_R3_4_purge_commits_only_alphas_paths(project: Path) -> None:
     assert sorted(s.strip() for s in status) == ["?? notes.txt", "M README.md"]
 
 
-def test_R3_4_purge_keeps_the_repos_own_files(tmp_path: Path, git_env: None) -> None:
+def test_R18_purge_keeps_the_repos_own_files(tmp_path: Path, git_env: None) -> None:
     own = "# Our committer\n\nWe commit our own way.\n"
     readme = EXISTING["README.md"] + "\nCommit with the committer agent.\n"
     repo = existing_repo(

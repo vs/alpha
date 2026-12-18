@@ -120,9 +120,7 @@ ROWS = [
 EXPECT = '#[expect(clippy::print_stderr, reason = "the CLI reports on stderr")]\n'
 
 
-def test_R18_1_F1_rows_for_lints_that_are_off_fail(
-    tmp_path: Path, git_env: None
-) -> None:
+def test_R29_F1_rows_for_lints_that_are_off_fail(tmp_path: Path, git_env: None) -> None:
     stderr_row = f"CONTRIBUTING.md:{FIRST_ROW}"
     exit_row = f"CONTRIBUTING.md:{FIRST_ROW + 1}"
 
@@ -152,7 +150,7 @@ def test_R18_1_F1_rows_for_lints_that_are_off_fail(
     assert "remove the opt-out" in finding
 
 
-def test_R18_2_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
+def test_R29_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = ["`mentalc/src/stats.rs` | `clippy::cast_precision_loss`"]
@@ -176,7 +174,7 @@ def test_R18_2_F1_a_lint_its_group_turns_on_and_its_entry_off_is_off(
     assert "cast_precision_loss" in finding
 
 
-def test_R18_2_F1_consistency_fails_helpfully_without_its_inputs(
+def test_R29_F1_consistency_fails_helpfully_without_its_inputs(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     git = shutil.which("git")
@@ -224,7 +222,7 @@ def test_R18_2_F1_consistency_fails_helpfully_without_its_inputs(
     assert "from the root of a git repository" in done.stderr
 
 
-def test_R18_1_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> None:
+def test_R29_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) -> None:
     rows = [
         "`mentalc/src/cache.rs` | `clippy::unwrap_used`",
         "`**/tests/**` | `clippy::unwrap_used`",
@@ -256,7 +254,7 @@ def test_R18_1_F2_a_row_for_a_missing_path_fails(tmp_path: Path, git_env: None) 
     assert "remove it from the row" in gone
 
 
-def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
+def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) -> None:
     api = "use std::fmt;\n\n#[allow(clippy::cast_precision_loss)]\nfn ratio() {}\n"
     files = {
         "mentalc/src/backend/api.rs": api,
@@ -311,7 +309,7 @@ def test_R18_1_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) 
     assert not on_line(right.stdout, "tools/gen.py:1", "opt-out-without-row")
 
 
-def test_R18_1_F4_rows_that_name_no_lint_need_only_a_path(
+def test_R29_F4_rows_that_name_no_lint_need_only_a_path(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = [
@@ -333,7 +331,7 @@ def test_R18_1_F4_rows_that_name_no_lint_need_only_a_path(
 PYPROJECT = '[tool.ruff.lint.per-file-ignores]\n"tools/gen.py" = ["F401"]\n'
 
 
-def test_R18_1_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
+def test_R29_F1_a_config_file_backs_a_row_and_a_manifest_does_not(
     tmp_path: Path, git_env: None
 ) -> None:
     rows = [
@@ -480,7 +478,7 @@ MEMBER_LINTS = '[package]\nname = "mentalc"\n\n[lints.clippy]\nprint_stderr = "w
         ),
     ],
 )
-def test_R18_2_F1_which_rust_lints_are_on(
+def test_R29_F1_which_rust_lints_are_on(
     tmp_path: Path,
     git_env: None,
     cargo: str | None,
@@ -498,7 +496,7 @@ def test_R18_2_F1_which_rust_lints_are_on(
         assert off in finding
 
 
-def test_R18_1_F3_consistency_reads_only_the_code_it_should(
+def test_R29_F3_consistency_reads_only_the_code_it_should(
     tmp_path: Path, git_env: None
 ) -> None:
     root_component = (
@@ -550,7 +548,7 @@ ESLINT = (
 )
 
 
-def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
+def test_R29_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) -> None:
     unbuilt = "- **Enforced by:** `traits_have_two_impls`, `no_such_lint_or_test`\n"
     files = {
         "docs/guidelines/README.md": CLAIMS,
@@ -596,7 +594,7 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
     assert "`collision`" in claim and "`ollisions`" in claim
 
 
-def test_R18_3_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> None:
+def test_R29_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> None:
     doc = (
         "A line with no backticked name (`Enforced by: reviewer`) passes.\n"
         "Report each `Enforced by` line, as `Audit: <target>` says.\n"
@@ -622,7 +620,7 @@ def test_R18_3_F5_a_quoted_claim_is_no_claim(tmp_path: Path, git_env: None) -> N
     assert "(no file but Markdown holds `no_such_f`)" in after_unclosed
 
 
-def test_R18_4_F6_docs_map_entries_must_match_files(
+def test_R29_F6_docs_map_entries_must_match_files(
     tmp_path: Path, git_env: None
 ) -> None:
     mapped = (
@@ -661,7 +659,7 @@ def test_R18_4_F6_docs_map_entries_must_match_files(
     assert "/alpha:update" in note
 
 
-def test_R18_4_F6_a_mapping_for_code_not_written_yet_is_a_note(
+def test_R29_F6_a_mapping_for_code_not_written_yet_is_a_note(
     tmp_path: Path, git_env: None
 ) -> None:
     """A new project maps code it hasn't written yet: with neither the key nor
@@ -678,7 +676,7 @@ def test_R18_4_F6_a_mapping_for_code_not_written_yet_is_a_note(
     ]
 
 
-def test_R18_4_F6_each_entry_is_judged_by_its_own_code(
+def test_R29_F6_each_entry_is_judged_by_its_own_code(
     tmp_path: Path, git_env: None
 ) -> None:
     """Two entries share a doc glob, as web-ts-plus-python-api's routes and
@@ -753,7 +751,7 @@ CITING_PRINCIPLES = (
 )
 
 
-def test_R18_4_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
+def test_R29_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) -> None:
     done = consistency(project(tmp_path, CITING, [], principles=CITING_PRINCIPLES))
     assert done.returncode == 1
     [comment, entry] = findings(done.stdout)
@@ -787,9 +785,7 @@ def test_R18_4_F7_citations_of_deleted_docs_fail(tmp_path: Path, git_env: None) 
     )
 
 
-def test_R18_1_F8_a_row_excuses_one_path_and_rule(
-    tmp_path: Path, git_env: None
-) -> None:
+def test_R29_F8_a_row_excuses_one_path_and_rule(tmp_path: Path, git_env: None) -> None:
     rows = [
         "`model/tests/format.rs` | `consistency/dead-citation`",
         "`.betterleaksignore` | `consistency/enforced-by`",

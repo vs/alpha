@@ -1,4 +1,5 @@
-"""alpha status --run: a build's state from its ledger (spec, R8.11)."""
+"""alpha status --run: a build's state from its ledger (spec, R40
+(build-record))."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -62,7 +63,7 @@ RUN = Run(
 )
 
 
-def test_R8_11_the_ledger_names_what_is_done_blocked_and_open():
+def test_R40_the_ledger_names_what_is_done_blocked_and_open():
     ledger = read_ledger(LEDGER)
     assert ledger.plan == "docs/alpha/features/2026-12-09-parser/plan.md"
     assert ledger.complete == frozenset({"1", "2"})
@@ -74,7 +75,7 @@ def test_R8_11_the_ledger_names_what_is_done_blocked_and_open():
     assert RESUMED.interrupted is None
 
 
-def test_R8_11_stamped_lines_read_as_unstamped():
+def test_R40_stamped_lines_read_as_unstamped():
     """`alpha run record` stamps each line; ledgers from before it, and the
     build log's list items, carry none."""
     plain = LEDGER + (
@@ -112,7 +113,7 @@ def test_R8_11_stamped_lines_read_as_unstamped():
     assert resumed.interrupted is None
 
 
-def test_R8_11_plan_tasks_include_rework_tasks():
+def test_R40_plan_tasks_include_rework_tasks():
     assert plan_tasks(PLAN) == [
         ("1", "Tokens"),
         ("2", "Errors"),
@@ -122,7 +123,7 @@ def test_R8_11_plan_tasks_include_rework_tasks():
     ]
 
 
-def test_R8_11_a_run_with_recent_activity_is_live():
+def test_R40_a_run_with_recent_activity_is_live():
     assert describe(replace(RUN, ledger=RESUMED), NOW).splitlines() == [
         "Run: 2026-12-09-parser",
         "Worktree: /repo/.claude/worktrees/parser (branch feat/parser)",
@@ -145,7 +146,7 @@ def test_R8_11_a_run_with_recent_activity_is_live():
     ]
 
 
-def test_R8_11_status_names_the_running_agents_and_the_tasks_age():
+def test_R40_status_names_the_running_agents_and_the_tasks_age():
     """A reviewer 20 minutes in and a task nearly two hours old: the status
     tells a slow run from a stuck one."""
     seven = "".join(f"## Task {k}: Step {k}\n" for k in range(1, 7))
@@ -180,7 +181,7 @@ def test_R8_11_status_names_the_running_agents_and_the_tasks_age():
     assert "Scratch: unknown" in lines
 
 
-def test_R8_11_status_names_the_free_disk_and_the_floor():
+def test_R40_status_names_the_free_disk_and_the_floor():
     """A long build's check trees can fill the disk: under 10 GiB free the
     status says so and names the clean that frees it between tasks."""
     lines = describe(replace(RUN, free_disk=int(24.1 * 2**30)), NOW).splitlines()
@@ -201,7 +202,7 @@ def test_R8_11_status_names_the_free_disk_and_the_floor():
     assert lines[scratch + 1] == "Disk: unknown"
 
 
-def test_R8_11_a_run_quiet_for_20_minutes_is_stopped():
+def test_R40_a_run_quiet_for_20_minutes_is_stopped():
     """A laptop that slept kills the orchestrator without a word: the
     activity age is what tells it apart from a long task."""
     quiet = replace(
@@ -219,12 +220,12 @@ def test_R8_11_a_run_quiet_for_20_minutes_is_stopped():
     assert "State: stopped, no activity for 20 min" in edge.splitlines()
 
 
-def test_R8_11_an_interrupted_run_says_where_it_stopped():
+def test_R40_an_interrupted_run_says_where_it_stopped():
     lines = describe(RUN, NOW).splitlines()
     assert "State: interrupted at Task 4 step 2" in lines
 
 
-def test_R8_11_a_run_needs_stop_is_interrupted_though_fresh():
+def test_R40_a_run_needs_stop_is_interrupted_though_fresh():
     """The launcher stops at the run needs after adding a rule: no
     orchestrator exists, so the fresh ledger must not read as live."""
     stopped = read_ledger(
@@ -240,7 +241,7 @@ def test_R8_11_a_run_needs_stop_is_interrupted_though_fresh():
     assert "State: interrupted at run needs" in lines
 
 
-def test_R8_11_a_finished_run_has_no_current_task():
+def test_R40_a_finished_run_has_no_current_task():
     done = LEDGER.replace("Run: interrupted — Task 4 step 2\n", "") + (
         "Task 4: complete (commits c3..d4, tests: uv run pytest → 6 passed)\n"
         "Task R1: complete (commits d4..e5, tests: uv run pytest → 7 passed)\n"
@@ -256,7 +257,7 @@ THIRTEEN = "# Big: plan\n\n" + "".join(
 )
 
 
-def test_R8_11_answered_or_complete_supersedes_blocked():
+def test_R40_answered_or_complete_supersedes_blocked():
     """A run that blocked every task, got its answer and resumed: the old
     blocked lines stay in the append-only ledger but no longer count."""
     resumed = (
@@ -286,7 +287,7 @@ def test_R8_11_answered_or_complete_supersedes_blocked():
     assert unblocked.complete == frozenset({"2"})
 
 
-def test_R8_11_rework_tasks_counted_apart():
+def test_R40_rework_tasks_counted_apart():
     plan = THIRTEEN + "## Rework 1\n\n## Task R1: Fix the label\n"
     ledger = read_ledger(
         "# Ledger: docs/alpha/features/2026-12-11-big/plan.md\n"
@@ -315,7 +316,7 @@ F7_RULINGS = (
 )
 
 
-def test_R8_11_product_rulings_are_listed_until_covered():
+def test_R40_product_rulings_are_listed_until_covered():
     """Only a `product` ruling waits for the user, costliest class first,
     until a question's `covers:` clause names it; an untagged ruling from
     an older ledger never does."""
@@ -386,7 +387,7 @@ def test_R8_11_product_rulings_are_listed_until_covered():
     assert read_ledger(covered).user_rulings == []
 
 
-def test_R8_11_an_amended_question_replaces_its_text():
+def test_R40_an_amended_question_replaces_its_text():
     asked = (
         "Q7: Task 5: decision: retry? — provisional: no\n"
         "Q8: Task 6: decision: log it? — provisional: yes\n"
@@ -409,7 +410,7 @@ RECORDED = (
 )
 
 
-def test_R8_11_run_record_refuses_a_line_of_no_known_form():
+def test_R40_run_record_refuses_a_line_of_no_known_form():
     """Every line `alpha run record` stores has a form status can read; a
     ruling gets the next number of its task, a rework task's apart."""
     assert stamp(1765621320.0) == "2025-12-13T10:22Z"
@@ -477,7 +478,7 @@ def test_R8_11_run_record_refuses_a_line_of_no_known_form():
         assert form in str(refused.value), str(refused.value)
 
 
-def test_R8_11_an_unreadable_plan_still_reports_the_rest():
+def test_R40_an_unreadable_plan_still_reports_the_rest():
     lines = describe(replace(RUN, tasks=None, last_commit=None), NOW).splitlines()
     assert "Tasks: unknown, the plan can't be read" in lines
     assert "Last commit: none" in lines

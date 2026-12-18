@@ -82,7 +82,7 @@ def test_pending_area_fails_by_default(tmp_path: Path):
         check(tmp_path, d)
 
 
-def test_R5_1_an_install_area_cant_stay_open(tmp_path: Path):
+def test_R5_an_install_area_cant_stay_open(tmp_path: Path):
     d = valid()
     d["areas"]["ui"] = "open"
     assert check(tmp_path, d).ui is None
@@ -115,7 +115,7 @@ def test_every_area_is_either_setup_or_spec():
     assert not set(INSTALL_AREAS) & set(PRODUCT_AREAS)
 
 
-def test_R5_1_install_needs_only_the_install_areas(tmp_path: Path):
+def test_R5_install_needs_only_the_install_areas(tmp_path: Path):
     """Install settles name, purpose and license; the target users,
     requirements and auth wait in product areas for /alpha:update."""
     d = valid()
@@ -126,7 +126,7 @@ def test_R5_1_install_needs_only_the_install_areas(tmp_path: Path):
     assert all(a.areas[area] == "open" for area in PRODUCT_AREAS)
 
 
-def test_R5_1_a_product_area_may_be_settled_at_install(tmp_path: Path):
+def test_R5_a_product_area_may_be_settled_at_install(tmp_path: Path):
     """A product area the user picks in the install interview is done
     while the others stay open."""
     full = valid()
@@ -217,7 +217,7 @@ def test_bad_component_path(tmp_path: Path, path: str):
         check(tmp_path, d)
 
 
-def test_R17_2_a_component_s_run_command_is_one_line(tmp_path: Path):
+def test_R49_a_component_s_run_command_is_one_line(tmp_path: Path):
     d = valid()
     assert check(tmp_path, d).components[0].run is None
     d["components"][0]["run"] = "uv run api serve"
@@ -370,7 +370,7 @@ def test_agent_workflow_rules(tmp_path: Path):
 
 
 def test_a_decisions_list_is_refused(tmp_path: Path):
-    """R15.1: decisions live in the docs, never in the answers."""
+    """Decisions live in the docs, never in the answers."""
     d = valid()
     d["decisions"] = [{"area": "git", "title": "Trunk"}]
     with pytest.raises(AnswersError, match=r"decisions: isn't part of the answers"):
@@ -892,7 +892,7 @@ def test_answers_write_keeps_a_steps_status_as_saved(tmp_path: Path):
     write_answers(tmp_path, json.dumps(plan))
 
 
-def test_R17_1_not_code_folders_are_checked(tmp_path: Path):
+def test_R35_not_code_folders_are_checked(tmp_path: Path):
     d = valid()
     assert check(tmp_path, d).not_code == ()
     d["not_code"] = ["examples/report-jobs", "docs/research/*/experiments"]

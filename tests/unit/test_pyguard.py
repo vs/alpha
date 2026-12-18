@@ -16,7 +16,7 @@ GUARDED = [
 ]
 
 
-def test_old_python_gets_fix_hint():
+def test_R50_old_python_gets_fix_hint():
     msg = check_python((3, 9))
     assert msg is not None
     assert "3.11+" in msg
@@ -24,17 +24,17 @@ def test_old_python_gets_fix_hint():
     assert "uv python install" in msg
 
 
-def test_new_python_passes():
+def test_R50_new_python_passes():
     assert check_python((3, 11)) is None
 
 
 @pytest.mark.parametrize("path", GUARDED, ids=lambda p: p.name)
-def test_runs_before_the_guard_on_python_3_9(path: Path):
+def test_R50_runs_before_the_guard_on_python_3_9(path: Path):
     tree = ast.parse(path.read_text(), str(path), feature_version=(3, 9))
     assert union_annotations(tree) == [], f"{path}: needs lazy annotations"
 
 
-def test_shim_on_old_python_prints_the_guard_message():
+def test_R50_shim_on_old_python_prints_the_guard_message():
     exe = old_python()
     done = subprocess.run(
         [exe, str(PLUGIN_ROOT / "bin" / "alpha"), "version"],

@@ -78,7 +78,7 @@ def finding_id(f: dict[str, Any]) -> str:
     return "F-" + hashlib.sha1(key.encode()).hexdigest()[:6]
 
 
-def test_R10_1_a_review_is_a_note_on_its_tree(project: Project) -> None:
+def test_R26_a_review_is_a_note_on_its_tree(project: Project) -> None:
     tree = setup(project)
     assert record(project, report(tree, [FINDING])).stdout == ""
     recorded = note(project, tree)
@@ -91,7 +91,7 @@ def test_R10_1_a_review_is_a_note_on_its_tree(project: Project) -> None:
     assert json.loads(shown) == recorded
 
 
-def test_R10_1_a_worktree_review_records_from_the_main_checkout(
+def test_R26_a_worktree_review_records_from_the_main_checkout(
     project: Project, tmp_path: Path
 ) -> None:
     setup(project)
@@ -240,7 +240,7 @@ def part_report(tree: str, part: int, findings: list[dict[str, Any]]) -> str:
     return f"```json\n{body}\n```"
 
 
-def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
+def test_R25_F13_every_part_of_a_big_review_records(project: Project) -> None:
     tree = twelve_parts(project)
     older = {**FINDING, "file": "api/src/m03.py", "id": "F-000003", "part": 3}
     review.write_note(  # a partial note an older review of this tree left
@@ -321,7 +321,7 @@ def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
     ]
 
 
-def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
+def test_R24_F14_a_fix_check_files_findings_on_changed_lines(
     project: Project,
 ) -> None:
     """F-1 on CONTRIBUTING.md and F-2 on a file the fix deletes; the fix

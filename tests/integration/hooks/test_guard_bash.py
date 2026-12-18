@@ -491,7 +491,7 @@ def test_push_all_from_mains_checkout_passes(project: Project) -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-def test_R12_2_main_waits_for_a_test_pass(project: Project) -> None:
+def test_R22_main_waits_for_a_test_pass(project: Project) -> None:
     committed(project)
     published(project)
     project.write("api/src/x.py", "x = 1\n")
@@ -639,7 +639,7 @@ WIRING = "only /alpha:uninstall"
         "git config --unset core.hooksPath",
     ],
 )
-def test_R2_3_shell_ways_to_switch_the_hooks_off_are_blocked(
+def test_R17_shell_ways_to_switch_the_hooks_off_are_blocked(
     project: Project, command: str
 ) -> None:
     proc = bash(project, command)
@@ -647,14 +647,14 @@ def test_R2_3_shell_ways_to_switch_the_hooks_off_are_blocked(
     assert "/alpha:uninstall" in proc.stderr
 
 
-def test_R2_3_the_guard_holds_without_the_principles_file(project: Project) -> None:
+def test_R17_the_guard_holds_without_the_principles_file(project: Project) -> None:
     (project.root / "docs" / "alpha" / "principles.toml").unlink()
     (project.root / ".claude" / "alpha" / "hooks").mkdir(parents=True, exist_ok=True)
     proc = bash(project, "rm .claude/settings.json")
     assert proc.returncode == 2 and WIRING in proc.stderr
 
 
-def test_R2_4_alpha_uninstall_passes_the_guard(project: Project) -> None:
+def test_R17_alpha_uninstall_passes_the_guard(project: Project) -> None:
     proc = bash(project, "/plugins/alpha/bin/alpha uninstall .")
     assert proc.returncode == 0, proc.stderr
 
@@ -674,7 +674,7 @@ NOTES = "alpha's review notes are written only by its review hooks"
         "git update-ref refs/notes/alpha-review HEAD",
     ],
 )
-def test_R10_1_writing_review_notes_is_blocked(project: Project, command: str) -> None:
+def test_R26_writing_review_notes_is_blocked(project: Project, command: str) -> None:
     proc = bash(project, command)
     assert proc.returncode == 2, (command, proc.stderr)
     assert NOTES in proc.stderr
@@ -689,7 +689,7 @@ def test_R10_1_writing_review_notes_is_blocked(project: Project, command: str) -
         "git fetch origin refs/notes/alpha-review:refs/notes/alpha-review",
     ],
 )
-def test_R10_4_moving_review_notes_between_clones_is_blocked(
+def test_R26_moving_review_notes_between_clones_is_blocked(
     project: Project, command: str
 ) -> None:
     proc = bash(project, command)
@@ -729,7 +729,7 @@ def test_fetching_every_note_is_blocked(project: Project) -> None:
     assert proc.returncode == 2 and NOTES in proc.stderr
 
 
-def test_R8_11_a_bash_call_touches_the_heartbeat(project: Project) -> None:
+def test_R40_a_bash_call_touches_the_heartbeat(project: Project) -> None:
     """Every agent's Bash call keeps a run live, so a reviewer at work for 20
     minutes doesn't read as stopped; a call the guard blocks counts too."""
     heartbeat = project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
@@ -757,7 +757,7 @@ def by_agent(
     return project.run_hook("guard_bash.py", payload)
 
 
-def test_R12_6_a_subagent_never_writes_claude_settings_from_the_shell(
+def test_R21_a_subagent_never_writes_claude_settings_from_the_shell(
     project: Project, isolated_home: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """A subagent's Edit of a settings file was refused, but an echo, cp, ln

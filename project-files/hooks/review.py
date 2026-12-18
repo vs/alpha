@@ -1,7 +1,8 @@
 """alpha's principles review, kept in git notes on the trees it reviewed.
 
 The review runs before work reaches main, and at the checkpoints a
-full-track plan marks (alpha's spec, R8.9, R9 and R10).
+full-track plan marks (alpha's spec, R22 (merge-gate) to
+R26 (review-notes)).
 Reviewing a tree adds a note to that tree object under refs/notes/alpha-review.
 The last review is HEAD's tree's, else the newer of the first noted tree
 in the branch's history since main and the newest note recorded for the

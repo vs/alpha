@@ -49,7 +49,7 @@ def test_check_unknown_stack(tmp_path: Path, capsys: pytest.CaptureFixture[str])
     assert 'no drafted recipe for "rust"' in capsys.readouterr().err
 
 
-def test_R12_1_a_drafted_recipe_needs_a_local_proof(
+def test_R44_a_drafted_recipe_needs_a_local_proof(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
     target = project(tmp_path)

@@ -28,7 +28,7 @@ def test_adopted_needs_its_own_name():
         load(adopted(), name="python")
 
 
-def test_R17_2_a_recipe_may_name_one_run_command():
+def test_R49_a_recipe_may_name_one_run_command():
     assert load(shell_recipe(), "sh").commands["run"] == ""
     raw = copy.deepcopy(shell_recipe())
     raw["commands"]["run"] = "sh bin/serve.sh"

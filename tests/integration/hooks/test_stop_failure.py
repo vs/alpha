@@ -1,4 +1,5 @@
-"""StopFailure records why an autopilot run's orchestrator stopped (spec R8.7)."""
+"""StopFailure records why an autopilot run's orchestrator stopped (spec,
+R40 (build-record))."""
 
 import re
 from datetime import UTC, datetime
@@ -48,7 +49,7 @@ def unstamped(ledger: Path) -> str:
     return STAMP.sub("", ledger.read_text(encoding="utf-8"))
 
 
-def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
+def test_R40_api_error_interrupts_the_run(project: Project) -> None:
     heartbeat, ledger = run_worktree(project)
 
     fire(project, agent_id="abc", error="rate_limit", last_assistant_message=LIMIT)
@@ -89,7 +90,7 @@ def test_R8_7_api_error_interrupts_the_run(project: Project) -> None:
     assert not ledger.exists()
 
 
-def test_R8_7_the_stop_line_is_stamped(project: Project) -> None:
+def test_R40_the_stop_line_is_stamped(project: Project) -> None:
     _, ledger = run_worktree(project)
     stop = re.compile(
         r"\d{4}-\d\d-\d\dT\d\d:\d\dZ Run: interrupted — usage limit, resets 3pm\n"
@@ -126,7 +127,7 @@ def test_R8_7_the_stop_line_is_stamped(project: Project) -> None:
     assert stop.fullmatch(added), added
 
 
-def test_R8_7_the_stop_line_is_utf8_in_any_locale(project: Project) -> None:
+def test_R40_the_stop_line_is_utf8_in_any_locale(project: Project) -> None:
     _, ledger = run_worktree(project)
     latin = "en_US.ISO8859-1"
     fire(

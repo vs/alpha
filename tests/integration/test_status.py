@@ -1,6 +1,7 @@
-"""alpha status: the state /alpha:install reads (spec, R1.2 and R1.5),
-alpha session-start: what the plugin's SessionStart hook says (R11.5), and
-alpha update-branch: where an update commits (R11.6)."""
+"""alpha status: the state /alpha:install reads (spec,
+R2 (folder-states) and R4 (compliance-steps)), alpha session-start: what
+the plugin's SessionStart hook says (R14 (version-gap)), and alpha
+update-branch: where an update commits (R13 (update-branch))."""
 
 import json
 import shlex
@@ -25,7 +26,7 @@ def name(target: Path) -> str:
     return status(target).name
 
 
-def test_R1_2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
+def test_R2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
     empty = tmp_path / "empty"
     empty.mkdir()
     (empty / ".DS_Store").write_text("")
@@ -107,7 +108,7 @@ def installed_with(repo: Path, steps: list[dict[str, object]]) -> None:
     )
 
 
-def test_R1_5_an_adopted_repo_names_its_next_step(tmp_path: Path, git_env: None):
+def test_R4_an_adopted_repo_names_its_next_step(tmp_path: Path, git_env: None):
     repo = existing_repo(tmp_path / "repo")
     installed_with(repo, [plan_step("p2-lint-ml", "P2")])
     found = status(repo)
@@ -168,7 +169,7 @@ def test_a_new_project_has_no_adoption_plan_to_report(tmp_path: Path, git_env: N
     assert status(repo).detail == ""
 
 
-def test_R1_2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
+def test_R2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
     tmp_path: Path, git_env: None
 ):
     """A worktree under alpha's relative core.hooksPath runs its own copy of
@@ -210,7 +211,7 @@ def said(output: dict[str, Any]) -> tuple[str, str]:
     return output["systemMessage"], hook["additionalContext"]
 
 
-def test_R11_5_session_start_asks_when_the_project_is_behind(
+def test_R14_session_start_asks_when_the_project_is_behind(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path / "p", "python-ml-single")
@@ -236,7 +237,7 @@ def test_R11_5_session_start_asks_when_the_project_is_behind(
     assert f"/alpha:update {root}" in said(session_start(link))[1]
 
 
-def test_R11_5_session_start_names_a_plugin_older_than_the_project(
+def test_R14_session_start_names_a_plugin_older_than_the_project(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path / "p", "python-ml-single")
@@ -255,7 +256,7 @@ def commit_on_update_branch(target: Path, write: Callable[[], object]) -> None:
     git(target, "switch", "-q", back)
 
 
-def test_R11_5_session_start_waits_on_the_update_branch(tmp_path: Path, git_env: None):
+def test_R14_session_start_waits_on_the_update_branch(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path / "p", "python-ml-single")
     root = str(target.resolve())
     set_kit_version(target, "0.0.1")
@@ -286,7 +287,7 @@ def test_R11_5_session_start_waits_on_the_update_branch(tmp_path: Path, git_env:
     assert "AskUserQuestion" in said(session_start(target))[1]
 
 
-def test_R11_5_session_start_is_silent_otherwise(tmp_path: Path, git_env: None):
+def test_R14_session_start_is_silent_otherwise(tmp_path: Path, git_env: None):
     def silent(target: Path) -> None:
         done = run_cli("session-start", str(target))
         assert (done.returncode, done.stdout) == (0, ""), done.stderr
@@ -356,9 +357,7 @@ def commit_on(target: Path, branch: str, path: str) -> None:
     git(target, "commit", "-qm", f"chore: Commit {path} on {branch}")
 
 
-def test_R11_6_update_branch_says_where_an_update_commits(
-    tmp_path: Path, git_env: None
-):
+def test_R13_update_branch_says_where_an_update_commits(tmp_path: Path, git_env: None):
     trunk = generated_repo(tmp_path / "trunk", "python-ml-single", branching("trunk"))
     assert answer(trunk) == "here"
     git(trunk, "switch", "-q", "--detach")
@@ -417,9 +416,7 @@ def test_R11_6_update_branch_says_where_an_update_commits(
     assert answer(pick) == "new release/v2"
 
 
-def test_R11_6_update_branch_refuses_what_would_bury_work(
-    tmp_path: Path, git_env: None
-):
+def test_R13_update_branch_refuses_what_would_bury_work(tmp_path: Path, git_env: None):
     target = generated_repo(
         tmp_path / "p", "python-ml-single", branching("feature-branches")
     )

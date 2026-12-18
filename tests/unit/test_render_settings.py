@@ -28,7 +28,7 @@ def test_allow_covers_the_mise_checks():
     assert not any("python3" in rule for rule in SETTINGS["permissions"]["allow"])
 
 
-def test_R12_4_each_stack_gets_its_permissions():
+def test_R33_each_stack_gets_its_permissions():
     allow = SETTINGS["permissions"]["allow"]
     assert "Bash(uv run:*)" in allow
     assert "Bash(pnpm vitest:*)" in allow
@@ -64,7 +64,7 @@ def test_key_order_is_deterministic():
     ]
 
 
-def test_R12_6_settings_wire_each_hook():
+def test_R33_settings_wire_each_hook():
     def cmd(script: str) -> dict[str, str]:
         return {
             "type": "command",
@@ -99,7 +99,7 @@ def test_R12_6_settings_wire_each_hook():
     ]
 
 
-def test_R8_7_stop_failure_hook_registered():
+def test_R40_stop_failure_hook_registered():
     [group] = alpha_hooks()["StopFailure"]
     assert "matcher" not in group
     assert [h["command"] for h in group["hooks"]] == [

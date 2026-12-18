@@ -57,7 +57,7 @@ def test_every_module_imports_and_the_cli_runs_on_python_3_11():
     assert "python (proven)" in done.stdout
 
 
-def test_startup_budget_bin_alpha_help_under_200_ms():
+def test_R50_startup_budget_bin_alpha_help_under_200_ms():
     """docs/alpha/specification.md, Performance: bin/alpha starts in under 200 ms.
     The best of five runs, so one slow scheduler tick on a busy machine
     doesn't fail it."""
@@ -71,7 +71,7 @@ def test_startup_budget_bin_alpha_help_under_200_ms():
     assert min(times) < 0.2, f"bin/alpha --help took {min(times) * 1000:.0f} ms at best"
 
 
-def test_startup_budget_session_start_under_200_ms(tmp_path: Path, git_env: None):
+def test_R50_startup_budget_session_start_under_200_ms(tmp_path: Path, git_env: None):
     """The plugin's SessionStart hook runs it before every session in an alpha
     project, so it holds bin/alpha's budget on the slowest path: a behind
     project with an update branch to read."""

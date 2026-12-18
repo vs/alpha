@@ -473,7 +473,7 @@ def _settings(project: Project) -> Path:
     return path
 
 
-def test_R2_3_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
+def test_R17_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     path = _settings(project)
     text = path.read_text()
     for tool, args in (
@@ -511,7 +511,7 @@ def test_R2_3_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     assert path.read_text() == text
 
 
-def test_R2_3_a_new_permission_passes(project: Project) -> None:
+def test_R17_a_new_permission_passes(project: Project) -> None:
     path = _settings(project)
     result = run(
         project,
@@ -525,7 +525,7 @@ def test_R2_3_a_new_permission_passes(project: Project) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_R17_1_not_code_may_suppress_checks(project: Project) -> None:
+def test_R35_not_code_may_suppress_checks(project: Project) -> None:
     project.set_not_code("api/examples")
     proc = edit(project, "api/examples/a.py", "x = f()", "x = f()  # type: ignore")
     assert proc.returncode == 0 and proc.stderr == ""
@@ -552,7 +552,7 @@ def by_agent(
     return project.run_hook("guard_paths.py", payload, env=env, python=python)
 
 
-def test_R12_6_a_subagent_never_edits_claude_settings(
+def test_R21_a_subagent_never_edits_claude_settings(
     project: Project, isolated_home: Path
 ) -> None:
     local = project.write(
@@ -642,7 +642,7 @@ def test_R12_6_a_subagent_never_edits_claude_settings(
         assert proc.returncode == 0 and proc.stdout == "", (rel, proc.stderr)
 
 
-def test_R12_6_the_user_config_is_found_through_a_linked_home(
+def test_R21_the_user_config_is_found_through_a_linked_home(
     project: Project, isolated_home: Path
 ) -> None:
     real = isolated_home / "real"
@@ -673,7 +673,7 @@ RESOLVE_312 = [
 ]
 
 
-def test_R12_6_a_subagent_path_that_cant_be_resolved_is_refused(
+def test_R21_a_subagent_path_that_cant_be_resolved_is_refused(
     project: Project,
 ) -> None:
     """Python 3.11 and 3.12 raise on a symlink loop where 3.13 doesn't;

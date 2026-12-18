@@ -57,7 +57,7 @@ def dbmate(data: dict[str, Any]) -> None:
     data["data"]["components"][0]["migrations"] = ["api/db/migrations/**"]
 
 
-def test_R12_2_every_check_is_wired(tmp_path: Path):
+def test_R33_every_check_is_wired(tmp_path: Path):
     a, data = scenario(tmp_path, "web-ts-plus-python-api")
     principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
     got = [c.id for c in repo_checks(a, principles, REGISTRY)]
@@ -224,7 +224,7 @@ sys.exit(subprocess.run(run, shell=True).returncode)
 """
 
 
-def test_R18_1_F9_consistency_is_a_stop_and_ci_check(tmp_path: Path, git_env: None):
+def test_R29_F9_consistency_is_a_stop_and_ci_check(tmp_path: Path, git_env: None):
     # Its docs map names routes and a guide that aren't written yet.
     repo = generated_repo(tmp_path / "p", "web-ts-plus-python-api")
     principles = tomllib.loads((repo / "docs/alpha/principles.toml").read_text())
