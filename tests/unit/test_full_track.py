@@ -79,6 +79,12 @@ def test_R43_every_agent_alpha_starts_is_named():
     for path in sorted(SKILLS.rglob("*.md")):
         text = path.read_text().replace("never `general-purpose`", "")
         assert "general-purpose" not in text, path
+    names = (SKILLS / "execute" / "subagents.md").read_text()
+    for name in (
+        "`Checkpoint follow-up review after Task <N>`",
+        "`Final follow-up review`",
+    ):
+        assert name in names, name
     agents = {p.stem for p in (PLUGIN_ROOT / "agents").glob("*.md")}
     skills = {p.name for p in SKILLS.iterdir() if p.is_dir()}
     prompts = ("skills", "agents", "project-files/skills", "project-files/agents")

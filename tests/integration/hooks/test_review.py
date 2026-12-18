@@ -80,7 +80,7 @@ def test_R22_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None
         review.brief(project.root)
 
 
-def test_R24_a_fix_check_reviews_only_whats_new(project: Project) -> None:
+def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")
     commit(project, "api/src/b.py")
@@ -98,7 +98,8 @@ def test_R24_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     )
     commit(project, "api/src/c.py")  # new work
     text = review.brief(project.root)
-    assert "Kind: fix-check" in text
+    assert "Kind: follow-up" in text
+    assert "## Findings to check (a follow-up review: " in text
     assert "- F-000000 fail-helpfully api/src/a.py:1" in text
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
@@ -109,7 +110,7 @@ def test_R24_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert brief["fresh"] == ["api/src/c.py"]
     assert brief["changed_lines"] == {"api/src/a.py": [[1, 1]]}
     note: dict[str, Any] = {
-        "kind": "fix-check",
+        "kind": "follow-up",
         "branch": "feature",
         "base": brief["base"],
         "findings": [
@@ -121,7 +122,7 @@ def test_R24_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert gate(project) is None
 
 
-def test_R24_a_fix_check_record_refuses_new_findings_on_reviewed_files(
+def test_R24_a_follow_up_review_record_refuses_new_findings_on_reviewed_files(
     project: Project,
 ) -> None:
     on_a_branch(project)
@@ -147,7 +148,7 @@ def test_R24_a_fix_check_record_refuses_new_findings_on_reviewed_files(
 
     out = json.loads(filed(2).stdout)
     assert out["decision"] == "block"
-    assert "api/src/a.py:2" in out["reason"]
+    assert "api/src/a.py:2, which this follow-up review doesn't" in out["reason"]
     assert "api/src/c.py" in out["reason"] and "api/src/a.py: 1" in out["reason"]
     assert filed(1).stdout == ""
     note = review.read_note(project.root, tree)
@@ -169,7 +170,7 @@ def test_R23_the_final_review_starts_after_the_last_checkpoint(
     fix_tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
     brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
     note: dict[str, Any] = {
-        "kind": "fix-check",
+        "kind": "follow-up",
         "branch": "feature",
         "base": brief["base"],
         "recorded": len(review.briefs(project.root)),
@@ -193,13 +194,15 @@ def test_R24_an_open_checkpoint_finding_carries_into_the_final_review(
     commit(project, "api/src/a.py", "x = 2\n")
     commit(project, "api/src/b.py")
     text = review.brief(project.root)
-    assert "Kind: fix-check" in text
+    assert "Kind: follow-up" in text
     assert "- F-000000 fail-helpfully api/src/a.py:1" in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/b.py"]
 
 
-def test_a_risk_path_finding_isnt_accepted_by_the_fix_check(project: Project) -> None:
+def test_a_risk_path_finding_isnt_accepted_by_the_follow_up_review(
+    project: Project,
+) -> None:
     on_a_branch(project)
     commit(project, "api/migrations/0001.sql", "create table t (id int);\n")
     risky = {**FINDING, "file": "api/migrations/0001.sql"}
@@ -283,7 +286,7 @@ def test_R23_a_rewritten_review_is_found_before_an_older_one(
     assert last is not None and last[0] == later
     blocked = gate(project)
     assert blocked is not None and "open review findings (F-000000)" in blocked
-    assert "Kind: fix-check" in review.brief(project.root)
+    assert "Kind: follow-up" in review.brief(project.root)
 
 
 def test_R23_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
@@ -723,7 +726,7 @@ def test_R25_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
     assert "Not code" not in review.brief(project.root, 3)
     # A note on this tree from an older review records none of these parts.
     head = review.tree_of(project.root, "HEAD")
-    stale = {"kind": "fix-check", "branch": "feature", "base": "0" * 40}
+    stale = {"kind": "follow-up", "branch": "feature", "base": "0" * 40}
     review.write_note(project.root, head, {**stale, "findings": []})
     status = review.parts_status(project.root)
     assert all(f"\n{k} waiting: " in status for k in (1, 2, 3))

@@ -372,10 +372,10 @@ stdout:
 {"decision": "block", "reason": "findings[0] must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
-==> review_record.py finding-outside-fix-check <==
+==> review_record.py finding-outside-follow-up <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is on other.py:5, which this fix check doesn't review: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] is on other.py:5, which this follow-up review doesn't cover: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py findings-not-list <==

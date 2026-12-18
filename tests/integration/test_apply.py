@@ -77,7 +77,7 @@ def test_R48_projects_get_the_agents_and_skills(tmp_path: Path):
         assert not re.search(r"(?<!alpha/)docs/(specification|principles)\.", text), rel
         assert "/alpha:go" not in text, rel
     reviewer = (tmp_path / ".claude/agents/principles-reviewer.md").read_text()
-    for piece in ('"checked"', "`Kind: fix-check`", '"Review afresh"'):
+    for piece in ('"checked"', "`Kind: follow-up`", '"Review afresh"'):
         assert piece in reviewer, piece
     assert (
         "Stop hook" not in reviewer and "after a planned piece of work" not in reviewer

@@ -726,7 +726,7 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
     checkpoints = _text("execute/checkpoints.md")
     for part in (
         "again as step 1 says, one for each part still `waiting`,",
-        "as the fix check, one per part as step 1 says,",
+        "as the follow-up review, one per part as step 1 says,",
     ):
         assert part in checkpoints, part
     adopt = _text("install/adopt.md")

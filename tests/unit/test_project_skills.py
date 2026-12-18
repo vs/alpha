@@ -60,7 +60,7 @@ def test_reviewer_agent_contract():
         '"tree"',
         '"checked"',
         '"findings"',
-        "`Kind: fix-check`",
+        "`Kind: follow-up`",
         '"principle"',
         '"file"',
         '"line"',

@@ -8,12 +8,12 @@ The last review is HEAD's tree's, else the newer of the first noted tree
 in the branch's history since main and the newest note recorded for the
 branch, which a rebase may have taken out of that history. Only the files
 the branch changed since that review are reviewed, and a review's findings
-are the only thing that blocks after it: the next review is a fix check,
-which judges them and reviews afresh only the changed files no finding
-names, so a fix never starts another full review. A change too large for
-one reviewer is reviewed in parts of at most PART_LINES diff lines, one
-reviewer per part, and counts as reviewed once every part is recorded. The
-notes stay local; another clone reviews again.
+are the only thing that blocks after it: the next review is a follow-up
+review, which judges them and reviews afresh only the changed files no
+finding names, so a fix never starts another full review. A change too
+large for one reviewer is reviewed in parts of at most PART_LINES diff
+lines, one reviewer per part, and counts as reviewed once every part is
+recorded. The notes stay local; another clone reviews again.
 
 Usage, from the project root: review.py brief [--part <k>], or review.py parts
 """
@@ -871,8 +871,8 @@ def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
 
 def brief(root: Path, part: int | None = None) -> str:
     """What the principles-reviewer reviews next: a review of the files the
-    branch changed since the last one, or a fix check of its open findings;
-    for a change of several parts, part `part` of it."""
+    branch changed since the last one, or a follow-up review of its open
+    findings; for a change of several parts, part `part` of it."""
     stale = dirty(root)
     if stale:
         raise ReviewError(
@@ -897,7 +897,7 @@ def brief(root: Path, part: int | None = None) -> str:
             f"part{'s' if count > 1 else ''}; `python3 {SCRIPT} parts` lists them."
         )
     head, base, previous = scope.head, scope.base, scope.previous
-    kind = "fix-check" if previous else "review"
+    kind = "follow-up" if previous else "review"
     part_files = {str(i): files for i, files in enumerate(scope.parts, 1)}
     named = sorted({str(f["file"]) for f in previous})
     since = changed_lines(root, base, head, named)
@@ -949,8 +949,8 @@ def brief(root: Path, part: int | None = None) -> str:
     if to_check:
         lines += [
             "",
-            "## Findings to check (a fix check: report each one's status; raise new "
-            "findings only on the files under Review afresh and the lines under "
+            "## Findings to check (a follow-up review: report each one's status; raise "
+            "new findings only on the files under Review afresh and the lines under "
             "Lines the commits since changed)",
             "",
             *(_finding_line(f) for f in to_check),
