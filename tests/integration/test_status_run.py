@@ -418,6 +418,8 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
         assert out.returncode == 1 and out.stdout == "", (stdin, out.stdout)
         assert "Traceback" not in out.stderr
         assert ledger.read_text() == before
+    how = f"alpha build record {repo} parser <<'EOF'"
+    assert how in record(repo, "parser", "").stderr
     assert "Task <N>: Ruling [<scope> <class>]" in record(repo, "parser", "Did").stderr
 
     out = record(repo, "lexer", "Build: resumed\n")
