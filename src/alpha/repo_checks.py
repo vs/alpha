@@ -191,8 +191,8 @@ def repo_checks(
             ("**",),
             True,
             "pr",
-            "Exceptions rows, opt-outs, claimed enforcement, the docs map and "
-            "citations match the code",
+            "Exceptions rows, opt-outs, claimed enforcement, the docs map, "
+            "citations, the glossary's words and requirement ids match the code",
         ),
     ]
     if data["migration_paths"]:

@@ -599,7 +599,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links | Relative links in docs resolve (lychee) | pull request, at Stop |
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
-| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
+| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
 | migrations | Committed migrations are not edited | pull request |
 | review-dates | Suppressions past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
