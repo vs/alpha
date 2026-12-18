@@ -104,6 +104,17 @@ def test_R15_hooks_off_removes_only_the_hook_wiring(project: Path) -> None:
     assert again.returncode == 0 and "already off" in again.stdout
 
 
+def test_R15_a_write_error_names_hooks_off_to_rerun(project: Path) -> None:
+    settings = project / SETTINGS
+    settings.chmod(0o444)
+    try:
+        done = run_cli("hooks", "off", str(project))
+    finally:
+        settings.chmod(0o644)
+    assert done.returncode == 1
+    assert f'rerun "alpha hooks off {project}"' in done.stderr, done.stderr
+
+
 def test_R16_hooks_on_restores_what_hooks_off_removed(
     project: Path, chained: Path
 ) -> None:
