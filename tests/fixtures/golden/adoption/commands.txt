@@ -74,7 +74,7 @@ alpha apply (adoption): 44 files to change
   new       .claude/alpha/hooks/stop_checks.py
   new       .claude/alpha/hooks/stop_failure.py
   new       .claude/alpha/hooks/subagent_start.py
-  new       .claude/alpha/hooks/untested.py
+  new       .claude/alpha/hooks/waiver.py
   new       .claude/skills/audit/SKILL.md
   new       .claude/skills/commit/SKILL.md
   new       .claude/skills/decision/SKILL.md
@@ -4547,7 +4547,7 @@ alpha apply (adoption): 44 files to change
 +    principles = _common.load_principles(root)
 +    if principles is None:
 +        return
-+    reason = review.gate(root, principles) or stop_checks.untested_blocker(
++    reason = review.gate(root, principles) or stop_checks.untested_problem(
 +        root, principles
 +    )
 +    if reason:
@@ -5209,7 +5209,7 @@ alpha apply (adoption): 44 files to change
 +
 +sys.path.insert(0, str(Path(__file__).parent))
 +import _common
-+import untested
++import waiver
 +
 +SCRIPT = ".claude/alpha/hooks/review.py"
 +NOTES_REF = "alpha-review"
@@ -6145,16 +6145,16 @@ alpha apply (adoption): 44 files to change
 +            lines += ["", "## Lines the commits since changed", "", *ranges]
 +    main = main_base(root)
 +    if main:
-+        untested.forget_merged(root, _blobs(root, main))
-+    noted = {p: r for p, r in untested.notes(root).items() if p in shown}
-+    if noted:
++        waiver.forget_merged(root, _blobs(root, main))
++    waived = {p: r for p, r in waiver.waivers(root).items() if p in shown}
++    if waived:
 +        lines += [
 +            "",
 +            "## Source changes Claude says need no test (check each reason)",
 +            "",
 +        ]
-+        lines += [f"- {path}: {reason}" for path, reason in sorted(noted.items())]
-+    no_docs = {p: r for p, r in untested.notes(root, "docs").items() if p in shown}
++        lines += [f"- {path}: {reason}" for path, reason in sorted(waived.items())]
++    no_docs = {p: r for p, r in waiver.waivers(root, "docs").items() if p in shown}
 +    if no_docs:
 +        lines += [
 +            "",
@@ -6722,7 +6722,7 @@ alpha apply (adoption): 44 files to change
 +    main()
 --- a/.claude/alpha/hooks/stop_checks.py
 +++ b/.claude/alpha/hooks/stop_checks.py
-@@ -0,0 +1,1103 @@
+@@ -0,0 +1,1104 @@
 +from __future__ import annotations
 +
 +import hashlib
@@ -6739,7 +6739,7 @@ alpha apply (adoption): 44 files to change
 +sys.path.insert(0, str(Path(__file__).parent))
 +import _common
 +import review
-+import untested
++import waiver
 +
 +TIMEOUT = 600
 +BUDGET = 1100
@@ -7201,7 +7201,7 @@ alpha apply (adoption): 44 files to change
 +    return [c for name, c in found.items() if runs_commands(c, by_comp[name])]
 +
 +
-+def untested_blocker(root: Path, principles: dict[str, Any]) -> str | None:
++def untested_problem(root: Path, principles: dict[str, Any]) -> str | None:
 +    """Why this checkout's work can't reach main yet: a changed component's
 +    test suite hasn't passed on the files as they are now."""
 +    waiting: list[str] = []
@@ -7573,20 +7573,20 @@ alpha apply (adoption): 44 files to change
 +                components.append(comp)
 +            by_comp.setdefault(key, []).append(rel)
 +
-+    noted = untested.notes(root)
++    waived = waiver.waivers(root)
 +    for comp in components:
 +        name = str(comp.get("name"))
 +        if not _common.principle_applies(principles, "tests-first-class", name):
 +            continue
 +        files = by_comp[name]
-+        src = [f for f in files if _common.is_source(f, comp) and f not in noted]
++        src = [f for f in files if _common.is_source(f, comp) and f not in waived]
 +        if src and not any(_common.is_test(f, comp) for f in files):
 +            problems.append(
 +                f"{comp.get('name')}: source changed ({', '.join(src)}) but no tests "
 +                "changed. Principle tests-first-class: add or update tests. If a "
-+                "file needs none (a rename, a constant, wiring), say why: python3 "
-+                '.claude/alpha/hooks/untested.py "<why>" <path> ...; the '
-+                "principles-reviewer checks the reason."
++                "file needs none (a rename, a constant, wiring), say why in a test "
++                'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; '
++                "the principles-reviewer checks the reason."
 +            )
 +
 +    log = str(principles.get("dependency_log", DEPENDENCY_LOG))
@@ -7616,7 +7616,7 @@ alpha apply (adoption): 44 files to change
 +
 +    docs_map: dict[str, Any] = principles.get("docs_map", {})
 +    every_doc = [str(d) for docs in docs_map.values() for d in docs]
-+    no_docs = untested.notes(root, "docs")
++    no_docs = waiver.waivers(root, "docs")
 +    for glob, docs in docs_map.items():
 +        doc_list = [str(d) for d in docs]
 +        hit = [
@@ -7634,8 +7634,9 @@ alpha apply (adoption): 44 files to change
 +                problems.append(
 +                    f"{rel} changed but {', '.join(doc_list)} did not. Principle "
 +                    "docs-with-code: update them. If the change alters no documented "
-+                    "behavior, say why: python3 .claude/alpha/hooks/untested.py --docs "
-+                    '"<why>" <path> ...; the principles-reviewer checks the reason.'
++                    "behavior, say why in a doc waiver: python3 "
++                    '.claude/alpha/hooks/waiver.py --docs "<why>" <path> ...; the '
++                    "principles-reviewer checks the reason."
 +                )
 +
 +    if not run_commands:
@@ -7973,19 +7974,19 @@ alpha apply (adoption): 44 files to change
 +
 +if __name__ == "__main__":
 +    main()
---- a/.claude/alpha/hooks/untested.py
-+++ b/.claude/alpha/hooks/untested.py
+--- a/.claude/alpha/hooks/waiver.py
++++ b/.claude/alpha/hooks/waiver.py
 @@ -0,0 +1,140 @@
-+"""Notes that a source change needs no test, or no doc change (alpha's spec,
-+R20 (stop-checks)).
++"""Waivers: Claude's reason that a source change needs no test (a test
++waiver) or no doc change (a doc waiver) (alpha's spec, R20 (stop-checks)).
 +
 +The Stop check asks for a test with every source change, and for the mapped
 +docs with every change to a documented path. A rename, a constant or wiring
 +needs no test; an internal change needs no doc update. Claude says why here,
-+and the note holds while the file keeps the content it had when noted, until
-+that content is on main. The principles-reviewer checks each reason.
++and the waiver holds while the file keeps the content it had when waived,
++until that content is on main. The principles-reviewer checks each reason.
 +
-+Usage, from the project root: untested.py [--docs] "<why>" <path> ...
++Usage, from the project root: waiver.py [--docs] "<why>" <path> ...
 +"""
 +
 +from __future__ import annotations
@@ -8000,21 +8001,21 @@ alpha apply (adoption): 44 files to change
 +sys.path.insert(0, str(Path(__file__).parent))
 +import _common
 +
-+NOTES = "untested.json"
++WAIVERS = "waivers.json"
 +GIT_TIMEOUT = 30
 +USAGE = (
-+    'Run it as: python3 .claude/alpha/hooks/untested.py [--docs] "<why>" <path> '
++    'Run it as: python3 .claude/alpha/hooks/waiver.py [--docs] "<why>" <path> '
 +    "..., from the root of an alpha project (--docs: no doc change needed)."
 +)
 +
 +
 +def _path(root: Path) -> Path:
-+    return _common.state_path(root, NOTES)
++    return _common.state_path(root, WAIVERS)
 +
 +
 +def _blob(root: Path, rel: str) -> str:
 +    """The file's content as git names it; "deleted" when it's gone, and
-+    "unknown" when git can't say, which matches no note."""
++    "unknown" when git can't say, which matches no waiver."""
 +    if not (root / rel).is_file():
 +        return "deleted"
 +    try:
@@ -8031,16 +8032,16 @@ alpha apply (adoption): 44 files to change
 +    return proc.stdout.strip() if proc.returncode == 0 else "unknown"
 +
 +
-+def _notes(root: Path) -> list[dict[str, Any]]:
++def _waivers(root: Path) -> list[dict[str, Any]]:
 +    try:
 +        data: object = json.loads(_path(root).read_text())
 +    except (OSError, ValueError):
 +        return []
 +    items = cast("list[object]", data) if isinstance(data, list) else []
-+    return [cast("dict[str, Any]", n) for n in items if isinstance(n, dict)]
++    return [cast("dict[str, Any]", w) for w in items if isinstance(w, dict)]
 +
 +
-+def note(root: Path, reason: str, paths: list[str], kind: str = "test") -> list[str]:
++def waive(root: Path, reason: str, paths: list[str], kind: str = "test") -> list[str]:
 +    """Record why these changes need no test (`kind` "test") or no doc change
 +    ("docs"); returns the paths that aren't in the project."""
 +    rels = [_common.rel_to_root(root, str(Path.cwd() / p)) for p in paths]
@@ -8048,10 +8049,10 @@ alpha apply (adoption): 44 files to change
 +    if outside:
 +        return outside
 +    kept = [
-+        n
-+        for n in _notes(root)
-+        if (n.get("path") not in rels or n.get("kind", "test") != kind)
-+        and _blob(root, str(n.get("path"))) == n.get("blob")
++        w
++        for w in _waivers(root)
++        if (w.get("path") not in rels or w.get("kind", "test") != kind)
++        and _blob(root, str(w.get("path"))) == w.get("blob")
 +    ]
 +    kept += [
 +        {"path": rel, "kind": kind, "reason": reason, "blob": _blob(root, rel)}
@@ -8063,26 +8064,26 @@ alpha apply (adoption): 44 files to change
 +
 +
 +def forget_merged(root: Path, main: dict[str, str]) -> None:
-+    """Drop the notes whose content is main's (path → blob): their change is
-+    merged, and nothing reviews it again."""
-+    found = _notes(root)
++    """Drop the waivers whose content is main's (path → blob): their change
++    is merged, and nothing reviews it again."""
++    found = _waivers(root)
 +    kept = [
-+        n for n in found if main.get(str(n.get("path")), "deleted") != n.get("blob")
++        w for w in found if main.get(str(w.get("path")), "deleted") != w.get("blob")
 +    ]
 +    if len(kept) < len(found):
 +        _path(root).write_text(json.dumps(kept, indent=2))
 +
 +
-+def notes(root: Path, kind: str = "test") -> dict[str, str]:
-+    """Paths noted as needing no test (or, with `kind` "docs", no doc change),
-+    while their content is the noted one."""
++def waivers(root: Path, kind: str = "test") -> dict[str, str]:
++    """Paths waived as needing no test (or, with `kind` "docs", no doc
++    change), while their content is the waived one."""
 +    found: dict[str, str] = {}
-+    for n in _notes(root):
-+        path, reason = n.get("path"), n.get("reason")
-+        if n.get("kind", "test") != kind:
++    for w in _waivers(root):
++        path, reason = w.get("path"), w.get("reason")
++        if w.get("kind", "test") != kind:
 +            continue
 +        if isinstance(path, str) and isinstance(reason, str):
-+            if _blob(root, path) == n.get("blob"):
++            if _blob(root, path) == w.get("blob"):
 +                found[path] = reason
 +    return found
 +
@@ -8098,20 +8099,20 @@ alpha apply (adoption): 44 files to change
 +        sys.exit(1)
 +    if len(args[0].split()) < 2:
 +        print(
-+            'untested.py: give the reason in a few words, e.g. "renames the field '
++            'waiver.py: give the reason in a few words, e.g. "renames the field '
 +            'only", before the paths.',
 +            file=sys.stderr,
 +        )
 +        sys.exit(1)
-+    outside = note(root, args[0], args[1:], kind)
++    outside = waive(root, args[0], args[1:], kind)
 +    if outside:
 +        print(
-+            f"untested.py: {', '.join(outside)} isn't in this project; name files "
++            f"waiver.py: {', '.join(outside)} isn't in this project; name files "
 +            "from its root.",
 +            file=sys.stderr,
 +        )
 +        sys.exit(1)
-+    print("noted: the principles-reviewer checks the reason")
++    print("waiver recorded: the principles-reviewer checks the reason")
 +
 +
 +if __name__ == "__main__":
@@ -9850,7 +9851,7 @@ alpha apply (adoption): 44 files to change
   new       .claude/alpha/hooks/stop_checks.py
   new       .claude/alpha/hooks/stop_failure.py
   new       .claude/alpha/hooks/subagent_start.py
-  new       .claude/alpha/hooks/untested.py
+  new       .claude/alpha/hooks/waiver.py
   new       .claude/skills/audit/SKILL.md
   new       .claude/skills/commit/SKILL.md
   new       .claude/skills/decision/SKILL.md

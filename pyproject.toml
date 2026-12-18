@@ -41,5 +41,5 @@ known_first_party = [
     "review",
     "ratchet",
     "stop_checks",
-    "untested",
+    "waiver",
 ]

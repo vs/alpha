@@ -31,7 +31,7 @@ from typing import Any, NamedTuple, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
-import untested
+import waiver
 
 SCRIPT = ".claude/alpha/hooks/review.py"
 NOTES_REF = "alpha-review"
@@ -967,16 +967,16 @@ def brief(root: Path, part: int | None = None) -> str:
             lines += ["", "## Lines the commits since changed", "", *ranges]
     main = main_base(root)
     if main:
-        untested.forget_merged(root, _blobs(root, main))
-    noted = {p: r for p, r in untested.notes(root).items() if p in shown}
-    if noted:
+        waiver.forget_merged(root, _blobs(root, main))
+    waived = {p: r for p, r in waiver.waivers(root).items() if p in shown}
+    if waived:
         lines += [
             "",
             "## Source changes Claude says need no test (check each reason)",
             "",
         ]
-        lines += [f"- {path}: {reason}" for path, reason in sorted(noted.items())]
-    no_docs = {p: r for p, r in untested.notes(root, "docs").items() if p in shown}
+        lines += [f"- {path}: {reason}" for path, reason in sorted(waived.items())]
+    no_docs = {p: r for p, r in waiver.waivers(root, "docs").items() if p in shown}
     if no_docs:
         lines += [
             "",

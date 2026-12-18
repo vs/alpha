@@ -472,7 +472,7 @@ def check_review(root: Path) -> None:
     principles = _common.load_principles(root)
     if principles is None:
         return
-    reason = review.gate(root, principles) or stop_checks.untested_blocker(
+    reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
     )
     if reason:

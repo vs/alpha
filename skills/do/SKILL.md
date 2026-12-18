@@ -93,8 +93,8 @@ Match the task to one playbook and read its file in this skill's `playbooks/` fo
 
 **Done.** A playbook that changes files finishes with the project's definition of done in CLAUDE.md:
 
-1. The checks of every component you changed pass (the commands in CLAUDE.md, or `mise run check`), and the tests your change touches run green. A source change that needs no test gets its reason recorded with `python3 .claude/alpha/hooks/untested.py "<why>" <path>…` (`tests-first-class`); the reviewer checks each reason.
-2. The docs that move with the changed paths (the table in CONTRIBUTING.md) are updated in the same change; a mapped path that needs no doc change gets `untested.py --docs "<why>" <path>…`. A new dependency gets its reason in the dependency log, the file `dependency_log` in `docs/alpha/principles.toml` names (`dependency-reasons`).
+1. The checks of every component you changed pass (the commands in CLAUDE.md, or `mise run check`), and the tests your change touches run green. A source change that needs no test gets a test waiver, its reason recorded with `python3 .claude/alpha/hooks/waiver.py "<why>" <path>…` (`tests-first-class`); the reviewer checks each reason.
+2. The docs that move with the changed paths (the table in CONTRIBUTING.md) are updated in the same change; a mapped path that needs no doc change gets a doc waiver, `waiver.py --docs "<why>" <path>…`. A new dependency gets its reason in the dependency log, the file `dependency_log` in `docs/alpha/principles.toml` names (`dependency-reasons`).
 3. Commit by following the commit skill (`.claude/skills/commit/SKILL.md`; it runs only when the user types it, so read the file), one logical change per commit, each passing the checks on its own.
 4. Don't run the principles reviewer or review the whole branch yourself: the principles review runs when the work reaches main, as the merge guard asks, and its findings are fixed or accepted there. On the full track, `/alpha:execute` runs it at its plan's checkpoints and at the end.
 

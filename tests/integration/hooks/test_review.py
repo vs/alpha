@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 import review
-import untested
+import waiver
 from helpers import show_signatures
 
 from .conftest import HOOKS, Project
@@ -350,25 +350,25 @@ def test_R23_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None
     assert "+Subproject commit " + "2" * 40 in text
 
 
-def test_the_brief_lists_notes_only_for_the_files_it_reviews(
+def test_the_brief_lists_waivers_only_for_the_files_it_reviews(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project.root)
     project.write(".gitignore", ".claude/alpha/state/\n")
     on_a_branch(project)
     commit(project, "api/src/a.py")
-    untested.note(project.root, "renames a field only", ["api/src/a.py"])
-    untested.note(project.root, "internal change only", ["api/src/a.py"], "docs")
+    waiver.waive(project.root, "renames a field only", ["api/src/a.py"])
+    waiver.waive(project.root, "internal change only", ["api/src/a.py"], "docs")
     reviewed(project)
     commit(project, "api/src/c.py")
-    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    waiver.waive(project.root, "wiring only, no logic", ["api/src/c.py"])
     text = review.brief(project.root)
     assert "- api/src/c.py: wiring only, no logic" in text
     assert "renames a field only" not in text
     assert "internal change only" not in text
 
 
-def test_a_note_whose_change_reached_main_is_dropped(
+def test_a_waiver_whose_change_reached_main_is_dropped(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project.root)
@@ -377,15 +377,15 @@ def test_a_note_whose_change_reached_main_is_dropped(
     commit(project, "api/src/a.py")
     project.git("rm", "-q", "README.md")
     commit(project, "api/src/b.py")
-    untested.note(project.root, "renames a field only", ["api/src/a.py"])
-    untested.note(project.root, "drops a stale readme", ["README.md"], "docs")
+    waiver.waive(project.root, "renames a field only", ["api/src/a.py"])
+    waiver.waive(project.root, "drops a stale readme", ["README.md"], "docs")
     project.git("update-ref", "refs/remotes/origin/main", "HEAD")
     project.git("switch", "-q", "-c", "next")
     commit(project, "api/src/c.py")
-    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    waiver.waive(project.root, "wiring only, no logic", ["api/src/c.py"])
     review.brief(project.root)
-    assert untested.notes(project.root) == {"api/src/c.py": "wiring only, no logic"}
-    assert untested.notes(project.root, "docs") == {}
+    assert waiver.waivers(project.root) == {"api/src/c.py": "wiring only, no logic"}
+    assert waiver.waivers(project.root, "docs") == {}
 
 
 def test_R23_alphas_own_writes_are_left_out(project: Project) -> None:

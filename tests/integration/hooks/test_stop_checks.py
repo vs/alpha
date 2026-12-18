@@ -12,7 +12,7 @@ import _common
 import pytest
 import review
 import stop_checks
-import untested
+import waiver
 
 from .conftest import HOOKS, STUB, Project
 
@@ -98,9 +98,9 @@ def test_source_without_tests_blocks(project: Project) -> None:
     assert "Principle tests-first-class: add or update tests." in text
 
 
-def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
+def run_waiver(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(HOOKS / "untested.py"), *args],
+        [sys.executable, str(HOOKS / "waiver.py"), *args],
         cwd=project.root,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(project.root)},
         capture_output=True,
@@ -108,16 +108,20 @@ def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-def test_R20_an_untested_note_holds_until_the_file_changes(
+def test_R20_a_waiver_holds_until_the_file_changes(
     project: Project,
 ) -> None:
     commit_all(project)
     project.write("api/src/app.py", "x = 1\n")
-    assert "If a file needs none (a rename, a constant, wiring)" in reason(run(project))
-    done = run_untested(project, "renames a constant only", "api/src/app.py")
+    assert (
+        "If a file needs none (a rename, a constant, wiring), say why in a test "
+        'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...'
+    ) in reason(run(project))
+    done = run_waiver(project, "renames a constant only", "api/src/app.py")
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "noted: the principles-reviewer checks the reason\n"
-    assert untested.notes(project.root) == {"api/src/app.py": "renames a constant only"}
+    assert done.stdout == "waiver recorded: the principles-reviewer checks the reason\n"
+    assert (project.root / ".claude/alpha/state/waivers.json").is_file()
+    assert waiver.waivers(project.root) == {"api/src/app.py": "renames a constant only"}
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
     on_a_branch(project, "api/src/app.py")
@@ -136,11 +140,11 @@ def test_R20_an_untested_note_holds_until_the_file_changes(
         (["renames it only", "/elsewhere/app.py"], "isn't in this project"),
     ],
 )
-def test_an_untested_note_needs_a_reason_and_a_project_file(
+def test_a_waiver_needs_a_reason_and_a_project_file(
     project: Project, args: list[str], says: str
 ) -> None:
     commit_all(project)
-    done = run_untested(project, *args)
+    done = run_waiver(project, *args)
     assert done.returncode == 1
     assert says in done.stderr
 
@@ -399,15 +403,17 @@ def test_a_doc_under_a_mapped_path_is_not_code(project: Project) -> None:
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
-def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
+def test_a_doc_waiver_holds_until_the_file_changes(project: Project) -> None:
     """A mapped change that alters no documented behavior (an internal
     refactor) needs no doc change: Claude says why once, instead of being
     blocked at every Stop."""
     guide_mapped(project)
     text = reason(run(project))
     assert "api/src/a.py changed but docs/guide/** did not." in text
-    assert "untested.py --docs" in text
-    done = run_untested(project, "--docs", "moves dispatch only", "api/src/a.py")
+    assert (
+        "say why in a doc waiver: python3 .claude/alpha/hooks/waiver.py --docs" in text
+    )
+    done = run_waiver(project, "--docs", "moves dispatch only", "api/src/a.py")
     assert done.returncode == 0, done.stderr
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
@@ -420,11 +426,11 @@ def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
 
 
-def test_a_test_note_is_not_a_docs_note(project: Project) -> None:
+def test_a_test_waiver_is_not_a_doc_waiver(project: Project) -> None:
     guide_mapped(project)
-    run_untested(project, "renames a constant only", "api/src/a.py")
+    run_waiver(project, "renames a constant only", "api/src/a.py")
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
-    assert untested.notes(project.root, "docs") == {}
+    assert waiver.waivers(project.root, "docs") == {}
 
 
 def test_docs_drift_with_hand_set_docs_map(project: Project) -> None:
@@ -1750,6 +1756,6 @@ def test_a_test_pass_ends_with_a_change_to_a_shared_root_manifest(
     project.write("api/src/a.py", "x\n")
     assert project.run_tests().returncode == 0
     project.write("Cargo.toml", '[workspace]\nmembers = ["api"]\n')
-    assert stop_checks.untested_blocker(project.root, project.principles())
+    assert stop_checks.untested_problem(project.root, project.principles())
     assert project.run_tests().returncode == 0
     assert marks(project, "t.marker") == 2
