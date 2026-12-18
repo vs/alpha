@@ -36,6 +36,17 @@ def test_osv_missing_effective_until_fails(tmp_path: Path) -> None:
     assert "effectiveUntil" in r.stdout
 
 
+def test_deprecated_ignore_until_fails_with_rename_fix(tmp_path: Path) -> None:
+    # osv-scanner 2.7.1 warns on every scan that ignoreUntil is deprecated.
+    r = osv(tmp_path, OSV_GOOD.replace("effectiveUntil", "ignoreUntil"))
+    assert r.returncode == 1
+    assert (
+        "osv-scanner.toml:1: GHSA-aaaa-bbbb-cccc uses ignoreUntil, which "
+        "osv-scanner 2.7.1 deprecated. Fix: rename it to effectiveUntil"
+    ) in r.stdout
+    assert "has no effectiveUntil" not in r.stdout
+
+
 def test_osv_ignore_until_beside_effective_until_fails(tmp_path: Path) -> None:
     r = osv(tmp_path, OSV_GOOD + "ignoreUntil = 2026-12-31\n")
     assert r.returncode == 1
