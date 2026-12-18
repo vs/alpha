@@ -1,6 +1,8 @@
 """The specification keeps its shape, its Requirements table names tests that
-exist, and the overhaul's change list accounts for every id of the old spec."""
+exist, the overhaul's change list accounts for every id of the old spec, and
+the docs map ties only the CLI to it."""
 
+import json
 import re
 
 from helpers import NEEDS_APPROVAL, change_rows, history_file
@@ -123,3 +125,16 @@ def test_F2_change_list_accounts_for_every_old_id():
         ]
     problems += [f"{old_id}: no row" for old_id in sorted(old_ids - seen.keys())]
     assert problems == []
+
+
+def test_docs_map_leaves_skills_out():
+    answers = json.loads(
+        (PLUGIN_ROOT / ".claude" / "alpha" / "project.json").read_text("utf-8")
+    )
+    paths = [
+        path
+        for mapping in answers["documentation"]["mappings"]
+        for path in mapping["paths"]
+    ]
+    assert {"src/alpha/cli.py", "bin/alpha"} <= set(paths)
+    assert [path for path in paths if path.startswith("skills/")] == []
