@@ -1073,3 +1073,47 @@ def test_R29_an_id_inside_a_word_is_not_an_id(tmp_path: Path, git_env: None) -> 
     rows = ["`docs/registers.md` | `consistency/dead-id`"]
     root = project(tmp_path, files, rows, cargo=None, principles=PRINCIPLES + KIT)
     assert id_findings(consistency(root).stdout, "dead-id") == ["docs/guide.md:2"]
+
+
+# shortcut: leaves out the files alpha 2.14.1 rendered here, which keep its
+# words and ids, until stage 4 upgrades this repo's install and deletes this.
+RENDERS = (
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "docs/alpha/",
+    "mise.toml",
+    ".github/",
+    ".claude/",
+)
+CHECK_INPUT = "docs/alpha/principles.toml"
+GLOSSARY_RULES = ("avoided-term", "dead-id", "untested-requirement")
+
+
+def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    for rel in listed.stdout.split("\0"):
+        if rel and (rel == CHECK_INPUT or not rel.startswith(RENDERS)):
+            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO / rel, tmp_path / rel)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, timeout=60)
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode in (0, 1) and done.stderr == "", done.stderr
+    found = [
+        line
+        for line in findings(done.stdout)
+        if any(f": consistency/{rule}:" in line for rule in GLOSSARY_RULES)
+    ]
+    assert found == [], "\n".join(found)
