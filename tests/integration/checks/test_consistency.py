@@ -967,7 +967,8 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     files = {
         "docs/specification.md": requirements(FRESH_CLONE.format("planned: stage 2")),
         "CLAUDE.md": "# Project\n\nThe pins follow R7 (pin-graph).\n"
-        "A clone updates (R3 (fresh-clone-update)); see R3, not `R5`.\n",
+        "A clone updates (R3 (fresh-clone-update)); see R3, not `R5`.\n"
+        "Not R3 (wrong-name), and R3 (the clone) is R3.\n",
         "tools/x.py": "# Holds R1.4 and R3.\nx = 1\n",
         "tests/test_x.py": "def test_R9_x():\n    pass\n\n\n"
         "def test_R3_x():\n    pass\n",
@@ -983,13 +984,16 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     assert done.returncode == 1
     assert id_findings(done.stdout, "dead-id") == [
         "CLAUDE.md:3",
+        "CLAUDE.md:5",
         "docs/notes.md:3",
         "tests/test_x.py:1",
         "tools/x.py:1",
     ]
     assert not id_findings(done.stdout, "untested-requirement")
     [pin] = on_line(done.stdout, "CLAUDE.md:3", "dead-id")
-    assert "`R7`" in pin and "no requirement" in pin
+    assert "`R7 (pin-graph)`" in pin and "no requirement" in pin
+    [renamed] = on_line(done.stdout, "CLAUDE.md:5", "dead-id")
+    assert "`R3 (wrong-name)`" in renamed and "`R3 (fresh-clone-update)`" in renamed
     [numbered] = on_line(done.stdout, "tools/x.py:1", "dead-id")
     assert "`R1.4`" in numbered and "R<n> (<name>)" in numbered
     [test] = on_line(done.stdout, "tests/test_x.py:1", "dead-id")

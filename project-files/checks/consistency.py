@@ -55,8 +55,9 @@ TEMPLATED = "<{*$"
 EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
 GLOSSARY = ["Term", "Meaning", "Avoid"]
 CHANGELOG = "CHANGELOG.md"
-REQUIREMENT = re.compile(r"R(\d+) \(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)")
-CITED_ID = re.compile(r"\bR\d+(?:\.\d+)?\b")
+ID_NAME = r"\(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)"
+REQUIREMENT = re.compile(rf"R(\d+) {ID_NAME}")
+CITED_ID = re.compile(rf"\bR\d+(?:\.\d+)?\b(?: {ID_NAME})?")
 TEST_OF = re.compile(r"test_R(\d+)_")
 NOT_TESTED_YET = ("planned: stage", "Checked by: review")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
@@ -902,7 +903,8 @@ def vocabulary(project: Project) -> list[Finding]:
 def requirement_ids(project: Project) -> list[Finding]:
     """Without named requirements, nothing. With them, `dead-id` for each
     requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or the
-    `R<n>` of a defined name `test_R<n>_…`) that names no requirement, and
+    `R<n>` of a defined name `test_R<n>_…`) that names no requirement, or
+    whose `(<name>)` after it isn't that requirement's name, and
     `untested-requirement` at each row no test file defines a `test_R<n>_…`
     for and whose Test cell holds neither `planned: stage` nor `Checked by:
     review`."""
@@ -919,26 +921,34 @@ def requirement_ids(project: Project) -> list[Finding]:
         text = project.text(rel) or ""
         in_tests = any(_common.is_test(rel, c) for c in components)
         cited = [
-            (n, m[0])
+            (n, m[0], m[1])
             for n, line in prose_lines(rel, text)
             for m in CITED_ID.finditer(line)
         ]
         for n, name in defined_names(rel, text):
             test = TEST_OF.match(name)
             if test:
-                cited.append((n, f"R{test[1]}"))
+                cited.append((n, f"R{test[1]}", None))
                 if in_tests:
                     tested.add(int(test[1]))
-        for n, cited_id in dict.fromkeys(cited):
-            if "." in cited_id:
+        for n, cited_id, name in dict.fromkeys(cited):
+            number = cited_id.partition(" ")[0][1:]
+            meant = found.get(int(number)) if number.isdigit() else None
+            if "." in number:
                 problem = (
                     f"`{cited_id}` is a numbered id, and requirement ids are "
                     "`R<n> (<name>)`: cite the requirement it became by its id"
                 )
-            elif int(cited_id[1:]) not in found:
+            elif meant is None:
                 problem = (
                     f"`{cited_id}` is cited here, but no requirement in {where} "
                     "has that number: cite one that exists, or add its row"
+                )
+            elif name and name != meant.name:
+                problem = (
+                    f"`{cited_id}` is cited here, but R{number} is "
+                    f"`R{number} ({meant.name})` in {meant.file}: cite it by "
+                    "that name, or cite the requirement meant"
                 )
             else:
                 continue
