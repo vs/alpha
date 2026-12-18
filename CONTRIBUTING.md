@@ -85,7 +85,7 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 
 | When these change | Update |
 |---|---|
-| `src/alpha/cli.py`, `bin/alpha`, `skills/*/SKILL.md` | `docs/specification.md` |
+| `src/alpha/cli.py`, `bin/alpha` | `docs/specification.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
