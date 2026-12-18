@@ -467,7 +467,7 @@ def bootstrap(
         if not cwd.is_dir():
             raise GenerateError(
                 f'Component "{c["name"]}" folder {cwd} is missing. Fix its path in '
-                f"{PRINCIPLES_TOML}, or regenerate the skeleton in an empty folder."
+                f"{PRINCIPLES_TOML}, or set the project up again in an empty folder."
             )
         steps = [
             *(("bootstrap", command) for command in book.get(c["stack"]).bootstrap),

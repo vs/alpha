@@ -352,7 +352,7 @@ Spot common houseplant diseases from a single leaf photo.
 - **Logic in the middle, side effects at the edges**: Business logic is kept pure and in the middle; side effects live at the edges.
 - **No dead code**: No commented-out code, no speculative options.
 - **Code over comments**: A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose.
-- **Generated files come from their source**: A generated file changes only by changing its source and regenerating it, never by hand.
+- **Generated files come from their source**: A generated file changes only by changing its source and running its generator again, never by hand.
 - **One command each to set up, test, and run**: One command each to set up, test, and run, per component, on a fresh machine.
 - **Reproducible**: Pinned dependencies and lockfiles. For ML: seeds, data versions, recorded experiment configs.
 - **No secrets in the repo**: Secrets come from the environment or a secret store.
@@ -1010,8 +1010,8 @@ override = ""
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 core = true
 checked_by = ["reviewer", "ci:tree"]

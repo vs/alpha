@@ -324,8 +324,8 @@ core = true
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 checked_by = ["reviewer", "ci:tree"]
 core = true

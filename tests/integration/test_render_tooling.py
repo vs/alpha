@@ -470,7 +470,7 @@ def test_no_ci_wording_without_ci(tmp_path: Path):
     assert not re.search(r"\bCI\b", out.texts["mise.toml"])
     assert "CI runs" not in out.texts["CLAUDE.md"]
     assert "CI fails" not in out.texts["CLAUDE.md"]
-    assert "commit what it regenerates with the change." in out.texts["CLAUDE.md"]
+    assert "commit what the generator writes with the change." in out.texts["CLAUDE.md"]
     tasks = tomllib.loads(out.texts["mise.toml"])["tasks"]
     assert tasks["ci"]["description"] == "Run the repository checks"
     assert "Run every check: `mise run check`." in out.texts["CLAUDE.md"]

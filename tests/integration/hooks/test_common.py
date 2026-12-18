@@ -370,9 +370,9 @@ def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_unwritable_home_falls_back_to_no_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    blocker = tmp_path / "home"
-    blocker.write_text("not a dir")
-    _slot_env(monkeypatch, blocker)
+    not_a_folder = tmp_path / "home"
+    not_a_folder.write_text("not a dir")
+    _slot_env(monkeypatch, not_a_folder)
     with _common.heavy_slot(time.monotonic() + 1) as got:
         assert got is True
 

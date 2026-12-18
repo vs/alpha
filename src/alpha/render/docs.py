@@ -84,7 +84,7 @@ _GENERATOR_RULE = (
     "the `ci` task's `depends`; "
 )
 _GENERATOR_WITH_CI = "CI fails when checks change tracked files."
-_GENERATOR_WITHOUT_CI = "commit what it regenerates with the change."
+_GENERATOR_WITHOUT_CI = "commit what the generator writes with the change."
 _CHECK_RULES = (
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
