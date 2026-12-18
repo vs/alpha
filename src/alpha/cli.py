@@ -107,12 +107,12 @@ def build_parser() -> argparse.ArgumentParser:
     asurvey.add_argument(
         "--save", action="store_true", help="also store it as adoption.survey"
     )
-    agaps = adsub.add_parser("gaps", help="the plan steps the answers call for")
+    agaps = adsub.add_parser("gaps", help="the compliance steps the answers call for")
     agaps.add_argument("target", type=Path, help="the repository's root")
     agaps.add_argument(
         "--save", action="store_true", help="add the new ones to adoption.steps"
     )
-    anext = adsub.add_parser("next", help="the next ready step of the adoption plan")
+    anext = adsub.add_parser("next", help="the next ready step of the compliance plan")
     anext.add_argument("target", type=Path, help="the adopted repo")
     astart = adsub.add_parser("start", help="mark a step in progress")
     astart.add_argument("target", type=Path, help="the adopted repo")

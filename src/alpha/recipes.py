@@ -501,7 +501,8 @@ def recipe_from_data(
             f"{where}.bootstrap",
             "must be empty in an adopted recipe: adopting a repo doesn't install "
             "tools into it",
-            "Remove the commands; adding a missing tool is a step of the adoption plan",
+            "Remove the commands; adding a missing tool is a step of the "
+            "compliance plan",
         )
     raw = get("commands")
     if not isinstance(raw, dict):
@@ -524,7 +525,8 @@ def recipe_from_data(
         _one_line(value, here)
         if key in ("setup", "test") and not value.strip():
             if key == "test" and adopted:
-                commands[key] = value  # a repo without tests: a plan step adds them
+                # a repo without tests: a compliance step adds them
+                commands[key] = value
                 continue
             raise _fail(
                 here, "is empty", "Every stack needs a setup and a test command"

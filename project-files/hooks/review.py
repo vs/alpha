@@ -270,7 +270,7 @@ def _answers_at(root: Path, tree: str) -> dict[str, Any] | None:
 
 def _decisions(answers: dict[str, Any]) -> dict[str, Any]:
     """The answers without what alpha's CLI records there: the installed
-    record (apply and update) and each plan step's status and branch."""
+    record (apply and update) and each compliance step's status and branch."""
     kept = {k: v for k, v in answers.items() if k != "installed"}
     adoption: object = kept.get("adoption")
     if isinstance(adoption, dict):

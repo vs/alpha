@@ -1056,7 +1056,7 @@ def test_R20_the_orchestrator_gives_up_without_a_later_check(
     assert message.startswith(
         "alpha: the run's orchestrator still fails its checks after 3 attempts, "
         "so it stopped. Nothing checks this worktree at Stop while the run's "
-        "heartbeat is there, and before main the merge guard asks only for a "
+        "heartbeat is there, and before main the merge gate asks only for a "
         "review and a test pass, so fix them in this worktree before the run "
         "ends:\n1. api: typecheck failed"
     )

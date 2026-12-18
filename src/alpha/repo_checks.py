@@ -236,7 +236,7 @@ def repo_checks(
             (),
             False,
             "both",
-            "Suppressions past their review date",
+            "Scanner ignores past their review date",
         ),
         RepoCheck(
             TOOLCHAIN,

@@ -117,9 +117,9 @@ def _next_step(target: Path, answers: dict[str, Any]) -> str:
     try:
         steps = parse_answers(answers, target, proven=False).steps
     except AnswersError as e:
-        return f"the adoption plan can't be read: {e}"
+        return f"the compliance plan can't be read: {e}"
     found, _ = next_step(steps)
-    return f"the adoption plan's next step is {found.id}" if found else ""
+    return f"the compliance plan's next step is {found.id}" if found else ""
 
 
 def status(target: Path) -> Status:

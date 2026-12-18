@@ -145,7 +145,7 @@ def test_R4_install_works_the_plan() -> None:
         for line in _section("install/SKILL.md", "1. Target and state").splitlines()
         if line.startswith("| `installed`")
     )
-    assert "adoption plan's next step" in row and "The plan" in row
+    assert "compliance plan's next step" in row and "The plan" in row
     plan = _section("install/adopt.md", "The plan")
     order = ["adopt next", "adopt start", "update <target>", "adopt done"]
     found = [plan.index(f"{CLI} {command}") for command in order]

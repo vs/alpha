@@ -1118,7 +1118,7 @@ def next_step(steps: Sequence[Step]) -> tuple[Step | None, str]:
             return s, ""
     if not steps:
         return None, "The plan has no steps: run alpha adopt gaps --save first."
-    return None, "Every step of the adoption plan is done or dropped."
+    return None, "Every step of the compliance plan is done or dropped."
 
 
 def load_answers(path: Path, require_areas: Sequence[str] = AREAS) -> Answers:

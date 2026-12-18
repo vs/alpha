@@ -83,7 +83,7 @@ After the last task, and before the review, so the review covers the final tree.
 
 ## 5. The final principles review
 
-The review the merge guard asks for runs here (`docs/alpha/specification.md`, Review), over what changed since the last checkpoint, or the whole branch when the plan has none; it doesn't run again at the push, and nothing but a review fix and section 6's build log is committed after it.
+The review the merge gate asks for runs here (`docs/alpha/specification.md`, Review), over what changed since the last checkpoint, or the whole branch when the plan has none; it doesn't run again at the push, and nothing but a review fix and section 6's build log is committed after it.
 
 1. Run the full suites: `python3 .claude/alpha/hooks/stop_checks.py tests`. Fix what fails as section 3 does.
 2. Run the principles-reviewer agent once: `python3 .claude/alpha/hooks/review.py parts` lists the review's parts, and you start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), each a fresh one from a session started in the checkout that holds the branch, since the hook records only such a run. When they return, run `python3 .claude/alpha/hooks/review.py parts` again: the review is recorded when it ends `all parts recorded`. Otherwise run a fresh one once more for each part still `waiting`, from the checkout that holds the branch; still waiting, skip steps 3 and 4 and report `Review: not recorded` with why (the reviewer's reply had no json block or named another tree or part, or the session runs outside that checkout).

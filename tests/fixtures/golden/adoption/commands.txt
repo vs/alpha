@@ -2346,7 +2346,7 @@ alpha apply (adoption): 44 files to change
 --- a/.claude/alpha/checks/review_dates.py
 +++ b/.claude/alpha/checks/review_dates.py
 @@ -0,0 +1,228 @@
-+"""Fail when a security suppression has no review date or its date passed.
++"""Fail when a scanner ignore has no review date or its date passed.
 +
 +Usage, from the repo root: review_dates.py [--today YYYY-MM-DD]
 +Stdlib only. Reads every osv-scanner.toml git would track (osv-scanner loads
@@ -2465,14 +2465,14 @@ alpha apply (adoption): 44 files to change
 +            loc = rel
 +        return [
 +            f"{loc}: not valid TOML ({e}). Fix: correct the syntax, or remove "
-+            "the suppression"
++            "the scanner ignore"
 +        ]
 +    headers = [n for n, line in enumerate(text.splitlines(), 1) if HEADER.match(line)]
 +    raw_entries: Any = data.get("IgnoredVulns", [])
 +    if not isinstance(raw_entries, list):
 +        return [
 +            f"{rel}: IgnoredVulns must be an array of tables. Fix: write each "
-+            "suppression as [[IgnoredVulns]], or remove it"
++            "scanner ignore as [[IgnoredVulns]], or remove it"
 +        ]
 +    entries = cast(list[Any], raw_entries)
 +    aligned = len(headers) == len(entries)
@@ -2483,7 +2483,7 @@ alpha apply (adoption): 44 files to change
 +        where = f"{rel}:{headers[i]}" if aligned else f"{rel}: entry {i + 1}"
 +        fix = (
 +            "Fix: set effectiveUntil to a new real date and a reason of at "
-+            "least two words, or remove the suppression"
++            "least two words, or remove the scanner ignore"
 +        )
 +        until: Any = entry.get("effectiveUntil")
 +        if "ignoreUntil" in entry:
@@ -2528,7 +2528,7 @@ alpha apply (adoption): 44 files to change
 +        where = f"{BETTERLEAKS}:{n}"
 +        fix = (
 +            f"Fix: put `{BL_FORM}` on the line above the entry, or remove "
-+            "the suppression"
++            "the scanner ignore"
 +        )
 +        if re.search(r"[ \t]#", entry):
 +            problems.append(
@@ -5448,7 +5448,7 @@ alpha apply (adoption): 44 files to change
 +
 +def _decisions(answers: dict[str, Any]) -> dict[str, Any]:
 +    """The answers without what alpha's CLI records there: the installed
-+    record (apply and update) and each plan step's status and branch."""
++    record (apply and update) and each compliance step's status and branch."""
 +    kept = {k: v for k, v in answers.items() if k != "installed"}
 +    adoption: object = kept.get("adoption")
 +    if isinstance(adoption, dict):
@@ -7750,7 +7750,7 @@ alpha apply (adoption): 44 files to change
 +        flag(
 +            "alpha: the run's orchestrator still fails its checks after 3 "
 +            "attempts, so it stopped. Nothing checks this worktree at Stop while "
-+            "the run's heartbeat is there, and before main the merge guard asks "
++            "the run's heartbeat is there, and before main the merge gate asks "
 +            "only for a review and a test pass, so fix them in this worktree "
 +            f"before the run ends:\n{listing}"
 +            if orchestrator
@@ -8721,10 +8721,10 @@ alpha apply (adoption): 44 files to change
 +- Subagents work under the same principles, docs and checks.
 +- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
 +- Before you report work as done, re-read every changed file top to bottom as a stranger would.
-+- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
++- Run the principles-reviewer agent when the merge gate asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 +- When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
 +- Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
-+- A security suppression (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
++- A scanner ignore (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
 +
 +## Communication
 +
@@ -8840,7 +8840,7 @@ alpha apply (adoption): 44 files to change
 +| links-online | Links to other sites still work (lychee) | weekly |
 +| agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
 +| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
-+| review-dates | Suppressions past their review date | pull request, weekly |
++| review-dates | Scanner ignores past their review date | pull request, weekly |
 +| toolchain | Pinned tools that have a newer release | weekly |
 +
 +## Commit convention

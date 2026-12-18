@@ -1025,7 +1025,7 @@ def subagent_stop(
         flag(
             "alpha: the run's orchestrator still fails its checks after 3 "
             "attempts, so it stopped. Nothing checks this worktree at Stop while "
-            "the run's heartbeat is there, and before main the merge guard asks "
+            "the run's heartbeat is there, and before main the merge gate asks "
             "only for a review and a test pass, so fix them in this worktree "
             f"before the run ends:\n{listing}"
             if orchestrator

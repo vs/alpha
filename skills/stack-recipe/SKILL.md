@@ -75,7 +75,7 @@ For an adoption, the recipe runs the tools the repo already uses, on its real co
 
 - Name it `<component>-<stack>` (e.g. `api-python`), set `"adopted": true`, and set it as the component's `stack`. When the repo's tools are the kit's (`recipe list`), add `"extends": "<kit stack>"` and give only what differs: it takes the kit's commands, globs, CI setup, rules and readers.
 - Facts come from the repo: its manifests and lockfile, its CI workflow and task runner (`Makefile`, `package.json` scripts) for the commands it already runs, and its real test layout for `test_globs` (e.g. `spec/**`, `**/__tests__/**`). Use those commands as they are.
-- `bootstrap` stays `[]` and `templates` `{}`: adopting installs nothing. A check the repo lacks stays `""`, and so does `test` when it has no tests; the adoption plan adds them later. Set `format_check` to `""` when today's code isn't formatted.
+- `bootstrap` stays `[]` and `templates` `{}`: adopting installs nothing. A check the repo lacks stays `""`, and so does `test` when it has no tests; the compliance plan adds them later. Set `format_check` to `""` when today's code isn't formatted.
 - For every check that fails on today's code, add `[baseline.<step>]` (see above) so its findings can be baselined.
 - `recipe try` proves it on a throwaway worktree of the repo's HEAD: `setup` must pass, a failing check only when its reader reads the findings, and it lists them as `<step>: N findings` to baseline. Hand them back to the adoption as `<step>:<component>`.
 

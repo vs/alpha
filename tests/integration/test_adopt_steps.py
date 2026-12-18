@@ -158,7 +158,7 @@ def test_gaps_from_baselines_and_recipe(tmp_path: Path):
     assert [s.id for s in _load(tmp_path, data).steps] == list(by_id)
 
 
-def test_R29_F9_a_consistency_baseline_gets_a_plan_step(tmp_path: Path):
+def test_R29_F9_a_consistency_baseline_gets_a_compliance_step(tmp_path: Path):
     a = _load(tmp_path, gap_answers(tmp_path, baselines=["consistency"]))
     principles = build_principles(DEFAULTS, a, "0.1.0")
     assert principles["baselines"] == [
@@ -256,7 +256,7 @@ def test_next_when_all_done_or_empty(tmp_path: Path, git_env: None):
         ],
     )
     _, why = next_step(load_answers(root / PROJECT).steps)
-    assert why == "Every step of the adoption plan is done or dropped."
+    assert why == "Every step of the compliance plan is done or dropped."
     root = plan_repo(tmp_path / "empty", [])
     _, why = next_step(load_answers(root / PROJECT).steps)
     assert "alpha adopt gaps --save" in why
@@ -358,7 +358,7 @@ def test_unknown_step_lists_the_ids(tmp_path: Path, git_env: None):
 
 SOURCE = Source(PLUGIN_ROOT, True)
 TODAY = date(2026, 11, 11)
-PLAN_STEPS = [
+COMPLIANCE_STEPS = [
     step("p1-format-ml", phase="P1", status="done", title="Format ml in one commit"),
     step("p2-lint-ml", depends_on=["p1-format-ml"], status="in_progress"),
     step(
@@ -378,9 +378,9 @@ def rendered(root: Path) -> dict[str, str]:
 
 
 def test_adoption_doc_lists_steps_by_phase(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
     doc = rendered(root)["docs/alpha/adoption.md"]
-    assert doc.startswith("# Adoption plan\n")
+    assert doc.startswith("# Compliance plan\n")
     assert "| P1 Normalize | 1 | 1 |" in doc and "| P4 Rework | 1 | 1 |" in doc
     assert doc.index("## P1 Normalize") < doc.index("## P2 Close tool gaps")
     assert "| `p2-lint-ml` | ml | in progress |" in doc
@@ -396,12 +396,12 @@ def test_no_adoption_doc_without_steps(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [])
     texts = rendered(root)
     assert "docs/alpha/adoption.md" not in texts
-    assert "Adoption plan" not in texts["CLAUDE.md"]
+    assert "Compliance plan" not in texts["CLAUDE.md"]
 
 
 def test_claude_md_points_to_the_plan(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
-    assert "- [Adoption plan](docs/alpha/adoption.md)" in rendered(root)["CLAUDE.md"]
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
+    assert "- [Compliance plan](docs/alpha/adoption.md)" in rendered(root)["CLAUDE.md"]
 
 
 def test_update_refreshes_the_doc(tmp_path: Path, git_env: None):
@@ -421,7 +421,7 @@ def test_update_refreshes_the_doc(tmp_path: Path, git_env: None):
 
 @pytest.mark.slow
 def test_adoption_doc_passes_rumdl(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
     texts = rendered(root)
     for rel in (
         "docs/alpha/adoption.md",

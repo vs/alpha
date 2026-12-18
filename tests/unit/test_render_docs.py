@@ -443,7 +443,7 @@ WORKING_RULES = [
     "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "- Run the principles-reviewer agent when the merge gate asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
     "reviews only what changed since its last review. Run "
@@ -456,7 +456,7 @@ WORKING_RULES = [
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
     "the rule and the reason.",
-    "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
     "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -613,7 +613,7 @@ def test_claude_md_says_how_to_run_every_check(tmp_path: Path):
     assert md.index("Run every check") < md.index("## Definition of done")
 
 
-def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
+def test_claude_md_rules_for_generators_lint_and_scanner_ignores(tmp_path: Path):
     md = render(load(tmp_path))["CLAUDE.md"]
     for line in (
         "- When you add a code generator, add a `generate` task to `mise.toml` and "
@@ -621,7 +621,7 @@ def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
         "- Never disable a lint rule to pass; an exception names one path and one "
         "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
         "the rule and the reason.",
-        "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+        "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
         "review date: in the `osv-scanner.toml` next to the lockfile it applies "
         "to, `effectiveUntil` and `reason`; in "
         "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
