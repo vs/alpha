@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -796,3 +797,117 @@ def test_R18_1_F8_a_row_excuses_one_path_and_rule(
     assert done.returncode == 1
     [left] = findings(done.stdout)
     assert left.startswith(".betterleaksignore:2: consistency/dead-citation:")
+
+
+def test_R29_consistency_runs_within_its_budget() -> None:
+    start = time.monotonic()
+    subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert time.monotonic() - start < 2
+
+
+def glossary(*rows: str) -> str:
+    """A specification whose Concepts table holds `rows`, the first on line 7."""
+    return (
+        "# Spec\n\n## Concepts\n\n"
+        "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+        + "".join(f"{row}\n" for row in rows)
+    )
+
+
+GLOSSARY_ROW = 7
+
+
+def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None:
+    files = {
+        "docs/specification.md": glossary(
+            "| component | A part. | module | |",
+            "| compliance step | One step. | plan step | |",
+        ),
+        "docs/guide.md": "# Guide\n\neach module has a recipe\n\n"
+        "```sh\nmodule list\n```\n\nA plan step, in `module` order.\n",
+        "tools/build.py": "import importlib\n\n\n"
+        'def module_recipe():\n    """Build."""\n'
+        '    return importlib.import_module("x"), "module"\n',
+        "web/a.ts": 'export const nextPlanStep = "module";\n// two modules\n',
+        "mentalc/src/lib.rs": "/* the module\n   tree */\nfn load() {}\n",
+    }
+    done = consistency(project(tmp_path, files, [], cargo=None))
+    assert done.returncode == 1
+    found = [
+        line.split(": consistency/")[0]
+        for line in findings(done.stdout)
+        if ": consistency/avoided-term:" in line
+    ]
+    assert found == [
+        "docs/guide.md:3",
+        "docs/guide.md:9",
+        "mentalc/src/lib.rs:1",
+        "tools/build.py:4",
+        "web/a.ts:1",
+        "web/a.ts:2",
+    ]
+    [line] = on_line(done.stdout, "docs/guide.md:3", "avoided-term")
+    assert "`module`" in line and "`component`" in line
+
+
+def test_R29_a_glossary_claim_must_hold(tmp_path: Path, git_env: None) -> None:
+    files = {
+        "docs/specification.md": glossary(
+            "| component | A part. | | `tools/` |",
+            "| recipe | How it is built. | | `missing_name`, `build_recipe` |",
+            "| ledger | A record. | | |",
+        ),
+        "docs/guide.md": "Each component has a recipe.\n",
+        "tools/build.py": "def build_recipe():\n    pass\n",
+    }
+    done = consistency(project(tmp_path, files, [], cargo=None))
+    assert done.returncode == 1
+    claims = [line for line in findings(done.stdout) if "/glossary-claim:" in line]
+    assert len(claims) == 2
+    [missing] = on_line(
+        done.stdout, f"docs/specification.md:{GLOSSARY_ROW + 1}", "glossary-claim"
+    )
+    assert "`missing_name`" in missing and "`build_recipe`" not in missing
+    [unused] = on_line(
+        done.stdout, f"docs/specification.md:{GLOSSARY_ROW + 2}", "glossary-claim"
+    )
+    assert "`ledger`" in unused
+
+
+def test_R29_no_glossary_no_findings(tmp_path: Path, git_env: None) -> None:
+    files = {
+        "docs/specification.md": "| Term | Meaning |\n|---|---|\n"
+        "| module | A part. |\n",
+        "docs/guide.md": "each module has a recipe\n",
+        "tools/build.py": "def module_recipe():\n    pass\n",
+    }
+    done = consistency(project(tmp_path, files, [], cargo=None))
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_R29_other_codes_names_and_literals_are_not_read(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": glossary(
+            "| opt-out | A marker. | suppression | |",
+            "| recipe | A stack's setup. | preset | |",
+            "| agent | A subagent. | general-purpose | |",
+        ),
+        "docs/guide.md": "Each opt-out, recipe and agent: never a `general-purpose` "
+        "agent.\n",
+        "tools/clean.py": "import contextlib\n\n\ndef clean(path):\n"
+        "    with contextlib.suppress(OSError):\n        path.unlink()\n",
+        "biome.json": '{"preset": "x"}\n',
+        "docs/alpha/features/2026-01-01-x/research.md": "A suppression.\n",
+        "CHANGELOG.md": "- Drop the preset.\n",
+    }
+    done = consistency(project(tmp_path, files, [], cargo=None))
+    assert (done.returncode, done.stdout) == (0, "")

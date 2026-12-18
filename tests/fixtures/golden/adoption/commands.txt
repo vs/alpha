@@ -307,10 +307,10 @@ alpha apply (adoption): 44 files to change
 +Use `"findings": []` when the changes comply. In a review, `checked` is `[]`; in a fix check, it holds one entry per finding under "Findings to check", with its id and `fixed`, `accepted` or `open`. The `tree` must be the brief's `Tree:` value, or the review isn't recorded. If you hand your report back to the agent that started you instead of replying, the report you hand back ends with that same json block.
 --- a/.claude/alpha/checks/consistency.py
 +++ b/.claude/alpha/checks/consistency.py
-@@ -0,0 +1,727 @@
+@@ -0,0 +1,1014 @@
 +"""Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
-+rows and the opt-outs in the code, "Enforced by" claims, the docs map and the
-+`docs/...` paths files cite.
++rows and the opt-outs in the code, "Enforced by" claims, the docs map, the
++`docs/...` paths files cite, and the glossary's avoided words and code names.
 +
 +Usage, from the repo root: consistency.py
 +Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
@@ -324,10 +324,14 @@ alpha apply (adoption): 44 files to change
 +
 +from __future__ import annotations
 +
++import contextlib
++import io
 +import os
 +import re
 +import subprocess
 +import sys
++import tokenize
++from collections.abc import Iterable
 +from dataclasses import dataclass
 +from pathlib import Path
 +from typing import Any, NamedTuple, cast
@@ -357,6 +361,46 @@ alpha apply (adoption): 44 files to change
 +COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 +TEMPLATED = "<{*$"
 +EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
++GLOSSARY = "| Term | Meaning | Avoid |"
++CHANGELOG = "CHANGELOG.md"
++FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
++LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
++PROSE_WORD = re.compile(r"[a-z0-9]+")
++NAME_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
++UPPER_ASSIGNED = re.compile(r"[A-Z][A-Z0-9_]*(?=\s*(?::[^=\n]*)?=(?!=))")
++# Per suffix, its comments and string literals, a comment being a match that
++# starts with `/` or `#`, and the statements that define a name.
++TS_LEXER = re.compile(
++    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`",
++    re.S,
++)
++TS_DEFINES = re.compile(
++    r"\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
++)
++LEXERS = {
++    ".ts": (TS_LEXER, TS_DEFINES),
++    ".tsx": (TS_LEXER, TS_DEFINES),
++    ".mts": (TS_LEXER, TS_DEFINES),
++    ".cts": (TS_LEXER, TS_DEFINES),
++    ".rs": (
++        re.compile(
++            r"//[^\n]*|/\*.*?\*/|(?<!\w)b?r(#*)\".*?\"\1|b?\"(?:\\.|[^\"\\])*\""
++            r"|b?'(?:\\.|[^'\\\n])'",
++            re.S,
++        ),
++        re.compile(
++            r"\b(?:fn|struct|enum|trait|type|mod|const|static)\s+(?:mut\s+)?"
++            r"(?!fn\b)([A-Za-z_]\w*)"
++        ),
++    ),
++    ".toml": (
++        re.compile(
++            r"#[^\n]*|\"\"\".*?\"\"\"|'''.*?'''|\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'",
++            re.S,
++        ),
++        None,
++    ),
++}
 +
 +
 +class Finding(NamedTuple):
@@ -373,6 +417,20 @@ alpha apply (adoption): 44 files to change
 +    defaults: dict[str, str]
 +    groups: dict[str, frozenset[str]]
 +    clippy: frozenset[str]
++
++
++class Term(NamedTuple):
++    """A glossary row: the term, the words to avoid for it and the code names
++    that realize it, at its line."""
++
++    term: str
++    avoid: tuple[str, ...]
++    code: tuple[str, ...]
++    file: str
++    line: int
++
++
++Phrase = tuple[str, ...]
 +
 +
 +class ConsistencyError(Exception):
@@ -876,6 +934,235 @@ alpha apply (adoption): 44 files to change
 +    ]
 +
 +
++def is_record(rel: str) -> bool:
++    """Whether a file is a record, which the glossary rules don't read: a task
++    folder's file or a changelog."""
++    return rel.startswith(_common.FULL_TRACK_FOLDERS) or Path(rel).name == CHANGELOG
++
++
++def glossary(project: Project) -> list[Term]:
++    """The rows of every glossary table (a Markdown table whose header starts
++    `| Term | Meaning | Avoid |`) in the files the glossary rules read."""
++    terms: list[Term] = []
++    for rel in project.tracked:
++        if not rel.endswith(MARKDOWN) or not project.scanned(rel) or is_record(rel):
++            continue
++        text = project.text(rel) or ""
++        if GLOSSARY not in text:
++            continue
++        inside = False
++        for n, line in enumerate(text.splitlines(), 1):
++            if line.startswith(GLOSSARY):
++                inside = True
++            elif not line.startswith("|"):
++                inside = False
++            elif inside and line.strip("|-: "):
++                cells = [c.strip() for c in line.strip().strip("|").split("|")]
++                term, _, avoid, code = (cells + [""] * 3)[:4]
++                words = tuple(w.strip() for w in avoid.split(",") if w.strip())
++                names = tuple(m[2] for m in CODE_SPAN.finditer(code))
++                terms.append(Term(term, words, names, rel, n))
++    return terms
++
++
++def _python(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]]]:
++    """Python's prose (its comments, and the strings that are a statement of
++    their own: docstrings) and the names it defines (`def`, `class`, a
++    module-level `UPPER_CASE` assignment), read by the tokenizer so a string
++    stays a string. A file that stops tokenizing keeps what came before."""
++    prose: list[tuple[int, str]] = []
++    names: list[tuple[int, str]] = []
++    last: tokenize.TokenInfo | None = None
++    statement = (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
++    with contextlib.suppress(tokenize.TokenError, SyntaxError):
++        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
++            if tok.type == tokenize.COMMENT:
++                prose.append((tok.start[0], tok.string))
++            if tok.type in (tokenize.COMMENT, tokenize.NL):
++                continue
++            starts = last is None or last.type in statement
++            if tok.type == tokenize.STRING and starts:
++                lines = tok.string.split("\n")
++                prose += [(tok.start[0] + k, part) for k, part in enumerate(lines)]
++            elif tok.type == tokenize.NAME and last and last.string in ("def", "class"):
++                names.append((tok.start[0], tok.string))
++            elif tok.type == tokenize.NAME and starts and tok.start[1] == 0:
++                assigned = UPPER_ASSIGNED.match(tok.line)
++                if assigned:
++                    names.append((tok.start[0], assigned[0]))
++            last = tok
++    return prose, names
++
++
++def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
++    """A file's prose by line: Markdown outside fenced blocks, code spans and
++    link targets; Python's comments and docstrings; the comments of
++    TypeScript, Rust and TOML. Other files have none."""
++    suffix = Path(path).suffix
++    if suffix == ".py":
++        return _python(text)[0]
++    found: list[tuple[int, str]] = []
++    if suffix in MARKDOWN:
++        fence = ""
++        for n, line in enumerate(text.splitlines(), 1):
++            marker = FENCE.match(line)
++            if marker and not fence:
++                fence = marker[1]
++            elif marker and marker[1].startswith(fence) and not marker[2].strip():
++                fence = ""
++            elif not fence:
++                found.append((n, LINK_TARGET.sub("]", CODE_SPAN.sub("", line))))
++        return found
++    lexer, _ = LEXERS.get(suffix, (None, None))
++    for m in lexer.finditer(text) if lexer else ():
++        if m[0][0] in "/#":
++            first = text.count("\n", 0, m.start()) + 1
++            found += [(first + k, part) for k, part in enumerate(m[0].split("\n"))]
++    return found
++
++
++def defined_names(path: str, text: str) -> list[tuple[int, str]]:
++    """The names a file defines, by line: Python's `def`, `class` and
++    module-level `UPPER_CASE` assignments; TypeScript's `function`, `class`,
++    `interface`, `type`, `enum`, `const`, `let` and `var`; Rust's `fn`,
++    `struct`, `enum`, `trait`, `type`, `mod`, `const` and `static`. Comments
++    and string literals are blanked first."""
++    suffix = Path(path).suffix
++    if suffix == ".py":
++        return _python(text)[1]
++    lexer, defines = LEXERS.get(suffix, (None, None))
++    if lexer is None or defines is None:
++        return []
++    code = lexer.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
++    return [(code.count("\n", 0, m.start()) + 1, m[1]) for m in defines.finditer(code)]
++
++
++def _forms(word: str) -> Phrase:
++    return (word, f"{word}s", f"{word}es")
++
++
++def _index(phrases: Iterable[Phrase]) -> dict[str, list[Phrase]]:
++    """The phrases, empty ones left out, by the forms of their first word."""
++    index: dict[str, list[Phrase]] = {}
++    for p in filter(None, phrases):
++        for form in _forms(p[0]) if len(p) == 1 else p[:1]:
++            index.setdefault(form, []).append(p)
++    return index
++
++
++def _held(words: list[str], index: dict[str, list[Phrase]]) -> list[Phrase]:
++    """The phrases whose words follow each other in `words`, the last of them
++    perhaps plural: `modules` holds `module`, `task steps` holds `task step`."""
++    return [
++        p
++        for i, word in enumerate(words)
++        for p in index.get(word, ())
++        if i + len(p) <= len(words)
++        and all(
++            words[i + k] in (_forms(part) if k == len(p) - 1 else (part,))
++            for k, part in enumerate(p)
++        )
++    ]
++
++
++def _name_words(name: str) -> list[str]:
++    """A name's snake_case, kebab-case and camelCase words, lowercased."""
++    return [w.lower() for w in NAME_WORD.findall(name)]
++
++
++def vocabulary(project: Project) -> list[Finding]:
++    """Without a glossary, nothing. With one, `avoided-term` for each prose
++    line, defined name, file and folder name holding a word a term avoids (a
++    glossary row's own Avoid cell aside), and `glossary-claim` at a row whose
++    code names nothing the project defines or tracks, or whose term no prose
++    or name outside its row uses."""
++    terms = glossary(project)
++    if not terms:
++        return []
++    avoided: dict[Phrase, tuple[str, Term]] = {}
++    for t in terms:
++        for word in t.avoid:
++            avoided.setdefault(tuple(PROSE_WORD.findall(word.lower())), (word, t))
++    phrases = {t: tuple(PROSE_WORD.findall(t.term.lower())) for t in terms}
++    avoid_index, term_index = _index(avoided), _index(phrases.values())
++    rows = {(t.file, t.line): t for t in terms}
++    findings: list[Finding] = []
++    used: set[Phrase] = set()
++    defined: set[str] = set()
++    seen: set[str] = set()
++
++    def read(
++        rel: str, n: int, words: list[str], name: str = "", own: Phrase = ()
++    ) -> None:
++        used.update(p for p in _held(words, term_index) if p != own)
++        for p in dict.fromkeys(_held(words, avoid_index)):
++            word, t = avoided[p]
++            what = (
++                f"`{word}`, a word the glossary avoids for `{t.term}` "
++                f"({t.file}:{t.line})"
++            )
++            message = (
++                f"the name `{name}` holds {what}: rename it with `{t.term}`."
++                if name
++                else f"{what}, is written here: write `{t.term}` instead."
++            )
++            findings.append(Finding(rel, n, "avoided-term", message))
++
++    readable = (*MARKDOWN, ".py", *LEXERS)
++    for rel in project.tracked:
++        if not project.scanned(rel) or is_record(rel):
++            continue
++        parts = rel.split("/")
++        for k, part in enumerate(parts, 1):
++            path = "/".join(parts[:k]) + ("/" if k < len(parts) else "")
++            if path not in seen:
++                seen.add(path)
++                read(path, 1, _name_words(part), part)
++        text = project.text(rel) if rel.endswith(readable) else None
++        for n, line in prose_lines(rel, text) if text else ():
++            row = rows.get((rel, n))
++            if row:
++                cells = line.split("|")
++                line = "|".join(cells[:3] + cells[4:])
++            own = phrases[row] if row else ()
++            read(rel, n, PROSE_WORD.findall(line.lower()), own=own)
++        for n, name in defined_names(rel, text) if text else ():
++            defined.add(name)
++            read(rel, n, _name_words(name), name)
++
++    for t in terms:
++        missing = [
++            name
++            for name in t.code
++            if name not in defined
++            and not any(f"/{name.strip('/')}/" in f"/{rel}/" for rel in project.tracked)
++        ]
++        if missing:
++            names = ", ".join(f"`{name}`" for name in missing)
++            findings.append(
++                Finding(
++                    t.file,
++                    t.line,
++                    "glossary-claim",
++                    f"the glossary gives {names} as the code of `{t.term}`, and the "
++                    "project defines no such name and tracks no such path: name "
++                    "the code that realizes the term, or drop it from the row.",
++                )
++            )
++        if phrases[t] not in used:
++            findings.append(
++                Finding(
++                    t.file,
++                    t.line,
++                    "glossary-claim",
++                    f"the glossary's `{t.term}` is used by no prose and no name "
++                    "outside its row: use it where its concept is meant, or drop "
++                    "the row.",
++                )
++            )
++    return findings
++
++
 +def scan(root: Path) -> tuple[list[Finding], list[str]]:
 +    principles = read_principles(root)
 +    project = Project(root, principles, tracked_files(root), {}, {})
@@ -1007,7 +1294,7 @@ alpha apply (adoption): 44 files to change
 +
 +    findings += claims(project, table, levels, config)
 +    mapped, notes = docs_map(project)
-+    findings += mapped + citations(project)
++    findings += mapped + citations(project) + vocabulary(project)
 +    kept = [
 +        f
 +        for f in findings
