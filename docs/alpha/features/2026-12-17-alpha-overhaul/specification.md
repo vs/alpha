@@ -96,6 +96,8 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | A Stop-time block for unnamed ids makes Claude send the names after the fact | Stop runs after the message is shown; only `AskUserQuestion` can be stopped before | My call |
 | Records (finished task folders, `CHANGELOG.md`) aren't read by the dead-id rule | They describe the past, like commits; 445 old ids are cited there today | My call |
 | clippy `excessive_nesting` isn't enabled | Its default is off and no evidence supports a threshold | My call |
+| CI keeps its fetch depth: the F2 test reads the old spec from `docs/specification.md`, and the F5 branch test fetches its base's history itself in CI's depth-1 checkout | `ci.yml` is rendered, so a fetch-depth change would be a hand edit; the user on 2026-12-18 (Q1 no-ci-history) | User |
+| Every commit that changes an existing pin needs a licence, even one that only adds entries (a new hook case, a new generated file) | An added line can be new output a user sees; the user on 2026-12-18 (Q3 additions-unlicensed) | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope
