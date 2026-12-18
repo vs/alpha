@@ -5,7 +5,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from helpers import (
@@ -184,3 +187,46 @@ def test_F4_adoption_commands_match_their_pin(tmp_path: Path, git_env: None):
     _run(entries, tmp_path, "apply", str(repo))
     _run(entries, tmp_path, "commit", str(repo))
     check_pin("adoption/commands", entries)
+
+
+def _hook_case(repo: Path, case: dict[str, Any]) -> str:
+    def here(text: str) -> str:
+        return text.replace("<repo>", str(repo))
+
+    for rel, text in case["files"].items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(here(text))
+    for args in case["git"]:
+        git(repo, *[here(arg) for arg in args])
+    if case["script"] == "commit-msg":
+        (repo / ".git" / "COMMIT_EDITMSG").write_text(case["message"])
+        command = ["sh", ".claude/alpha/githooks/commit-msg", ".git/COMMIT_EDITMSG"]
+        stdin = ""
+    else:
+        command = [sys.executable, f".claude/alpha/hooks/{case['script']}"]
+        stdin = here(json.dumps(case["input"]))
+    done = subprocess.run(
+        command,
+        cwd=repo,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)},
+    )
+    return f"exit {done.returncode}\nstdout:\n{done.stdout}stderr:\n{done.stderr}"
+
+
+def test_F4_hooks_match_their_pins(tmp_path: Path, git_env: None):
+    template = generated_repo(tmp_path / "template", "python-ml-single")
+    cases = json.loads((GOLDEN / "hooks" / "cases.json").read_text())
+    entries: dict[str, str] = {}
+    for case in cases:
+        repo = tmp_path / "repo"
+        shutil.copytree(template, repo, symlinks=True)
+        entries[f"{case['script']} {case['name']}"] = normalize(
+            _hook_case(repo, case), repo
+        )
+        shutil.rmtree(repo)
+    check_pin("hooks/decisions", entries)
