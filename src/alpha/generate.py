@@ -400,8 +400,8 @@ def _repo_checks(target: Path, capture: Sequence[str] = ()) -> None:
         target,
         f"Fix what mise reports about {target / MISE}, then {rerun}",
     )
-    # Only the project's tools: a bare `mise install` also installs everything
-    # in the user's global config, and would blame its failures on the checks.
+    # Only the project's tools: a bare `mise install` also installs the user's
+    # global mise tools, and would blame their failures on the checks.
     tools = _mise_tools(target)
     if tools:
         install = shlex.join(["mise", "install", *tools])

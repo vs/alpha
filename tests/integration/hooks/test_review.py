@@ -487,7 +487,7 @@ def test_R35_the_review_leaves_out_not_code(project: Project) -> None:
     assert blocked is not None and "(1 file changed since" in blocked
 
 
-GUIDELINES = """# Guidelines
+CITED_RULES = """# Guidelines
 
 #### G6. Ordered collections only
 
@@ -525,7 +525,7 @@ def test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts(
     unlisted = next(p for p in data["principles"] if p is not cited)
     unlisted.update(active=False, statement="Seeds are parameters (G8).")
     project.write_principles(data)
-    project.write("docs/guidelines/README.md", GUIDELINES)
+    project.write("docs/guidelines/README.md", CITED_RULES)
     stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
     project.write(stale, "### G6 A stale copy\n\nOld text.\n")
     project.write("notes/rules.md", "## G7 A not-code copy\n\nNot code.\n")

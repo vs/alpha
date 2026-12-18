@@ -7,7 +7,7 @@
 # `mise run --continue-on-error <task>` reports every failing check, not
 # only the first.
 [settings.task]
-run_auto_install = false  # don't install missing tools of the global config
+run_auto_install = false  # don't install the user's missing global mise tools
 
 [tools]
 python = "3.15.3"  # the same as .python-version, which uv reads

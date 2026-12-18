@@ -126,7 +126,7 @@ alpha apply (adoption): 44 files to change
 +## Instructions
 +
 +1. **Check for project commit message conventions:**
-+   - Look for commit message style guidelines in `CLAUDE.md`, `README.md`, or `CONTRIBUTING.md`
++   - Look for the project's commit message conventions in `CLAUDE.md`, `README.md`, or `CONTRIBUTING.md`
 +   - If found, use the project's commit style instead of the default below
 +   - If no project-specific style exists, use the Default Commit Message Format below
 +   - This project's convention is in CONTRIBUTING.md (types, scopes = component names) and is enforced by the commit-msg hook.
@@ -3217,7 +3217,7 @@ alpha apply (adoption): 44 files to change
 +
 +
 +class OptOut(NamedTuple):
-+    """A suppression in code: its line, its marker and the rules it names."""
++    """An opt-out in code: its line, its marker and the rules it names."""
 +
 +    line: int
 +    marker: str
@@ -3292,7 +3292,7 @@ alpha apply (adoption): 44 files to change
 +
 +
 +def opt_outs(text: str) -> list[OptOut]:
-+    """The suppressions in a file's text: Python's noqa, type-ignore and
++    """The opt-outs in a file's text: Python's noqa, type-ignore and
 +    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
 +    the TypeScript directives and Rust's allow and expect attributes, each at
 +    its first line. One inside a string literal isn't one, nor is a Rust
@@ -3332,10 +3332,10 @@ alpha apply (adoption): 44 files to change
 +
 +def row_rules(row: ExceptionRow) -> set[str]:
 +    """The rules a row's check cell names by a lint's form (`clippy::exit`,
-+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
-+    suppression marker; an empty set for a row about no lint (a tool's
++    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or an
++    opt-out marker; an empty set for a row about no lint (a tool's
 +    exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
-+    TypeScript code has three digits or more, so a guideline's `T19` isn't
++    TypeScript code has three digits or more, so a cited rule's `T19` isn't
 +    one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
 +    plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
 +    tokens = [
@@ -8376,7 +8376,7 @@ alpha apply (adoption): 44 files to change
 +## Instructions
 +
 +1. **Check for project commit message conventions:**
-+   - Look for commit message style guidelines in `CLAUDE.md`, `README.md`, or `CONTRIBUTING.md`
++   - Look for the project's commit message conventions in `CLAUDE.md`, `README.md`, or `CONTRIBUTING.md`
 +   - If found, use the project's commit style instead of the default below
 +   - If no project-specific style exists, use the Default Commit Message Format below
 +   - This project's convention is in CONTRIBUTING.md (types, scopes = component names) and is enforced by the commit-msg hook.
@@ -8483,7 +8483,7 @@ alpha apply (adoption): 44 files to change
 +
 +**An override.** Save it with `/alpha:update`, which writes `{"principle", "scope", "change", "params", "reason"}` to `overrides` in the answers: `scope` is `"project"` or `"component:<name>"`, `change` is `"tighten"`, `"loosen"` or `"drop"`, and `reason` is required for `loosen` and `drop`. `alpha update` then changes `docs/alpha/principles.toml` and lists it under Overrides.
 +
-+**An exception.** Add a row under the header of CONTRIBUTING.md's `## Exceptions` table: the path in backticks, the check or rule in backticks (a lint code, the type checker's ignore comment, a baseline id such as `typecheck:api`), and the reason it doesn't hold there. The hooks and the pull request check look for a row naming the path or the check. A suppression that names rules (an ignore or disable comment, Rust's `#[allow]` or `#[expect]`) needs a row whose path covers the file (the file, its folder or a glob) and that names each rule, one rule per backticked token or in a lint's form (`clippy::print_stdout`, `PLC0415`), or the comment itself when it names none; a skipped test or loosened strictness needs a row whose path is the file. A row already there before the branch doesn't count for a new baseline growth.
++**An exception.** Add a row under the header of CONTRIBUTING.md's `## Exceptions` table: the path in backticks, the check or rule in backticks (a lint code, the type checker's ignore comment, a baseline id such as `typecheck:api`), and the reason it doesn't hold there. The hooks and the pull request check look for a row naming the path or the check. An opt-out that names rules (an ignore or disable comment, Rust's `#[allow]` or `#[expect]`) needs a row whose path covers the file (the file, its folder or a glob) and that names each rule, one rule per backticked token or in a lint's form (`clippy::print_stdout`, `PLC0415`), or the comment itself when it names none; a skipped test or loosened strictness needs a row whose path is the file. A row already there before the branch doesn't count for a new baseline growth.
 +
 +**A finding.** Add a trailer to the commit that settles it, or to an empty commit (`git commit --allow-empty`): `Accepts: F-xxxxxx <why it stands or why it's wrong>`, one line per finding. The principles reviewer judges each one at the next review before main; a finding on a risk path is accepted only by the user replying `accept F-xxxxxx`.
 +

@@ -574,7 +574,7 @@ PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 
 
 class OptOut(NamedTuple):
-    """A suppression in code: its line, its marker and the rules it names."""
+    """An opt-out in code: its line, its marker and the rules it names."""
 
     line: int
     marker: str
@@ -649,7 +649,7 @@ def _context(prefix: str, comment: str) -> str:
 
 
 def opt_outs(text: str) -> list[OptOut]:
-    """The suppressions in a file's text: Python's noqa, type-ignore and
+    """The opt-outs in a file's text: Python's noqa, type-ignore and
     pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
     the TypeScript directives and Rust's allow and expect attributes, each at
     its first line. One inside a string literal isn't one, nor is a Rust
@@ -689,10 +689,10 @@ def cell_tokens(row: ExceptionRow) -> list[str]:
 
 def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
-    suppression marker; an empty set for a row about no lint (a tool's
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or an
+    opt-out marker; an empty set for a row about no lint (a tool's
     exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
-    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    TypeScript code has three digits or more, so a cited rule's `T19` isn't
     one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
     plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
     tokens = [

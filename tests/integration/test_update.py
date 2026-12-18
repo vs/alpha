@@ -925,7 +925,9 @@ def test_commit_update_new_root_component_commits_alphas_files_and_the_lockfile(
     )
 
 
-def test_commit_update_handles_a_deleted_conflict_file(tmp_path: Path, git_env: None):
+def test_commit_update_handles_a_deleted_file_with_a_proposal(
+    tmp_path: Path, git_env: None
+):
     target = generated_repo(tmp_path, SCENARIO)
     principles = target / "docs/alpha/principles.toml"
     principles.write_text(

@@ -12,7 +12,7 @@ SCRIPT = REPO / "project-files" / "checks" / "consistency.py"
 # `clippy-driver -W help` of clippy 0.1.100; re-record it when the pinned
 # Rust toolchain moves.
 LINT_LIST = REPO / "tests" / "fixtures" / "clippy-lints.txt"
-# The file guard asks before a file spells a suppression comment, so the
+# The file guard asks before a file spells an opt-out comment, so the
 # Python ones are built from pieces.
 NOQA = "# no" + "qa"
 

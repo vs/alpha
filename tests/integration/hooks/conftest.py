@@ -131,7 +131,7 @@ def isolated_home(
 ) -> Path:
     """Keep hook subprocesses off the real ~/.cache/alpha/slots.
 
-    Git keeps the user's global config (or the test's own GIT_CONFIG_GLOBAL).
+    Git keeps the user's own ~/.gitconfig (or the test's GIT_CONFIG_GLOBAL).
     """
     real = Path.home() / ".gitconfig"
     home = tmp_path_factory.mktemp("home")
