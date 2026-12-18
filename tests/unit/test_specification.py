@@ -47,7 +47,7 @@ def test_spec_shape():
 def test_each_requirement_names_tests_that_exist():
     """A Test cell's parts are separated by `;`; each names test files in
     backticks, comma-separated, or holds `planned: stage <n>` or `Checked by:
-    review`."""
+    review`, where a backticked `.py` name is still a test file it names."""
     rows = [
         _cells(line)
         for line in SPEC.read_text("utf-8").splitlines()
@@ -60,10 +60,11 @@ def test_each_requirement_names_tests_that_exist():
         number = rid.split()[0].removeprefix("R")
         for part in cell.split(";"):
             if NO_TEST.search(part):
-                continue
-            files = re.findall(r"`([^`]+)`", part)
-            if not files:
-                problems.append(f"{rid}: {part.strip()!r} names no test file")
+                files = re.findall(r"`([^`]+\.py)`", part)
+            else:
+                files = re.findall(r"`([^`]+)`", part)
+                if not files:
+                    problems.append(f"{rid}: {part.strip()!r} names no test file")
             for path in files:
                 file = TESTS / path
                 if not file.is_file():
