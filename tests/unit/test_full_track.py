@@ -67,7 +67,8 @@ def test_principles_the_full_track_names_exist_in_the_kit():
 
 def test_R43_every_agent_alpha_starts_is_named():
     """Research and builder-check agents showed as "general-purpose" in
-    Claude Code's agent list, while the build's roles had names."""
+    Claude Code's agent list, while the build's roles had names. A prompt
+    naming an agent or skill that doesn't exist fails only when it runs."""
     for agent in ("researcher", "spec-checker", "auditor"):
         text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
         front = text.split("---")[1]
@@ -78,3 +79,10 @@ def test_R43_every_agent_alpha_starts_is_named():
     for path in sorted(SKILLS.rglob("*.md")):
         text = path.read_text().replace("never `general-purpose`", "")
         assert "general-purpose" not in text, path
+    agents = {p.stem for p in (PLUGIN_ROOT / "agents").glob("*.md")}
+    skills = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+    prompts = ("skills", "agents", "project-files/skills", "project-files/agents")
+    for folder in prompts:
+        for path in sorted((PLUGIN_ROOT / folder).rglob("*.md")):
+            named = set(re.findall(r"`alpha:([a-z-]+)`", path.read_text()))
+            assert named <= agents | skills, (path, named - agents - skills)
