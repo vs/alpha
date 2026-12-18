@@ -73,7 +73,9 @@ TS_LEXER = re.compile(
     re.S,
 )
 TS_DEFINES = re.compile(
-    r"\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
+    r"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\b"
+    r"|\bexport\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)\s*from\b"
+    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
 )
 LEXERS = {
     ".ts": (TS_LEXER, TS_DEFINES),
@@ -765,7 +767,8 @@ def defined_names(path: str, text: str) -> list[tuple[int, str]]:
     module-level `UPPER_CASE` assignments; TypeScript's `function`, `class`,
     `interface`, `type`, `enum`, `const`, `let` and `var`; Rust's `fn`,
     `struct`, `enum`, `trait`, `type`, `mod`, `const` and `static`. Comments
-    and string literals are blanked first."""
+    and string literals are blanked first; TypeScript's `import … from` and
+    `export … from` name other code's names and are skipped."""
     suffix = Path(path).suffix
     if suffix == ".py":
         return list(_python(text)[1])
@@ -773,7 +776,11 @@ def defined_names(path: str, text: str) -> list[tuple[int, str]]:
     if lexer is None or defines is None:
         return []
     code = lexer.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
-    return [(code.count("\n", 0, m.start()) + 1, m[1]) for m in defines.finditer(code)]
+    return [
+        (code.count("\n", 0, m.start()) + 1, m[1])
+        for m in defines.finditer(code)
+        if m[1]
+    ]
 
 
 def _forms(word: str) -> Phrase:

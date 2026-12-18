@@ -930,17 +930,26 @@ def test_R29_other_codes_names_and_literals_are_not_read(
             "| opt-out | A marker. | suppression | |",
             "| recipe | A stack's setup. | preset | |",
             "| agent | A subagent. | general-purpose | |",
+            "| component | A part. | module | |",
         ),
-        "docs/guide.md": "Each opt-out, recipe and agent: never a `general-purpose` "
-        "agent.\n",
+        "docs/guide.md": "Each opt-out, recipe, component and agent: never a "
+        "`general-purpose` agent.\n",
+        "web/a.ts": 'import { type Module } from "lib";\n'
+        'import type Module from "lib";\n'
+        'import Default, {\n  type Module,\n} from "lib";\n'
+        'export { type Module } from "lib";\nexport * as Module from "lib";\n',
         "tools/clean.py": "import contextlib\n\n\ndef clean(path):\n"
         "    with contextlib.suppress(OSError):\n        path.unlink()\n",
         "biome.json": '{"preset": "x"}\n',
         "docs/alpha/features/2026-01-01-x/research.md": "A suppression.\n",
         "CHANGELOG.md": "- Drop the preset.\n",
     }
-    done = consistency(project(tmp_path, files, [], cargo=None))
+    done = consistency(project(tmp_path / "theirs", files, [], cargo=None))
     assert (done.returncode, done.stdout) == (0, "")
+
+    files["web/b.ts"] = "export type Module = string;\n"
+    done = consistency(project(tmp_path / "own", files, [], cargo=None))
+    assert id_findings(done.stdout, "avoided-term") == ["web/b.ts:1"]
 
 
 KIT = """

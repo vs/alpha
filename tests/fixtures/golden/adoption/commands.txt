@@ -307,7 +307,7 @@ alpha apply (adoption): 44 files to change
 +Use `"findings": []` when the changes comply. In a review, `checked` is `[]`; in a fix check, it holds one entry per finding under "Findings to check", with its id and `fixed`, `accepted` or `open`. The `tree` must be the brief's `Tree:` value, or the review isn't recorded. If you hand your report back to the agent that started you instead of replying, the report you hand back ends with that same json block.
 --- a/.claude/alpha/checks/consistency.py
 +++ b/.claude/alpha/checks/consistency.py
-@@ -0,0 +1,1134 @@
+@@ -0,0 +1,1141 @@
 +"""Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
 +rows and the opt-outs in the code, "Enforced by" claims, the docs map, the
 +`docs/...` paths files cite, the glossary's avoided words and code names, and
@@ -383,7 +383,9 @@ alpha apply (adoption): 44 files to change
 +    re.S,
 +)
 +TS_DEFINES = re.compile(
-+    r"\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
++    r"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\b"
++    r"|\bexport\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)\s*from\b"
++    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
 +)
 +LEXERS = {
 +    ".ts": (TS_LEXER, TS_DEFINES),
@@ -1075,7 +1077,8 @@ alpha apply (adoption): 44 files to change
 +    module-level `UPPER_CASE` assignments; TypeScript's `function`, `class`,
 +    `interface`, `type`, `enum`, `const`, `let` and `var`; Rust's `fn`,
 +    `struct`, `enum`, `trait`, `type`, `mod`, `const` and `static`. Comments
-+    and string literals are blanked first."""
++    and string literals are blanked first; TypeScript's `import … from` and
++    `export … from` name other code's names and are skipped."""
 +    suffix = Path(path).suffix
 +    if suffix == ".py":
 +        return list(_python(text)[1])
@@ -1083,7 +1086,11 @@ alpha apply (adoption): 44 files to change
 +    if lexer is None or defines is None:
 +        return []
 +    code = lexer.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
-+    return [(code.count("\n", 0, m.start()) + 1, m[1]) for m in defines.finditer(code)]
++    return [
++        (code.count("\n", 0, m.start()) + 1, m[1])
++        for m in defines.finditer(code)
++        if m[1]
++    ]
 +
 +
 +def _forms(word: str) -> Phrase:
