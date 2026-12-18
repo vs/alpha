@@ -1091,7 +1091,7 @@ GLOSSARY_RULES = ("avoided-term", "dead-id", "untested-requirement")
 
 def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
     listed = subprocess.run(
-        ["git", "ls-files", "-z"],
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -1099,7 +1099,9 @@ def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
         timeout=60,
     )
     for rel in listed.stdout.split("\0"):
-        if rel and (rel == CHECK_INPUT or not rel.startswith(RENDERS)):
+        if not rel or not (REPO / rel).is_file():
+            continue
+        if rel == CHECK_INPUT or not rel.startswith(RENDERS):
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, tmp_path / rel)
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, timeout=60)
