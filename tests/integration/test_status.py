@@ -27,6 +27,7 @@ def name(target: Path) -> str:
 
 
 def test_R2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
+    assert name(tmp_path / "nowhere") == "missing"
     empty = tmp_path / "empty"
     empty.mkdir()
     (empty / ".DS_Store").write_text("")
