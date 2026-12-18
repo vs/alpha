@@ -179,7 +179,7 @@ Tasks 1 to 3 build the check. Task 4 removes the old-kit state before Task 5 rem
 
      Update each Test cell so it names the files that hold the renamed tests. Name R50's tests (the startup budgets, the pyguard tests, `test_common.py`'s) `test_R50_…`.
 
-     Replace the old ids in the docstrings of `src/` and `project-files/` with the new ids. Set R29's cell to `integration/checks/test_consistency.py, integration/test_repo_checks.py, integration/test_adopt_steps.py` and its acceptance check's step to `p5-baseline-consistency`.
+     Replace the old ids in the docstrings of `src/` and `project-files/` with the new ids. Set R29's cell to `integration/checks/test_consistency.py`, `integration/test_repo_checks.py`, `integration/test_adopt_steps.py` (a Test cell's parts are separated by `;`, and one part lists backticked files separated by commas) and its acceptance check's step to `p5-baseline-consistency`.
 
      Point the task spec's mentions of `new-specification.md` at `docs/specification.md`.
 
@@ -197,7 +197,7 @@ Tasks 1 to 3 build the check. Task 4 removes the old-kit state before Task 5 rem
 - Steps:
   1. Write `test_docs_map_leaves_skills_out`: `.claude/alpha/project.json`'s `documentation.mappings` paths hold `src/alpha/cli.py` and `bin/alpha` and no path under `skills/`. Run `uv run pytest tests/unit/test_specification.py -k docs_map`. Expected: fails on `skills/*/SKILL.md`.
   2. In this worktree, run `alpha recipe try . alpha-python` with the installed 2.14.1 `bin/alpha`, since its proof exists only in the main checkout. Then save the `documentation` area without `skills/*/SKILL.md` with `alpha answers write . --json '…'`, keeping every other key of the area as it is. Run `alpha update . --dry-run`. Expected: `2 files to change`, `change docs/alpha/principles.toml`, `merge CONTRIBUTING.md (your edits kept)`.
-  3. Run `alpha update .`, then the test. Expected: passes. Commit with `alpha commit . --body '<why>'` plus one `--trailer` per attribution line.
+  3. Run `alpha update .`, then the test. Expected: passes. Commit with `alpha commit . --body '<why>'`, which makes `chore: Update alpha's files`; the test follows in its own commit, `test(spec): Check the docs map leaves skills out`.
 
 ## Task 7: alpha hooks off
 
@@ -226,7 +226,7 @@ Tasks 1 to 3 build the check. Task 4 removes the old-kit state before Task 5 rem
   - test: `tests/integration/test_status_run.py`, `tests/unit/test_run_status.py`, `tests/unit/test_full_track.py`, `tests/integration/hooks/test_stop_failure.py`, `tests/integration/hooks/test_session_context.py`, `tests/integration/hooks/test_stop_checks.py`.
 - Interfaces:
   - produces `alpha status <folder> --build [<slug>]`, `alpha build record <folder> <slug>` and `alpha build clean <folder> <slug> [--scratch]`, which replace `--run` and `alpha run`;
-  - the ledger lines `Build: started`, `Build: interrupted — …` and `Build: resumed` replace `Run:`. `Run need:` stays.
+  - the ledger lines `Build: interrupted — …` and `Build: resumed` replace `Run:`. `Run need:` stays.
 - Steps:
   1. Change the tests to the new forms. Run them. Expected: they fail on the unknown `--build` and `build`.
   2. Rename the options, the subcommand, the writer's and parser's line prefix, and the skills' calls. Run the tests. Expected: pass.
@@ -259,7 +259,7 @@ Tasks 1 to 3 build the check. Task 4 removes the old-kit state before Task 5 rem
 - Interfaces:
   - produces `python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...` and `waiver.py --docs`;
   - the state file `waivers.json` replaces `untested.json`;
-  - `untested_blocker` becomes `waiver_problem`.
+  - `untested_blocker` becomes `untested_problem`, since it reports a suite that hasn't passed, which no waiver satisfies.
 - Steps:
   1. Change the tests to the new script, state file and messages ("waiver" for "untested note"), and rename the two test names that say "untested note". Run them. Expected: fail.
   2. Rename the script, the state file, the function, the messages and every caller. Run the tests. Expected: pass.
