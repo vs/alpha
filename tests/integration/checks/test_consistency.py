@@ -556,6 +556,7 @@ def test_R18_3_F5_enforced_by_names_must_exist(tmp_path: Path, git_env: None) ->
         "docs/guidelines/README.md": CLAIMS,
         "eslint.config.js": ESLINT,
         "docs/alpha/features/2026-01-01-traits/specification.md": unbuilt,
+        "CHANGELOG.md": unbuilt,
         "mentalc/src/generated/README.md": unbuilt,
         ".claude/alpha/hooks/tidy.py": "def traits_have_two_impls(): ...\n",
         "mentalc/tests/fixtures/collisions/a.json": "{}\n",
@@ -831,12 +832,24 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
             "| compliance step | One step. | plan step | |",
         ),
         "docs/guide.md": "# Guide\n\neach module has a recipe\n\n"
-        "```sh\nmodule list\n```\n\nA plan step, in `module` order.\n",
+        "```sh\nmodule list\n```\n\nA plan step, in `module` order.\n"
+        "Each plan has its tasks.\n"
+        "See [the guide](module.md) or https://example.com/module.\n",
+        "docs/modules/a.md": "A part.\n",
+        "docs/alpha/features/2026-01-01-x/specification.md": glossary(
+            "| ledger | A record. | recipe | |"
+        ),
         "tools/build.py": "import importlib\n\n\n"
-        'def module_recipe():\n    """Build."""\n'
-        '    return importlib.import_module("x"), "module"\n',
-        "web/a.ts": 'export const nextPlanStep = "module";\n// two modules\n',
+        'def module_recipe():\n    """Build each module."""\n'
+        '    return importlib.import_module("x"), "module"\n'
+        "# module list\nMODULE_DIR = 1\n",
+        "tools/module_x.py": "x = 1\n",
+        "tools.toml": 'name = "module"\n# module list\n',
+        "web/a.ts": 'export const nextPlanStep = 1;\nconst label = "a // module";\n'
+        "// two modules\n",
         "mentalc/src/lib.rs": "/* the module\n   tree */\nfn load() {}\n",
+        "mentalc/src/generated/module.rs": "// module\n",
+        ".claude/alpha/module.md": "module\n",
     }
     done = consistency(project(tmp_path, files, [], cargo=None))
     assert done.returncode == 1
@@ -848,10 +861,16 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
     assert found == [
         "docs/guide.md:3",
         "docs/guide.md:9",
+        "docs/modules/:1",
         "mentalc/src/lib.rs:1",
+        "tools.toml:2",
         "tools/build.py:4",
+        "tools/build.py:5",
+        "tools/build.py:7",
+        "tools/build.py:8",
+        "tools/module_x.py:1",
         "web/a.ts:1",
-        "web/a.ts:2",
+        "web/a.ts:3",
     ]
     [line] = on_line(done.stdout, "docs/guide.md:3", "avoided-term")
     assert "`module`" in line and "`component`" in line
@@ -865,12 +884,15 @@ def test_R29_a_glossary_claim_must_hold(tmp_path: Path, git_env: None) -> None:
             "| ledger | A record. | | |",
         ),
         "docs/guide.md": "Each component has a recipe.\n",
+        "docs/example.md": "```markdown\n| Term | Meaning | Avoid | Code |\n"
+        "|---|---|---|---|\n| widget | A part. | recipe | `nothing_here` |\n```\n",
         "tools/build.py": "def build_recipe():\n    pass\n",
     }
     done = consistency(project(tmp_path, files, [], cargo=None))
     assert done.returncode == 1
     claims = [line for line in findings(done.stdout) if "/glossary-claim:" in line]
     assert len(claims) == 2
+    assert not [line for line in findings(done.stdout) if "/avoided-term:" in line]
     [missing] = on_line(
         done.stdout, f"docs/specification.md:{GLOSSARY_ROW + 1}", "glossary-claim"
     )
@@ -885,8 +907,8 @@ def test_R29_no_glossary_no_findings(tmp_path: Path, git_env: None) -> None:
     files = {
         "docs/specification.md": "| Term | Meaning |\n|---|---|\n"
         "| module | A part. |\n",
-        "docs/guide.md": "each module has a recipe\n",
-        "tools/build.py": "def module_recipe():\n    pass\n",
+        "docs/guide.md": "each part has a recipe\n",
+        "tools/build.py": "def part_recipe():\n    pass\n",
     }
     done = consistency(project(tmp_path, files, [], cargo=None))
     assert (done.returncode, done.stdout) == (0, "")

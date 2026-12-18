@@ -21,7 +21,7 @@ import re
 import subprocess
 import sys
 import tokenize
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -423,15 +423,34 @@ def rust_lints(row: _common.ExceptionRow, table: LintTable | None) -> dict[str, 
     return found
 
 
+def is_record(rel: str) -> bool:
+    """Whether a file is a record, which the claim and glossary rules don't
+    read: a task folder's file or a changelog."""
+    return rel.startswith(_common.FULL_TRACK_FOLDERS) or Path(rel).name == CHANGELOG
+
+
+def markdown_lines(text: str) -> Iterator[tuple[int, str]]:
+    """A Markdown file's lines outside fenced code blocks, by line number."""
+    fence = ""
+    for n, line in enumerate(text.splitlines(), 1):
+        marker = FENCE.match(line)
+        if marker and not fence:
+            fence = marker[1]
+        elif marker and marker[1].startswith(fence) and not marker[2].strip():
+            fence = ""
+        elif not fence:
+            yield n, line
+
+
 def claims(
     project: Project,
     table: LintTable | None,
     levels: dict[str, str],
     config: dict[str, Any],
 ) -> list[Finding]:
-    """The "Enforced by" lines of the Markdown files outside the full-track
-    folders whose backticked names name nothing that exists: a Rust lint that
-    is off, a path from the root no tracked file matches, or another name (a
+    """The "Enforced by" lines of the Markdown files that aren't records
+    whose backticked names name nothing that exists: a Rust lint that is
+    off, a path from the root no tracked file matches, or another name (a
     test, a rule, a command) no file but Markdown holds and no tracked path
     holds as whole segments (a path within a crate, `step/tests.rs`, or a
     folder's name). `<path>:<line>` and `<path>::<item>` name `<path>` when it
@@ -468,11 +487,7 @@ def claims(
 
     findings: list[Finding] = []
     for rel in project.tracked:
-        if (
-            not rel.endswith(MARKDOWN)
-            or rel.startswith(_common.FULL_TRACK_FOLDERS)
-            or not project.scanned(rel)
-        ):
+        if not rel.endswith(MARKDOWN) or is_record(rel) or not project.scanned(rel):
             continue
         for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
             if CLAIM not in CODE_SPAN.sub("", line):
@@ -624,12 +639,6 @@ def citations(project: Project) -> list[Finding]:
     ]
 
 
-def is_record(rel: str) -> bool:
-    """Whether a file is a record, which the glossary rules don't read: a task
-    folder's file or a changelog."""
-    return rel.startswith(_common.FULL_TRACK_FOLDERS) or Path(rel).name == CHANGELOG
-
-
 def glossary(project: Project) -> list[Term]:
     """The rows of every glossary table (a Markdown table whose header starts
     `| Term | Meaning | Avoid |`) in the files the glossary rules read."""
@@ -641,7 +650,7 @@ def glossary(project: Project) -> list[Term]:
         if GLOSSARY not in text:
             continue
         inside = False
-        for n, line in enumerate(text.splitlines(), 1):
+        for n, line in markdown_lines(text):
             if line.startswith(GLOSSARY):
                 inside = True
             elif not line.startswith("|"):
@@ -691,18 +700,12 @@ def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
     suffix = Path(path).suffix
     if suffix == ".py":
         return _python(text)[0]
-    found: list[tuple[int, str]] = []
     if suffix in MARKDOWN:
-        fence = ""
-        for n, line in enumerate(text.splitlines(), 1):
-            marker = FENCE.match(line)
-            if marker and not fence:
-                fence = marker[1]
-            elif marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-            elif not fence:
-                found.append((n, LINK_TARGET.sub("]", CODE_SPAN.sub("", line))))
-        return found
+        return [
+            (n, LINK_TARGET.sub("]", CODE_SPAN.sub("", line)))
+            for n, line in markdown_lines(text)
+        ]
+    found: list[tuple[int, str]] = []
     lexer, _ = LEXERS.get(suffix, (None, None))
     for m in lexer.finditer(text) if lexer else ():
         if m[0][0] in "/#":
