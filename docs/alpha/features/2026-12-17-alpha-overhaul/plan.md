@@ -13,7 +13,7 @@ This plan covers stages A (new-spec) and 0 (output-pins); later stages get their
 - Change list: `change-list.md` in the same folder, one table with the header `| ID | Verdict | Old | New | Why | Approved |`; ID `C<n> (<name>)`; Verdict one of `kept`, `merged`, `changed`, `dropped`, `renamed`; Old the old ids or the research section it covers; New `R<n> (<name>)` or empty for dropped; Approved `YYYY-MM-DD` on every changed, dropped and renamed row.
 - Pins: text bundles under `tests/fixtures/golden/`; each entry starts with a line `==> <path or command> <==`; dates (`YYYY-MM-DD`), the kit version, commit hashes and temporary paths become `<date>`, `<kit-version>`, `<hash>`, `<tmp>`; any other difference fails. Pinned files leave out alpha's own: `.claude/alpha/`, `.claude/agents/`, `.claude/skills/` and the copied hooks and checks.
 - Licence trailer: `Change-list: C<n> (<name>)`.
-- Every id named to the user carries its name (`F4 (output-pins)`, `C12 (fresh-clone-update)`).
+- Every id named to the user carries its name (`F4 (output-pins)`, `C48 (fresh-clone-update)`).
 - Commit subjects: conventional, scopes alpha, hooks, recipes, defaults or spec, description at most 50 characters, imperative, capitalized, no period.
 
 ## Review Focus
@@ -146,7 +146,7 @@ This plan covers stages A (new-spec) and 0 (output-pins); later stages get their
 - Steps:
   1. Write `test_F5_a_changed_pin_needs_a_licensed_row` on a fixture repository with a `change-list.md` holding `C1 (kept-row)` kept and `C2 (renamed-row)` renamed and approved: a commit modifying `tests/fixtures/golden/a.txt` with no trailer gives one problem naming the commit and the file; with `Change-list: C2 (renamed-row)`, none; with `Change-list: C1 (kept-row)`, one; a commit that only adds `tests/fixtures/golden/b.txt`, none; a commit deleting or renaming a golden file without a trailer, one; a merge commit, none. Run `uv run pytest tests/integration/test_golden_license.py`. Expected: fails, `licence_problems` missing.
   2. Write `licence_problems`: the non-merge commits of `git log <base>..HEAD` that modify, delete or rename a path under `tests/fixtures/golden/`, each needing a `Change-list:` trailer naming a row whose verdict is changed, dropped or renamed and whose Approved cell holds a date.
-  3. Write `test_F5_this_branch_licenses_its_pin_changes`: `licence_problems` on this repository with base `origin/$GITHUB_BASE_REF` when that variable is set, else the merge base with `main`, and the folder's `change-list.md`, returns `[]`.
+  3. Write `test_F5_this_branch_licenses_its_pin_changes`: `licence_problems` on this repository with base `origin/$GITHUB_BASE_REF` when that variable is set (in a shallow checkout it first fetches that branch with `--unshallow`), else the merge base with `main`, and the folder's `change-list.md`, returns `[]`.
   4. Run `uv run pytest tests/integration/test_golden_license.py`. Expected: all pass.
   5. Run `mise run check`. Expected: exit 0.
   6. Commit by the commit skill; push `overhaul/output-pins` and open its pull request into `feat/alpha-overhaul`.
