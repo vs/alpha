@@ -1,6 +1,6 @@
 # alpha 3.0: change list
 
-Every requirement of the 2.14.1 specification (`git show a5393a7:docs/specification.md`), every carve-out family, defect and error the research found, and every rename the glossary makes, with what `new-specification.md` does with it.
+Every requirement of the 2.14.1 specification (`git show a5393a7:docs/specification.md`), every carve-out family, defect and error the research found, and every rename the glossary makes, with what the new specification, now `docs/specification.md`, does with it.
 
 - **kept**: the new specification states the same behavior.
 - **merged**: the behavior is kept, stated together with others in the requirement, rule or table New names.
@@ -79,3 +79,4 @@ A test that only matched a skill's wording goes with its row: the behavior it pi
 | C65 (adoption-to-compliance-plan) | renamed | the words "adoption plan" in `CLAUDE.md` and `docs/alpha/adoption.md` | R4 (compliance-steps) | The plan an adoption works through is the compliance plan; "plan" keeps one sense | 2026-12-17 |
 | C66 (suppression-to-scanner-ignore) | renamed | the words "security suppression" in `CLAUDE.md`, `CONTRIBUTING.md` and the decision skill | Rule 13, Families: Recorded reasons | A scanner's ignore entry is a recorded reason of its own, with its review date; "suppression" named both it and an opt-out | 2026-12-17 |
 | C68 (answers-split) | changed | `.claude/alpha/project.json` holding the answers, the `installed` record and `adoption.steps` | Families: Files by owner | The answers stay in `project.json`; alpha's install record moves to `installed.json` and the compliance plan to `adoption.json` (F7 (structural-merges)) | 2026-12-17 |
+| C69 (glossary-words) | renamed | the words guideline, blocker, global config, escape hatch, feature folder, sandbox, design doc and conflict file, and "regenerate" in prose | Rule 15 | The avoided words no other row covers give way to the glossary's terms in the kit's prose and names, the generated-files principle included | 2026-12-18 |

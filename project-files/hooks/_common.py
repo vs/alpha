@@ -29,7 +29,7 @@ HEARTBEAT = f"{NOTES_DIR}/heartbeat"
 AGENTS_DIR = f"{NOTES_DIR}/agents"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
-UNINSTALL = "/alpha:uninstall"
+HOOKS_OFF = "/alpha:hooks-off"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
 FULL_TRACK_FOLDERS = tuple(
@@ -574,7 +574,7 @@ PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 
 
 class OptOut(NamedTuple):
-    """A suppression in code: its line, its marker and the rules it names."""
+    """An opt-out in code: its line, its marker and the rules it names."""
 
     line: int
     marker: str
@@ -649,7 +649,7 @@ def _context(prefix: str, comment: str) -> str:
 
 
 def opt_outs(text: str) -> list[OptOut]:
-    """The suppressions in a file's text: Python's noqa, type-ignore and
+    """The opt-outs in a file's text: Python's noqa, type-ignore and
     pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
     the TypeScript directives and Rust's allow and expect attributes, each at
     its first line. One inside a string literal isn't one, nor is a Rust
@@ -689,16 +689,16 @@ def cell_tokens(row: ExceptionRow) -> list[str]:
 
 def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
-    suppression marker; an empty set for a row about no lint (a tool's
-    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
-    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or an
+    opt-out marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a cited rule's `T19` isn't
     one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
     plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
     tokens = [
         t
         for t in [*_LINT_TOKEN.findall(row.check), *plugin]
-        if not t.startswith("drift/")
+        if not t.startswith("consistency/")
     ]
     markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
     return {rule_key(t) for t in [*tokens, *markers]}
@@ -853,7 +853,7 @@ def beat(root: Path) -> None:
 def agent_running(root: Path, agent: str, kind: str) -> None:
     """Record a run's subagent while it works: the file's text is its type,
     its modification time when it started or was resumed. A record that
-    can't be written is skipped: it only feeds `alpha status --run`."""
+    can't be written is skipped: it only feeds `alpha status --build`."""
     folder = root / AGENTS_DIR
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)
@@ -992,19 +992,19 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
         )
         return (
             f"{rel} is alpha's own ({ALPHA_DIR}/): its hooks, checks and answers, "
-            f"which only {UNINSTALL} switches off.{how} Ask the user if it's wrong."
+            f"which only {HOOKS_OFF} switches off.{how} Ask the user if it's wrong."
         )
     if rel in SHELL_WIRING:
         return (
             f"{rel} wires alpha's hooks, so a shell command may not write it; only "
-            f"{UNINSTALL} switches the hooks off. Edit it with the Edit tool (a "
+            f"{HOOKS_OFF} switches the hooks off. Edit it with the Edit tool (a "
             "permission, say), or ask the user."
         )
     if glob == STATE_GLOB:
         return (
             f"{rel} is protected: alpha's hooks keep their state there "
             f"({STATE_DIR}/), and nothing else may "
-            "write or delete it; only /alpha:uninstall switches alpha's hooks off. "
+            f"write or delete it; only {HOOKS_OFF} switches alpha's hooks off. "
             "Read it if you need to; ask the user if it's wrong."
         )
     head = (

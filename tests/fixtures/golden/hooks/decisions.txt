@@ -89,13 +89,13 @@ stderr:
 exit 2
 stdout:
 stderr:
-.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
 
 ==> guard_bash.py alpha-file-protected <==
 exit 2
 stdout:
 stderr:
-.claude/alpha/hooks/guard_bash.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+.claude/alpha/hooks/guard_bash.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
 
 ==> guard_bash.py amend-on-remote-main <==
 exit 2
@@ -131,19 +131,19 @@ git push sends HEAD~1 to main, but the review and test gates judge this checkout
 exit 2
 stdout:
 stderr:
-.claude/alpha/state/review.json is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:uninstall switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+.claude/alpha/state/review.json is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
 
 ==> guard_bash.py hook-wiring-protected <==
 exit 2
 stdout:
 stderr:
-.claude/settings.json wires alpha's hooks, so a shell command may not write it; only /alpha:uninstall switches the hooks off. Edit it with the Edit tool (a permission, say), or ask the user.
+.claude/settings.json wires alpha's hooks, so a shell command may not write it; only /alpha:hooks-off switches the hooks off. Edit it with the Edit tool (a permission, say), or ask the user.
 
 ==> guard_bash.py hooks-path-changed <==
 exit 2
 stdout:
 stderr:
-Changing core.hooksPath switches off the project's commit checks. Keep it at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. If the hook itself is wrong, tell the user.
+Changing core.hooksPath switches off the project's commit checks. Keep it at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. If the hook itself is wrong, tell the user.
 
 ==> guard_bash.py lease-push-to-main <==
 exit 2
@@ -256,13 +256,13 @@ Nothing reaches main untested: the tests of ml haven't passed on the files as th
 exit 2
 stdout:
 stderr:
-.claude/alpha/hooks/guard_paths.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+.claude/alpha/hooks/guard_paths.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
 
 ==> guard_paths.py answers-file <==
 exit 2
 stdout:
 stderr:
-.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:uninstall switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
 
 ==> guard_paths.py baseline-protected <==
 exit 2
@@ -291,7 +291,7 @@ deploy/prod.env.json is protected (`deploy/prod.env.json` in docs/alpha/principl
 exit 2
 stdout:
 stderr:
-.claude/alpha/state/stop-blocks-pin-session is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:uninstall switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+.claude/alpha/state/stop-blocks-pin-session is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
 
 ==> guard_paths.py lockfile-protected <==
 exit 2
@@ -315,13 +315,13 @@ stderr:
 exit 2
 stdout:
 stderr:
-disableAllHooks in .claude/settings.local.json switches every hook off. Only /alpha:uninstall switches alpha's hooks off; ask the user to run it if that is what they want.
+disableAllHooks in .claude/settings.local.json switches every hook off. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
 
 ==> guard_paths.py settings-hook-entries <==
 exit 2
 stdout:
 stderr:
-the edit changes alpha's hook entries in .claude/settings.json. Only /alpha:uninstall switches alpha's hooks off; ask the user to run it if that is what they want.
+the edit changes alpha's hook entries in .claude/settings.json. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
 
 ==> guard_paths.py subagent-settings-refused <==
 exit 2
@@ -372,10 +372,10 @@ stdout:
 {"decision": "block", "reason": "findings[0] must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
-==> review_record.py finding-outside-fix-check <==
+==> review_record.py finding-outside-follow-up <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is on other.py:5, which this fix check doesn't review: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] is on other.py:5, which this follow-up review doesn't cover: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py findings-not-list <==
@@ -469,17 +469,17 @@ stderr:
 ==> stop_checks.py autopilot-worktree-notice <==
 exit 0
 stdout:
-{"systemMessage": "alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --run or git -C, not cd."}
+{"systemMessage": "alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd."}
 stderr:
-alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --run or git -C, not cd.
+alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd.
 
 ==> stop_checks.py checks-fail-thrice <==
 exit 0
 stdout:
-{"systemMessage": "alpha: checks still failing after 3 attempts; stopping so the user can decide:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+{"systemMessage": "alpha: checks still failing after 3 attempts; stopping so the user can decide:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
 stderr:
 alpha: checks still failing after 3 attempts; stopping so the user can decide:
-1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py "<why>" <path> ...; the principles-reviewer checks the reason.
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
 
 ==> stop_checks.py clean-stop-passes <==
 exit 0
@@ -513,7 +513,7 @@ stderr:
 ==> stop_checks.py docs-not-updated <==
 exit 0
 stdout:
-{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. config/thresholds.yaml changed but docs/alpha/specification.md did not. Principle docs-with-code: update them. If the change alters no documented behavior, say why: python3 .claude/alpha/hooks/untested.py --docs \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. config/thresholds.yaml changed but docs/alpha/specification.md did not. Principle docs-with-code: update them. If the change alters no documented behavior, say why in a doc waiver: python3 .claude/alpha/hooks/waiver.py --docs \"<why>\" <path> ...; the principles-reviewer checks the reason."}
 stderr:
 
 ==> stop_checks.py input-not-object <==
@@ -531,16 +531,16 @@ stderr:
 ==> stop_checks.py orchestrator-blocks <==
 exit 0
 stdout:
-{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
 stderr:
 
 ==> stop_checks.py orchestrator-gives-up <==
 exit 0
 stdout:
-{"systemMessage": "alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge guard asks only for a review and a test pass, so fix them in this worktree before the run ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
+{"systemMessage": "alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge gate asks only for a review and a test pass, so fix them in this worktree before the run ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
 stderr:
-alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge guard asks only for a review and a test pass, so fix them in this worktree before the run ends:
-1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py "<why>" <path> ...; the principles-reviewer checks the reason.
+alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge gate asks only for a review and a test pass, so fix them in this worktree before the run ends:
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
 The run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session.
 
 ==> stop_checks.py principles-not-toml <==
@@ -570,30 +570,30 @@ stderr:
 ==> stop_checks.py source-without-tests <==
 exit 0
 stdout:
-{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
 stderr:
 
 ==> stop_checks.py still-open-accepted <==
 exit 0
 stdout:
-{"systemMessage": "alpha: still open; the user was told after 3 attempts, so alpha won't block on these again until they change:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+{"systemMessage": "alpha: still open; the user was told after 3 attempts, so alpha won't block on these again until they change:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
 stderr:
 alpha: still open; the user was told after 3 attempts, so alpha won't block on these again until they change:
-1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py "<why>" <path> ...; the principles-reviewer checks the reason.
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
 
 ==> stop_checks.py subagent-edit-blocks <==
 exit 0
 stdout:
-{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
 stderr:
 
 ==> stop_checks.py subagent-gives-up <==
 exit 0
 stdout:
-{"systemMessage": "alpha: a subagent's checks still fail after 3 attempts, so it stopped; the main session's Stop still checks them before the turn ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
+{"systemMessage": "alpha: a subagent's checks still fail after 3 attempts, so it stopped; the main session's Stop still checks them before the turn ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
 stderr:
 alpha: a subagent's checks still fail after 3 attempts, so it stopped; the main session's Stop still checks them before the turn ends:
-1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why: python3 .claude/alpha/hooks/untested.py "<why>" <path> ...; the principles-reviewer checks the reason.
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
 You edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session.
 
 ==> stop_checks.py subagent-secret-blocks <==

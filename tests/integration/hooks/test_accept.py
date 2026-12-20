@@ -1,4 +1,4 @@
-"""The user's `accept F-xxxxxx` (spec, R9.4)."""
+"""The user's `accept F-xxxxxx` (spec, R27 (risk-accept))."""
 
 import json
 
@@ -41,7 +41,7 @@ def prompt(project: Project, text: str):
     )
 
 
-def test_R9_4_only_the_users_prompt_accepts_a_risk_path_finding(
+def test_R27_only_the_users_prompt_accepts_a_risk_path_finding(
     project: Project,
 ) -> None:
     tree = noted(project)

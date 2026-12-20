@@ -194,7 +194,7 @@ WORKFLOW = [
     "/alpha:install",
     "/alpha:update [request]",
     "/alpha:do <task>",
-    "/alpha:uninstall",
+    "/alpha:hooks-off",
     "/alpha:purge",
 ]
 
@@ -216,7 +216,7 @@ def workflow(contributing: str) -> str:
     return contributing.split("## Working with alpha\n")[1].split("\n## ")[0]
 
 
-def test_R17_2_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
+def test_R49_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
     def api_runs(data: dict[str, Any]) -> None:
         data["components"][0]["run"] = "uv run api serve"
 
@@ -234,7 +234,7 @@ def test_R17_2_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
     assert "# run: add the command once the entry point exists" in web_block
 
 
-def test_R8_3_the_docs_name_both_tracks(tmp_path: Path):
+def test_R6_the_docs_name_both_tracks(tmp_path: Path):
     out = render(load(tmp_path))
     section = workflow(out["CONTRIBUTING.md"])
     light = next(line for line in section.splitlines() if "`/alpha:do <task>`" in line)
@@ -250,7 +250,7 @@ def test_R8_3_the_docs_name_both_tracks(tmp_path: Path):
         assert f"`docs/alpha/{folder}/`" in spec, folder
 
 
-def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
+def test_R6_contributing_describes_the_alpha_workflow(tmp_path: Path):
     """The first section tells a reader how alpha runs the project; every
     line names an /alpha: command, so purge's line remover takes it out."""
     new = render(load(tmp_path / "new"))["CONTRIBUTING.md"]
@@ -268,7 +268,7 @@ def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
     assert "next step of `docs/alpha/adoption.md`" in adopted
 
 
-def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
+def test_R47_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     def two_crates(data: dict[str, Any]) -> None:
         for name in ("core", "cli"):
             clone_component(data, "api", name, name)
@@ -288,7 +288,7 @@ def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     assert row.endswith(f" | {TODAY.isoformat()} |")
 
 
-def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
+def test_R47_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
     tmp_path: Path,
 ):
     a = load(tmp_path)
@@ -301,7 +301,7 @@ def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
     assert others and all(r.endswith(f"| {TODAY.isoformat()} |") for r in others)
 
 
-def test_R12_2_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
+def test_R33_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
     on = render(load(tmp_path / "on"))["CONTRIBUTING.md"]
     assert (
         "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
@@ -440,10 +440,10 @@ WORKING_RULES = [
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "- Run the principles-reviewer agent when the merge gate asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
     "reviews only what changed since its last review. Run "
@@ -456,7 +456,7 @@ WORKING_RULES = [
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
     "the rule and the reason.",
-    "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
     "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -613,7 +613,7 @@ def test_claude_md_says_how_to_run_every_check(tmp_path: Path):
     assert md.index("Run every check") < md.index("## Definition of done")
 
 
-def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
+def test_claude_md_rules_for_generators_lint_and_scanner_ignores(tmp_path: Path):
     md = render(load(tmp_path))["CLAUDE.md"]
     for line in (
         "- When you add a code generator, add a `generate` task to `mise.toml` and "
@@ -621,7 +621,7 @@ def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
         "- Never disable a lint rule to pass; an exception names one path and one "
         "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
         "the rule and the reason.",
-        "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+        "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
         "review date: in the `osv-scanner.toml` next to the lockfile it applies "
         "to, `effectiveUntil` and `reason`; in "
         "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -681,7 +681,7 @@ def test_claude_md_points_visual_work_at_the_design_language(tmp_path: Path):
     assert md.count("design-language.md") == 1
 
 
-def test_R6_2_an_existing_doc_is_referred_to(tmp_path: Path):
+def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
     for rel in ("docs/design.md", "docs/GLOSSARY.md", "docs/deps.md"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("# Theirs\n")
@@ -715,7 +715,7 @@ def test_an_existing_doc_must_be_there(tmp_path: Path):
         load(tmp_path, missing)
 
 
-def test_R6_4_root_docs_are_generated(tmp_path: Path):
+def test_R6_root_docs_are_generated(tmp_path: Path):
     out = render(load(tmp_path))
     readme = out["README.md"]
     assert readme.startswith("# Pico Trust\n\nHide short trust signals")
@@ -727,7 +727,7 @@ def test_R6_4_root_docs_are_generated(tmp_path: Path):
     assert out["CLAUDE.md"].startswith("# Pico Trust")
 
 
-def test_R17_1_docs_name_the_not_code_folders(tmp_path: Path):
+def test_R35_docs_name_the_not_code_folders(tmp_path: Path):
     plain = render(load(tmp_path / "plain"))
     assert "Not code" not in plain["CLAUDE.md"]
     assert "Not code" not in plain["CONTRIBUTING.md"]

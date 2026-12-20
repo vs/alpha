@@ -13,8 +13,8 @@ from alpha.baseline import BASELINE_GLOB, ratchet_command
 from alpha.recipes import RecipeBook
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import (
-    DRIFT,
-    DRIFT_BASELINE,
+    CONSISTENCY,
+    CONSISTENCY_BASELINE,
     PALETTE,
     RepoCheck,
     principles_entries,
@@ -463,7 +463,10 @@ def _baselines(
                 where,
             )
         pin = registry.tool(found.tool).pin if found.tool else None
-        baseline = DRIFT_BASELINE if check == DRIFT else pin.baseline if pin else None
+        if check == CONSISTENCY:
+            baseline = CONSISTENCY_BASELINE
+        else:
+            baseline = pin.baseline if pin else None
         if baseline is None:
             raise AnswersError(
                 f"{where}: the registry doesn't say how {check}'s findings read "

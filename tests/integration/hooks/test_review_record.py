@@ -78,7 +78,7 @@ def finding_id(f: dict[str, Any]) -> str:
     return "F-" + hashlib.sha1(key.encode()).hexdigest()[:6]
 
 
-def test_R10_1_a_review_is_a_note_on_its_tree(project: Project) -> None:
+def test_R26_a_review_is_a_note_on_its_tree(project: Project) -> None:
     tree = setup(project)
     assert record(project, report(tree, [FINDING])).stdout == ""
     recorded = note(project, tree)
@@ -91,7 +91,7 @@ def test_R10_1_a_review_is_a_note_on_its_tree(project: Project) -> None:
     assert json.loads(shown) == recorded
 
 
-def test_R10_1_a_worktree_review_records_from_the_main_checkout(
+def test_R26_a_worktree_review_records_from_the_main_checkout(
     project: Project, tmp_path: Path
 ) -> None:
     setup(project)
@@ -240,7 +240,7 @@ def part_report(tree: str, part: int, findings: list[dict[str, Any]]) -> str:
     return f"```json\n{body}\n```"
 
 
-def test_R19_2_F13_every_part_of_a_big_review_records(project: Project) -> None:
+def test_R25_F13_every_part_of_a_big_review_records(project: Project) -> None:
     tree = twelve_parts(project)
     older = {**FINDING, "file": "api/src/m03.py", "id": "F-000003", "part": 3}
     review.write_note(  # a partial note an older review of this tree left
@@ -275,9 +275,9 @@ def module(k: int) -> dict[str, Any]:
     return {**FINDING, "file": f"api/src/m{k:02}.py", "problem": f"m{k} problem."}
 
 
-def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
+def test_F13_a_follow_up_review_in_parts_judges_each_part(project: Project) -> None:
     """A review in 12 parts, a finding on each module; a fix rewrites m01
-    and m07, so the fix check has 2 parts of 6 findings each."""
+    and m07, so the follow-up review has 2 parts of 6 findings each."""
     tree = twelve_parts(project)
     for k in range(1, 13):
         assert record(project, part_report(tree, k, [module(k)])).stdout == ""
@@ -293,7 +293,7 @@ def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
     for text, ks, rewritten in zip(
         texts, (range(1, 7), range(7, 13)), ("m01", "m07"), strict=True
     ):
-        assert "Kind: fix-check" in text
+        assert "Kind: follow-up" in text
         lines = text.split("## Lines the commits since changed\n\n")[1]
         assert lines.split("\n\n")[0] == f"api/src/{rewritten}.py: 1-400"
         listed = text.split("## Findings to check")[1].split("\n\n")[1]
@@ -321,7 +321,7 @@ def test_F13_a_fix_check_in_parts_judges_each_part(project: Project) -> None:
     ]
 
 
-def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
+def test_R24_F14_a_follow_up_review_files_findings_on_changed_lines(
     project: Project,
 ) -> None:
     """F-1 on CONTRIBUTING.md and F-2 on a file the fix deletes; the fix
@@ -348,7 +348,7 @@ def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
 
     text = review.brief(project.root)
     fix_tree = text.splitlines()[0].removeprefix("Tree: ")
-    assert "Kind: fix-check" in text
+    assert "Kind: follow-up" in text
     assert "## Lines the commits since changed\n\nCONTRIBUTING.md: 7-8, 10\n" in text
     brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
     assert brief["changed_lines"] == {"CONTRIBUTING.md": [[7, 8], [10, 10]]}
@@ -376,8 +376,8 @@ def test_R9_3_F14_a_fix_check_files_findings_on_changed_lines(
         ("CONTRIBUTING.md", 8, "open"),
         ("CONTRIBUTING.md", 10, "open"),
     ]
-    # An entry an older kit's brief wrote has no changed_lines: the fix check
-    # files only on the files it reviews afresh, as it did then.
+    # An entry an older kit's brief wrote has no changed_lines: the follow-up
+    # review files only on the files it reviews afresh, as it did then.
     path = project.root / ".git/alpha/briefs.json"
     entries = json.loads(path.read_text())
     for entry in entries:

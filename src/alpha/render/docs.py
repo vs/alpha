@@ -49,10 +49,10 @@ _WORKING_RULES = (
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "- Run the principles-reviewer agent when the merge gate asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
     "reviews only what changed since its last review. Run "
@@ -84,12 +84,12 @@ _GENERATOR_RULE = (
     "the `ci` task's `depends`; "
 )
 _GENERATOR_WITH_CI = "CI fails when checks change tracked files."
-_GENERATOR_WITHOUT_CI = "commit what it regenerates with the change."
+_GENERATOR_WITHOUT_CI = "commit what the generator writes with the change."
 _CHECK_RULES = (
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
     "the rule and the reason.",
-    "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
     "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -339,7 +339,7 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
         lines.append("- [Changelog](CHANGELOG.md)")
     if area_docs.adoption_doc(a) is not None:
         lines.append(
-            "- [Adoption plan](docs/alpha/adoption.md): the steps that bring this "
+            "- [Compliance plan](docs/alpha/adoption.md): the steps that bring this "
             "repo's code up to the principles; `/alpha:install` resumes it"
         )
     return "\n".join(lines) + "\n"
@@ -429,7 +429,7 @@ def _workflow_section(a: Answers) -> list[str]:
         "`/alpha:execute` builds it and runs the principles review, or "
         "`/alpha:autopilot` builds it in the background and asks its questions "
         "at the end.",
-        "- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` "
+        "- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` "
         "switches them back on; `/alpha:purge` removes alpha in one commit.",
     ]
 

@@ -400,8 +400,8 @@ def _repo_checks(target: Path, capture: Sequence[str] = ()) -> None:
         target,
         f"Fix what mise reports about {target / MISE}, then {rerun}",
     )
-    # Only the project's tools: a bare `mise install` also installs everything
-    # in the user's global config, and would blame its failures on the checks.
+    # Only the project's tools: a bare `mise install` also installs the user's
+    # global mise tools, and would blame their failures on the checks.
     tools = _mise_tools(target)
     if tools:
         install = shlex.join(["mise", "install", *tools])
@@ -467,7 +467,7 @@ def bootstrap(
         if not cwd.is_dir():
             raise GenerateError(
                 f'Component "{c["name"]}" folder {cwd} is missing. Fix its path in '
-                f"{PRINCIPLES_TOML}, or regenerate the skeleton in an empty folder."
+                f"{PRINCIPLES_TOML}, or set the project up again in an empty folder."
             )
         steps = [
             *(("bootstrap", command) for command in book.get(c["stack"]).bootstrap),

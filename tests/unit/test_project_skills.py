@@ -60,7 +60,7 @@ def test_reviewer_agent_contract():
         '"tree"',
         '"checked"',
         '"findings"',
-        "`Kind: fix-check`",
+        "`Kind: follow-up`",
         '"principle"',
         '"file"',
         '"line"',
@@ -73,7 +73,7 @@ def test_reviewer_agent_contract():
     assert len(text.splitlines()) <= 100
 
 
-def test_R10_1_the_reviewer_names_the_callers_note_check():
+def test_R26_the_reviewer_names_the_callers_note_check():
     """The reviewer can't see whether its report was recorded; the agent
     that started it checks the note and runs a fresh one when it's missing."""
     intro = REVIEWER.read_text().split("# Principles reviewer")[1].split("\n## ")[0]

@@ -416,7 +416,7 @@ Hide short trust signals inside ordinary images so they survive re-sharing.
 - **Logic in the middle, side effects at the edges**: Business logic is kept pure and in the middle; side effects live at the edges.
 - **No dead code**: No commented-out code, no speculative options.
 - **Code over comments**: A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose.
-- **Generated files come from their source**: A generated file changes only by changing its source and regenerating it, never by hand.
+- **Generated files come from their source**: A generated file changes only by changing its source and running its generator again, never by hand.
 - **Contracts are the source of truth**: Interfaces are defined once (OpenAPI/JSON Schema/protobuf). Clients and checks are generated from them.
 - **One vocabulary**: A glossary, and consistent names across code, docs, and UI.
 - **One command each to set up, test, and run**: One command each to set up, test, and run, per component, on a fresh machine.
@@ -453,12 +453,12 @@ Hide short trust signals inside ordinary images so they survive re-sharing.
 - Remove dead code and replaced internal APIs without asking, but ask before removing code or behavior that looks intentional.
 - Commit only the files you changed for the work, staged by path. Other changes in the tree may be the user's or another session's, so don't stage, stash or reset them.
 - Subagents work under the same principles, docs and checks.
-- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.
+- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
 - Before you report work as done, re-read every changed file top to bottom as a stranger would.
-- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
+- Run the principles-reviewer agent when the merge gate asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 - When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
 - Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
-- A security suppression (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
+- A scanner ignore (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
 
 ## Communication
 
@@ -549,7 +549,7 @@ Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs a
 - `/alpha:update [request]` keeps it current: with no request it brings alpha's files to the installed kit; with one it adds or changes a component or a setup answer, or settles a product area (`/alpha:update performance`).
 - `/alpha:do <task>` works a task on the light track: by a playbook, straight into the work, with no spec files.
 - `/alpha:brainstorm <task>` starts the full track: research and a design spec the user approves, then `/alpha:plan` writes the plan and `/alpha:execute` builds it and runs the principles review, or `/alpha:autopilot` builds it in the background and asks its questions at the end.
-- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
+- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
 
 ## One-time setup
 
@@ -599,9 +599,9 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links | Relative links in docs resolve (lychee) | pull request, at Stop |
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
-| drift | Exceptions rows, opt-outs, claimed enforcement, the docs map and citations match the code | pull request, at Stop |
+| consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
 | migrations | Committed migrations are not edited | pull request |
-| review-dates | Suppressions past their review date | pull request, weekly |
+| review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
 `mise run coverage:diff` checks locally what `ci:diff-coverage` checks, against origin/main: it runs the coverage of each component the gate covers (`api`, `web`), then diff-cover on the changed lines. diff-cover is pinned in `mise.toml`, with the uv that mise installs it with.
@@ -812,7 +812,7 @@ extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 # BLE: no catch-all except. ERA: no commented-out code. PGH, RUF100: no blanket
-# or stale suppressions. PLC0415: imports at the top. TRY002: raise specific types.
+# or stale opt-outs. PLC0415: imports at the top. TRY002: raise specific types.
 select = ["E", "F", "I", "UP", "B", "BLE", "ERA", "PGH", "RUF100", "PLC0415", "TRY002"]
 
 ==> api/tests/test_setup.py <==
@@ -1238,8 +1238,8 @@ override = ""
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 core = true
 checked_by = ["reviewer", "ci:tree"]
@@ -1672,8 +1672,8 @@ globs = ["CLAUDE.md", ".claude/**"]
 stop = true
 
 [[repo_checks]]
-id = "drift"
-command = "mise run check:drift"
+id = "consistency"
+command = "mise run check:consistency"
 globs = ["**"]
 stop = true
 
@@ -1847,8 +1847,8 @@ run = "lychee --no-progress ."
 [tasks."check:agent-config"]
 run = "agnix --strict"
 
-[tasks."check:drift"]
-run = "python3 .claude/alpha/checks/drift.py"
+[tasks."check:consistency"]
+run = "python3 .claude/alpha/checks/consistency.py"
 
 [tasks."check:migrations"]
 run = "python3 .claude/alpha/checks/diff_checks.py immutable-migrations"
@@ -1869,7 +1869,7 @@ run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnin
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:drift", "check:migrations", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:migrations", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

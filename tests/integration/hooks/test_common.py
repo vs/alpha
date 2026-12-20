@@ -191,7 +191,7 @@ RATCHET = HOOKS.parent / "checks" / "ratchet.py"
 @pytest.mark.parametrize(
     "hook", [*sorted(HOOKS.glob("*.py")), RATCHET], ids=lambda p: p.name
 )
-def test_hooks_parse_and_import_on_python_3_9(hook: Path):
+def test_R50_hooks_parse_and_import_on_python_3_9(hook: Path):
     tree = ast.parse(hook.read_text(), str(hook), feature_version=(3, 9))
     assert union_annotations(tree) == [], f"{hook}: needs lazy annotations"
 
@@ -203,7 +203,7 @@ def test_hooks_parse_and_import_on_python_3_9(hook: Path):
         ("stop_checks.py", {"hook_event_name": "Stop"}),
     ],
 )
-def test_other_hooks_are_silent_no_ops_on_old_python(
+def test_R50_other_hooks_are_silent_no_ops_on_old_python(
     project: Project, script: str, payload: dict[str, Any]
 ):
     result = project.run_hook(script, payload, python=OLD_PYTHON)
@@ -212,7 +212,7 @@ def test_other_hooks_are_silent_no_ops_on_old_python(
     assert "alpha needs Python 3.11+ (found 3.9)" in result.stderr
 
 
-def test_ratchet_fails_on_old_python(project: Project):
+def test_R50_ratchet_fails_on_old_python(project: Project):
     done = subprocess.run(
         [*OLD_PYTHON, str(RATCHET), "lint:api"],
         cwd=project.root,
@@ -370,9 +370,9 @@ def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_unwritable_home_falls_back_to_no_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    blocker = tmp_path / "home"
-    blocker.write_text("not a dir")
-    _slot_env(monkeypatch, blocker)
+    not_a_folder = tmp_path / "home"
+    not_a_folder.write_text("not a dir")
+    _slot_env(monkeypatch, not_a_folder)
     with _common.heavy_slot(time.monotonic() + 1) as got:
         assert got is True
 

@@ -33,7 +33,7 @@ COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--te
 COMMIT_VALUE_LETTERS = "mFCct"
 HOOKS_CONFIG_MESSAGE = (
     "Changing core.hooksPath switches off the project's commit checks. Keep it "
-    "at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. "
+    "at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. "
     "If the hook itself is wrong, tell the user."
 )
 HOOKS_PATH = ".claude/alpha/githooks"
@@ -472,7 +472,7 @@ def check_review(root: Path) -> None:
     principles = _common.load_principles(root)
     if principles is None:
         return
-    reason = review.gate(root, principles) or stop_checks.untested_blocker(
+    reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
     )
     if reason:

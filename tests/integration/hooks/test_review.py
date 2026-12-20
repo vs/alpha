@@ -1,4 +1,5 @@
-"""The principles review in git notes on trees (spec, R8.9, R9 and R10)."""
+"""The principles review in git notes on trees (spec,
+R22 (merge-gate) to R28 (brief-facts))."""
 
 import json
 import os
@@ -8,7 +9,7 @@ from typing import Any
 
 import pytest
 import review
-import untested
+import waiver
 from helpers import show_signatures
 
 from .conftest import HOOKS, Project
@@ -61,7 +62,7 @@ def gate(project: Project) -> str | None:
     return review.gate(project.root, project.principles())
 
 
-def test_R9_2_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None:
+def test_R22_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None:
     on_a_branch(project)
     assert gate(project) is None  # nothing to review yet
     commit(project, "api/src/a.py")
@@ -79,7 +80,7 @@ def test_R9_2_merge_waits_for_a_review_of_the_head_tree(project: Project) -> Non
         review.brief(project.root)
 
 
-def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
+def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")
     commit(project, "api/src/b.py")
@@ -97,7 +98,8 @@ def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     )
     commit(project, "api/src/c.py")  # new work
     text = review.brief(project.root)
-    assert "Kind: fix-check" in text
+    assert "Kind: follow-up" in text
+    assert "## Findings to check (a follow-up review: " in text
     assert "- F-000000 fail-helpfully api/src/a.py:1" in text
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
@@ -108,7 +110,7 @@ def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert brief["fresh"] == ["api/src/c.py"]
     assert brief["changed_lines"] == {"api/src/a.py": [[1, 1]]}
     note: dict[str, Any] = {
-        "kind": "fix-check",
+        "kind": "follow-up",
         "branch": "feature",
         "base": brief["base"],
         "findings": [
@@ -120,7 +122,7 @@ def test_R9_3_a_fix_check_reviews_only_whats_new(project: Project) -> None:
     assert gate(project) is None
 
 
-def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
+def test_R24_a_follow_up_review_record_refuses_new_findings_on_reviewed_files(
     project: Project,
 ) -> None:
     on_a_branch(project)
@@ -146,7 +148,7 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
 
     out = json.loads(filed(2).stdout)
     assert out["decision"] == "block"
-    assert "api/src/a.py:2" in out["reason"]
+    assert "api/src/a.py:2, which this follow-up review doesn't" in out["reason"]
     assert "api/src/c.py" in out["reason"] and "api/src/a.py: 1" in out["reason"]
     assert filed(1).stdout == ""
     note = review.read_note(project.root, tree)
@@ -158,7 +160,7 @@ def test_R9_3_a_fix_check_record_refuses_new_findings_on_reviewed_files(
     assert [f["problem"] for f in note["findings"]][-1] == "At api/src/c.py:1."
 
 
-def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
+def test_R23_the_final_review_starts_after_the_last_checkpoint(
     project: Project,
 ) -> None:
     on_a_branch(project)
@@ -168,7 +170,7 @@ def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
     fix_tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
     brief = next(b for b in review.briefs(project.root) if b["tree"] == fix_tree)
     note: dict[str, Any] = {
-        "kind": "fix-check",
+        "kind": "follow-up",
         "branch": "feature",
         "base": brief["base"],
         "recorded": len(review.briefs(project.root)),
@@ -183,7 +185,7 @@ def test_R8_9_the_final_review_starts_after_the_last_checkpoint(
     assert changed.splitlines() == ["- api/src/b.py"]
 
 
-def test_R8_9_an_open_checkpoint_finding_carries_into_the_final_review(
+def test_R24_an_open_checkpoint_finding_carries_into_the_final_review(
     project: Project,
 ) -> None:
     on_a_branch(project)
@@ -192,13 +194,15 @@ def test_R8_9_an_open_checkpoint_finding_carries_into_the_final_review(
     commit(project, "api/src/a.py", "x = 2\n")
     commit(project, "api/src/b.py")
     text = review.brief(project.root)
-    assert "Kind: fix-check" in text
+    assert "Kind: follow-up" in text
     assert "- F-000000 fail-helpfully api/src/a.py:1" in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/b.py"]
 
 
-def test_a_risk_path_finding_isnt_accepted_by_the_fix_check(project: Project) -> None:
+def test_a_risk_path_finding_isnt_accepted_by_the_follow_up_review(
+    project: Project,
+) -> None:
     on_a_branch(project)
     commit(project, "api/migrations/0001.sql", "create table t (id int);\n")
     risky = {**FINDING, "file": "api/migrations/0001.sql"}
@@ -243,7 +247,7 @@ def test_accepts_stop_at_the_reviewed_tree_when_git_shows_signatures(
     ]
 
 
-def test_R10_2_the_last_reviewed_tree_is_found_in_history(project: Project) -> None:
+def test_R23_the_last_reviewed_tree_is_found_in_history(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")
     b = reviewed(project)
@@ -264,7 +268,7 @@ def test_R10_2_the_last_reviewed_tree_is_found_in_history(project: Project) -> N
     assert last is not None and last[0] == b
 
 
-def test_R10_2_a_rewritten_review_is_found_before_an_older_one(
+def test_R23_a_rewritten_review_is_found_before_an_older_one(
     project: Project,
 ) -> None:
     """A fix folded into the reviewed commit by a rebase takes the last
@@ -282,10 +286,10 @@ def test_R10_2_a_rewritten_review_is_found_before_an_older_one(
     assert last is not None and last[0] == later
     blocked = gate(project)
     assert blocked is not None and "open review findings (F-000000)" in blocked
-    assert "Kind: fix-check" in review.brief(project.root)
+    assert "Kind: follow-up" in review.brief(project.root)
 
 
-def test_R10_2_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
+def test_R23_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
     commit(project, "api/src/a.py")
     reviewed(project, [FINDING])  # on main, with an open finding
     project.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -296,7 +300,7 @@ def test_R10_2_a_note_on_main_carries_nothing_into_a_branch(project: Project) ->
     assert "Kind: review" in text and "F-000000" not in text
 
 
-def test_R10_3_the_brief_holds_only_files_changed_since(project: Project) -> None:
+def test_R23_the_brief_holds_only_files_changed_since(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")
     reviewed(project)
@@ -309,7 +313,7 @@ def test_R10_3_the_brief_holds_only_files_changed_since(project: Project) -> Non
     assert "api/src/a.py" not in diff
 
 
-def test_R10_3_the_brief_names_deleted_files_without_their_text(
+def test_R23_the_brief_names_deleted_files_without_their_text(
     project: Project,
 ) -> None:
     for name in ("a", "b"):
@@ -328,7 +332,7 @@ def test_R10_3_the_brief_names_deleted_files_without_their_text(
     assert "viewerText" not in diff and "gone_text" not in diff
 
 
-def test_R10_3_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
+def test_R23_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
     (project.root / "third_party/lib").mkdir(parents=True)
     project.write("README.md", "# Base\n")
     project.git("add", "README.md")
@@ -346,25 +350,25 @@ def test_R10_3_a_bumped_submodule_is_changed_not_deleted(project: Project) -> No
     assert "+Subproject commit " + "2" * 40 in text
 
 
-def test_the_brief_lists_notes_only_for_the_files_it_reviews(
+def test_the_brief_lists_waivers_only_for_the_files_it_reviews(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project.root)
     project.write(".gitignore", ".claude/alpha/state/\n")
     on_a_branch(project)
     commit(project, "api/src/a.py")
-    untested.note(project.root, "renames a field only", ["api/src/a.py"])
-    untested.note(project.root, "internal change only", ["api/src/a.py"], "docs")
+    waiver.waive(project.root, "renames a field only", ["api/src/a.py"])
+    waiver.waive(project.root, "internal change only", ["api/src/a.py"], "docs")
     reviewed(project)
     commit(project, "api/src/c.py")
-    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    waiver.waive(project.root, "wiring only, no logic", ["api/src/c.py"])
     text = review.brief(project.root)
     assert "- api/src/c.py: wiring only, no logic" in text
     assert "renames a field only" not in text
     assert "internal change only" not in text
 
 
-def test_a_note_whose_change_reached_main_is_dropped(
+def test_a_waiver_whose_change_reached_main_is_dropped(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project.root)
@@ -373,18 +377,18 @@ def test_a_note_whose_change_reached_main_is_dropped(
     commit(project, "api/src/a.py")
     project.git("rm", "-q", "README.md")
     commit(project, "api/src/b.py")
-    untested.note(project.root, "renames a field only", ["api/src/a.py"])
-    untested.note(project.root, "drops a stale readme", ["README.md"], "docs")
+    waiver.waive(project.root, "renames a field only", ["api/src/a.py"])
+    waiver.waive(project.root, "drops a stale readme", ["README.md"], "docs")
     project.git("update-ref", "refs/remotes/origin/main", "HEAD")
     project.git("switch", "-q", "-c", "next")
     commit(project, "api/src/c.py")
-    untested.note(project.root, "wiring only, no logic", ["api/src/c.py"])
+    waiver.waive(project.root, "wiring only, no logic", ["api/src/c.py"])
     review.brief(project.root)
-    assert untested.notes(project.root) == {"api/src/c.py": "wiring only, no logic"}
-    assert untested.notes(project.root, "docs") == {}
+    assert waiver.waivers(project.root) == {"api/src/c.py": "wiring only, no logic"}
+    assert waiver.waivers(project.root, "docs") == {}
 
 
-def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:
+def test_R23_alphas_own_writes_are_left_out(project: Project) -> None:
     on_a_branch(project)
     tree = commit(project, ".claude/alpha/hooks/x.py", "# alpha's\n")
     render = project.git("commit-tree", tree, "-m", "alpha render").stdout.strip()
@@ -393,7 +397,7 @@ def test_R10_3_alphas_own_writes_are_left_out(project: Project) -> None:
     assert review.files_to_review(project.root, None) == ["api/src/a.py"]
 
 
-def test_R8_5_the_build_log_after_the_final_review_needs_no_review(
+def test_R23_the_build_log_after_the_final_review_needs_no_review(
     project: Project,
 ) -> None:
     """execute commits the build log, the ledger's lines word for word, after
@@ -452,7 +456,7 @@ def test_a_changed_answer_is_still_reviewed(project: Project, changed: str) -> N
     assert review.files_to_review(project.root, None) == [ANSWERS]
 
 
-def test_R10_2_a_merged_branch_note_carries_nothing_into_its_next_work(
+def test_R23_a_merged_branch_note_carries_nothing_into_its_next_work(
     project: Project,
 ) -> None:
     """A branch reviewed with an open finding, merged as it was, then reused
@@ -465,7 +469,7 @@ def test_R10_2_a_merged_branch_note_carries_nothing_into_its_next_work(
     assert review.last_review(project.root) is None
 
 
-def test_R17_1_the_review_leaves_out_not_code(project: Project) -> None:
+def test_R35_the_review_leaves_out_not_code(project: Project) -> None:
     project.set_not_code("examples")
     on_a_branch(project)
     commit(project, "examples/app.py")
@@ -483,7 +487,7 @@ def test_R17_1_the_review_leaves_out_not_code(project: Project) -> None:
     assert blocked is not None and "(1 file changed since" in blocked
 
 
-GUIDELINES = """# Guidelines
+CITED_RULES = """# Guidelines
 
 #### G6. Ordered collections only
 
@@ -510,7 +514,7 @@ Unrelated.
 """
 
 
-def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
+def test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts(
     project: Project,
 ) -> None:
     data = project.principles()
@@ -521,7 +525,7 @@ def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
     unlisted = next(p for p in data["principles"] if p is not cited)
     unlisted.update(active=False, statement="Seeds are parameters (G8).")
     project.write_principles(data)
-    project.write("docs/guidelines/README.md", GUIDELINES)
+    project.write("docs/guidelines/README.md", CITED_RULES)
     stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
     project.write(stale, "### G6 A stale copy\n\nOld text.\n")
     project.write("notes/rules.md", "## G7 A not-code copy\n\nNot code.\n")
@@ -572,7 +576,7 @@ def test_F11_the_brief_quotes_cited_rules_and_lists_shortcuts(
     ]
 
 
-def test_F11_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
+def test_R28_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
     project.git("config", "diff.noprefix", "true")
     on_a_branch(project)
     commit(project, "mentalvm/src/run.rs", "/// shortcut: not cryptographic\n")
@@ -584,7 +588,7 @@ def test_F11_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None
     assert "diff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs" in text
 
 
-def test_F11_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
+def test_R28_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
     """Python's splitlines also breaks at U+2028 and form feeds, which git
     counts as part of a line."""
     data = project.principles()
@@ -610,7 +614,7 @@ def test_F11_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
 
 
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
-def test_R10_3_history_edits_that_keep_the_content_need_no_review(
+def test_R23_history_edits_that_keep_the_content_need_no_review(
     project: Project, edit: str
 ) -> None:
     on_a_branch(project)
@@ -667,7 +671,7 @@ def cli(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
+def test_R25_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
     project.set_not_code("examples")
     large_change(project)
     assert diff_lines(project, list(LARGE)) == 2424
@@ -722,7 +726,7 @@ def test_R19_1_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None
     assert "Not code" not in review.brief(project.root, 3)
     # A note on this tree from an older review records none of these parts.
     head = review.tree_of(project.root, "HEAD")
-    stale = {"kind": "fix-check", "branch": "feature", "base": "0" * 40}
+    stale = {"kind": "follow-up", "branch": "feature", "base": "0" * 40}
     review.write_note(project.root, head, {**stale, "findings": []})
     status = review.parts_status(project.root)
     assert all(f"\n{k} waiting: " in status for k in (1, 2, 3))
@@ -758,7 +762,7 @@ def push_to_main(project: Project) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_R19_2_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> None:
+def test_R25_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> None:
     large_change(project)
     due = gate(project)
     assert due is not None and "2 parts" in due and "review.py parts" in due

@@ -158,9 +158,6 @@ def test_survey_refusals(tmp_path: Path):
         survey(root / "sub", SOURCE)
     project = root / ".claude/alpha/project.json"
     project.parent.mkdir(parents=True)
-    project.write_text(json.dumps({"manifest": {}}))
-    with pytest.raises(AdoptError, match="An older alpha .* by-hand steps"):
-        survey(root, SOURCE)
     project.write_text(json.dumps({"installed": {}}))
     with pytest.raises(AdoptError, match="/alpha:update"):
         survey(root, SOURCE)
@@ -210,7 +207,7 @@ def test_survey_cli_refusal_exit_code(tmp_path: Path):
     assert done.returncode == 1 and "git init" in done.stderr
 
 
-def test_R17_1_the_survey_skips_not_code(tmp_path: Path):
+def test_R35_the_survey_skips_not_code(tmp_path: Path):
     root = _repo(
         tmp_path,
         {

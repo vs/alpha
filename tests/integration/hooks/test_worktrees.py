@@ -114,10 +114,10 @@ def test_merge_checks_the_checkout_that_has_the_branch(project: Project) -> None
     assert bash(project, "gh pr merge --squash", cwd=wt, env=env).returncode == 0
 
 
-def test_R9_2_a_pr_head_that_differs_from_local_head_blocks_the_merge(
+def test_R22_a_pr_head_that_differs_from_local_head_blocks_the_merge(
     project: Project,
 ) -> None:
-    """R9.2: what merges must be what was reviewed and tested, so a pull
+    """R22 (merge-gate): what merges must be what was reviewed and tested, so a pull
     request whose head on GitHub isn't the checkout's HEAD (a push missed, or
     someone else pushed) is blocked until the two agree."""
     committed(project)

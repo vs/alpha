@@ -9,7 +9,7 @@ PINNED = Action("demo/action", "v5.2.7", "b" * 40)
 TODAY = date(2026, 12, 9)
 
 
-def test_R12_1_an_action_release_past_the_cooldown_is_newer():
+def test_R45_an_action_release_past_the_cooldown_is_newer():
     releases = [
         Release("v5.6.0", date(2026, 12, 7)),
         Release("v5.4.0", date(2026, 11, 28)),

@@ -34,7 +34,7 @@ def test_lint_failure_blocks_with_output(project: Project) -> None:
     assert "Fix the lint errors above in api/src/app.py." in proc.stderr
 
 
-def test_R13_1_an_edit_is_formatted_and_linted(project: Project) -> None:
+def test_R19_an_edit_is_formatted_and_linted(project: Project) -> None:
     project.set_commands(
         "api",
         format_file=marker_cmd("fmt.marker") + " {file}",
@@ -173,7 +173,7 @@ def test_main_session_edits_are_not_recorded_as_a_subagent_s(project: Project) -
     assert not list((project.root / ".claude/alpha/state").glob("agent-*"))
 
 
-def test_R17_1_a_not_code_file_is_left_alone(project: Project) -> None:
+def test_R35_a_not_code_file_is_left_alone(project: Project) -> None:
     project.set_not_code("api/examples")
     project.set_commands(
         "api",

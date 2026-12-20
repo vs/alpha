@@ -27,7 +27,6 @@ branching = "feature-branches"
 [docs_map]
 "src/alpha/cli.py" = ["docs/specification.md"]
 "bin/alpha" = ["docs/specification.md"]
-"skills/*/SKILL.md" = ["docs/specification.md"]
 
 [data]
 migration_paths = []

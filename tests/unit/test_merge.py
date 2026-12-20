@@ -86,7 +86,7 @@ def with_list_line(line: str) -> str:
     return LIST.replace("]\n", f"{line}\n]\n")
 
 
-def test_R11_2_insertions_at_one_place_keep_both() -> None:
+def test_R8_insertions_at_one_place_keep_both() -> None:
     """List lines both sides inserted at one place keep both, the user's
     first; any other overlap keeps its markers."""
     merged = [
@@ -169,7 +169,7 @@ def test_R11_2_insertions_at_one_place_keep_both() -> None:
     )
 
 
-def test_R11_2_an_unclosed_marker_keeps_its_lines() -> None:
+def test_R8_an_unclosed_marker_keeps_its_lines() -> None:
     """A marker line in alpha's render opens no hunk that closes: its lines
     stay, and the file still needs a hand merge."""
     stray = "<<<<<<< yours\n- a\n"
@@ -184,7 +184,7 @@ def test_R11_2_an_unclosed_marker_keeps_its_lines() -> None:
     )
 
 
-def test_R11_2_conflict_markers_the_user_committed_stay() -> None:
+def test_R8_conflict_markers_the_user_committed_stay() -> None:
     """A conflict an earlier update left and the user committed is theirs to
     resolve: no hunk of the file is resolved for them."""
     keep = 'keep = [\n  "k",\n]\n'

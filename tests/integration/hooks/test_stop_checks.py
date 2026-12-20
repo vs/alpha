@@ -12,7 +12,7 @@ import _common
 import pytest
 import review
 import stop_checks
-import untested
+import waiver
 
 from .conftest import HOOKS, STUB, Project
 
@@ -98,9 +98,9 @@ def test_source_without_tests_blocks(project: Project) -> None:
     assert "Principle tests-first-class: add or update tests." in text
 
 
-def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
+def run_waiver(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(HOOKS / "untested.py"), *args],
+        [sys.executable, str(HOOKS / "waiver.py"), *args],
         cwd=project.root,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(project.root)},
         capture_output=True,
@@ -108,16 +108,20 @@ def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-def test_R12_6_an_untested_note_holds_until_the_file_changes(
+def test_R20_a_waiver_holds_until_the_file_changes(
     project: Project,
 ) -> None:
     commit_all(project)
     project.write("api/src/app.py", "x = 1\n")
-    assert "If a file needs none (a rename, a constant, wiring)" in reason(run(project))
-    done = run_untested(project, "renames a constant only", "api/src/app.py")
+    assert (
+        "If a file needs none (a rename, a constant, wiring), say why in a test "
+        'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...'
+    ) in reason(run(project))
+    done = run_waiver(project, "renames a constant only", "api/src/app.py")
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "noted: the principles-reviewer checks the reason\n"
-    assert untested.notes(project.root) == {"api/src/app.py": "renames a constant only"}
+    assert done.stdout == "waiver recorded: the principles-reviewer checks the reason\n"
+    assert (project.root / ".claude/alpha/state/waivers.json").is_file()
+    assert waiver.waivers(project.root) == {"api/src/app.py": "renames a constant only"}
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
     on_a_branch(project, "api/src/app.py")
@@ -136,11 +140,11 @@ def test_R12_6_an_untested_note_holds_until_the_file_changes(
         (["renames it only", "/elsewhere/app.py"], "isn't in this project"),
     ],
 )
-def test_an_untested_note_needs_a_reason_and_a_project_file(
+def test_a_waiver_needs_a_reason_and_a_project_file(
     project: Project, args: list[str], says: str
 ) -> None:
     commit_all(project)
-    done = run_untested(project, *args)
+    done = run_waiver(project, *args)
     assert done.returncode == 1
     assert says in done.stderr
 
@@ -180,7 +184,7 @@ def test_lockfile_without_dependency_log_blocks(project: Project) -> None:
     assert counter(project) == 0
 
 
-def test_R6_2_the_dependency_log_path_comes_from_the_principles(
+def test_R6_the_dependency_log_path_comes_from_the_principles(
     project: Project,
 ) -> None:
     data = project.principles()
@@ -399,15 +403,17 @@ def test_a_doc_under_a_mapped_path_is_not_code(project: Project) -> None:
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
-def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
+def test_a_doc_waiver_holds_until_the_file_changes(project: Project) -> None:
     """A mapped change that alters no documented behavior (an internal
     refactor) needs no doc change: Claude says why once, instead of being
     blocked at every Stop."""
     guide_mapped(project)
     text = reason(run(project))
     assert "api/src/a.py changed but docs/guide/** did not." in text
-    assert "untested.py --docs" in text
-    done = run_untested(project, "--docs", "moves dispatch only", "api/src/a.py")
+    assert (
+        "say why in a doc waiver: python3 .claude/alpha/hooks/waiver.py --docs" in text
+    )
+    done = run_waiver(project, "--docs", "moves dispatch only", "api/src/a.py")
     assert done.returncode == 0, done.stderr
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
@@ -420,11 +426,11 @@ def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
 
 
-def test_a_test_note_is_not_a_docs_note(project: Project) -> None:
+def test_a_test_waiver_is_not_a_doc_waiver(project: Project) -> None:
     guide_mapped(project)
-    run_untested(project, "renames a constant only", "api/src/a.py")
+    run_waiver(project, "renames a constant only", "api/src/a.py")
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
-    assert untested.notes(project.root, "docs") == {}
+    assert waiver.waivers(project.root, "docs") == {}
 
 
 def test_docs_drift_with_hand_set_docs_map(project: Project) -> None:
@@ -457,7 +463,7 @@ def test_failing_check_blocks_with_tail(project: Project) -> None:
     assert "L99" in text and "L40" in text and "L39\n" not in text
 
 
-def test_R13_1_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
+def test_R20_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
     enable_repo_checks(project, "typos")
     project.set_commands(
         "api", typecheck=FAIL, structure=FAIL, test=marker_cmd("t.marker")
@@ -907,7 +913,7 @@ def blocks_of(project: Project, session: str) -> int:
     return json.loads(path.read_text())["count"] if path.exists() else 0
 
 
-def test_R13_1_a_session_is_not_checked_on_another_session_s_changes(
+def test_R20_a_session_is_not_checked_on_another_session_s_changes(
     project: Project,
 ) -> None:
     """Two sessions in one checkout: each is held to its own changes only,
@@ -994,7 +1000,7 @@ def run_worktree(project: Project) -> Path:
     return project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
 
 
-def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+def test_R20_stop_skips_a_run_worktree(project: Project) -> None:
     heartbeat = run_worktree(project)
     ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
 
@@ -1002,7 +1008,7 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
         return (
             f"alpha: {project.root.resolve()} is the worktree of autopilot run "
             f"{slug}; the run's agents check their own work there. Read it with "
-            "alpha status --run or git -C, not cd."
+            "alpha status --build or git -C, not cd."
         )
 
     def skipped(proc: subprocess.CompletedProcess[str], slug: str) -> bool:
@@ -1037,7 +1043,7 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
     assert "api: typecheck failed" in reason(run(project))
 
 
-def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
+def test_R20_the_orchestrator_gives_up_without_a_later_check(
     project: Project,
 ) -> None:
     run_worktree(project)
@@ -1050,7 +1056,7 @@ def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
     assert message.startswith(
         "alpha: the run's orchestrator still fails its checks after 3 attempts, "
         "so it stopped. Nothing checks this worktree at Stop while the run's "
-        "heartbeat is there, and before main the merge guard asks only for a "
+        "heartbeat is there, and before main the merge gate asks only for a "
         "review and a test pass, so fix them in this worktree before the run "
         "ends:\n1. api: typecheck failed"
     )
@@ -1497,7 +1503,7 @@ def test_workspace_lockfile_needs_one_dependency_entry(project: Project) -> None
     assert proc.returncode == 0 and proc.stdout == ""
 
 
-def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
+def test_R20_stop_never_asks_for_a_review(project: Project) -> None:
     commit_all(project)
     project.git("switch", "-q", "-c", "feature")
     for i in range(40):
@@ -1508,7 +1514,7 @@ def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
     assert "principles-reviewer" not in proc.stdout + proc.stderr
 
 
-def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
+def test_R35_not_code_needs_no_tests_or_docs(project: Project) -> None:
     project.set_not_code("api/examples", "docs/research/*/experiments")
     project.set_commands("api", typecheck=FAIL, structure=FAIL)
     map_docs(project, {"api/**": ["docs/guide/**"], "docs/research/**": ["x.md"]})
@@ -1524,14 +1530,14 @@ def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
     assert "examples" not in text and "experiments" not in text
 
 
-def test_R17_1_secrets_are_found_in_not_code(project: Project) -> None:
+def test_R35_secrets_are_found_in_not_code(project: Project) -> None:
     project.set_not_code("api/examples")
     commit_all(project)
     project.write("api/examples/settings.py", f"KEY = '{AWS_KEY}'\n")
     assert "api/examples/settings.py:1" in reason(run(project))
 
 
-def test_R17_1_not_code_runs_no_test_suite(project: Project) -> None:
+def test_R35_not_code_runs_no_test_suite(project: Project) -> None:
     project.set_not_code("api/examples")
     project.set_commands("api", test=FAIL)
     commit_all(project)
@@ -1626,7 +1632,7 @@ def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> No
     assert set(json.loads(cache.read_text())) == {"api"}
 
 
-def test_R13_1_failures_are_not_cached(project: Project) -> None:
+def test_R20_failures_are_not_cached(project: Project) -> None:
     ready = project.root / ".claude" / "alpha" / "state" / "ready"
     fails_until_ready = (
         'python3 -c "import os; raise SystemExit(0 if os.path.exists('
@@ -1750,6 +1756,6 @@ def test_a_test_pass_ends_with_a_change_to_a_shared_root_manifest(
     project.write("api/src/a.py", "x\n")
     assert project.run_tests().returncode == 0
     project.write("Cargo.toml", '[workspace]\nmembers = ["api"]\n')
-    assert stop_checks.untested_blocker(project.root, project.principles())
+    assert stop_checks.untested_problem(project.root, project.principles())
     assert project.run_tests().returncode == 0
     assert marks(project, "t.marker") == 2

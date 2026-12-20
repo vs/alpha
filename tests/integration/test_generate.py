@@ -755,7 +755,7 @@ def test_cli_commit_with_trailers(
     assert body.endswith("\n\nA: b\nC: d")
 
 
-def test_R11_4_an_install_commit_refuses_a_body(
+def test_R11_an_install_commit_refuses_a_body(
     tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
 ):
     generate_scenario(tmp_path, "python-ml-single")

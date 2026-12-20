@@ -1,6 +1,7 @@
-"""Switching alpha's hooks off and back on (spec, R1.4, R2.1, R2.2).
+"""Switching alpha's hooks off and back on (spec, R15 (hooks-off) and
+R16 (hooks-on)).
 
-Neither direction deletes a file or commits. `uninstall` takes alpha's hook
+Neither direction deletes a file or commits. `hooks_off` takes alpha's hook
 entries out of .claude/settings.json and alpha's commit-msg hook out of git:
 it unsets core.hooksPath when that is alpha's, or, where the repo's own hook
 manager runs git's hooks, moves alpha's marked call out of that manager's
@@ -127,7 +128,7 @@ def _write_settings(target: Path, settings: dict[str, object]) -> None:
 def _settings_off(target: Path) -> bool:
     """Take alpha's hook entries out, keeping the hooks table they were in so
     `hooks on` can put it back as it was."""
-    settings = _settings(target, f"uninstall {target}")
+    settings = _settings(target, f"hooks off {target}")
     if "hooks" not in settings:
         return False
     hooks = strip_alpha_hooks(settings["hooks"])
@@ -141,7 +142,7 @@ def _settings_off(target: Path) -> bool:
 
 
 def _settings_on(target: Path) -> bool:
-    """Put alpha's hook entries back: the hooks table uninstall replaced when
+    """Put alpha's hook entries back: the hooks table hooks off replaced when
     nobody changed the file since, else alpha's entries merged into it."""
     settings = _settings(target, f"hooks on {target}")
     state = target / HOOKS_STATE
@@ -204,16 +205,16 @@ def _chain_off(target: Path) -> list[str]:
     ]
 
 
-def uninstall(target: Path) -> list[str]:
+def hooks_off(target: Path) -> list[str]:
     """Switch alpha's hooks off; returns what was switched off."""
-    answers = _installed(target, "uninstall")
+    answers = _installed(target, "hooks off")
     done: list[str] = []
     if _settings_off(target):
         done.append(f"removed alpha's hook entries from {SETTINGS}")
     if _chained(answers):
         done += _chain_off(target)
     elif alphas_hooks_path(target):
-        unset_hooks_path(target, "uninstall")
+        unset_hooks_path(target, "hooks off")
         done.append(f"unset core.hooksPath ({HOOKS_PATH})")
     return done
 
@@ -230,7 +231,7 @@ def _chain_on(target: Path) -> list[str]:
     block, at, rel = record.get("lines"), record.get("line"), record.get("path")
     if not (isinstance(block, list) and isinstance(at, int) and isinstance(rel, str)):
         raise GenerateError(
-            f"{state} doesn't hold alpha's chained call as uninstall saved it. Add "
+            f"{state} doesn't hold alpha's chained call as hooks off saved it. Add "
             f"{CHAIN_BEGIN}, {CHAINED_COMMIT_MSG} and {CHAIN_END} as three lines to "
             "your hook manager's commit-msg hook, delete that file, then rerun "
             f'"alpha hooks on {target}".'

@@ -29,7 +29,7 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,
@@ -868,14 +868,6 @@ def _override(raw: object, i: int, names: set[str] | None) -> Override:
     )
 
 
-def _old_manifest() -> AnswersError:
-    return fail(
-        "manifest",
-        "is from an alpha before 1.0, which this alpha doesn't upgrade on its own",
-        f"Follow {OLD_KIT_STEPS}: they replace it with an installed record",
-    )
-
-
 def _no_decisions() -> AnswersError:
     return fail(
         "decisions",
@@ -1126,7 +1118,7 @@ def next_step(steps: Sequence[Step]) -> tuple[Step | None, str]:
             return s, ""
     if not steps:
         return None, "The plan has no steps: run alpha adopt gaps --save first."
-    return None, "Every step of the adoption plan is done or dropped."
+    return None, "Every step of the compliance plan is done or dropped."
 
 
 def load_answers(path: Path, require_areas: Sequence[str] = AREAS) -> Answers:
@@ -1167,8 +1159,6 @@ def parse_answers(
     for key in top:
         if key == "decisions":
             raise _no_decisions()
-        if key == "manifest":
-            raise _old_manifest()
         if key not in _TOP_KEYS:
             raise fail(
                 key,
@@ -1383,8 +1373,6 @@ def write_answers(target: Path, text: str) -> Path:
             )
         if key == "decisions":
             raise _no_decisions()
-        if key == "manifest":
-            raise _old_manifest()
         if key not in _TOP_KEYS:
             raise fail(
                 key,

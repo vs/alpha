@@ -34,9 +34,10 @@ def test_osv_missing_effective_until_fails(tmp_path: Path) -> None:
     assert r.returncode == 1
     assert "osv-scanner.toml:1" in r.stdout
     assert "effectiveUntil" in r.stdout
+    assert "or remove the scanner ignore" in r.stdout
 
 
-def test_R11_7_deprecated_ignore_until_fails_with_rename_fix(tmp_path: Path) -> None:
+def test_deprecated_ignore_until_fails_with_rename_fix(tmp_path: Path) -> None:
     # osv-scanner 2.7.1 warns on every scan that ignoreUntil is deprecated.
     r = osv(tmp_path, OSV_GOOD.replace("effectiveUntil", "ignoreUntil"))
     assert r.returncode == 1
@@ -93,6 +94,7 @@ def test_betterleaks_missing_comment_fails(tmp_path: Path) -> None:
     assert r.returncode == 1
     assert ".betterleaksignore:1" in r.stdout
     assert "(review YYYY-MM-DD)" in r.stdout
+    assert "or remove the scanner ignore" in r.stdout
 
 
 def test_betterleaks_trailing_comment_fails(tmp_path: Path) -> None:
@@ -137,6 +139,7 @@ def test_invalid_toml_reports_file(tmp_path: Path) -> None:
     r = osv(tmp_path, "[[IgnoredVulns\n")
     assert r.returncode == 1
     assert "osv-scanner.toml" in r.stdout
+    assert "or remove the scanner ignore" in r.stdout
 
 
 def test_latin1_files_fail_cleanly(tmp_path: Path) -> None:
@@ -206,6 +209,7 @@ def test_osv_ignored_vulns_not_a_list(tmp_path: Path) -> None:
     r = osv(tmp_path, "IgnoredVulns = 5\n")
     assert r.returncode == 1
     assert "array of tables" in r.stdout
+    assert "write each scanner ignore as [[IgnoredVulns]]" in r.stdout
     assert "Traceback" not in r.stderr
 
 

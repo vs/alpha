@@ -530,7 +530,7 @@ def adoption_doc(a: Answers) -> str | None:
     if not a.steps:
         return None
     lines = [
-        "# Adoption plan",
+        "# Compliance plan",
         "",
         "alpha adopted this repo. These steps bring its code up to the "
         "principles in [principles.toml](principles.toml), phase by phase. Run "

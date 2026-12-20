@@ -294,7 +294,7 @@ def test_added_component_gets_templates_ci_and_dated_rows(
     assert "alpha bootstrap" in describe(p, target)
 
 
-def test_R12_1_a_row_the_kit_adds_later_is_dated_the_day_it_is_logged(
+def test_R47_a_row_the_kit_adds_later_is_dated_the_day_it_is_logged(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, "rust-cli")
@@ -493,7 +493,7 @@ reason = "not reachable from our code"
 """
 
 
-def test_R11_7_update_renames_osv_scanners_ignore_until(tmp_path: Path, git_env: None):
+def test_update_renames_osv_ignore_until(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     (target / "api/osv-scanner.toml").write_text(OSV_OLD)
     both = '[[IgnoredVulns]]\nid = "X-1"\nignoreUntil = 2026-12-31\n'
@@ -606,7 +606,7 @@ def test_commit_update_labels_an_existing_components_files(
     )
 
 
-def test_R11_4_an_update_is_one_commit_that_builds(tmp_path: Path, git_env: None):
+def test_R11_an_update_is_one_commit_that_builds(tmp_path: Path, git_env: None):
     place_rust_workspace(tmp_path)
     install(tmp_path)
     commit_the_install(tmp_path)
@@ -646,7 +646,7 @@ def test_R11_4_an_update_is_one_commit_that_builds(tmp_path: Path, git_env: None
         ([], "chore: Update alpha's files"),
     ],
 )
-def test_R11_4_the_update_subject_names_what_it_adds(
+def test_R11_the_update_subject_names_what_it_adds(
     tmp_path: Path, git_env: None, names: list[str], subject: str
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -661,7 +661,7 @@ def test_R11_4_the_update_subject_names_what_it_adds(
     assert message_of(target)[0] == subject
 
 
-def test_R11_4_an_update_commit_without_a_why_is_refused(tmp_path: Path, git_env: None):
+def test_R11_an_update_commit_without_a_why_is_refused(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     head = git(target, "rev-parse", "HEAD")
     add_worker(target)
@@ -675,7 +675,7 @@ def test_R11_4_an_update_commit_without_a_why_is_refused(tmp_path: Path, git_env
     assert (target / UPDATE_STATE).is_file()
 
 
-def test_R11_4_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
+def test_R11_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
     place_rust_workspace(tmp_path)
     installed = plan(tmp_path)
     older = installed.texts["clippy.toml"] + "# as an older kit wrote it\n"
@@ -705,7 +705,7 @@ def test_R11_4_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
-def test_R11_4_a_new_component_lands_while_the_principles_conflict(
+def test_R11_a_new_component_lands_while_the_principles_conflict(
     tmp_path: Path, git_env: None
 ):
     """With docs/alpha/principles.toml left unmerged, the principles on disk
@@ -740,7 +740,7 @@ def test_R11_4_a_new_component_lands_while_the_principles_conflict(
     assert git(target, "status", "--porcelain") == ""
 
 
-def test_R11_4_a_path_too_long_to_wrap_still_commits(tmp_path: Path, git_env: None):
+def test_R11_a_path_too_long_to_wrap_still_commits(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     assert git(target, "config", "core.hooksPath") == ".claude/alpha/githooks"
     data = answers(target)
@@ -758,7 +758,7 @@ def test_R11_4_a_path_too_long_to_wrap_still_commits(tmp_path: Path, git_env: No
     )
 
 
-def test_R11_4_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
+def test_R11_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)
     add_a_risk_path(data)
@@ -779,7 +779,7 @@ def test_R11_4_the_body_keeps_its_list_items(tmp_path: Path, git_env: None):
     )
 
 
-def test_R11_4_the_body_keeps_its_paragraphs(tmp_path: Path, git_env: None):
+def test_R11_the_body_keeps_its_paragraphs(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)
     add_a_risk_path(data)
@@ -925,7 +925,9 @@ def test_commit_update_new_root_component_commits_alphas_files_and_the_lockfile(
     )
 
 
-def test_commit_update_handles_a_deleted_conflict_file(tmp_path: Path, git_env: None):
+def test_commit_update_handles_a_deleted_file_with_a_proposal(
+    tmp_path: Path, git_env: None
+):
     target = generated_repo(tmp_path, SCENARIO)
     principles = target / "docs/alpha/principles.toml"
     principles.write_text(
@@ -1014,7 +1016,7 @@ def test_an_open_design_language_area_can_be_settled_later(
     assert '"docs/alpha/design-language.md"' in text_of(p, "docs/alpha/principles.toml")
 
 
-def test_R11_1_the_base_survives_a_squash(tmp_path: Path, git_env: None):
+def test_R9_the_base_survives_a_squash(tmp_path: Path, git_env: None):
     """Squashing alpha's commits with a reset or a squash merge makes a new
     commit that git copies no note to; its tree is the noted commit's."""
     target = generated_repo(tmp_path, SCENARIO)
@@ -1035,7 +1037,7 @@ def test_R11_1_the_base_survives_a_squash(tmp_path: Path, git_env: None):
     assert kinds(plan(target)) == {}
 
 
-def test_R11_1_the_base_is_found_when_git_shows_signatures(
+def test_R9_the_base_is_found_when_git_shows_signatures(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -1045,9 +1047,7 @@ def test_R11_1_the_base_is_found_when_git_shows_signatures(
     assert base is not None and "CLAUDE.md" in base.texts
 
 
-def test_R11_1_the_base_is_the_render_alpha_last_committed(
-    tmp_path: Path, git_env: None
-):
+def test_R9_the_base_is_the_render_alpha_last_committed(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     head = git(target, "rev-parse", "HEAD")
     render = git(target, "notes", "--ref=alpha-rendered", "show", head)
@@ -1061,7 +1061,7 @@ def test_R11_1_the_base_is_the_render_alpha_last_committed(
     assert kinds(plan(target)) == {"docs/alpha/principles.toml": "change"}
 
 
-def test_R11_1_a_discarded_update_is_planned_again(tmp_path: Path, git_env: None):
+def test_R9_a_discarded_update_is_planned_again(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)
     add_a_risk_path(data)
@@ -1073,7 +1073,7 @@ def test_R11_1_a_discarded_update_is_planned_again(tmp_path: Path, git_env: None
     assert kinds(plan(target)) == {"docs/alpha/principles.toml": "change"}
 
 
-def test_R11_1_an_update_says_alpha_commit_makes_its_commit(
+def test_R11_an_update_says_alpha_commit_makes_its_commit(
     tmp_path: Path, git_env: None
 ):
     """A run committed update's file by hand; alpha commit then said it made
@@ -1105,7 +1105,7 @@ def test_R11_1_an_update_says_alpha_commit_makes_its_commit(
     assert kinds(plan(target)) == {}
 
 
-def test_R11_1_an_update_ignores_a_render_from_another_branch(
+def test_R9_an_update_ignores_a_render_from_another_branch(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -1118,7 +1118,7 @@ def test_R11_1_an_update_ignores_a_render_from_another_branch(
     assert kinds(plan(target)) == {}
 
 
-def test_R11_1_without_a_render_note_differences_become_proposals(
+def test_R9_without_a_render_note_differences_become_proposals(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -1133,7 +1133,7 @@ def test_R11_1_without_a_render_note_differences_become_proposals(
     assert found[".claude/alpha/hooks/guard_bash.py"] == "change"  # alpha's own
 
 
-def test_R11_2_a_kit_change_merges_and_replaces_alphas_files(
+def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     tmp_path: Path, git_env: None
 ):
     target = generated_repo(tmp_path, SCENARIO)
@@ -1160,7 +1160,7 @@ def test_R11_2_a_kit_change_merges_and_replaces_alphas_files(
     assert answers(target)["installed"]["kit_version"] != "0.0.1"
 
 
-def test_R4_1_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):
+def test_R8_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     claude = target / "CLAUDE.md"
     claude.write_text(claude.read_text() + "Team rule.\n")
@@ -1175,7 +1175,7 @@ def test_R4_1_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env:
     assert describe(plan(target), target) == "alpha update: nothing to change"
 
 
-def test_R4_1_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):
+def test_R8_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     claude = target / "CLAUDE.md"
     claude.write_text(claude.read_text() + "Team rule.\n")
@@ -1233,7 +1233,7 @@ def notes_about(lines: list[str], words: str) -> list[str]:
     return [line.strip() for line in lines if words in line]
 
 
-def test_R4_1_a_new_component_names_the_project_principles_it_misses(
+def test_R12_a_new_component_names_the_project_principles_it_misses(
     tmp_path: Path, git_env: None
 ):
     installed_rust_workspace(tmp_path, [])
@@ -1248,7 +1248,7 @@ def test_R4_1_a_new_component_names_the_project_principles_it_misses(
     ]
 
 
-def test_R4_1_an_unreadable_principles_file_is_named_not_fatal(
+def test_R12_an_unreadable_principles_file_is_named_not_fatal(
     tmp_path: Path, git_env: None
 ):
     installed_rust_workspace(tmp_path, [])
@@ -1263,7 +1263,7 @@ def test_R4_1_an_unreadable_principles_file_is_named_not_fatal(
     )
 
 
-def test_R4_1_a_new_component_gets_its_docs_map_rows_proposed(
+def test_R12_a_new_component_gets_its_docs_map_rows_proposed(
     tmp_path: Path, git_env: None
 ):
     installed_rust_workspace(
@@ -1290,7 +1290,7 @@ def test_R4_1_a_new_component_gets_its_docs_map_rows_proposed(
     ]
 
 
-def test_R4_1_only_per_component_rows_are_proposed():
+def test_R12_only_per_component_rows_are_proposed():
     mappings = [
         DocMapping(("model/src/record/**",), ("docs/guidelines/model.md",)),
         DocMapping(("model/src/record/**",), ("docs/record.md",)),
@@ -1330,7 +1330,7 @@ def test_R4_1_only_per_component_rows_are_proposed():
     ]
 
 
-def test_R7_1_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):
+def test_R7_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):
     full = json.loads((SCENARIOS / f"{SCENARIO}.json").read_text())
 
     def open_two(data: dict[str, Any]) -> None:
@@ -1357,7 +1357,7 @@ def test_R7_1_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):
     assert active["visual-system"] and active["perf-budgets"]
 
 
-def test_R11_1_the_base_survives_a_rebase(
+def test_R9_the_base_survives_a_rebase(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ):
     """CONTRIBUTING.md asks for a rebase before each pull request; the render

@@ -1,5 +1,5 @@
 """alpha plan check: a plan's paths, task references and commit subjects
-(spec, R8.12)."""
+(spec, R42 (plan-check))."""
 
 from pathlib import Path
 
@@ -60,12 +60,12 @@ def subjects(plan: str, root: Path) -> list[str]:
     return subject_problems(root, plan_tasks(plan))
 
 
-def test_R8_12_a_sound_plan_has_no_problems(root: Path):
+def test_R42_a_sound_plan_has_no_problems(root: Path):
     assert problems(PLAN) == []
     assert subjects(PLAN, root) == []
 
 
-def test_R8_12_a_changed_path_must_exist_or_be_created_first():
+def test_R42_a_changed_path_must_exist_or_be_created_first():
     bad = PLAN.replace("change `src/app.py`, `README.md`", "change `src/cli.py`")
     assert problems(bad) == [
         "Task 3 changes `src/cli.py`, which doesn't exist and no earlier task "
@@ -78,7 +78,7 @@ def test_R8_12_a_changed_path_must_exist_or_be_created_first():
     ]
 
 
-def test_R8_12_a_created_path_must_be_new():
+def test_R42_a_created_path_must_be_new():
     again = PLAN.replace("change `src/app.py`, `README.md`", "create `src/parser.py`")
     there = PLAN.replace(
         "create `src/parser.py` and", "create `README.md`, `src/parser.py` and"
@@ -92,7 +92,7 @@ def test_R8_12_a_created_path_must_be_new():
     ]
 
 
-def test_R8_12_task_references_name_tasks_the_plan_has():
+def test_R42_task_references_name_tasks_the_plan_has():
     renumbered = PLAN.replace(
         "consumes `Parser` (Task 1)", "consumes `Parser` (Task 4)"
     )
@@ -110,7 +110,7 @@ def test_R8_12_task_references_name_tasks_the_plan_has():
     ]
 
 
-def test_R8_12_a_consumed_name_must_come_from_the_named_task():
+def test_R42_a_consumed_name_must_come_from_the_named_task():
     wrong = PLAN.replace(
         "`parse` and `ParseError` (Tasks 1 and 2)", "`ParseError` (Task 1)"
     )
@@ -120,7 +120,7 @@ def test_R8_12_a_consumed_name_must_come_from_the_named_task():
     ]
 
 
-def test_R8_12_a_consumed_name_must_be_produced_by_the_named_task():
+def test_R42_a_consumed_name_must_be_produced_by_the_named_task():
     plan = """# App: plan
 
 ## Task 1: Bar
@@ -143,7 +143,7 @@ def test_R8_12_a_consumed_name_must_be_produced_by_the_named_task():
     assert problems(plan.replace("`Foo` (Task 1)", "`Foo` (Task 2)")) == []
 
 
-def test_R8_12_the_producing_part_ends_where_consumes_starts():
+def test_R42_the_producing_part_ends_where_consumes_starts():
     plan = """# App: plan
 
 ## Task 1: Foo
@@ -171,7 +171,7 @@ def test_R8_12_the_producing_part_ends_where_consumes_starts():
     assert problems(wrapper) == []
 
 
-def test_R8_12_every_producing_clause_counts():
+def test_R42_every_producing_clause_counts():
     plan = """# App: plan
 
 ## Task 1: X
@@ -189,7 +189,7 @@ def test_R8_12_every_producing_clause_counts():
     assert problems(plan) == []
 
 
-def test_R8_12_checkpoints_follow_a_task_that_isnt_the_last():
+def test_R42_checkpoints_follow_a_task_that_isnt_the_last():
     last = PLAN.replace("- After Task 2:", "- After Task 3:")
     missing = PLAN.replace("- After Task 2:", "- After Task 7:")
     assert problems(last) == [
@@ -201,7 +201,7 @@ def test_R8_12_checkpoints_follow_a_task_that_isnt_the_last():
     ]
 
 
-def test_R8_12_rework_tasks_count_as_tasks():
+def test_R42_rework_tasks_count_as_tasks():
     rework = PLAN + (
         "\n## Rework 1\n\n## Task R1: Retry\n\n"
         "- Files: change `src/parser.py`.\n"
@@ -213,7 +213,7 @@ def test_R8_12_rework_tasks_count_as_tasks():
     ]
 
 
-def test_R8_12_a_created_folder_covers_the_paths_under_it():
+def test_R42_a_created_folder_covers_the_paths_under_it():
     plan = PLAN.replace(
         "create `src/parser.py` and `tests/test_parser.py`;",
         "create `src/parse/` and `tests/test_parser.py`;",
@@ -221,7 +221,7 @@ def test_R8_12_a_created_folder_covers_the_paths_under_it():
     assert problems(plan) == []
 
 
-def test_R8_12_a_qualified_name_matches_its_parts():
+def test_R42_a_qualified_name_matches_its_parts():
     plan = PLAN.replace(
         "consumes `Parser` (Task 1)", "consumes `Parser::parse` (Task 1)"
     )
@@ -234,7 +234,7 @@ def test_R8_12_a_qualified_name_matches_its_parts():
     ]
 
 
-def test_R8_12_a_subject_the_hook_rejects_is_a_problem(root: Path):
+def test_R42_a_subject_the_hook_rejects_is_a_problem(root: Path):
     long = "feat(alpha): Add " + "x" * 47
     plan = PLAN.replace(
         "## Task 2: Errors\n\n`fix(alpha): Do the thing`",
@@ -249,20 +249,20 @@ def test_R8_12_a_subject_the_hook_rejects_is_a_problem(root: Path):
     assert subjects(plan.replace(long, long[:-1]), root) == []
 
 
-def test_R8_12_a_task_without_a_subject_is_a_problem(root: Path):
+def test_R42_a_task_without_a_subject_is_a_problem(root: Path):
     plan = PLAN.replace(
         "## Task 3: CLI\n\n`fix(alpha): Do the thing`\n", "## Task 3: CLI\n"
     )
     assert subjects(plan, root) == ["Task 3 has no commit subject line"]
 
 
-def test_R8_12_a_missing_hook_is_a_problem(tmp_path: Path):
+def test_R42_a_missing_hook_is_a_problem(tmp_path: Path):
     assert subjects(PLAN, tmp_path) == [
         "no commit-msg hook at .claude/alpha/hooks/commit_msg.py; run /alpha:update"
     ]
 
 
-def test_R8_12_a_rework_task_subject_is_checked(root: Path):
+def test_R42_a_rework_task_subject_is_checked(root: Path):
     rework = PLAN + (
         "\n## Rework 1\n\n## Task R1: Retry\n\n`fix(alpha): Retried the parse`\n\n"
         "- Files: change `src/parser.py`.\n"
@@ -274,14 +274,14 @@ def test_R8_12_a_rework_task_subject_is_checked(root: Path):
     )
 
 
-def test_R8_12_a_subject_line_may_end_in_blanks(root: Path):
+def test_R42_a_subject_line_may_end_in_blanks(root: Path):
     plan = PLAN.replace(
         "`fix(alpha): Do the thing`\n", "`fix(alpha): Do the thing` \t\n"
     )
     assert subjects(plan, root) == []
 
 
-def test_R8_12_a_hook_that_hangs_or_says_nothing_is_a_problem(
+def test_R42_a_hook_that_hangs_or_says_nothing_is_a_problem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     hook = tmp_path / ".claude/alpha/hooks/commit_msg.py"

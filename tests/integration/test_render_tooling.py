@@ -132,7 +132,7 @@ def pinned(target: Path, a: Answers) -> dict[str, str]:
     return tomllib.loads(out.texts["mise.toml"])["tools"]
 
 
-def test_R12_1_insta_in_the_lock_pins_cargo_insta(tmp_path: Path):
+def test_R47_insta_in_the_lock_pins_cargo_insta(tmp_path: Path):
     a = answers(tmp_path, "rust-cli")
     assert INSTA not in pinned(tmp_path, a)
     cargo_lock(tmp_path, None)
@@ -160,7 +160,7 @@ def test_R12_1_insta_in_the_lock_pins_cargo_insta(tmp_path: Path):
         assert pinned(project, two)[INSTA] == highest
 
 
-def test_R12_1_a_workspace_lock_pins_cargo_insta(tmp_path: Path):
+def test_R47_a_workspace_lock_pins_cargo_insta(tmp_path: Path):
     a = load_answers(place_rust_monorepo(tmp_path, workspace=True))
     cargo_lock(tmp_path / "cli", "1.40.0")  # a member's folder: not the lock
     assert INSTA not in pinned(tmp_path, a)
@@ -181,7 +181,7 @@ def rendered_with(folder: Path, change: dict[str, dict[str, Any]]) -> dict[str, 
     return render_project(folder, a, D, 2026, TODAY, registry=REGISTRY).texts
 
 
-def test_R12_2_diff_coverage_runs_from_mise(tmp_path: Path):
+def test_R33_diff_coverage_runs_from_mise(tmp_path: Path):
     diff_cover = REGISTRY.tool("diff-cover").pin
     uv = REGISTRY.tool("uv").pin
     assert diff_cover is not None and uv is not None
@@ -417,7 +417,7 @@ def test_real_betterleaks_passes_ignored_secrets_only(tmp_path: Path, git_env: N
     assert "leaks found: 1" in found.stdout + found.stderr
 
 
-def test_R12_4_lychee_retries_rate_limited_links(tmp_path: Path):
+def test_R33_lychee_retries_rate_limited_links(tmp_path: Path):
     # readthedocs and github.com answer a weekly run from a shared runner with
     # 429 or 503 now and then; lychee's default (3 retries, 1 s apart) gives up.
     config = tomllib.loads(texts(tmp_path, "python-ml-single")["lychee.toml"])
@@ -470,7 +470,7 @@ def test_no_ci_wording_without_ci(tmp_path: Path):
     assert not re.search(r"\bCI\b", out.texts["mise.toml"])
     assert "CI runs" not in out.texts["CLAUDE.md"]
     assert "CI fails" not in out.texts["CLAUDE.md"]
-    assert "commit what it regenerates with the change." in out.texts["CLAUDE.md"]
+    assert "commit what the generator writes with the change." in out.texts["CLAUDE.md"]
     tasks = tomllib.loads(out.texts["mise.toml"])["tasks"]
     assert tasks["ci"]["description"] == "Run the repository checks"
     assert "Run every check: `mise run check`." in out.texts["CLAUDE.md"]

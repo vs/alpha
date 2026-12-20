@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.shell import git_output
 from alpha.validate import AnswersError
 
@@ -117,9 +117,9 @@ def _next_step(target: Path, answers: dict[str, Any]) -> str:
     try:
         steps = parse_answers(answers, target, proven=False).steps
     except AnswersError as e:
-        return f"the adoption plan can't be read: {e}"
+        return f"the compliance plan can't be read: {e}"
     found, _ = next_step(steps)
-    return f"the adoption plan's next step is {found.id}" if found else ""
+    return f"the compliance plan's next step is {found.id}" if found else ""
 
 
 def status(target: Path) -> Status:
@@ -134,11 +134,6 @@ def status(target: Path) -> Status:
         if off:
             return Status("hooks-off", "switched off: " + ", ".join(off))
         return Status("installed", _next_step(target, answers))
-    if answers is not None and "manifest" in answers:
-        return Status(
-            "old-kit",
-            f"an older alpha set it up; follow {OLD_KIT_STEPS}",
-        )
     if answers is not None:
         return Status("interview", "an interview is under way; it resumes")
     entries = _entries(target)

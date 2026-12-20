@@ -1,4 +1,5 @@
-"""alpha status --run on a real repo whose build runs in a worktree (spec, R8.11)."""
+"""alpha status --build on a real repo whose build runs in a worktree (spec,
+R40 (build-record) and R41 (build-clean))."""
 
 import os
 import re
@@ -40,7 +41,7 @@ def age(paths: list[Path], seconds: int) -> None:
         os.utime(path, (then, then))
 
 
-def test_R8_11_status_run_finds_the_build_in_its_worktree(
+def test_R40_status_build_finds_the_build_in_its_worktree(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -56,10 +57,10 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
         (tree, ["parser"]),
         (repo, ["2026-12-09-parser"]),
     ):
-        out = run_cli("status", str(target), "--run", *extra)
+        out = run_cli("status", str(target), "--build", *extra)
         assert out.returncode == 0, out.stderr
         lines = out.stdout.splitlines()
-        assert lines[0] == "Run: 2026-12-09-parser"
+        assert lines[0] == "Build: 2026-12-09-parser"
         assert f"Worktree: {tree.resolve()} (branch feat/parser)" in lines
         assert "Tasks: 1 of 2 complete" in lines
         assert "Current: Task 2: Errors" in lines
@@ -77,7 +78,7 @@ def test_R8_11_status_run_finds_the_build_in_its_worktree(
         )
 
 
-def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
+def test_R40_a_build_quiet_for_an_hour_is_stopped(
     tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -86,18 +87,18 @@ def test_R8_11_a_build_quiet_for_an_hour_is_stopped(
     monkeypatch.setenv("GIT_COMMITTER_DATE", hour_ago)
     git(tree, "commit", "-q", "--amend", "--no-edit", f"--date={hour_ago}")
     age([notes / "heartbeat", notes / "2026-12-09-parser/progress.md"], 3600)
-    out = run_cli("status", str(repo), "--run")
+    out = run_cli("status", str(repo), "--build")
     assert "State: stopped, no activity for 1 h 0 min" in out.stdout.splitlines()
     (notes / "agents").mkdir()
     (notes / "agents/a1").write_text("alpha:implementer")  # left by a dead session
-    out = run_cli("status", str(repo), "--run")
+    out = run_cli("status", str(repo), "--build")
     assert "State: stopped, no activity for 1 h 0 min" in out.stdout.splitlines()
     (tree / "src.py").write_text("x = 1\n")  # an implementer's edit, uncommitted
-    out = run_cli("status", str(repo), "--run")
+    out = run_cli("status", str(repo), "--build")
     assert any(line.startswith("State: live") for line in out.stdout.splitlines())
 
 
-def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
+def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
     """A rebase moved the commit a `complete` line names: the status still
     reports, only without the task's age."""
     repo, tree = build_in_a_worktree(tmp_path)
@@ -120,7 +121,7 @@ def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         ),
     ):
         ledger.write_text(f"# Ledger: {PLAN}\n{complete}")
-        out = run_cli("status", str(repo), "--run")
+        out = run_cli("status", str(repo), "--build")
         assert out.returncode == 0, out.stderr
         assert current in out.stdout.splitlines(), out.stdout
 
@@ -133,19 +134,19 @@ def test_R8_11_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n"
         "Task 2: complete (commits deadbee..deadbee, tests: pytest → ok)\n"
     )
-    out = run_cli("status", str(repo), "--run")
+    out = run_cli("status", str(repo), "--build")
     assert "Current: Task 3: CLI" in out.stdout.splitlines(), out.stdout
 
 
-def test_R8_11_no_build_is_an_error_that_says_where_it_looked(
+def test_R40_no_build_is_an_error_that_says_where_it_looked(
     tmp_path: Path, git_env: None
 ):
     repo = existing_repo(tmp_path / "repo")
-    out = run_cli("status", str(repo), "--run")
+    out = run_cli("status", str(repo), "--build")
     assert out.returncode == 1
     assert "No build ledger" in out.stderr and "git worktree list" in out.stderr
     _, tree = build_in_a_worktree(tmp_path / "other")
-    out = run_cli("status", str(tree), "--run", "lexer")
+    out = run_cli("status", str(tree), "--build", "lexer")
     assert out.returncode == 1 and "lexer" in out.stderr
 
 
@@ -166,7 +167,7 @@ def add_check_trees(tree: Path) -> tuple[Path, list[Path], list[Path]]:
     return scratch, inside, outside
 
 
-def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
+def test_R41_build_clean_removes_the_builds_notes_and_scratch(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
@@ -176,7 +177,7 @@ def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
     (notes / "resume-main.md").write_text("Resume: the parser build\n")
     scratch, inside, outside = add_check_trees(tree)
 
-    out = run_cli("run", "clean", str(tree), "parser")
+    out = run_cli("build", "clean", str(tree), "parser")
     assert out.returncode == 0, out.stderr
     assert sorted(out.stdout.splitlines()) == sorted(
         str(p)
@@ -200,26 +201,26 @@ def test_R8_11_run_clean_removes_the_builds_notes_and_scratch(
     assert tree.is_dir() and git(tree, "branch", "--show-current") == "feat/parser"
 
 
-def test_R8_11_run_clean_survives_a_check_tree_deleted_by_hand(
+def test_R41_build_clean_survives_a_check_tree_deleted_by_hand(
     tmp_path: Path, git_env: None
 ):
     repo, tree = build_in_a_worktree(tmp_path)
     _, inside, _ = add_check_trees(tree)
     shutil.rmtree(inside[0])
 
-    out = run_cli("run", "clean", str(repo), "parser")
+    out = run_cli("build", "clean", str(repo), "parser")
     assert out.returncode == 0, out.stderr
     assert str(inside[0]) not in git(repo, "worktree", "list", "--porcelain")
     assert not (tree / ".claude/alpha/notes/2026-12-09-parser").exists()
 
-    out = run_cli("run", "clean", str(repo), "parser")
+    out = run_cli("build", "clean", str(repo), "parser")
     assert out.returncode == 1
     assert "No build ledger for parser" in out.stderr
     assert "git worktree list" in out.stderr
 
 
-def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: None):
-    """`status --run` takes the newest match; clean wants one run, so an old
+def test_R41_build_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: None):
+    """`status --build` takes the newest match; clean wants one run, so an old
     build's slug never reaches a newer, live one."""
     repo, tree = build_in_a_worktree(tmp_path)
     notes = tree / ".claude/alpha/notes"
@@ -229,7 +230,7 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     (notes / "agents").mkdir()
     (notes / "agents/a1").write_text("alpha:implementer")
 
-    out = run_cli("run", "clean", str(repo), "parser")
+    out = run_cli("build", "clean", str(repo), "parser")
     assert out.returncode == 1 and out.stdout == ""
     assert "2026-12-01-parser" in out.stderr
     assert "2026-12-12-json-parser" in out.stderr
@@ -238,7 +239,7 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     assert (notes / "2026-12-12-json-parser/progress.md").is_file()
     assert (notes / "heartbeat").is_file()
 
-    out = run_cli("run", "clean", str(repo), "2026-12-01-parser")
+    out = run_cli("build", "clean", str(repo), "2026-12-01-parser")
     assert out.returncode == 0, out.stderr
     assert not (notes / "2026-12-01-parser").exists()
     assert (notes / "2026-12-12-json-parser/progress.md").is_file()
@@ -246,7 +247,7 @@ def test_R8_11_run_clean_cleans_only_the_run_it_names(tmp_path: Path, git_env: N
     assert (notes / "agents/a1").is_file()
 
 
-def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):
+def test_R41_build_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None):
     """A path it can't remove is named with how to proceed, the others go,
     and the ledger stays so the rerun finds the run."""
     repo, tree = build_in_a_worktree(tmp_path)
@@ -257,17 +258,17 @@ def test_R8_11_run_clean_names_what_it_cant_remove(tmp_path: Path, git_env: None
     (notes / "agents").symlink_to(elsewhere, target_is_directory=True)
     scratch, _, _ = add_check_trees(tree)
 
-    out = run_cli("run", "clean", str(repo), "parser")
+    out = run_cli("build", "clean", str(repo), "parser")
     assert out.returncode == 1
     assert "Traceback" not in out.stderr
     assert f"can't remove {tree.resolve()}/.claude/alpha/notes/agents:" in out.stderr
-    assert "rerun `alpha run clean" in out.stderr
+    assert "rerun `alpha build clean" in out.stderr
     assert (elsewhere / "keep.txt").read_text() == "not the run's\n"
     assert not scratch.exists() and not (notes / "heartbeat").exists()
     assert (notes / "2026-12-09-parser/progress.md").is_file()
 
 
-def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
+def test_R41_build_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     tmp_path: Path, git_env: None
 ):
     """git drops the tree's registration even when its files won't go, so
@@ -279,7 +280,7 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     (stuck / "file").write_text("x\n")
     stuck.chmod(0o500)
     try:
-        out = run_cli("run", "clean", str(repo), "parser")
+        out = run_cli("build", "clean", str(repo), "parser")
     finally:
         stuck.chmod(0o700)
     assert out.returncode == 1
@@ -290,14 +291,14 @@ def test_R8_11_run_clean_keeps_the_scratch_of_a_check_tree_it_cant_remove(
     assert "Permission denied" in out.stderr
     assert (
         f"fix that and delete {inside[0]} by hand, then rerun "
-        f"`alpha run clean {repo} parser`" in out.stderr
+        f"`alpha build clean {repo} parser`" in out.stderr
     )
     assert "git worktree remove" not in out.stderr  # git no longer knows the tree
     assert (stuck / "file").is_file() and scratch.is_dir()
     assert (tree / ".claude/alpha/notes/2026-12-09-parser/progress.md").is_file()
 
 
-def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
+def test_R41_build_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None):
     """A running build frees its check trees and scratch; its ledger, reports,
     heartbeat and agent records stay, and every retry a stuck tree names keeps
     them too."""
@@ -320,14 +321,14 @@ def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None)
     scratch.mkdir(parents=True)
     git(tree, "worktree", "add", "-q", "--detach", str(review))
 
-    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    out = run_cli("build", "clean", str(repo), "parser", "--scratch")
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines() == [str(review), str(scratch)]
     assert f"worktree {review}" not in git(repo, "worktree", "list", "--porcelain")
     assert not scratch.exists()
     assert all(path.is_file() for path in kept)
 
-    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    out = run_cli("build", "clean", str(repo), "parser", "--scratch")
     assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
 
     git(tree, "worktree", "add", "-q", "--detach", str(review))
@@ -336,32 +337,32 @@ def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None)
     (stuck / "file").write_text("x\n")
     stuck.chmod(0o500)
     try:
-        out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+        out = run_cli("build", "clean", str(repo), "parser", "--scratch")
         assert out.returncode == 1
         assert (
             f"fix that and delete {review} by hand, then rerun "
-            f"`alpha run clean {repo} parser --scratch`" in out.stderr
+            f"`alpha build clean {repo} parser --scratch`" in out.stderr
         )
-        out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+        out = run_cli("build", "clean", str(repo), "parser", "--scratch")
         assert out.returncode == 1
         assert (
             f"can't remove {scratch}: " in out.stderr
-            and f"rerun `alpha run clean {repo} parser --scratch`" in out.stderr
+            and f"rerun `alpha build clean {repo} parser --scratch`" in out.stderr
         )
         assert all(path.is_file() for path in kept)
     finally:
         stuck.chmod(0o700)
-    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    out = run_cli("build", "clean", str(repo), "parser", "--scratch")
     assert out.returncode == 0, out.stderr
     assert not scratch.exists()
 
     git(tree, "worktree", "add", "-q", "--detach", str(review))
     (review / ".git").write_text("gitdir: /nowhere\n")  # fails git's validation
-    out = run_cli("run", "clean", str(repo), "parser", "--scratch")
+    out = run_cli("build", "clean", str(repo), "parser", "--scratch")
     assert out.returncode == 1
     assert (
         f"run `git worktree remove --force --force {review}`, then rerun "
-        f"`alpha run clean {repo} parser --scratch`" in out.stderr
+        f"`alpha build clean {repo} parser --scratch`" in out.stderr
     )
     assert f"worktree {review}" in git(repo, "worktree", "list", "--porcelain")
     assert all(path.is_file() for path in kept)
@@ -369,14 +370,14 @@ def test_R8_11_run_clean_scratch_keeps_the_record(tmp_path: Path, git_env: None)
 
 def record(target: Path, slug: str, stdin: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SHIM), "run", "record", str(target), slug],
+        [sys.executable, str(SHIM), "build", "record", str(target), slug],
         input=stdin,
         capture_output=True,
         text=True,
     )
 
 
-def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None):
+def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None):
     repo, tree = build_in_a_worktree(tmp_path)
     notes = tree / ".claude/alpha/notes"
     (notes / "2026-12-09-parser").rename(notes / "2026-12-13-parser")
@@ -406,14 +407,22 @@ def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     assert abs(heartbeat.stat().st_mtime - time.time()) < 60
 
     before = ledger.read_text()
-    for stdin in ("Did stuff\n", "", "\n\n", "Run: resumed\nRun: resumed\n"):
+    for stdin in (
+        "Did stuff\n",
+        "",
+        "\n\n",
+        "Build: resumed\nBuild: resumed\n",
+        "Run: resumed\n",
+    ):
         out = record(repo, "parser", stdin)
         assert out.returncode == 1 and out.stdout == "", (stdin, out.stdout)
         assert "Traceback" not in out.stderr
         assert ledger.read_text() == before
+    how = f"alpha build record {repo} parser <<'EOF'"
+    assert how in record(repo, "parser", "").stderr
     assert "Task <N>: Ruling [<scope> <class>]" in record(repo, "parser", "Did").stderr
 
-    out = record(repo, "lexer", "Run: resumed\n")
+    out = record(repo, "lexer", "Build: resumed\n")
     assert out.returncode == 1
     assert ".claude/alpha/notes/<slug>/progress.md" in out.stderr
     assert "# Ledger:" in out.stderr
@@ -421,14 +430,14 @@ def test_R8_11_run_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     other = notes / "2026-12-12-json-parser/progress.md"
     other.parent.mkdir()
     other.write_text("# Ledger: q")  # no final newline, as an editor may leave it
-    out = record(repo, "parser", "Run: resumed\n")
+    out = record(repo, "parser", "Build: resumed\n")
     assert out.returncode == 1 and "full folder name of the run" in out.stderr
     assert ledger.read_text() == before
     heartbeat.unlink()
-    out = record(repo, "2026-12-12-json-parser", "Run: resumed\n")
+    out = record(repo, "2026-12-12-json-parser", "Build: resumed\n")
     assert out.returncode == 0, out.stderr
     assert other.read_text() == f"# Ledger: q\n{out.stdout}"
-    assert out.stdout.endswith("Z Run: resumed\n")
+    assert out.stdout.endswith("Z Build: resumed\n")
     assert not heartbeat.exists()
 
 
@@ -444,7 +453,7 @@ def test_F15_a_principle_ruling_waits_for_the_user(tmp_path: Path, git_env: None
     ), out.stdout
 
     def user_rulings() -> list[str]:
-        out = run_cli("status", str(repo), "--run")
+        out = run_cli("status", str(repo), "--build")
         assert out.returncode == 0, out.stderr
         lines = out.stdout.splitlines()
         if "Rulings for the user: 1" not in lines:

@@ -53,7 +53,7 @@ Tell the user, briefly:
   - Claude can't finish a turn while it has added a secret, changed source without changing tests (or saying why a trivial change needs none), changed a mapped path without its docs, added a dependency without a recorded reason, or left the type check or structure check failing.
   - Before its work reaches main (a push to main or a pull request merge), each changed component's full test suite must pass, and the principles reviewer must have reviewed the branch with no open findings. It reviews there what changed since the last review, which on the full track may be a checkpoint's; Claude may accept a finding it disproves with an `Accepts:` trailer, but a finding on a risk path needs your "accept".
   - CI runs every component's checks on each push to main and each pull request (when CI was chosen); the workflow runs once the repository is on GitHub. Dependabot opens update pull requests on the chosen schedule (when chosen).
-  - Only `/alpha:uninstall` switches these hooks off; `/alpha:install` switches them back on.
+  - Only `/alpha:hooks-off` switches these hooks off; `/alpha:install` switches them back on.
   - Each session starts with a warning if the project setup is broken.
 - **Reports on request:** `/review-change` (a change) and `/audit` (the whole repo); each changes no code.
 - **Drafted recipes:** name each stack whose recipe was drafted in this interview, say it's less proven than the kit's own, and whether it was saved.

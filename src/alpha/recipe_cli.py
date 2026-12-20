@@ -184,7 +184,7 @@ def _prove_step(
     if step == "format_check":
         return (
             f"\"{command}\" fails: today's code isn't formatted. Set "
-            'commands.format_check to "" for now: the adoption plan formats each '
+            'commands.format_check to "" for now: the compliance plan formats each '
             f"component in a commit of its own and turns it back on. Then {again}",
             None,
         )

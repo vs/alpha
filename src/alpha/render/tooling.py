@@ -157,8 +157,8 @@ def _mise(
             "description": "Check the changed lines' coverage against origin/main",
             "depends": [f"coverage:diff:{d.name}" for d in diff_coverage],
         }
-    # A task otherwise installs every missing tool of the user's global config
-    # first. Bootstrap and CI install the project's tools.
+    # A task otherwise first installs the user's missing global mise tools.
+    # Bootstrap and CI install the project's tools.
     settings = {"task": {"run_auto_install": False}}
     ci_runs = "what CI runs on a pull request" if ci else "the repository checks"
     return (

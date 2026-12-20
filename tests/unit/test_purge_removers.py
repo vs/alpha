@@ -1,4 +1,5 @@
-"""purge's removers, one per kind of kept file (spec, R3.2 and R3.3)."""
+"""purge's removers, one per kind of kept file (spec, R18
+(purge-removes-alpha))."""
 
 import re
 import subprocess
@@ -46,7 +47,7 @@ def rendered(tmp_path: Path, doc: str) -> str:
     return render_docs(a, build_principles(defaults, a, "0.1.0"), 2026, TODAY)[doc]
 
 
-def test_R3_2_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
+def test_R18_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
     contributing = rendered(tmp_path, "CONTRIBUTING.md")
     assert "## Working with alpha" in contributing
     cleaned = clean_markdown(contributing, REMOVED)
@@ -55,7 +56,7 @@ def test_R3_2_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
     assert "## Checks" in cleaned
 
 
-def test_R3_2_only_alphas_lines_leave_claude_md(tmp_path: Path) -> None:
+def test_R18_only_alphas_lines_leave_claude_md(tmp_path: Path) -> None:
     mine = "- Ask Dana before touching the billing code."
     text = rendered(tmp_path, "CLAUDE.md").replace(
         "## Working rules\n\n", f"## Working rules\n\n{mine}\n"

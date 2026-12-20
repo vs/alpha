@@ -151,16 +151,16 @@ def parse(root: Path, message: str) -> dict[str, Any]:
         if not texts_ok or not isinstance(line, int) or isinstance(line, bool):
             send_back(f"findings[{i}] is incomplete.")
         changed = any(a <= line <= b for a, b in since.get(f["file"], []))
-        if brief.get("kind") == "fix-check" and f["file"] not in fresh and not changed:
+        if brief.get("kind") == "follow-up" and f["file"] not in fresh and not changed:
             files = ", ".join(sorted(fresh)) or "none"
             ranges = "; ".join(
                 f"{p}: {review.line_ranges(r)}" for p, r in since.items()
             )
             send_back(
-                f"findings[{i}] is on {f['file']}:{line}, which this fix check doesn't "
-                "review: report on its findings in checked, and raise new findings "
-                f"only on the files it reviews afresh ({files}) and the lines the "
-                f"commits since changed ({ranges or 'none'})."
+                f"findings[{i}] is on {f['file']}:{line}, which this follow-up "
+                "review doesn't cover: report on its findings in checked, and raise "
+                f"new findings only on the files it reviews afresh ({files}) and the "
+                f"lines the commits since changed ({ranges or 'none'})."
             )
         findings.append({k: f[k] for k in (*_TEXT_KEYS[:2], "line", *_TEXT_KEYS[2:])})
     checked: dict[str, str] = {}
@@ -203,10 +203,10 @@ def _part(report: dict[str, Any], brief: dict[str, Any]) -> int | None:
 
 
 def record(root: Path, report: dict[str, Any], principles: dict[str, Any]) -> None:
-    """Write the review as a note on its tree. A finding the fix check was given
-    keeps its id and gets the status reported for it; only the user accepts
-    one on a risk path. A part's report replaces that part's findings in the
-    note and leaves the other parts' as they are."""
+    """Write the review as a note on its tree. A finding the follow-up review
+    was given keeps its id and gets the status reported for it; only the user
+    accepts one on a risk path. A part's report replaces that part's findings
+    in the note and leaves the other parts' as they are."""
     brief: dict[str, Any] = report["brief"]
     part: int | None = report["part"]
     part_files = cast("dict[str, list[str]]", brief.get("part_files", {}))

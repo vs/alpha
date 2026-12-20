@@ -1,5 +1,5 @@
 """A purged project still builds and tests, on real toolchains (spec,
-R3.3): uv, pnpm and mise, with network access."""
+R18 (purge-removes-alpha)): uv, pnpm and mise, with network access."""
 
 import subprocess
 import tomllib
@@ -16,7 +16,7 @@ def mise_run(cwd: Path, task: str) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.mark.slow
-def test_R3_3_a_purged_project_builds_and_tests(tmp_path: Path, git_env: None) -> None:
+def test_R18_a_purged_project_builds_and_tests(tmp_path: Path, git_env: None) -> None:
     target = tmp_path / "app"
     place_answers(target, "web-ts-plus-python-api")
     for step in ("apply", "bootstrap", "commit"):

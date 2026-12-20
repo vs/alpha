@@ -14,7 +14,7 @@ from typing import Any, NoReturn, cast
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 import review
-import untested
+import waiver
 
 TIMEOUT = 600
 BUDGET = 1100
@@ -476,7 +476,7 @@ def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str,
     return [c for name, c in found.items() if runs_commands(c, by_comp[name])]
 
 
-def untested_blocker(root: Path, principles: dict[str, Any]) -> str | None:
+def untested_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Why this checkout's work can't reach main yet: a changed component's
     test suite hasn't passed on the files as they are now."""
     waiting: list[str] = []
@@ -848,20 +848,20 @@ def find_problems(
                 components.append(comp)
             by_comp.setdefault(key, []).append(rel)
 
-    noted = untested.notes(root)
+    waived = waiver.waivers(root)
     for comp in components:
         name = str(comp.get("name"))
         if not _common.principle_applies(principles, "tests-first-class", name):
             continue
         files = by_comp[name]
-        src = [f for f in files if _common.is_source(f, comp) and f not in noted]
+        src = [f for f in files if _common.is_source(f, comp) and f not in waived]
         if src and not any(_common.is_test(f, comp) for f in files):
             problems.append(
                 f"{comp.get('name')}: source changed ({', '.join(src)}) but no tests "
                 "changed. Principle tests-first-class: add or update tests. If a "
-                "file needs none (a rename, a constant, wiring), say why: python3 "
-                '.claude/alpha/hooks/untested.py "<why>" <path> ...; the '
-                "principles-reviewer checks the reason."
+                "file needs none (a rename, a constant, wiring), say why in a test "
+                'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; '
+                "the principles-reviewer checks the reason."
             )
 
     log = str(principles.get("dependency_log", DEPENDENCY_LOG))
@@ -891,7 +891,7 @@ def find_problems(
 
     docs_map: dict[str, Any] = principles.get("docs_map", {})
     every_doc = [str(d) for docs in docs_map.values() for d in docs]
-    no_docs = untested.notes(root, "docs")
+    no_docs = waiver.waivers(root, "docs")
     for glob, docs in docs_map.items():
         doc_list = [str(d) for d in docs]
         hit = [
@@ -909,8 +909,9 @@ def find_problems(
                 problems.append(
                     f"{rel} changed but {', '.join(doc_list)} did not. Principle "
                     "docs-with-code: update them. If the change alters no documented "
-                    "behavior, say why: python3 .claude/alpha/hooks/untested.py --docs "
-                    '"<why>" <path> ...; the principles-reviewer checks the reason.'
+                    "behavior, say why in a doc waiver: python3 "
+                    '.claude/alpha/hooks/waiver.py --docs "<why>" <path> ...; the '
+                    "principles-reviewer checks the reason."
                 )
 
     if not run_commands:
@@ -1024,7 +1025,7 @@ def subagent_stop(
         flag(
             "alpha: the run's orchestrator still fails its checks after 3 "
             "attempts, so it stopped. Nothing checks this worktree at Stop while "
-            "the run's heartbeat is there, and before main the merge guard asks "
+            "the run's heartbeat is there, and before main the merge gate asks "
             "only for a review and a test pass, so fix them in this worktree "
             f"before the run ends:\n{listing}"
             if orchestrator
@@ -1056,7 +1057,7 @@ def main() -> None:
         slug = "unknown" if ledger is None else ledger.parent.name
         flag(
             f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
-            "agents check their own work there. Read it with alpha status --run "
+            "agents check their own work there. Read it with alpha status --build "
             "or git -C, not cd."
         )
     base = session_base(root, session)

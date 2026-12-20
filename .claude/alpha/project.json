@@ -392,8 +392,7 @@
       {
         "paths": [
           "src/alpha/cli.py",
-          "bin/alpha",
-          "skills/*/SKILL.md"
+          "bin/alpha"
         ],
         "docs": [
           "docs/specification.md"

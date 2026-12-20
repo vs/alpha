@@ -85,7 +85,7 @@ alpha's docs (the specification, the principles, the dependency log) live in `do
 
 | When these change | Update |
 |---|---|
-| `src/alpha/cli.py`, `bin/alpha`, `skills/*/SKILL.md` | `docs/specification.md` |
+| `src/alpha/cli.py`, `bin/alpha` | `docs/specification.md` |
 
 The Stop hook blocks a change to these paths that leaves the docs untouched.
 
@@ -157,8 +157,8 @@ A check skipped or loosened in one place, or a baseline loosened, needs a row he
 
 | Path | Check | Reason |
 |---|---|---|
-| `src/alpha/cli.py` | ruff PLC0415 (import outside the top level) | `registry outdated` imports `alpha.github` only when it runs: its urllib, ssl and http.client imports cost about 14 ms, and every other command would pay it against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_startup_budget_bin_alpha_help_under_200_ms` holds. |
-| `src/alpha/status.py` | ruff PLC0415 (import outside the top level) | `status` imports `alpha.answers` only to name an adopted repo's next step: with its recipes, core areas and CI rendering it costs about 30 ms, which `alpha session-start` would pay before every session against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_startup_budget_session_start_under_200_ms` holds. |
+| `src/alpha/cli.py` | ruff PLC0415 (import outside the top level) | `registry outdated` imports `alpha.github` only when it runs: its urllib, ssl and http.client imports cost about 14 ms, and every other command would pay it against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_R50_startup_budget_bin_alpha_help_under_200_ms` holds. |
+| `src/alpha/status.py` | ruff PLC0415 (import outside the top level) | `status` imports `alpha.answers` only to name an adopted repo's next step: with its recipes, core areas and CI rendering it costs about 30 ms, which `alpha session-start` would pay before every session against the 200 ms startup budget `tests/end-to-end/test_cli.py::test_R50_startup_budget_session_start_under_200_ms` holds. |
 | `project-files/hooks/*.py` | ruff PLC0415 (import outside the top level) | The hooks run on whatever `python3` a project's machine has, and `tomllib` is missing before 3.11: each hook imports it inside the function that reads TOML, which runs only after the version check (`_common.python_problem`) has told the user how to install a newer Python, instead of crashing at import. |
 | `project-files/hooks/_common.py` | ruff UP036 (version block outdated for the target) | `python_problem` checks `sys.version_info >= (3, 11)` because the hooks run on whatever `python3` a project's machine has, which may be older than the 3.11 `pyproject.toml` requires; ruff judges it by that minimum and calls the check dead. |
 | `defaults/defaults.toml` | `drift/dead-citation` | The design-language principle cites `docs/alpha/design-language.md`, the page alpha writes in a project that settles its design language, not a file of this repo. |

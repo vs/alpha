@@ -28,7 +28,7 @@ def test_adopted_needs_its_own_name():
         load(adopted(), name="python")
 
 
-def test_R17_2_a_recipe_may_name_one_run_command():
+def test_R49_a_recipe_may_name_one_run_command():
     assert load(shell_recipe(), "sh").commands["run"] == ""
     raw = copy.deepcopy(shell_recipe())
     raw["commands"]["run"] = "sh bin/serve.sh"
@@ -51,7 +51,7 @@ def test_adopted_bootstrap_must_be_empty():
     raw = {**shell_recipe(), "adopted": True, "bootstrap": ["pip install x"]}
     with pytest.raises(AnswersError, match="doesn't install tools") as e:
         load(raw, "sh")
-    assert "step of the adoption plan" in str(e.value)
+    assert "step of the compliance plan" in str(e.value)
 
 
 def test_adopted_test_may_be_empty():
