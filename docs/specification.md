@@ -262,7 +262,7 @@ The first line is `# Ledger: <plan path>`; every later one is written by `alpha 
 
 ## Requirements
 
-What a user of alpha observes beyond the rules and tables. A Test cell names the files under `tests/` holding the requirement's tests, each named `test_R<n>_…`; `planned: stage <n>` marks behavior the overhaul builds in that stage; `Checked by: review` a requirement no program can test.
+What a user of alpha observes beyond the rules and tables. A Test cell names the files under `tests/` holding the requirement's tests, each named for it in its language: `test_R<n>_…` in Python, `test_r<n>_…` in Rust, a TypeScript test title that starts with `R<n>` and a space (planned: stage 3 for Rust and TypeScript); `planned: stage <n>` marks behavior the overhaul builds in that stage; `Checked by: review` a requirement no program can test.
 
 ### Install and adoption
 
