@@ -21,8 +21,8 @@ from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.generate import load_project_principles
 from alpha.gitops import commit
-from alpha.project_json import PROJECT_JSON
 from alpha.recipes import record_proof
+from alpha.records import PROJECT_JSON
 
 GenerateScenario = Callable[[Path, str], list[str]]
 

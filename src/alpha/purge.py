@@ -41,7 +41,7 @@ from alpha.hooks_wiring import (
 )
 from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
-from alpha.project_json import read_project_json
+from alpha.records import PROJECT_JSON, read_record
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
@@ -414,7 +414,7 @@ def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
 
 
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
-    top = read_project_json(target)
+    top = read_record(target, PROJECT_JSON)
     if top is None or "installed" not in top:
         raise GenerateError(
             f"alpha isn't installed in {target}, so there is nothing to purge."

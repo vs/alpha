@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
-from alpha.project_json import PROJECT_JSON, read_project_json
+from alpha.records import PROJECT_JSON, read_record
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
@@ -123,7 +123,7 @@ def update_branch_plan(
 
 def update_branch(target: Path) -> str:
     """update_branch_plan's answer for `target`'s answers and git state."""
-    answers = read_project_json(target) or {}
+    answers = read_record(target, PROJECT_JSON) or {}
     prefs: object = answers.get("git")
     branching = (
         cast(dict[str, object], prefs).get("branching")

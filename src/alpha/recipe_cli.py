@@ -10,7 +10,6 @@ from alpha import toml_write
 from alpha.answers import AnswersError, drafted_recipes
 from alpha.baseline import Baseline, findings
 from alpha.defaults import USER_RECIPES, DefaultsError, Source
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,
@@ -21,6 +20,7 @@ from alpha.recipes import (
     record_proof,
     render_template,
 )
+from alpha.records import PROJECT_JSON, read_record
 from alpha.shell import Ran, git, run_command
 
 _TAIL_LINES = 40
@@ -46,7 +46,7 @@ def list_recipes() -> list[str]:
 
 
 def _drafted(target: Path) -> dict[str, Any]:
-    data = read_project_json(target)
+    data = read_record(target, PROJECT_JSON)
     if data is None:
         raise AnswersError(
             f"{target / PROJECT_JSON} not found. Run the interview there first, "
@@ -144,7 +144,7 @@ def _baseline_problem(
 
 def _users(target: Path, stack: str) -> list[str]:
     """The folders of the components project.json gives the stack."""
-    comps: object = (read_project_json(target) or {}).get("components")
+    comps: object = (read_record(target, PROJECT_JSON) or {}).get("components")
     paths: list[str] = []
     for entry in cast(list[object], comps) if isinstance(comps, list) else []:
         if not isinstance(entry, dict):
@@ -370,7 +370,7 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             f"recipes.{stack}: the kit already has a {stack} recipe. Keep using it, "
             "or change the kit's recipe by hand."
         )
-    answers = read_project_json(target) or {}
+    answers = read_record(target, PROJECT_JSON) or {}
     slug = str(answers.get("identity", {}).get("slug") or target.name)
     templates: dict[str, str] = dict(data["templates"])
     fields = {k: v for k, v in data.items() if k not in ("templates", "proven")}

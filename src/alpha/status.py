@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.project_json import PROJECT_JSON, read_project_json
+from alpha.records import PROJECT_JSON, read_record
 from alpha.shell import git_output
 from alpha.validate import AnswersError
 
@@ -126,7 +126,7 @@ def status(target: Path) -> Status:
     if not target.is_dir():
         return Status("missing", f"{target} isn't a folder; create it first")
     try:
-        answers = read_project_json(target)
+        answers = read_record(target, PROJECT_JSON)
     except AnswersError:
         answers = None  # routes like a folder without one; install says why
     if answers is not None and "installed" in answers:
@@ -264,7 +264,7 @@ def session_start_output(target: Path) -> dict[str, Any] | None:
     """The plugin's SessionStart hook output for a project behind or ahead of
     the installed plugin; None when there is nothing to say."""
     try:
-        answers = read_project_json(target)
+        answers = read_record(target, PROJECT_JSON)
     except AnswersError:
         return None
     if answers is None or "installed" not in answers or hooks_off(target, answers):

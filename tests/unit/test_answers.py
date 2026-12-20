@@ -16,9 +16,9 @@ from alpha.answers import (
     load_answers,
     parse_answers,
     write_answers,
-    write_json,
 )
 from alpha.areas import AREAS, INSTALL_AREAS, PRODUCT_AREAS
+from alpha.records import write_json
 from alpha.validate import fail
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"

@@ -1,7 +1,5 @@
 import json
-import os
 import re
-import tempfile
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -29,7 +27,6 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,
@@ -38,6 +35,7 @@ from alpha.recipes import (
     recipe_from_data,
     recipe_hash,
 )
+from alpha.records import PROJECT_JSON, read_record, write_json
 from alpha.render.ci import REPO_JOB
 from alpha.validate import (
     NAME,
@@ -1380,7 +1378,7 @@ def write_answers(target: Path, text: str) -> Path:
                 f"Remove it; allowed keys are "
                 f"{', '.join(sorted(_TOP_KEYS - {'installed'}))}",
             )
-    data = read_project_json(target) or {}
+    data = read_record(target, PROJECT_JSON) or {}
     fields = cast(dict[str, Any], update)
     if "adoption" in fields:
         _keep_step_records(data.get("adoption"), fields["adoption"])
@@ -1439,28 +1437,3 @@ def _keep_step_records(saved: object, update: object) -> None:
                     "Keep it as saved, and run alpha adopt start, done or drop "
                     "for the step",
                 )
-
-
-def write_json(path: Path, data: Mapping[str, Any]) -> None:
-    """Replace `path` with `data` in one step: an interrupted write leaves the
-    old file as it was."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        # mkstemp makes the file owner-only; keep the mode the file had, or the
-        # one any other new file would get.
-        os.chmod(tmp, _mode_for(path))
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def _mode_for(path: Path) -> int:
-    if path.exists():
-        return path.stat().st_mode & 0o777
-    umask = os.umask(0)
-    os.umask(umask)
-    return 0o666 & ~umask

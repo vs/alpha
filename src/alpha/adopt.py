@@ -21,8 +21,8 @@ from alpha.answers import (
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import RecipeBook, matches
+from alpha.records import PROJECT_JSON, read_record
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
 from alpha.status import ADOPT_BRANCH, alphas_hooks_path
@@ -43,7 +43,7 @@ def _out(target: Path, *args: str) -> str | None:
 
 
 def _refuse_alpha(target: Path) -> None:
-    top = read_project_json(target)
+    top = read_record(target, PROJECT_JSON)
     if top is None:
         return
     if "installed" in top:
@@ -168,7 +168,7 @@ def _components(files: list[str], book: RecipeBook) -> list[dict[str, Any]]:
 
 def _saved_not_code(target: Path) -> list[str]:
     """The `<folder>/**` globs of the not-code folders an interview saved."""
-    top = read_project_json(target) or {}
+    top = read_record(target, PROJECT_JSON) or {}
     folders = strings(top, "not_code", "") if "not_code" in top else ()
     return [f"{folder}/**" for folder in folders]
 
@@ -199,7 +199,7 @@ def survey(
 
 def saved_adoption(target: Path) -> dict[str, Any]:
     """The `adoption` object project.json holds now, or an empty one."""
-    adoption: object = (read_project_json(target) or {}).get("adoption", {})
+    adoption: object = (read_record(target, PROJECT_JSON) or {}).get("adoption", {})
     return cast(dict[str, Any], adoption) if isinstance(adoption, dict) else {}
 
 
@@ -588,7 +588,7 @@ def _save_step(
             entry.update(fields)
     # Not write_answers: it refuses a step's status and branch, which only
     # these commands set.
-    data = read_project_json(target) or {}
+    data = read_record(target, PROJECT_JSON) or {}
     data["adoption"] = {**saved, "steps": raw}
     save_answers(target, data)
 

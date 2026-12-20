@@ -14,13 +14,13 @@ from alpha.answers import Answers, drafted_recipes
 from alpha.baseline import BaselineError, baseline_file
 from alpha.baseline import capture as capture_baseline
 from alpha.principles import build_principles, render_principles
-from alpha.project_json import read_project_json
 from alpha.recipes import (
     RecipeBook,
     check_commands,
     render_component,
     render_workspace,
 )
+from alpha.records import PROJECT_JSON, read_record
 from alpha.registry import Registry, default_registry
 from alpha.render.ci import (
     coverage_run,
@@ -314,7 +314,7 @@ def _principles_problem(data: dict[str, Any]) -> str | None:
 
 
 def project_book(target: Path) -> RecipeBook:
-    data = read_project_json(target)
+    data = read_record(target, PROJECT_JSON)
     if data is None:
         return RecipeBook()
     raw: object = data.get("recipes", {})

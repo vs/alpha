@@ -27,7 +27,7 @@ from alpha.generate import (
 )
 from alpha.gitops import commit, update_branch
 from alpha.plan_check import PlanError, check_plan_file
-from alpha.project_json import PROJECT_JSON
+from alpha.records import PROJECT_JSON
 from alpha.run_status import RunError, clean_run, record_line, run_status
 from alpha.shell import GitError, git
 from alpha.status import print_session_start, status

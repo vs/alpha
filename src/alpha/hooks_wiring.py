@@ -16,7 +16,7 @@ from typing import Any, cast
 from alpha.generate import GenerateError, read_text
 from alpha.gitops import set_hooks_path, unset_hooks_path
 from alpha.merge import merge_settings, strip_alpha_hooks
-from alpha.project_json import read_project_json
+from alpha.records import PROJECT_JSON, read_record
 from alpha.render.claude_settings import alpha_hooks
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git_output
@@ -34,7 +34,7 @@ class HookFile:
 
 
 def _installed(target: Path, command: str) -> dict[str, Any]:
-    answers = read_project_json(target)
+    answers = read_record(target, PROJECT_JSON)
     if answers is None or "installed" not in answers:
         raise GenerateError(
             f"alpha isn't installed in {target}, so it has no hooks to switch. "

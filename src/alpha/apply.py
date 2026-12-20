@@ -24,7 +24,6 @@ from alpha.answers import (
     DocMapping,
     area_of,
     parse_answers,
-    write_json,
 )
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
@@ -48,7 +47,7 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.principles import workspace_members
-from alpha.project_json import PROJECT_JSON, read_project_json
+from alpha.records import PROJECT_JSON, read_record, write_json
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
@@ -99,7 +98,7 @@ class Plan:
 
 
 def _project_json(target: Path) -> dict[str, Any]:
-    top = read_project_json(target)
+    top = read_record(target, PROJECT_JSON)
     if top is None:
         raise GenerateError(
             f"{target} has no alpha answers ({PROJECT_JSON}). Run /alpha:install "
