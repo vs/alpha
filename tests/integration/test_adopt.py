@@ -101,6 +101,27 @@ def test_R3_adoption_installs_on_its_branch(repo: Path):
     assert "p2-lint-ml" in (repo / "docs/alpha/adoption.md").read_text()
 
 
+def test_R3_survey_and_gaps_save_to_adoption_json(repo: Path):
+    """The compliance plan is alpha's record, kept apart from the answers."""
+    adoption_answers(repo, baselines=["typos"])
+    for command in ("survey", "gaps"):
+        done = run_cli("adopt", command, str(repo), "--save")
+        assert done.returncode == 0, done.stderr
+    plan = json.loads((repo / ".claude/alpha/adoption.json").read_text())
+    assert plan["survey"]["git"]["branch"] == "main"
+    assert [s["id"] for s in plan["steps"]] == ["p2-coverage-ml", "p5-baseline-typos"]
+    answers = json.loads((repo / ".claude/alpha/project.json").read_text())
+    assert answers["adoption"] == {"git_hooks": "alpha", "baselines": ["typos"]}
+
+
+def test_a_broken_step_names_the_compliance_plan(repo: Path):
+    adoption_answers(repo, steps=[{"id": "Lint"}])
+    with pytest.raises(
+        GenerateError, match=r"^Fix \.claude/alpha/adoption\.json: adoption\.steps"
+    ):
+        _plan(repo)
+
+
 def test_existing_adopt_branch_is_refused(repo: Path):
     git(repo, "branch", "chore/adopt-alpha")
     with pytest.raises(AdoptError, match="already exists. Switch to it"):
@@ -148,8 +169,14 @@ def test_apply_refuses_a_new_projects_interview(repo: Path):
     data = adoption_answers(repo)
     del data["adoption"]
     _answers(repo, data)
+    plan = repo / ".claude/alpha/adoption.json"
+    plan.unlink()
     with pytest.raises(GenerateError, match=r"not empty.*/alpha:install adopts"):
         _plan(repo)
+    plan.write_text("{}")  # the survey saved: an adoption's interview
+    with pytest.raises(AdoptError, match="adoption.git_hooks is missing"):
+        _plan(repo)
+    plan.unlink()
     data["adoption"] = {}
     _answers(repo, data)
     with pytest.raises(AdoptError, match="adoption.git_hooks is missing"):
@@ -312,7 +339,10 @@ def test_apply_without_answers_points_to_install(tmp_path: Path, git_env: None):
         apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
 
 
-@pytest.mark.parametrize("ignored", [".claude/", ".claude/alpha/installed.json"])
+@pytest.mark.parametrize(
+    "ignored",
+    [".claude/", ".claude/alpha/installed.json", ".claude/alpha/adoption.json"],
+)
 def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path, ignored: str):
     (repo / ".gitignore").write_text(EXISTING[".gitignore"] + f"{ignored}\n")
     git(repo, "add", ".gitignore")

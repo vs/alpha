@@ -41,7 +41,13 @@ from alpha.hooks_wiring import (
 )
 from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
-from alpha.records import PROJECT_JSON, read_installed, read_record
+from alpha.records import (
+    ADOPTION_JSON,
+    PROJECT_JSON,
+    chained,
+    read_installed,
+    read_record,
+)
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
@@ -504,17 +510,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
             render_settings(principles, project_book(target))["permissions"],
         )
         if SETTINGS in preexisting:
-            perms = _without_own_rules(target, top, perms)
+            perms = _without_own_rules(target, perms)
         cleaned = clean_settings(cast(dict[str, object], settings), perms)
         if cleaned or SETTINGS in preexisting:
             edits[SETTINGS] = json.dumps(cleaned, indent=2) + "\n"
         elif SETTINGS in tracked:
             deletions.append(SETTINGS)
-    chain = _chain_edit(target, top)
+    chain = _chain_edit(target)
     if chain is not None:
         edits[chain[0]] = chain[1]
     calls = (
-        unmarked_calls(hook_files(target)) if _chained(top) and chain is None else []
+        unmarked_calls(hook_files(target)) if chained(target) and chain is None else []
     )
     edits = {
         rel: new
@@ -548,17 +554,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     )
 
 
-def _chained(top: dict[str, Any]) -> bool:
-    adoption: object = top.get("adoption")
-    return (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
-
-
-def _chain_edit(target: Path, top: dict[str, Any]) -> tuple[str, str] | None:
+def _chain_edit(target: Path) -> tuple[str, str] | None:
     """The hook manager's file that holds alpha's marked call, without it."""
-    if not _chained(top):
+    if not chained(target):
         return None
     for hook in hook_files(target):
         lines = (read_text(hook.path) or "").splitlines(keepends=True)
@@ -589,12 +587,12 @@ def _dangling_depends(text: str, gone: list[str]) -> list[str]:
 
 
 def _without_own_rules(
-    target: Path, top: dict[str, Any], perms: dict[str, list[str]]
+    target: Path, perms: dict[str, list[str]]
 ) -> dict[str, list[str]]:
     """alpha's permission rules less the ones the repo's own settings.json had
     when the adoption surveyed it."""
-    adoption = cast(dict[str, Any], top.get("adoption", {}))
-    survey = cast(dict[str, Any], adoption.get("survey", {}))
+    plan = read_record(target, ADOPTION_JSON) or {}
+    survey = cast(dict[str, Any], plan.get("survey", {}))
     head = cast(dict[str, Any], survey.get("git", {})).get("head")
     if not isinstance(head, str):
         return perms

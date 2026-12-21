@@ -10,7 +10,7 @@ Keep a project alpha installed current. With no request, bring alpha's files to 
 
 Request: `$ARGUMENTS`
 
-Save answers only with `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '<object>'`: one line, the JSON typed straight into the command, never a heredoc or a python3 script (Claude Code would ask on every save). Each top-level key sent replaces that key in project.json.
+Save answers only with `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '<object>'`: one line, the JSON typed straight into the command, never a heredoc or a python3 script (Claude Code would ask on every save). Each top-level key sent replaces that key in project.json, except that `adoption`'s `survey` and `steps` each replace theirs in adoption.json.
 
 Ask one question at a time, as the `alpha:grilling` skill's "Rounds" says: a choice, a yes or no or a confirmation in the `AskUserQuestion` dialog when that tool is in your tool list, a draft for the user to edit in plain text.
 
@@ -37,7 +37,7 @@ Each `update <target> --dry-run` in this skill lists the changes, prints that th
 
 - It refuses because an update is waiting for its commit: that update is applied already. Merge its proposals as step 6 says, commit as step 8 says, then go on where you were. Its files committed by hand still need step 8's commit, which records the render the next update merges against.
 - "Revisit the `<area>` area: …": read that area's guide for this change, then rerun. If the same message comes back twice, show it to the user and ask what to change instead of revisiting the area again.
-- "Fix .claude/alpha/project.json: …": fix it with one one-line `answers write` call (ask the user when the fix needs a decision; an area left `in_progress` is finished from its guide first), then rerun.
+- "Fix .claude/alpha/project.json: …" or "Fix .claude/alpha/adoption.json: …": fix it with one one-line `answers write` call (ask the user when the fix needs a decision; an area left `in_progress` is finished from its guide first), then rerun.
 - Any other refusal (such as files to commit first): show it to the user and do what it says, then rerun.
 
 ## 2. Route the request

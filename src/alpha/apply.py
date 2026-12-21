@@ -24,6 +24,7 @@ from alpha.answers import (
     DocMapping,
     area_of,
     parse_answers,
+    record_of,
 )
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
@@ -48,6 +49,7 @@ from alpha.gitops import (
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.principles import workspace_members
 from alpha.records import (
+    ADOPTION_JSON,
     PROJECT_JSON,
     Installed,
     read_installed,
@@ -114,10 +116,11 @@ def _project_json(target: Path) -> dict[str, Any]:
     return top
 
 
-def _mode(top: Mapping[str, Any], installed: Installed | None) -> str:
+def _mode(target: Path, top: Mapping[str, Any], installed: Installed | None) -> str:
     if installed is not None:
         return "update"
-    return "adopt" if "adoption" in top else "new"
+    adopting = "adoption" in top or (target / ADOPTION_JSON).is_file()
+    return "adopt" if adopting else "new"
 
 
 def _extra_files(target: Path, license_file: str | None) -> list[str]:
@@ -524,7 +527,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         )
     top = _project_json(target)
     installed = read_installed(target)
-    mode = _mode(top, installed)
+    mode = _mode(target, top, installed)
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run this again"))
     prior = installed or Installed(VERSION, today, (), ())
@@ -537,7 +540,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     except AnswersError as e:
         area = area_of(e.where)
         raise GenerateError(
-            f"Revisit the {area} area: {e}" if area else f"Fix {PROJECT_JSON}: {e}"
+            f"Revisit the {area} area: {e}"
+            if area
+            else f"Fix {record_of(e.where)}: {e}"
         ) from None
     if mode == "new":
         license_file = a.identity.license_file if a.identity else None

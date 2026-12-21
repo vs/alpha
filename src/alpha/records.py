@@ -14,9 +14,11 @@ from alpha.validate import AnswersError, string, strings
 
 PROJECT_JSON = ".claude/alpha/project.json"
 INSTALLED_JSON = ".claude/alpha/installed.json"
+ADOPTION_JSON = ".claude/alpha/adoption.json"
 _READ_AS = {
     PROJECT_JSON: "the interview answers",
     INSTALLED_JSON: "alpha's install record",
+    ADOPTION_JSON: "the compliance plan",
 }
 
 
@@ -73,6 +75,16 @@ def read_installed(target: Path) -> Installed | None:
         )
     except (AnswersError, ValueError) as e:  # ValueError: `on` isn't a date
         raise _unreadable(target, INSTALLED_JSON, e) from None
+
+
+def chained(target: Path) -> bool:
+    """Whether the repo's own hook manager runs git's hooks and calls alpha's
+    commit-msg check, as the adoption's `git_hooks` answer says."""
+    adoption: object = (read_record(target, PROJECT_JSON) or {}).get("adoption")
+    return (
+        isinstance(adoption, dict)
+        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
+    )
 
 
 def write_installed(target: Path, record: Installed) -> None:

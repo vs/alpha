@@ -35,7 +35,13 @@ from alpha.recipes import (
     recipe_from_data,
     recipe_hash,
 )
-from alpha.records import PROJECT_JSON, read_installed, read_record, write_json
+from alpha.records import (
+    ADOPTION_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+    write_json,
+)
 from alpha.render.ci import REPO_JOB
 from alpha.validate import (
     NAME,
@@ -882,7 +888,8 @@ def _known_keys(keys: Iterable[str]) -> None:
             )
 
 
-_ADOPTION_KEYS = ("baselines", "survey", "git_hooks", "steps")
+_ADOPTION_KEYS = ("baselines", "git_hooks")
+_PLAN_KEYS = ("survey", "steps")
 GIT_HOOKS = ("alpha", "chain")
 
 
@@ -937,11 +944,9 @@ def _baseline_id(
     return check
 
 
-def _hook_files(raw: object) -> tuple[str, ...]:
-    survey: object = obj(raw, "adoption").get("survey", {})
-    git: object = (
-        cast(dict[str, Any], survey).get("git", {}) if isinstance(survey, dict) else {}
-    )
+def _hook_files(plan: Mapping[str, Any]) -> tuple[str, ...]:
+    survey = obj(plan.get("survey", {}), "adoption.survey")
+    git: object = survey.get("git", {})
     found: object = (
         cast(dict[str, Any], git).get("hook_managers", [])
         if isinstance(git, dict)
@@ -967,7 +972,6 @@ def _adoption(
                 "unknown key",
                 f"Remove it; allowed keys are {', '.join(_ADOPTION_KEYS)}",
             )
-    obj(d.get("survey", {}), "adoption.survey")  # alpha adopt survey writes it
     checks = as_list(d.get("baselines", []), "adoption.baselines")
     out: list[str] = []
     for i, check in enumerate(checks):
@@ -1025,11 +1029,10 @@ def _condition(
 
 
 def _steps(
-    raw: object, comps: tuple[Component, ...] | None, book: RecipeBook
+    plan: Mapping[str, Any], comps: tuple[Component, ...] | None, book: RecipeBook
 ) -> tuple[Step, ...]:
-    d = obj(raw, "adoption")
     steps: list[Step] = []
-    for i, entry in enumerate(as_list(d.get("steps", []), "adoption.steps")):
+    for i, entry in enumerate(as_list(plan.get("steps", []), "adoption.steps")):
         where = f"adoption.steps[{i}]"
         e = obj(entry, where)
         for key in e:
@@ -1307,7 +1310,7 @@ def parse_answers(
         if active("performance")
         else None
     )
-    baselines = _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted))
+    plan = read_record(base, ADOPTION_JSON) or {}
     return Answers(
         1,
         areas,
@@ -1333,10 +1336,10 @@ def parse_answers(
         performance,
         overrides,
         drafted,
-        baselines,
+        _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
         _git_hooks(top.get("adoption", {})),
-        _hook_files(top.get("adoption", {})),
-        _steps(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
+        _hook_files(plan),
+        _steps(plan, comps_or_none, RecipeBook(drafted)),
         boolean(top, "workspace", "") if "workspace" in top else None,
         requirements,
         auth,
@@ -1345,6 +1348,8 @@ def parse_answers(
 
 
 def write_answers(target: Path, text: str) -> Path:
+    """Save the JSON object `text`: each key replaces that key in project.json,
+    but `adoption`'s survey and steps each replace theirs in adoption.json."""
     try:
         update: object = json.loads(text)
     except json.JSONDecodeError as e:
@@ -1362,16 +1367,34 @@ def write_answers(target: Path, text: str) -> Path:
         )
     fields = cast(dict[str, Any], update)
     _known_keys(fields)
+    sent: object = fields.get("adoption")
+    if isinstance(sent, dict):
+        adoption = cast(dict[str, Any], sent)
+        saved = read_record(target, ADOPTION_JSON) or {}
+        _keep_step_records(saved, adoption)
+        plan = {key: adoption.pop(key) for key in _PLAN_KEYS if key in adoption}
+        if plan:
+            save_adoption(target, {**saved, **plan})
+        if not adoption:
+            del fields["adoption"]
     data = read_record(target, PROJECT_JSON) or {}
-    if "adoption" in fields:
-        _keep_step_records(data.get("adoption"), fields["adoption"])
     data.update(fields)
-    return save_answers(target, data)
+    return _save(target / PROJECT_JSON, data)
 
 
-def save_answers(target: Path, data: Mapping[str, Any]) -> Path:
-    """Replace `target`'s project.json with `data`, or stop saying why not."""
-    path = target / PROJECT_JSON
+def save_adoption(target: Path, data: Mapping[str, Any]) -> Path:
+    """Replace `target`'s compliance plan, its survey and steps, with `data`."""
+    return _save(target / ADOPTION_JSON, data)
+
+
+def record_of(where: str) -> str:
+    """The file that holds what an answers error at `where` names."""
+    planned = where.startswith(tuple(f"adoption.{key}" for key in _PLAN_KEYS))
+    return ADOPTION_JSON if planned else PROJECT_JSON
+
+
+def _save(path: Path, data: Mapping[str, Any]) -> Path:
+    """Replace the record at `path` with `data`, or stop saying why not."""
     try:
         write_json(path, data)
     except OSError as e:

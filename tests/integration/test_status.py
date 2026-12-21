@@ -121,6 +121,17 @@ def test_R2_installed_json_marks_a_project_installed(tmp_path: Path, git_env: No
     assert name(project) == "interview"
 
 
+def test_R2_a_saved_survey_is_an_interview(tmp_path: Path, git_env: None):
+    """An adoption's interview starts by saving the survey, before any
+    answer: /alpha:install must resume it, not adopt the repo afresh."""
+    repo = existing_repo(tmp_path / "repo")
+    done = run_cli("adopt", "survey", str(repo), "--save")
+    assert done.returncode == 0, done.stderr
+    assert (repo / ".claude/alpha/adoption.json").is_file()
+    assert not (repo / ".claude/alpha/project.json").exists()
+    assert name(repo) == "interview"
+
+
 def test_R4_an_adopted_repo_names_its_next_step(tmp_path: Path, git_env: None):
     repo = existing_repo(tmp_path / "repo")
     installed_with(repo, [compliance_step("p2-lint-ml", "P2")])

@@ -387,15 +387,18 @@ def existing_repo(target: Path, files: dict[str, str] | None = None) -> Path:
 
 def adoption_answers(target: Path, **adoption: Any) -> dict[str, Any]:
     """The ML scenario's answers, fitted to `existing_repo`: its one component
-    runs an adopted recipe, and the repo's LICENSE is kept."""
+    runs an adopted recipe, and the repo's LICENSE is kept. `survey` and
+    `steps` go to the compliance plan, the rest of `adoption` to the answers."""
     data: dict[str, Any] = json.loads((SCENARIOS / "python-ml-single.json").read_text())
     data["components"][0]["stack"] = "ml-python"
     data["identity"]["license_file"] = "LICENSE"
     data["recipes"] = {"ml-python": {"adopted": True, "extends": "python"}}
+    plan = {key: adoption.pop(key) for key in ("survey", "steps") if key in adoption}
     data["adoption"] = {"git_hooks": "alpha", **adoption}
-    path = target / ".claude" / "alpha" / "project.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2))
+    folder = target / ".claude" / "alpha"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "project.json").write_text(json.dumps(data, indent=2))
+    (folder / "adoption.json").write_text(json.dumps(plan, indent=2))
     prove(target)
     return data
 

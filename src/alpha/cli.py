@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     asurvey = adsub.add_parser("survey", help="what the repo already has, as JSON")
     asurvey.add_argument("target", type=Path, help="the repository's root")
     asurvey.add_argument(
-        "--save", action="store_true", help="also store it as adoption.survey"
+        "--save", action="store_true", help="also store it in adoption.json"
     )
     agaps = adsub.add_parser("gaps", help="the compliance steps the answers call for")
     agaps.add_argument("target", type=Path, help="the repository's root")
@@ -420,9 +420,7 @@ def _adopt_gaps(target: Path, save: bool, source: defaults.Source) -> None:
         saved = adopt.saved_adoption(target)
         before = list(saved.get("steps", []))
         steps = adopt.merge_steps(before, found)
-        answers.write_answers(
-            target, json.dumps({"adoption": {**saved, "steps": steps}})
-        )
+        answers.save_adoption(target, {**saved, "steps": steps})
         print(f"Added {len(steps) - len(before)} steps to adoption.steps.")
 
 
@@ -460,8 +458,9 @@ def _adopt(args: argparse.Namespace) -> int:
             return 0
         result = adopt.survey(target, source)
         if args.save:
-            saved = {**adopt.saved_adoption(target), "survey": result}
-            answers.write_answers(target, json.dumps({"adoption": saved}))
+            answers.save_adoption(
+                target, {**adopt.saved_adoption(target), "survey": result}
+            )
     except (adopt.AdoptError, answers.AnswersError, GenerateError) as e:
         print(e, file=sys.stderr)
         return 1

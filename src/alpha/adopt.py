@@ -16,13 +16,20 @@ from alpha.answers import (
     Step,
     describe_condition,
     load_answers,
-    save_answers,
+    record_of,
+    save_adoption,
 )
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
 from alpha.recipes import RecipeBook, matches
-from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed, read_record
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+)
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
 from alpha.status import ADOPT_BRANCH, alphas_hooks_path
@@ -195,9 +202,8 @@ def survey(
 
 
 def saved_adoption(target: Path) -> dict[str, Any]:
-    """The `adoption` object project.json holds now, or an empty one."""
-    adoption: object = (read_record(target, PROJECT_JSON) or {}).get("adoption", {})
-    return cast(dict[str, Any], adoption) if isinstance(adoption, dict) else {}
+    """The compliance plan adoption.json holds now, or an empty one."""
+    return read_record(target, ADOPTION_JSON) or {}
 
 
 # --- installing alpha onto the repo ---
@@ -206,8 +212,8 @@ SETTINGS = ".claude/settings.json"
 
 
 def _uncommitted(target: Path) -> list[str]:
-    """Uncommitted changes other than the adoption's own answers."""
-    own = (PROJECT_JSON, ".claude/settings.local.json")
+    """Uncommitted changes other than the adoption's own records."""
+    own = (PROJECT_JSON, ADOPTION_JSON, ".claude/settings.local.json")
     return [
         p
         for p in status_paths(target, command="apply")
@@ -223,6 +229,7 @@ _MUST_TRACK = (
     SETTINGS,
     PROJECT_JSON,
     INSTALLED_JSON,
+    ADOPTION_JSON,
     ".claude/alpha/hooks/stop_checks.py",
     ".claude/alpha/githooks/commit-msg",
 )
@@ -557,7 +564,7 @@ def _load_steps(target: Path) -> tuple[Answers, dict[str, Any], list[dict[str, A
     try:
         a = load_answers(target / PROJECT_JSON)
     except AnswersError as e:
-        raise AdoptError(f"Fix {PROJECT_JSON}: {e}") from None
+        raise AdoptError(f"Fix {record_of(e.where)}: {e}") from None
     saved = saved_adoption(target)
     return (
         a,
@@ -586,9 +593,7 @@ def _save_step(
             entry.update(fields)
     # Not write_answers: it refuses a step's status and branch, which only
     # these commands set.
-    data = read_record(target, PROJECT_JSON) or {}
-    data["adoption"] = {**saved, "steps": raw}
-    save_answers(target, data)
+    save_adoption(target, {**saved, "steps": raw})
 
 
 def start(target: Path, sid: str) -> Step:

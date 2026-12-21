@@ -6,7 +6,14 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed, read_record
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    chained,
+    read_installed,
+    read_record,
+)
 from alpha.shell import git_output
 from alpha.validate import AnswersError
 
@@ -89,17 +96,12 @@ def alphas_hooks_path(target: Path) -> bool:
     return configured == ((target / common).resolve().parent / HOOKS_PATH).resolve()
 
 
-def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
+def hooks_off(target: Path) -> list[str]:
     """What's switched off of alpha's hooks in an installed project."""
     off: list[str] = []
     if not _hooks_wired(target):
         off.append(f"alpha's hook entries in {SETTINGS}")
-    adoption: object = answers.get("adoption")
-    chained = (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
-    if chained:
+    if chained(target):
         if (target / CHAIN_STATE).is_file():
             off.append("alpha's call from the hook manager's commit-msg hook")
     elif not alphas_hooks_path(target):
@@ -110,7 +112,7 @@ def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
 def _next_step(target: Path, answers: dict[str, Any]) -> str:
     """What /alpha:install does next in an adopted repo: the step alpha adopt
     next names, or why the plan can't be read."""
-    if "adoption" not in answers:
+    if not (target / ADOPTION_JSON).is_file():
         return ""  # a new project: there is no plan
     from alpha.answers import next_step, parse_answers  # noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)
 
@@ -132,11 +134,11 @@ def status(target: Path) -> Status:
         # Routes like a folder without them; install says why.
         answers = installed = None
     if answers is not None and installed is not None:
-        off = hooks_off(target, answers)
+        off = hooks_off(target)
         if off:
             return Status("hooks-off", "switched off: " + ", ".join(off))
         return Status("installed", _next_step(target, answers))
-    if answers is not None:
+    if answers is not None or (target / ADOPTION_JSON).is_file():
         return Status("interview", "an interview is under way; it resumes")
     entries = _entries(target)
     top = git_output(target, "rev-parse", "--show-toplevel")
@@ -262,7 +264,7 @@ def session_start_output(target: Path) -> dict[str, Any] | None:
         installed = read_installed(target)
     except AnswersError:
         return None
-    if answers is None or installed is None or hooks_off(target, answers):
+    if answers is None or installed is None or hooks_off(target):
         return None
     project = installed.kit_version
     gap = kit_gap(project, VERSION, None)

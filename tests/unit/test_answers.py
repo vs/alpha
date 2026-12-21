@@ -885,6 +885,27 @@ def test_answers_write_keeps_a_steps_status_as_saved(tmp_path: Path):
     write_answers(tmp_path, json.dumps(plan))
 
 
+def test_answers_write_keeps_the_compliance_plan_in_adoption_json(tmp_path: Path):
+    """Sending only the plan leaves the answers' part of `adoption` as saved."""
+    write_answers(tmp_path, '{"adoption": {"git_hooks": "chain", "steps": []}}')
+    write_answers(tmp_path, '{"adoption": {"survey": {"tracked": 1}}}')
+    folder = tmp_path / ".claude" / "alpha"
+    answers = json.loads((folder / "project.json").read_text())
+    assert answers == {"adoption": {"git_hooks": "chain"}}
+    plan = json.loads((folder / "adoption.json").read_text())
+    assert plan == {"steps": [], "survey": {"tracked": 1}}
+
+
+def test_a_compliance_plan_in_the_answers_is_refused(tmp_path: Path):
+    """2.x kept the plan in project.json; nothing reads it there now."""
+    d = valid()
+    d["adoption"] = {"git_hooks": "alpha", "steps": []}
+    with pytest.raises(
+        AnswersError, match=r"adoption\.steps: unknown key.*baselines, git_hooks$"
+    ):
+        check(tmp_path, d)
+
+
 def test_R35_not_code_folders_are_checked(tmp_path: Path):
     d = valid()
     assert check(tmp_path, d).not_code == ()

@@ -16,7 +16,7 @@ from typing import Any, cast
 from alpha.generate import GenerateError, read_text
 from alpha.gitops import set_hooks_path, unset_hooks_path
 from alpha.merge import merge_settings, strip_alpha_hooks
-from alpha.records import PROJECT_JSON, read_installed, read_record
+from alpha.records import PROJECT_JSON, chained, read_installed, read_record
 from alpha.render.claude_settings import alpha_hooks
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git_output
@@ -33,22 +33,12 @@ class HookFile:
     rel: str
 
 
-def _installed(target: Path, command: str) -> dict[str, Any]:
-    answers = read_record(target, PROJECT_JSON)
-    if answers is None or read_installed(target) is None:
+def _installed(target: Path, command: str) -> None:
+    if read_record(target, PROJECT_JSON) is None or read_installed(target) is None:
         raise GenerateError(
             f"alpha isn't installed in {target}, so it has no hooks to switch. "
             f'Run "alpha {command} <project>" on a folder alpha installed.'
         )
-    return answers
-
-
-def _chained(answers: dict[str, Any]) -> bool:
-    adoption: object = answers.get("adoption")
-    return (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
 
 
 def _hook_file(target: Path, path: Path) -> HookFile:
@@ -207,11 +197,11 @@ def _chain_off(target: Path) -> list[str]:
 
 def hooks_off(target: Path) -> list[str]:
     """Switch alpha's hooks off; returns what was switched off."""
-    answers = _installed(target, "hooks off")
+    _installed(target, "hooks off")
     done: list[str] = []
     if _settings_off(target):
         done.append(f"removed alpha's hook entries from {SETTINGS}")
-    if _chained(answers):
+    if chained(target):
         done += _chain_off(target)
     elif alphas_hooks_path(target):
         unset_hooks_path(target, "hooks off")
@@ -256,11 +246,11 @@ def _chain_on(target: Path) -> list[str]:
 
 def hooks_on(target: Path) -> list[str]:
     """Switch alpha's hooks back on; returns what was switched on."""
-    answers = _installed(target, "hooks on")
+    _installed(target, "hooks on")
     done: list[str] = []
     if _settings_on(target):
         done.append(f"put alpha's hook entries back into {SETTINGS}")
-    if _chained(answers):
+    if chained(target):
         done += _chain_on(target)
     elif not alphas_hooks_path(target):
         set_hooks_path(target, "hooks on")
