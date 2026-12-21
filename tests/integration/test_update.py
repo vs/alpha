@@ -1189,6 +1189,18 @@ def test_R8_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: No
     assert describe(plan(target), target) == "alpha update: nothing to change"
 
 
+def test_R12_an_added_component_with_its_manifest_is_new(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    (target / "worker").mkdir()
+    (target / "worker/pyproject.toml").write_bytes(
+        (target / "api/pyproject.toml").read_bytes()
+    )
+    commit(target, "feat(worker): Add the worker package")
+    add_worker(target)
+    assert find_base(target) is not None
+    assert plan(target).new_components == ("worker",)
+
+
 def cloned(tmp_path: Path, project: Path) -> Path:
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", str(project), str(clone))
