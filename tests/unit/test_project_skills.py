@@ -1,4 +1,11 @@
+import re
+from pathlib import Path
+
+import review
+from helpers import git
+
 from alpha.cli import PLUGIN_ROOT
+from alpha.render.docs import EXCEPTIONS_SECTION
 
 DECISION = PLUGIN_ROOT / "project-files" / "skills" / "decision" / "SKILL.md"
 
@@ -11,6 +18,27 @@ def test_decision_skill_frontmatter():
 
 def test_decision_skill_stays_short():
     assert len(DECISION.read_text().splitlines()) <= 60
+
+
+def test_decision_skill_contract(tmp_path: Path, git_env: None):
+    """The trailer the skill has Claude write is one the review reads, and the
+    table it names is the one alpha renders into CONTRIBUTING.md."""
+    text = DECISION.read_text()
+    assert f"`{EXCEPTIONS_SECTION[0]}`" in text
+    (form,) = re.findall(r"`([^`]*F-x{6} <[^`]*>)`", text)
+    trailer = re.sub(r"<[^>]*>", "Reads are bounded.", form.replace("x" * 6, "0000aa"))
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "chore: Start")
+    git(tmp_path, "switch", "-q", "-c", "fix/reads")
+    git(
+        tmp_path,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        f"fix: Bound reads\n\n{trailer}",
+    )
+    assert review.accepts_since(tmp_path, None) == [trailer]
 
 
 REVIEWER = PLUGIN_ROOT / "project-files" / "agents" / "principles-reviewer.md"

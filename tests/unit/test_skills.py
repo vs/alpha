@@ -1,7 +1,8 @@
 """The plugin's prompts: the skills, agents and area guides alpha ships.
 Only their structure is tested: frontmatter, size, that every name they use
-exists, the credits of ported prompts and the kit defaults the guides
-recommend from (spec, R43 (named-agents))."""
+exists, that a line they have Claude write parses where code reads it, the
+credits of ported prompts and the kit defaults the guides recommend from
+(spec, R40 (build-record) and R43 (named-agents))."""
 
 import re
 import tomllib
@@ -10,10 +11,11 @@ import typing
 from dataclasses import is_dataclass
 from pathlib import Path
 
+import _common
 import pytest
-from helpers import CLI, PROMPT_FILES, PROMPT_NAMES, prompt_problems
+from helpers import CLI, PROMPT_FILES, PROMPT_NAMES, git, prompt_problems
 
-from alpha import answers, areas, core_areas
+from alpha import answers, areas, core_areas, run_status
 from alpha.cli import PLUGIN_ROOT
 from alpha.recipes import RecipeBook
 
@@ -186,6 +188,25 @@ def test_prompts_write_each_kind_of_name_as_it_is_checked(kind: str):
     matching nothing."""
     text = "\n".join((PLUGIN_ROOT / path).read_text() for path in PROMPT_FILES)
     assert PROMPT_NAMES[kind].search(text), kind
+
+
+def test_R40_the_launcher_writes_the_heartbeat_its_readers_parse(
+    tmp_path: Path, git_env: None
+) -> None:
+    """The hooks and `alpha status --build` find a run's orchestrator on the
+    heartbeat line the autopilot launcher writes: a line they can't parse
+    leaves an orchestrator's API failure unmarked."""
+    launcher = _text("autopilot/SKILL.md")
+    assert f"`<worktree>/{_common.HEARTBEAT}`" in launcher
+    (line,) = re.findall(r"`([^`]*<agent id>[^`]*)`", launcher)
+    git(tmp_path, "init", "-q")
+    (tmp_path / run_status.NOTES / "parser").mkdir(parents=True)
+    (tmp_path / run_status.NOTES / "parser/progress.md").write_text(
+        "# Ledger: plan.md\n"
+    )
+    (tmp_path / _common.HEARTBEAT).write_text(line.replace("<agent id>", "a1b2"))
+    assert _common.heartbeat_orchestrator(tmp_path) == "a1b2"
+    assert run_status.find_run(tmp_path, None).orchestrator == "a1b2"
 
 
 def test_R43_read_only_agents_cannot_edit() -> None:
