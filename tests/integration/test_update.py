@@ -1072,6 +1072,15 @@ def test_R9_a_project_reached_by_another_path_keeps_its_base(
         assert kinds(plan(path)) == {}, path
 
 
+def test_R9_a_folder_name_ending_in_a_space_keeps_its_base(
+    tmp_path: Path, git_env: None
+):
+    (tmp_path / "Proj ").mkdir()
+    target = generated_repo(tmp_path / "Proj ", SCENARIO)
+    assert find_base(target) is not None
+    assert kinds(plan(target)) == {}
+
+
 def test_R9_the_base_is_the_render_alpha_last_committed(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     head = git(target, "rev-parse", "HEAD")
