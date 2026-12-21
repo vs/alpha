@@ -126,7 +126,7 @@ The first row that holds is the state.
 | `missing` | The path isn't a folder | Refuses, saying to create it |
 | `hooks-off` | Installed, wiring not in place (a fresh clone too) | Switches the hooks on, asking nothing |
 | `installed` | Installed, hooks on | Carries out the next compliance step, or points to `/alpha:update` |
-| `interview` | Answers saved, nothing installed | Resumes the interview at the first area not done |
+| `interview` | Answers or a saved survey, nothing installed | Resumes the interview at the first area not done |
 | `empty` | Nothing but `.DS_Store` and `.claude/settings.local.json` | Sets up a new project on `main` |
 | `not-a-repo` | Files but no git repository | Refuses, saying to run `git init` and commit |
 | `uncommitted` | Files but no commit, a dirty tree, or a detached HEAD | Refuses, saying to commit or switch to a branch |
