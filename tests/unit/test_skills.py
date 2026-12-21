@@ -10,7 +10,7 @@ from dataclasses import is_dataclass
 from pathlib import Path
 
 import pytest
-from helpers import CLI, PROMPT_FILES, cli_calls, prompt_problems
+from helpers import CLI, PROMPT_FILES, PROMPT_NAMES, cli_calls, prompt_problems
 
 from alpha import answers, areas, core_areas
 from alpha.cli import PLUGIN_ROOT
@@ -283,14 +283,20 @@ def test_prompts_name_only_what_exists() -> None:
         ("skills/x/SKILL.md", f"{CLI} recipe frob <target>", "alpha recipe frob"),
         ("skills/x/SKILL.md", f"{CLI} status <target> --frob", "alpha status --frob"),
         ("skills/x/SKILL.md", f"{CLI} answers check --area frob", "area frob"),
-        ("skills/x/SKILL.md", "Run alpha status here.", "alpha status outside"),
+        (
+            "skills/x/SKILL.md",
+            "Run alpha status here.",
+            f"alpha status outside the plugin root (call it {CLI} status)",
+        ),
         ("skills/x/SKILL.md", "Run ~/alpha/bin/alpha status.", "the CLI as"),
         ("skills/x/SKILL.md", "${CLAUDE_PLUGIN_ROOT}/skills/frob.md", "skills/frob.md"),
         ("project-files/agents/x.md", f"{CLI} status", "in a copied prompt"),
         ("skills/x/SKILL.md", "Then `/alpha:frob <task>`.", "/alpha:frob"),
+        ("skills/x/SKILL.md", "Then `/alpha:researcher`.", "/alpha:researcher"),
         ("skills/x/SKILL.md", "Dispatch `alpha:frob`.", "alpha:frob"),
         ("skills/x/SKILL.md", "Start a general-purpose agent.", "general-purpose"),
         ("skills/x/SKILL.md", "Run .claude/alpha/hooks/frob.py.", "hooks/frob.py"),
+        ("skills/x/SKILL.md", "Read .claude/skills/comm/ first.", "skills/comm"),
         ("skills/x/SKILL.md", "Follow it (`frob-principle`).", "frob-principle"),
         ("skills/do/SKILL.md", "| Frob | `frob.md` | Frobs. |", "playbooks/frob.md"),
     ],
@@ -299,6 +305,27 @@ def test_prompt_problems_find_each_kind_of_name(path: str, text: str, name: str)
     (problem,) = prompt_problems(Path(path), text)
     assert problem.startswith(f"{path}: ") and name in problem, problem
     assert problem.endswith("doesn't exist"), problem
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("skills/x/SKILL.md", "Run `alpha <cmd>` for each step."),
+        ("skills/x/SKILL.md", "Since `alpha 3.0` the hooks changed."),
+        ("skills/x/SKILL.md", "Read .claude/skills/commit/ first."),
+        ("skills/execute/SKILL.md", "| Reviews | `reviews.md` | The reviews. |"),
+    ],
+)
+def test_prompt_problems_pass_what_exists(path: str, text: str):
+    assert prompt_problems(Path(path), text) == []
+
+
+@pytest.mark.parametrize("kind", PROMPT_NAMES)
+def test_prompts_write_each_kind_of_name_as_it_is_checked(kind: str):
+    """A prompt that changed how it writes a name would leave its check
+    matching nothing."""
+    text = "\n".join((PLUGIN_ROOT / path).read_text() for path in PROMPT_FILES)
+    assert PROMPT_NAMES[kind].search(text), kind
 
 
 def test_R43_read_only_agents_cannot_edit() -> None:
