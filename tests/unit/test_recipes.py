@@ -121,6 +121,16 @@ def test_R47_rust_setup_fetches_only_the_hosts_crates():
     assert load_recipe("rust").commands["setup"] == "cargo fetch --target host-tuple"
 
 
+def test_R19_rust_lints_at_stop():
+    rust = load_recipe("rust")
+    assert rust.commands["lint_file"] == ""
+    assert rust.commands["typecheck"] == rust.commands["lint"]
+    comp = {"name": "cli", "path": "cli", "commands": rust.commands}
+    checks = {c.id: c for c in component_checks(comp, rust)}
+    assert checks["typecheck"].command == rust.commands["lint"]
+    assert "stop" in checks["typecheck"].runs
+
+
 def test_R47_a_dependency_tool_needs_a_why_line():
     rust = load_recipe("rust")
     assert rust.dependency_tools == {

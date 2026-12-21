@@ -158,7 +158,7 @@ A merge's outcome per file is one of `new`, `change`, `merge` (the user's edits 
 
 | Check | Runs |
 |---|---|
-| format, lint (with the complexity measures) | on each edit of the component's files; in CI |
+| format, lint (with the complexity measures) | on each edit of the component's files (Rust: at stop, as its type check); in CI |
 | type check, structure | at stop; in CI |
 | test suite | before main (remembered pass); in CI |
 | diff coverage, when the testing answers gate it | in CI on a pull request; `mise run coverage:diff` |
@@ -302,7 +302,7 @@ What a user of alpha observes beyond the rules and tables. A Test cell names the
 
 | ID | Requirement | Acceptance check | Test |
 |---|---|---|---|
-| R19 (edit-checks) | Each edit is formatted and linted, complexity measures included. | Given an edit of a source file, post-edit formats and lints it; given a new Python function of McCabe complexity 12, it blocks naming `C901`. | `integration/hooks/test_post_edit.py`, `integration/test_baseline.py`, `end-to-end/test_complexity_slow.py` |
+| R19 (edit-checks) | Each edit is formatted and linted, complexity measures included. | Given an edit of a source file, post-edit formats and lints it; given a new Python function of McCabe complexity 12, it blocks naming `C901`. | `integration/hooks/test_post_edit.py`, `integration/test_baseline.py`, `unit/test_recipes.py`, `end-to-end/test_complexity_slow.py` |
 | R20 (stop-checks) | At its stop a session's own changed files are checked: secrets, a test or doc not changed without a waiver, a dependency without a log entry, an edited migration, the type and structure checks, and the stop repository checks; never a review or a test suite. | Given changed source with no test, the stop blocks until a test changes or a waiver names the file; two sessions each check only their own files; 2,000 unreviewed lines ask for no review; a dependency folder git doesn't ignore is skipped and named once, and the repository checks wait; a secret added under `diff.noprefix` is found. | `integration/hooks/test_stop_checks.py`, `integration/hooks/test_bash_files.py`; `diff.noprefix`: planned: stage 3 |
 | R21 (command-guard) | The command guard refuses `--no-verify`, a plain force push, any rewrite of main, writes to review notes and moving them between clones, a subagent's write to Claude Code's settings, and any write by the principles reviewer; a command it can't parse is refused with what to rewrite. | Given each, the guard blocks with its reason; `git push --force-with-lease` to a feature branch passes. | `integration/hooks/test_guard_bash.py`, `integration/hooks/test_guard_paths.py` |
 | R22 (merge-gate) | A push to main or a pull request merge needs a review of the HEAD tree with no open findings and a remembered test pass, and is blocked when the gate can't tell. | Given unreviewed files, the gate blocks naming the reviewer; a clean note and a test pass let it through, and so does nothing to review; uncommitted tracked files, a PR whose branch isn't checked out here, a PR head that differs from HEAD, `gh` that can't say, or no readable principles file block it. | `integration/hooks/test_review.py`, `integration/hooks/test_worktrees.py`, `integration/hooks/test_guard_bash.py`; no principles file: planned: stage 3 |
