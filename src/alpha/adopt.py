@@ -294,22 +294,6 @@ def check_adoptable(target: Path, top: dict[str, Any]) -> None:
         )
 
 
-def new_components(target: Path, a: Answers) -> set[str]:
-    """The components alpha writes the skeleton of: on a kit or drafted recipe,
-    with none of its manifests in their folder yet. A component on an adopted
-    recipe is the repo's own code."""
-    book = a.book()
-    return {
-        c.name
-        for c in a.components
-        if not book.get(c.stack).adopted
-        and not any(
-            (target / c.path / manifest).is_file()
-            for manifest in book.get(c.stack).manifests
-        )
-    }
-
-
 def switch_branch(target: Path) -> str:
     """The branch the adoption goes on: chore/adopt-alpha from the default branch,
     or the branch the user is on."""

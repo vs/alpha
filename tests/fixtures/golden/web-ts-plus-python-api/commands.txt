@@ -66,8 +66,7 @@ stderr:
 
 ==> 06 $ alpha update <tmp>/clone --dry-run (exit 0) <==
 stdout:
-alpha update: 0 files to change
-New components: api, web. Then run: alpha bootstrap <tmp>/clone --component api --component web
+alpha update: nothing to change
 stderr:
 
 ==> 07 $ alpha session-start <tmp>/project (exit 0) <==

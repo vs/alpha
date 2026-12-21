@@ -1189,6 +1189,43 @@ def test_R8_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: No
     assert describe(plan(target), target) == "alpha update: nothing to change"
 
 
+def cloned(tmp_path: Path, project: Path) -> Path:
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(project), str(clone))
+    assert find_base(clone) is None
+    return clone
+
+
+def test_R10_fresh_clone_update_changes_nothing(tmp_path: Path, git_env: None):
+    clone = cloned(tmp_path, generated_repo(tmp_path / "project", SCENARIO))
+    p = plan(clone)
+    assert p.changes == ()
+    assert p.new_components == ()
+    done = run_cli("update", str(clone), "--dry-run")
+    assert done.stdout == "alpha update: nothing to change\n", done.stderr
+
+
+def test_R10_a_clone_names_only_the_component_it_adds(tmp_path: Path, git_env: None):
+    clone = cloned(tmp_path, generated_repo(tmp_path / "project", SCENARIO))
+    add_worker(clone)
+    assert not (clone / "worker").exists()
+    assert plan(clone).new_components == ("worker",)
+
+
+def test_R10_a_clone_keeps_an_edited_file(tmp_path: Path, git_env: None):
+    project = generated_repo(tmp_path / "project", SCENARIO)
+    claude = project / "CLAUDE.md"
+    claude.write_text(claude.read_text() + "Team rule.\n")
+    commit(project, "docs: Add a team rule")
+    clone = cloned(tmp_path, project)
+    edited = (clone / "CLAUDE.md").read_bytes()
+    assert kinds(plan(clone)) == {"CLAUDE.md": "conflict"}
+    done = run_cli("update", str(clone))
+    assert done.returncode == 0, done.stderr
+    assert (clone / "CLAUDE.md").read_bytes() == edited
+    assert (clone / PROPOSALS / "CLAUDE.md").is_file()
+
+
 OWN_PRINCIPLES = """
 [[principles]]
 id = "fixed-crate-graph"

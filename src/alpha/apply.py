@@ -186,6 +186,22 @@ def _base_components(base: Base | None) -> dict[str, dict[str, Any]]:
     }
 
 
+def _unbuilt(target: Path, a: Answers) -> set[str]:
+    """The components alpha writes the skeleton of: on a kit or drafted recipe,
+    with none of its manifests in their folder yet. A component on an adopted
+    recipe is the repo's own code."""
+    book = a.book()
+    return {
+        c.name
+        for c in a.components
+        if not book.get(c.stack).adopted
+        and not any(
+            (target / c.path / manifest).is_file()
+            for manifest in book.get(c.stack).manifests
+        )
+    }
+
+
 def _moves(
     target: Path,
     before: Mapping[str, dict[str, Any]],
@@ -609,12 +625,12 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
                 f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
                 "merges its changes into the committed files."
             )
-    new_components = tuple(
-        c.name
-        for c in a.components
-        if c.name not in before_comps
-        and (mode != "adopt" or c.name in adopt.new_components(target, a))
+    fresh = (
+        {c.name for c in a.components} - before_comps.keys()
+        if base is not None
+        else _unbuilt(target, a)
     )
+    new_components = tuple(c.name for c in a.components if c.name in fresh)
     if mode == "update":
         for c in a.components:
             if c.name in new_components and c.path != ".":
