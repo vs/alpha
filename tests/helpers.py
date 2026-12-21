@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.defaults import Source
 from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
-from alpha.recipes import record_proof
+from alpha.recipes import load_recipe, record_proof, render_template
 from alpha.records import INSTALLED_JSON, PROJECT_JSON
 
 GenerateScenario = Callable[[Path, str], list[str]]
@@ -516,6 +517,23 @@ def shell_recipe() -> dict[str, Any]:
             "tests/setup.sh": "test 1 -eq 1\n",
         },
     }
+
+
+def complex_function(name: str) -> str:
+    """A function of McCabe complexity 12, over the limit of 10 ruff's C901
+    and the kit's Python recipe set."""
+    branches = "".join(f"    if x == {n}:\n        return {n}\n" for n in range(11))
+    return f"def {name}(x: int) -> int:\n{branches}    return -1\n"
+
+
+def kit_ruff(folder: Path) -> str:
+    """`ruff check` by alpha's own ruff, configured by the pyproject.toml the
+    kit's Python recipe renders, which this writes into `folder`."""
+    config = folder / "pyproject.toml"
+    template = load_recipe("python").templates["pyproject.toml"]
+    config.write_text(render_template(template, {"name": "api", "slug": "pico"}))
+    ruff = f"{shlex.quote(sys.executable)} -m ruff check"
+    return f"{ruff} --config {shlex.quote(str(config))}"
 
 
 def prove(target: Path) -> None:

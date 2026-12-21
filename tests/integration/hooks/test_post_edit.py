@@ -3,6 +3,7 @@ import subprocess
 from typing import Any
 
 import post_edit
+from helpers import complex_function, kit_ruff
 
 from .conftest import Project
 
@@ -44,6 +45,14 @@ def test_R19_an_edit_is_formatted_and_linted(project: Project) -> None:
     assert proc.returncode == 0
     assert (project.root / "api" / "fmt.marker").read_text() == "src/app.py|"
     assert (project.root / "api" / "lint.marker").read_text() == "src/app.py|"
+
+
+def test_R19_complexity_blocks_new_code(project: Project) -> None:
+    project.write("api/src/app.py", complex_function("tangled"))
+    project.set_commands("api", lint_file=kit_ruff(project.root / "api") + " {file}")
+    proc = run(project, "api/src/app.py")
+    assert proc.returncode == 2, proc.stderr
+    assert "C901 `tangled` is too complex (12 > 10)" in proc.stderr
 
 
 def test_file_is_shell_quoted(project: Project) -> None:

@@ -59,7 +59,7 @@ def _kit(tool: str) -> Baseline:
 # notice lines.
 EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     "ruff": {
-        "pkg/bad.py": {"I001": 1, "F401": 2},
+        "pkg/bad.py": {"I001": 1, "F401": 2, "C901": 1},
         "pkg/syn.py": {"invalid-syntax": 2},
         "tests/test_bad.py": {"B011": 1},
     },

@@ -4,16 +4,26 @@ project whose check is a fake tool."""
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import PLUGIN_ROOT, git, run_cli, shell_recipe
+from helpers import (
+    PLUGIN_ROOT,
+    complex_function,
+    git,
+    kit_ruff,
+    run_cli,
+    shell_recipe,
+)
 
 from alpha.baseline import ratchet
 from alpha.generate import GenerateError, bootstrap
 from alpha.principles import render_principles
+from alpha.recipes import load_recipe
 
 FAKE = """\
 import pathlib, sys
@@ -131,6 +141,39 @@ def test_R3_the_ratchet_only_tightens(tmp_path: Path):
     assert done.returncode == 0, done.stderr  # tightening never runs frozen
     assert f"tightened: {BASELINE} (commit it)" in done.stdout
     assert _counts(root) == {"api/src/app.py": {"E1": 1}}
+
+
+def test_R19_complexity_findings_only_fall(tmp_path: Path):
+    root = _project(tmp_path)
+    api = root / "api"
+    reader = load_recipe("python").baselines["lint"]
+    command = reader.command.replace("uv run ruff check", kit_ruff(api))
+    entry = {"id": CHECK, "dir": "api", "command": command, "pattern": reader.pattern}
+    (root / "docs/alpha/principles.toml").write_text(
+        render_principles({"components": [], "baselines": [entry]})
+    )
+
+    def ratchet_check(*functions: str) -> subprocess.CompletedProcess[str]:
+        """The lint check on an `a.py` of these complex functions."""
+        (api / "a.py").write_text("\n\n".join(map(complex_function, functions)))
+        script = root / ".claude/alpha/checks/ratchet.py"
+        return subprocess.run(
+            [sys.executable, str(script), CHECK],
+            cwd=api,
+            capture_output=True,
+            text=True,
+        )
+
+    assert ratchet_check("one", "two").returncode == 2  # nothing captured yet
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 0, done.stderr
+    assert _counts(root) == {"api/a.py": {"C901": 2}}
+    done = ratchet_check("one", "two", "three")
+    assert done.returncode == 1
+    assert "api/a.py C901: 3 now, 2 in the baseline" in done.stderr
+    done = ratchet_check("one")
+    assert done.returncode == 0, done.stderr
+    assert _counts(root) == {"api/a.py": {"C901": 1}}
 
 
 def test_tighten_reports_a_new_finding(tmp_path: Path):
