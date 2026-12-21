@@ -312,13 +312,14 @@ def test_apply_without_answers_points_to_install(tmp_path: Path, git_env: None):
         apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
 
 
-def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path):
-    (repo / ".gitignore").write_text(EXISTING[".gitignore"] + ".claude/\n")
+@pytest.mark.parametrize("ignored", [".claude/", ".claude/alpha/installed.json"])
+def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path, ignored: str):
+    (repo / ".gitignore").write_text(EXISTING[".gitignore"] + f"{ignored}\n")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "-q", "-m", "chore: Ignore Claude Code")
     with pytest.raises(AdoptError, match="ignore rules cover files alpha must") as e:
         _plan(repo)
-    assert ".gitignore:4:.claude/" in str(e.value)
+    assert f".gitignore:4:{ignored}" in str(e.value)
     assert ".claude/settings.local.json only" in str(e.value)
 
 
