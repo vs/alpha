@@ -164,6 +164,14 @@ def test_apply_refuses_a_dirty_tree(repo: Path):
         _plan(repo)
 
 
+def test_R3_apply_refuses_an_uncommitted_baseline(repo: Path):
+    """A baseline alpha didn't write is the user's work: alpha won't commit it."""
+    (repo / ".claude/alpha/baselines").mkdir()
+    (repo / ".claude/alpha/baselines/mine.json").write_text("{}\n")
+    with pytest.raises(AdoptError, match=r"first \(\.claude/alpha/baselines/mine"):
+        _plan(repo)
+
+
 def test_apply_refuses_when_git_status_fails(repo: Path):
     (repo / ".git" / "index").write_bytes(b"not an index")
     with pytest.raises(GenerateError, match=r"git status failed in .*, so alpha"):
@@ -353,6 +361,18 @@ def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
     proposal = (repo / PROPOSALS / "README.md").read_text()
     assert EXISTING["README.md"].strip() in proposal
     assert "Spot leaf diseases offline." in proposal
+
+
+def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
+    _adopted(repo)
+    git(repo, "rm", "-q", "README.md")
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
+    path.write_text(json.dumps(data, indent=2))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Drop the readme")
+    assert {c.path: c.kind for c in _plan(repo).changes}["README.md"] == "skipped"
 
 
 def test_R3_preexisting_paths_are_recorded_once(repo: Path):

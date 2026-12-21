@@ -213,13 +213,13 @@ SETTINGS = ".claude/settings.json"
 
 
 def _uncommitted(target: Path) -> list[str]:
-    """Uncommitted changes other than alpha's records and working data and
-    Claude Code's local settings."""
+    """Uncommitted changes other than the interview's records, alpha's working
+    data and Claude Code's local settings."""
+    own = (PROJECT_JSON, ADOPTION_JSON, ".claude/settings.local.json")
     return [
         p
         for p in status_paths(target, command="apply")
-        if p != ".claude/settings.local.json"
-        and row_of(p, (), ()).owner not in ("record", "working")
+        if p not in own and row_of(p, (), ()).owner != "working"
     ]
 
 
