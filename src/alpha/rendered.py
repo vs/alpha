@@ -108,8 +108,12 @@ def find_base(target: Path) -> Base | None:
     """The render named by the latest commit in HEAD's history that has a
     render note, or whose tree is a noted commit's: squashing alpha's commits
     (a reset, a squash merge) makes a commit with the same tree that git
-    copies no note to. None for a new project, or a clone that never ran
+    copies no note to. None for a new project, a folder inside another
+    repository (whose notes git would read), or a clone that never ran
     alpha."""
+    top = git(target, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != target.resolve():
+        return None
     listed = git(target, "notes", f"--ref={NOTES_REF}", "list")
     if listed.returncode != 0 or not listed.stdout.strip():
         return None

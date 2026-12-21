@@ -1044,6 +1044,18 @@ def test_R9_the_base_is_found_when_git_shows_signatures(
     assert base is not None and "CLAUDE.md" in base.texts
 
 
+def test_R9_a_folder_inside_another_repo_has_no_render_base(
+    tmp_path: Path, git_env: None
+):
+    """git reads the notes of the repository a folder sits in, so a new
+    project inside another repo would take that repo's render as its base."""
+    outer = generated_repo(tmp_path, SCENARIO)
+    inner = outer / "inner"
+    place_answers(inner, "rust-cli")
+    assert find_base(inner) is None
+    assert set(kinds(plan(inner)).values()) == {"new"}
+
+
 def test_R9_the_base_is_the_render_alpha_last_committed(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     head = git(target, "rev-parse", "HEAD")

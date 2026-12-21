@@ -548,7 +548,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         raise GenerateError(update_waiting(target, "run this again"))
     prior = installed or Installed(VERSION, today, (), ())
     upgraded_from = _upgraded_from(target, prior.kit_version)
-    base = find_base(target) if mode == "update" else None
+    base = find_base(target)
     before_comps = _base_components(base)
     try:
         # A scoped override may outlive its component; it then applies to nothing.
