@@ -57,8 +57,14 @@ def _unreadable(target: Path, rel: str, problem: object) -> AnswersError:
     return AnswersError(
         f"{path} can't be read as {_READ_AS[rel]} ({problem}). Restore it "
         f"with git checkout {rel}, or fix it by hand, then retry.",
-        str(path),
+        rel,
     )
+
+
+def record_of(where: str) -> str:
+    """The record an answers error at `where` is in: the record it is
+    located at, or else the answers, which locate an error at a key."""
+    return where if where in _READ_AS else PROJECT_JSON
 
 
 def read_installed(target: Path) -> Installed | None:

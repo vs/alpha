@@ -1112,6 +1112,18 @@ def _steps(
     return tuple(steps)
 
 
+def _compliance_plan(
+    base: Path, comps: tuple[Component, ...] | None, book: RecipeBook
+) -> tuple[tuple[str, ...], tuple[Step, ...]]:
+    """adoption.json's hook files and steps; an error in it is located at
+    that record."""
+    try:
+        plan = read_record(base, ADOPTION_JSON) or {}
+        return _hook_files(plan), _steps(plan, comps, book)
+    except AnswersError as e:
+        raise AnswersError(str(e), ADOPTION_JSON) from None
+
+
 FINISHED = ("done", "dropped")
 
 
@@ -1310,7 +1322,7 @@ def parse_answers(
         if active("performance")
         else None
     )
-    plan = read_record(base, ADOPTION_JSON) or {}
+    hook_files, steps = _compliance_plan(base, comps_or_none, RecipeBook(drafted))
     return Answers(
         1,
         areas,
@@ -1338,8 +1350,8 @@ def parse_answers(
         drafted,
         _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
         _git_hooks(top.get("adoption", {})),
-        _hook_files(plan),
-        _steps(plan, comps_or_none, RecipeBook(drafted)),
+        hook_files,
+        steps,
         boolean(top, "workspace", "") if "workspace" in top else None,
         requirements,
         auth,
@@ -1385,12 +1397,6 @@ def write_answers(target: Path, text: str) -> Path:
 def save_adoption(target: Path, data: Mapping[str, Any]) -> Path:
     """Replace `target`'s compliance plan, its survey and steps, with `data`."""
     return _save(target / ADOPTION_JSON, data)
-
-
-def record_of(where: str) -> str:
-    """The file that holds what an answers error at `where` names."""
-    planned = where.startswith(tuple(f"adoption.{key}" for key in _PLAN_KEYS))
-    return ADOPTION_JSON if planned else PROJECT_JSON
 
 
 def _save(path: Path, data: Mapping[str, Any]) -> Path:

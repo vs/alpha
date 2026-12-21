@@ -21,7 +21,7 @@ from alpha import adopt, apply, cli, shell
 from alpha.adopt import AdoptError, done, drop, gaps, merge_steps
 from alpha.answers import AnswersError, load_answers, next_step
 from alpha.defaults import Source, load_defaults
-from alpha.generate import load_project_principles, render_project
+from alpha.generate import GenerateError, load_project_principles, render_project
 from alpha.gitops import PROPOSALS, commit
 from alpha.principles import build_principles
 from alpha.registry import default_registry
@@ -376,6 +376,46 @@ def test_unknown_step_lists_the_ids(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [ok("p2-a")])
     result = run_cli("adopt", "done", str(root), "p9")
     assert result.returncode == 1 and "steps: p2-a" in result.stderr
+
+
+def _steps_left_in_answers(root: Path) -> None:
+    """A 2.x project.json, which kept the compliance plan."""
+    path = root / PROJECT
+    data = json.loads(path.read_text())
+    data["adoption"]["steps"] = []
+    path.write_text(json.dumps(data))
+
+
+def _unreadable_plan(root: Path) -> None:
+    (root / PLAN).write_text("{not json")
+
+
+@pytest.mark.parametrize("command", ["apply", "adopt drop"])
+@pytest.mark.parametrize(
+    ("spoil", "record", "problem"),
+    [
+        (_steps_left_in_answers, PROJECT, "adoption.steps: unknown key"),
+        (_unreadable_plan, PLAN, "can't be read as the compliance plan"),
+    ],
+)
+def test_an_answers_error_names_the_record_it_is_in(
+    tmp_path: Path,
+    git_env: None,
+    command: str,
+    spoil: Any,
+    record: str,
+    problem: str,
+):
+    root = plan_repo(tmp_path, [ok("p2-a")])
+    spoil(root)
+    with pytest.raises((GenerateError, AdoptError)) as err:
+        if command == "apply":
+            apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
+        else:
+            drop(root, "p2-a", "Not needed.")
+    message = str(err.value)
+    assert message.startswith(f"Fix {record}: ")
+    assert problem in message
 
 
 # --- docs/alpha/adoption.md ---

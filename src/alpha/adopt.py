@@ -16,7 +16,6 @@ from alpha.answers import (
     Step,
     describe_condition,
     load_answers,
-    record_of,
     save_adoption,
 )
 from alpha.defaults import Source, load_defaults, load_survey
@@ -29,6 +28,7 @@ from alpha.records import (
     PROJECT_JSON,
     read_installed,
     read_record,
+    record_of,
 )
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command

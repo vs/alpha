@@ -24,7 +24,6 @@ from alpha.answers import (
     DocMapping,
     area_of,
     parse_answers,
-    record_of,
 )
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
@@ -54,6 +53,7 @@ from alpha.records import (
     Installed,
     read_installed,
     read_record,
+    record_of,
     write_installed,
     write_json,
 )
