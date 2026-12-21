@@ -176,17 +176,20 @@ def generated_repo(
 
 
 RETIRED_SKILL = ".claude/skills/old/SKILL.md"
+RETIRED_AGENT = ".claude/agents/old.md"
 
 
-def repo_with_a_retired_skill(tmp_path: Path, scenario: str) -> Path:
-    """A project installed by a kit that also copied RETIRED_SKILL, which the
-    kit has since retired."""
-    old = tmp_path / "old-kit" / "SKILL.md"
+def repo_with_a_retired_copy(
+    tmp_path: Path, scenario: str, retired: str = RETIRED_SKILL
+) -> Path:
+    """A project installed by a kit that also copied `retired`, a skill or an
+    agent the kit has since retired."""
+    old = tmp_path / "old-kit" / Path(retired).name
     old.parent.mkdir(parents=True)
-    old.write_text("---\nname: old\n---\n\nA skill an older kit shipped.\n")
+    old.write_text("---\nname: old\n---\n\nWhat an older kit shipped.\n")
 
     def older_kit(plugin_root: Path) -> dict[str, Path]:
-        return {**copied_files(plugin_root), RETIRED_SKILL: old}
+        return {**copied_files(plugin_root), retired: old}
 
     with pytest.MonkeyPatch.context() as m:
         m.setattr(apply, "copied_files", older_kit)

@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import pytest
 from helpers import (
+    RETIRED_AGENT,
     RETIRED_SKILL,
     SCENARIOS,
     clone_component,
@@ -17,7 +18,7 @@ from helpers import (
     place_answers,
     place_rust_monorepo,
     prove,
-    repo_with_a_retired_skill,
+    repo_with_a_retired_copy,
     run_cli,
     set_kit_version,
     shell_recipe,
@@ -1198,18 +1199,21 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     assert read_installed(target) == replace(installed, kit_version=VERSION)
 
 
-def test_R8_a_skill_the_kit_retires_is_deleted(tmp_path: Path, git_env: None):
-    target = repo_with_a_retired_skill(tmp_path, SCENARIO)
+@pytest.mark.parametrize("retired", [RETIRED_SKILL, RETIRED_AGENT])
+def test_R8_a_skill_or_agent_the_kit_retires_is_deleted(
+    tmp_path: Path, git_env: None, retired: str
+):
+    target = repo_with_a_retired_copy(tmp_path, SCENARIO, retired)
     mine = target / ".claude/skills/mine/SKILL.md"
     mine.parent.mkdir()
     mine.write_text("---\nname: mine\n---\n\nOur own skill.\n")
     commit(target, "docs: Add our own skill")
     p = plan(target)
     found = kinds(p)
-    assert found[RETIRED_SKILL] == "deleted"
+    assert found[retired] == "deleted"
     assert ".claude/skills/mine/SKILL.md" not in found
     apply.write(target, p)
-    assert not (target / RETIRED_SKILL).exists()
+    assert not (target / retired).exists()
     assert mine.is_file()
 
 
@@ -1232,7 +1236,7 @@ def test_R8_a_removed_component_under_claude_skills_is_not_retired(
 
 
 def test_R8_without_a_render_base_no_skill_is_retired(tmp_path: Path, git_env: None):
-    project = repo_with_a_retired_skill(tmp_path, SCENARIO)
+    project = repo_with_a_retired_copy(tmp_path, SCENARIO)
     clone = cloned(tmp_path, project)
     assert RETIRED_SKILL not in kinds(plan(clone))
 

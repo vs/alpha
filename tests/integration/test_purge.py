@@ -17,7 +17,7 @@ from helpers import (
     generated_repo,
     git,
     install,
-    repo_with_a_retired_skill,
+    repo_with_a_retired_copy,
     run_cli,
 )
 
@@ -442,6 +442,6 @@ def test_a_purge_refused_by_the_answers_leaves_the_hooks_off(project: Path) -> N
 def test_R18_purge_deletes_a_skill_the_kit_retired(
     tmp_path: Path, git_env: None
 ) -> None:
-    repo = repo_with_a_retired_skill(tmp_path, "web-ts-plus-python-api")
+    repo = repo_with_a_retired_copy(tmp_path, "web-ts-plus-python-api")
     p = plan(repo, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
     assert RETIRED_SKILL in p.deletions

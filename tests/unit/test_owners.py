@@ -3,7 +3,9 @@ and the Files by owner table)."""
 
 from _common import protected_glob
 
-from alpha.owners import ROWS, row_of
+from alpha.cli import PLUGIN_ROOT
+from alpha.generate import copied_files
+from alpha.owners import ROWS, alpha_files, row_of
 
 
 def test_R8_alphas_hooks_are_replaced():
@@ -15,6 +17,16 @@ def test_R8_alphas_copied_skills_are_replaced():
     skill = ".claude/skills/commit/SKILL.md"
     row = row_of(skill, {skill}, ())
     assert (row.owner, row.sync) == ("alpha", "replace")
+
+
+def test_R8_every_skill_and_agent_the_kit_copies_can_be_retired():
+    copies = [
+        p
+        for p in copied_files(PLUGIN_ROOT)
+        if p.startswith((".claude/skills/", ".claude/agents/"))
+    ]
+    assert copies
+    assert set(copies) <= alpha_files((), copies)
 
 
 def test_R8_the_most_specific_row_wins():
