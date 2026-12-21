@@ -1,6 +1,6 @@
-"""The plugin's skills and the area guides they read (spec,
+"""The plugin's skills, agents and the area guides they read (spec,
 R4 (compliance-steps), R8 (update-keeps-edits), R13 (update-branch),
-R35 (not-code) and R49 (component-run))."""
+R35 (not-code), R43 (named-agents) and R49 (component-run))."""
 
 import re
 import tomllib
@@ -10,12 +10,7 @@ from dataclasses import is_dataclass
 from pathlib import Path
 
 import pytest
-from helpers import (
-    CLI,
-    assert_cli_calls_are_real,
-    assert_cli_through_plugin_root,
-    cli_calls,
-)
+from helpers import CLI, PROMPT_FILES, cli_calls, prompt_problems
 
 from alpha import answers, areas, core_areas
 from alpha.cli import PLUGIN_ROOT
@@ -265,14 +260,55 @@ def test_docs_stay_short(rel: str) -> None:
     assert len(_text(rel).splitlines()) <= 150
 
 
-@pytest.mark.parametrize("rel", DOCS)
-def test_cli_is_always_called_through_the_plugin_root(rel: str) -> None:
-    assert_cli_through_plugin_root(rel, _text(rel))
+def test_prompts_name_only_what_exists() -> None:
+    """A prompt naming a command, file, skill, agent, principle or playbook
+    that doesn't exist fails only when an agent follows it. The task reviewer
+    was told to run a bare `alpha status --build`, which ran the alpha on the
+    session's PATH, not the loaded plugin: there it was 2.13.1, which has no
+    `--build`."""
+    problems = [
+        problem
+        for path in PROMPT_FILES
+        for problem in prompt_problems(path, (PLUGIN_ROOT / path).read_text())
+    ]
+    assert problems == []
+    assert prompt_problems(
+        Path("skills/x/SKILL.md"), "Run `alpha frobnicate` here."
+    ) == ["skills/x/SKILL.md: alpha frobnicate doesn't exist"]
 
 
-@pytest.mark.parametrize("rel", DOCS)
-def test_cli_calls_name_real_subcommands_and_options(rel: str) -> None:
-    assert_cli_calls_are_real(rel, _text(rel))
+@pytest.mark.parametrize(
+    ("path", "text", "name"),
+    [
+        ("skills/x/SKILL.md", f"{CLI} recipe frob <target>", "alpha recipe frob"),
+        ("skills/x/SKILL.md", f"{CLI} status <target> --frob", "alpha status --frob"),
+        ("skills/x/SKILL.md", f"{CLI} answers check --area frob", "area frob"),
+        ("skills/x/SKILL.md", "Run alpha status here.", "alpha status outside"),
+        ("skills/x/SKILL.md", "Run ~/alpha/bin/alpha status.", "the CLI as"),
+        ("skills/x/SKILL.md", "${CLAUDE_PLUGIN_ROOT}/skills/frob.md", "skills/frob.md"),
+        ("project-files/agents/x.md", f"{CLI} status", "in a copied prompt"),
+        ("skills/x/SKILL.md", "Then `/alpha:frob <task>`.", "/alpha:frob"),
+        ("skills/x/SKILL.md", "Dispatch `alpha:frob`.", "alpha:frob"),
+        ("skills/x/SKILL.md", "Start a general-purpose agent.", "general-purpose"),
+        ("skills/x/SKILL.md", "Run .claude/alpha/hooks/frob.py.", "hooks/frob.py"),
+        ("skills/x/SKILL.md", "Follow it (`frob-principle`).", "frob-principle"),
+        ("skills/do/SKILL.md", "| Frob | `frob.md` | Frobs. |", "playbooks/frob.md"),
+    ],
+)
+def test_prompt_problems_find_each_kind_of_name(path: str, text: str, name: str):
+    (problem,) = prompt_problems(Path(path), text)
+    assert problem.startswith(f"{path}: ") and name in problem, problem
+    assert problem.endswith("doesn't exist"), problem
+
+
+def test_R43_read_only_agents_cannot_edit() -> None:
+    for agent in ("researcher", "spec-checker", "auditor"):
+        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
+        front = text.split("---")[1]
+        assert f"\nname: {agent}\n" in front, agent
+        assert "\nmodel: inherit\n" in front, agent
+        assert "\ndisallowedTools: Edit, Write, NotebookEdit\n" in front, agent
+        assert "\ntools:" not in front, agent
 
 
 def test_skills_use_every_cli_command_alpha_needs() -> None:
@@ -313,15 +349,15 @@ def test_answers_are_saved_with_one_line_answers_write(rel: str) -> None:
     assert "never a heredoc" in text and "<<" not in text
 
 
-REMOVED = re.compile(
+REMOVED_DOCS = re.compile(
     r"docs/(product|architecture|build|security|releases|ui|data|performance"
-    r"|observability)\.md|/alpha:new-project|/alpha:adopt\b|alpha:adopt\b|/alpha:go\b"
-    r"|/alpha:extend\b|/alpha:specify\b|/alpha:uninstall\b"
+    r"|observability)\.md"
 )
-REMOVED_COMMANDS = re.compile(r"/alpha:(extend|specify|uninstall)\b")
 
 
-def test_no_kit_file_names_a_removed_doc_or_skill() -> None:
+def test_no_kit_file_names_a_removed_doc_or_a_missing_skill() -> None:
+    """Beyond the prompts: the code, recipes, defaults and docs that tell
+    the user which skill to run (`# alpha:begin` is a hook marker)."""
     shipped = [
         p
         for folder in ("skills", "project-files", "recipes", "src", "defaults")
@@ -329,10 +365,18 @@ def test_no_kit_file_names_a_removed_doc_or_skill() -> None:
         if p.is_file() and "__pycache__" not in p.parts
     ]
     assert len(shipped) > 50
-    named = [str(p) for p in shipped if REMOVED.search(p.read_text())]
+    named = [str(p) for p in shipped if REMOVED_DOCS.search(p.read_text())]
     assert not named, named
-    for doc in ("README.md", "docs/specification.md"):
-        assert not REMOVED_COMMANDS.search((PLUGIN_ROOT / doc).read_text()), doc
+    known = {p.name for p in SKILLS.iterdir() if p.is_dir()}
+    known |= {p.stem for p in (PLUGIN_ROOT / "agents").glob("*.md")}
+    docs = [PLUGIN_ROOT / "README.md", PLUGIN_ROOT / "docs" / "specification.md"]
+    missing = [
+        f"{p}: alpha:{name}"
+        for p in [*shipped, *docs]
+        for name in re.findall(r"(?<!# )\balpha:([a-z-]+)", p.read_text())
+        if name not in known
+    ]
+    assert missing == []
 
 
 # --- install, update, hooks-off, purge ---

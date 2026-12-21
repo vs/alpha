@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -173,35 +174,126 @@ def cli_calls(text: str) -> list[str]:
     return re.findall(rf"{re.escape(CLI)} ([^`\n]*)", body)
 
 
-def assert_cli_through_plugin_root(where: str, text: str) -> None:
+PROMPT_FILES: tuple[Path, ...] = tuple(
+    path.relative_to(PLUGIN_ROOT)
+    for pattern in (
+        "skills/**/*.md",
+        "agents/*.md",
+        "project-files/skills/*/SKILL.md",
+        "project-files/agents/*.md",
+    )
+    for path in sorted(PLUGIN_ROOT.glob(pattern))
+)
+
+
+def prompt_problems(path: Path, text: str) -> list[str]:
+    """Each name the prompt at `path`, relative to the plugin, gives that
+    doesn't exist: `<path>: <name> doesn't exist`. A kit prompt runs where
+    the plugin is loaded; a copied one (`project-files/`) in a project,
+    which has no plugin root."""
+    kit = path.parts[0] != "project-files"
+    names = [
+        *_missing_commands(text),
+        *_cli_outside_plugin_root(text, kit),
+        *_missing_plugin_paths(text, kit),
+        *_missing_skills_and_agents(text),
+        *_missing_copied_files(text),
+        *_missing_principles(text),
+        *_missing_playbooks(path, text),
+    ]
+    return [f"{path}: {name} doesn't exist" for name in names]
+
+
+def _missing_commands(text: str) -> list[str]:
+    """The subcommands, options and areas the prompt's CLI calls give that
+    argparse lacks: a call through the plugin root, or a bare `alpha <cmd>`
+    code span."""
+    calls = cli_calls(text) + re.findall(r"`alpha ([^`\n]*)`", text)
+    return [name for call in calls for name in _missing_in_call(call)]
+
+
+def _missing_in_call(call: str) -> list[str]:
+    parser, command = build_parser(), "alpha"
+    words = iter(call.split())
+    while choices := _subcommands(parser):
+        word = next(words, f"<one of {', '.join(choices)}>")
+        command += f" {word}"
+        if word not in choices:
+            return [command]
+        parser = choices[word]
+    flags = re.findall(r"(?<!\S)(--[a-z][a-z-]*)", call)
+    missing = [f"{command} {flag}" for flag in flags if flag not in _options(parser)]
+    areas = re.findall(r"--area (\S+)", call)
+    return missing + [f"area {area}" for area in areas if area not in AREAS]
+
+
+def _cli_outside_plugin_root(text: str, kit: bool) -> list[str]:
+    """A kit prompt calls the loaded plugin's CLI: a bare `alpha <cmd>` runs
+    whatever alpha the session's PATH holds."""
     names = "|".join(map(re.escape, _subcommands(build_parser())))
-    bare = re.findall(rf"(?<![/\w])alpha ({names})\b", text)
-    assert not bare, f'{where}: write "alpha {bare[0]}" as {CLI} {bare[0]}'
+    bare = re.findall(rf"(?<![/\w])alpha ({names})\b", text) if kit else []
+    missing = [f"alpha {word} outside the plugin root" for word in bare]
     for match in re.finditer(r"bin/alpha", text):
         start = match.start() - len('"${CLAUDE_PLUGIN_ROOT}/')
-        assert text[start : match.end() + 1] == CLI, (
-            f"{where}: call the CLI as {CLI}, not {text[start : match.end() + 1]!r}"
-        )
-    for path in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]*[\w/])", text):
-        assert (PLUGIN_ROOT / path).exists(), f"{where}: no {path} in the plugin"
+        if (written := text[start : match.end() + 1]) != CLI:
+            missing.append(f"the CLI as {written!r} (call it {CLI})")
+    return missing
 
 
-def assert_cli_calls_are_real(where: str, text: str) -> None:
-    top = _subcommands(build_parser())
-    for call in cli_calls(text):
-        words = call.split()
-        assert words[0] in top, f"{where}: no subcommand {words[0]!r} in: {call}"
-        parser = top[words[0]]
-        nested = _subcommands(parser)
-        if nested:
-            assert len(words) > 1 and words[1] in nested, (
-                f"{where}: {words[0]} needs one of {sorted(nested)}: {call}"
-            )
-            parser = nested[words[1]]
-        for flag in re.findall(r"(?<!\S)(--[a-z][a-z-]*)", call):
-            assert flag in _options(parser), f"{where}: unknown {flag} in: {call}"
-        for area in re.findall(r"--area (\S+)", call):
-            assert area in AREAS, f"{where}: unknown area {area} in: {call}"
+def _missing_plugin_paths(text: str, kit: bool) -> list[str]:
+    paths = re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]*[\w/])", text)
+    if not kit:
+        return [f"${{CLAUDE_PLUGIN_ROOT}}/{p} in a copied prompt" for p in paths]
+    return [
+        f"${{CLAUDE_PLUGIN_ROOT}}/{p}" for p in paths if not (PLUGIN_ROOT / p).exists()
+    ]
+
+
+def _missing_skills_and_agents(text: str) -> list[str]:
+    """`/alpha:<skill>` names a skill; `` `alpha:<name>` `` a skill or an
+    agent type; every agent alpha starts is one of its own."""
+    skills = {p.name for p in (PLUGIN_ROOT / "skills").iterdir() if p.is_dir()}
+    agents = {p.stem for p in (PLUGIN_ROOT / "agents").glob("*.md")}
+    missing = [
+        f"/alpha:{name}"
+        for name in re.findall(r"/alpha:([a-z-]+)", text)
+        if name not in skills
+    ]
+    missing += [
+        f"alpha:{name}"
+        for name in re.findall(r"`alpha:([a-z-]+)`", text)
+        if name not in skills | agents
+    ]
+    generic = re.findall(r"(?<!never `)general-purpose", text)
+    return missing + ["the alpha agent type general-purpose" for _ in generic]
+
+
+def _missing_copied_files(text: str) -> list[str]:
+    """A project's hooks, checks, skills and agents are the files alpha
+    copies into it."""
+    copied = copied_files(PLUGIN_ROOT)
+    paths = re.findall(
+        r"\.claude/(?:alpha/(?:hooks|checks)|skills|agents)/[\w./-]*\w", text
+    )
+    return [
+        path
+        for path in paths
+        if not any(key == path or key.startswith(f"{path}/") for key in copied)
+    ]
+
+
+def _missing_principles(text: str) -> list[str]:
+    kit = tomllib.loads((PLUGIN_ROOT / "defaults" / "defaults.toml").read_text())
+    ids = {p["id"] for p in kit["principles"]}
+    named = re.findall(r"\(`([a-z]+(?:-[a-z]+)+)`\)", text)
+    return [f"principle {name}" for name in named if name not in ids]
+
+
+def _missing_playbooks(path: Path, text: str) -> list[str]:
+    """A router's table names a playbook in its `playbooks/` folder."""
+    folder = PLUGIN_ROOT / path.parent / "playbooks"
+    rows = re.findall(r"^\| [^|]+ \| `([a-z-]+\.md)` \|", text, re.M)
+    return [f"playbooks/{name}" for name in rows if not (folder / name).is_file()]
 
 
 def setup_only(data: dict[str, Any]) -> None:

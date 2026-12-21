@@ -2,10 +2,8 @@
 (full-track) to R43 (named-agents))."""
 
 import re
-import tomllib
 
 import pytest
-from helpers import assert_cli_calls_are_real, assert_cli_through_plugin_root
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -57,49 +55,12 @@ def test_full_track_credits_superpowers_with_the_full_license(name: str):
     assert 'THE SOFTWARE IS PROVIDED "AS IS"' in credit.group(1)
 
 
-def test_principles_the_full_track_names_exist_in_the_kit():
-    kit = tomllib.loads((PLUGIN_ROOT / "defaults" / "defaults.toml").read_text())
-    ids = {p["id"] for p in kit["principles"]}
-    for name in FULL_TRACK:
-        named = set(re.findall(r"\(`([a-z]+(?:-[a-z]+)+)`\)", _skill(name)))
-        assert named, f"{name}: name principles as (`id`)"
-        assert named <= ids, (name, named - ids)
-
-
-def test_R43_every_agent_alpha_starts_is_named():
-    """Research and builder-check agents showed as "general-purpose" in
-    Claude Code's agent list, while the build's roles had names. A prompt
-    naming an agent or skill that doesn't exist fails only when it runs."""
-    for agent in ("researcher", "spec-checker", "auditor"):
-        text = (PLUGIN_ROOT / "agents" / f"{agent}.md").read_text()
-        front = text.split("---")[1]
-        assert f"\nname: {agent}\n" in front, agent
-        assert "\nmodel: inherit\n" in front, agent
-        assert "\ndisallowedTools: Edit, Write, NotebookEdit\n" in front, agent
-        assert "\ntools:" not in front, agent
-    for path in sorted(SKILLS.rglob("*.md")):
-        text = path.read_text().replace("never `general-purpose`", "")
-        assert "general-purpose" not in text, path
+def test_R43_follow_up_reviews_are_named():
+    """The build's roles show by name in Claude Code's agent list, the
+    follow-up principles reviews too."""
     names = (SKILLS / "execute" / "reviews.md").read_text()
     for name in (
         "`Checkpoint follow-up review after Task <N>`",
         "`Final follow-up review`",
     ):
         assert name in names, name
-    agents = {p.stem for p in (PLUGIN_ROOT / "agents").glob("*.md")}
-    skills = {p.name for p in SKILLS.iterdir() if p.is_dir()}
-    prompts = ("skills", "agents", "project-files/skills", "project-files/agents")
-    for folder in prompts:
-        for path in sorted((PLUGIN_ROOT / folder).rglob("*.md")):
-            named = set(re.findall(r"`alpha:([a-z-]+)`", path.read_text()))
-            assert named <= agents | skills, (path, named - agents - skills)
-
-
-def test_R43_agent_prompts_call_real_commands():
-    """The task reviewer was told to run a bare `alpha status --build`,
-    which runs whatever alpha the session's PATH holds, not the loaded
-    plugin: there it was 2.13.1, which has no `--build`. A path under the
-    plugin root that doesn't exist fails only when an agent reads it."""
-    for path in sorted((PLUGIN_ROOT / "agents").glob("*.md")):
-        assert_cli_through_plugin_root(path.name, path.read_text())
-        assert_cli_calls_are_real(path.name, path.read_text())
