@@ -182,6 +182,8 @@ def assert_cli_through_plugin_root(where: str, text: str) -> None:
         assert text[start : match.end() + 1] == CLI, (
             f"{where}: call the CLI as {CLI}, not {text[start : match.end() + 1]!r}"
         )
+    for path in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]*[\w/])", text):
+        assert (PLUGIN_ROOT / path).exists(), f"{where}: no {path} in the plugin"
 
 
 def assert_cli_calls_are_real(where: str, text: str) -> None:
