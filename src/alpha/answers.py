@@ -7,7 +7,6 @@ from typing import Any, cast
 
 from alpha import core_areas
 from alpha.areas import AREAS, PRODUCT_AREAS
-from alpha.baseline import BASELINE_STEPS, NOT_BASELINED
 from alpha.core_areas import (
     Accessibility,
     Architecture,
@@ -23,6 +22,8 @@ from alpha.core_areas import (
     Ui,
 )
 from alpha.recipes import (
+    BASELINABLE,
+    COMPONENT_STEPS,
     Recipe,
     RecipeBook,
     adopted_data,
@@ -902,7 +903,7 @@ def _baseline_id(
                 where,
                 f"{check!r} isn't a check a baseline can hold",
                 "Use <step>:<component> (steps: "
-                f"{', '.join(BASELINE_STEPS)}) or one of: {', '.join(baselinable)}",
+                f"{', '.join(BASELINABLE)}) or one of: {', '.join(baselinable)}",
             )
         if CATALOG[check].unbaselined:
             raise fail(
@@ -911,15 +912,15 @@ def _baseline_id(
                 "Remove it",
             )
         return check
-    if step in NOT_BASELINED:
+    if COMPONENT_STEPS.get(step):
         raise fail(
-            where, f"{step} can't be baselined: {NOT_BASELINED[step]}", "Remove it"
+            where, f"{step} can't be baselined: {COMPONENT_STEPS[step]}", "Remove it"
         )
-    if step not in BASELINE_STEPS:
+    if step not in BASELINABLE:
         raise fail(
             where,
             f"{step!r} isn't a step a baseline can hold",
-            f"Use one of: {', '.join(BASELINE_STEPS)}",
+            f"Use one of: {', '.join(BASELINABLE)}",
         )
     if comps is None:
         return check

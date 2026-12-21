@@ -13,7 +13,7 @@ from alpha.defaults import USER_RECIPES, DefaultsError, Source
 from alpha.recipes import (
     Recipe,
     RecipeBook,
-    check_commands,
+    component_checks,
     matches,
     read_proofs,
     recipe_hash,
@@ -21,6 +21,7 @@ from alpha.recipes import (
     render_template,
 )
 from alpha.records import PROJECT_JSON, read_record
+from alpha.repo_checks import Check
 from alpha.shell import Ran, git, run_command
 
 _TAIL_LINES = 40
@@ -164,9 +165,10 @@ def _timed_out(command: str, step: str, again: str) -> str:
 
 
 def _prove_step(
-    recipe: Recipe, step: str, command: str, cwd: Path, tree: Path, again: str
+    check: Check, cwd: Path, tree: Path, again: str
 ) -> tuple[str | None, str | None]:
     """(problem, report) for one check of an adopted recipe on the repo."""
+    step, command, reader = check.id, check.command, check.reader
     ran = _run(command, cwd, merge=False)
     if ran is None:
         return _timed_out(command, step, again), None
@@ -188,7 +190,6 @@ def _prove_step(
             f"component in a commit of its own and turns it back on. Then {again}",
             None,
         )
-    reader = recipe.baselines.get(step)
     if reader is None:
         return (
             f'"{command}" fails on today\'s code (exit {code}). Last lines:\n'
@@ -258,11 +259,13 @@ def _try_adopted(
                         '"adopted", and remove this recipe: alpha apply '
                         "then writes its skeleton."
                     )
-                for step, command in check_commands(recipe.commands):
-                    if step == "setup":
+                comp = {"path": path, "commands": recipe.commands}
+                for check in component_checks(comp, recipe):
+                    if check.id == "setup":
+                        command = check.command
                         ran = _run(command, cwd)
                         if ran is None:
-                            return _timed_out(command, step, again)
+                            return _timed_out(command, check.id, again)
                         if ran.code != 0:
                             tail = "\n".join(ran.out.splitlines()[-_TAIL_LINES:])
                             return (
@@ -271,7 +274,7 @@ def _try_adopted(
                                 "then " + again
                             )
                         continue
-                    problem, line = _prove_step(recipe, step, command, cwd, tree, again)
+                    problem, line = _prove_step(check, cwd, tree, again)
                     if problem:
                         return f"{path}: {problem}"
                     if line:
@@ -299,7 +302,8 @@ def try_recipe(target: Path, stack: str, report: list[str] | None = None) -> str
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(render_template(text, {"name": stack, "slug": "try"}))
         steps = [("bootstrap", c) for c in recipe.bootstrap]
-        steps += check_commands(recipe.commands)
+        comp = {"path": ".", "commands": recipe.commands}
+        steps += [(c.id, c.command) for c in component_checks(comp, recipe)]
         for step, command in steps:
             ran = _run(command, root)
             if ran is None:

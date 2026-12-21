@@ -330,7 +330,6 @@ def switch_to(target: Path, branch: str, create: bool) -> str:
 
 # --- the compliance plan ---
 
-_CHECK_STEPS = ("lint", "typecheck", "test")
 _TITLES = {
     "lint": "Add a linter",
     "typecheck": "Add a type checker",
@@ -403,13 +402,13 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
                     c.name,
                 )
             )
-        for step in _CHECK_STEPS:
+        for step, title in _TITLES.items():
             if not recipe.commands.get(step):
                 found.append(
                     _gap(
                         f"p2-{step}-{c.name}",
                         "P2",
-                        f"{_TITLES[step]} for {c.name}",
+                        f"{title} for {c.name}",
                         f"Nothing runs a {step} check on {c.name}. Add the tool, "
                         "set it in the recipe, and baseline its legacy findings.",
                         _principles_for(defaults, step),

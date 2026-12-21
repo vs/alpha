@@ -14,14 +14,7 @@ from typing import Any, cast
 
 from alpha.shell import Ran, git, git_output, run_command
 
-# The component steps a baseline may hold. format_check is fixed once (plan
-# step P1), and setup isn't a check of the code.
-BASELINE_STEPS = ("lint", "typecheck", "structure", "test")
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
-NOT_BASELINED = {
-    "setup": "setup installs the toolchain; it isn't a check of the code",
-    "format_check": "formatting is fixed once, in one commit, instead of baselined",
-}
 # Where projects keep the ratchet and the baselines.
 RATCHET_SCRIPT = ".claude/alpha/checks/ratchet.py"
 BASELINE_DIR = ".claude/alpha/baselines"

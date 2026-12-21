@@ -13,12 +13,12 @@ from alpha.answers import AnswersError, Component, Traits, drafted_recipes
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.recipes import (
-    CHECK_STEPS,
     DependencyTool,
+    Recipe,
     RecipeBook,
     RecipeError,
     adopted_data,
-    check_commands,
+    component_checks,
     load_recipe,
     recipe_from_data,
     recipe_hash,
@@ -165,13 +165,47 @@ def test_unknown_stack_says_how_to_fix():
         load_recipe("cobol")
 
 
-def test_check_commands_keep_order_and_skip_empty():
-    commands = {"test": "t", "setup": "s", "lint": "", "format": "f"}
-    assert check_commands(commands) == [("setup", "s"), ("test", "t")]
+def _ids(recipe: Recipe, **commands: str) -> list[str]:
+    comp = {"name": "api", "path": "api", "commands": {**recipe.commands, **commands}}
+    return [c.id for c in component_checks(comp, recipe)]
+
+
+def test_R33_component_checks_keep_the_ci_order():
+    recipe = load_recipe("python")
+    steps = ["setup", "format_check", "lint", "typecheck", "structure", "test"]
+    assert _ids(recipe) == steps
+    assert _ids(recipe, structure="") == [s for s in steps if s != "structure"]
+    assert _ids(recipe, lint="", format="f") == [s for s in steps if s != "lint"]
+
+
+def test_R3_a_component_check_carries_its_recipes_reader():
+    recipe = load_recipe("python")
+    comp = {"name": "api", "path": "api", "commands": recipe.commands}
+    checks = {c.id: c for c in component_checks(comp, recipe)}
+    toml = tomllib.loads((PLUGIN_ROOT / "recipes" / "python.toml").read_text())
+    lint = checks["lint"]
+    assert lint.reader is not None
+    assert lint.reader.pattern == toml["baseline"]["lint"]["pattern"]
+    assert (lint.scope, lint.folder, lint.unbaselined) == ("component", "api", "")
+    assert lint.command == recipe.commands["lint"]
+    assert checks["setup"].reader is None
+    assert checks["setup"].unbaselined == (
+        "setup installs the toolchain; it isn't a check of the code"
+    )
+    assert checks["format_check"].reader is None
+    assert checks["format_check"].unbaselined == (
+        "formatting is fixed once, in one commit, instead of baselined"
+    )
+    with pytest.raises(RecipeError) as e:
+        recipe_from_data("sh", _with_baseline({"deploy": {}}), "recipe", None)
+    assert str(e.value) == (
+        "recipe.baseline.deploy: isn't a step a baseline can hold. "
+        "Use one of: lint, typecheck, structure, test"
+    )
 
 
 def test_structure_step_order():
-    steps = [s for s, _ in check_commands(load_recipe("typescript").commands)]
+    steps = _ids(load_recipe("typescript"))
     assert steps.index("typecheck") + 1 == steps.index("structure")
     assert steps.index("structure") + 1 == steps.index("test")
 
@@ -188,13 +222,20 @@ def test_drafted_recipe_without_structure_valid():
     assert "structure" not in data["commands"]
     recipe = recipe_from_data("shell", data, "recipes.shell", None)
     assert recipe.commands["structure"] == ""
-    assert "structure" not in dict(check_commands(recipe.commands))
+    assert "structure" not in _ids(recipe)
 
 
 @pytest.mark.parametrize("stack", ["python", "rust", "typescript"])
 def test_every_recipe_has_every_check_step_and_pinned_ci_actions(stack: str):
     recipe = load_recipe(stack)
-    assert [step for step, _ in check_commands(recipe.commands)] == list(CHECK_STEPS)
+    assert _ids(recipe) == [
+        "setup",
+        "format_check",
+        "lint",
+        "typecheck",
+        "structure",
+        "test",
+    ]
     assert recipe.ci.steps, f"{stack}: CI needs a step that installs its toolchain"
     for step in recipe.ci.steps:
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", step["uses"])
