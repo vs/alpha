@@ -41,6 +41,11 @@ CHECK = "lint:api"
 BASELINE = ".claude/alpha/baselines/lint.api.json"
 
 
+def typos_pattern() -> str:
+    tools = tomllib.loads((PLUGIN_ROOT / "registry" / "tools.toml").read_text())
+    return tools["tools"]["typos"]["pin"]["baseline"]["pattern"]
+
+
 def exceptions(root: Path, *rows: str) -> None:
     (root / "CONTRIBUTING.md").write_text(
         "# Contributing\n\n## Exceptions\n\n| Path | Check | Reason |\n"
@@ -160,6 +165,76 @@ def test_R3_capture_still_refuses_growth_of_a_baselined_rule(tmp_path: Path):
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 1
     assert "api/src/other.py E501: 1 now, 0 in the baseline" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("check", "output", "pattern"),
+    [
+        (
+            "test:api",
+            "FAILED {file}::{found}",
+            load_recipe("python").baselines["test"].pattern,
+        ),
+        (
+            "typos",
+            "{file}:1:1: error: `{found}` should be `x`",
+            typos_pattern(),
+        ),
+        ("unheard-of", "{file}:1: {found}", r"^(?P<file>[^:]+):1: (?P<rule>\w+)"),
+    ],
+)
+def test_R3_capture_refuses_a_new_finding_that_names_no_rule(
+    tmp_path: Path, check: str, output: str, pattern: str
+):
+    root = _project(tmp_path)
+    entry = {"id": check, "dir": ".", "command": "cat found.txt", "pattern": pattern}
+    (root / "docs/alpha/principles.toml").write_text(
+        render_principles({"components": [], "baselines": [entry]})
+    )
+
+    def capture(*found: str) -> subprocess.CompletedProcess[str]:
+        lines = [output.format(file=f"{name}.py", found=name) for name in found]
+        (root / "found.txt").write_text("\n".join(lines))
+        return run_cli("baseline", "capture", str(root), "--check", check)
+
+    done = capture("test_old")
+    assert done.returncode == 0, done.stderr  # the first capture takes everything
+    done = capture("test_old", "test_new")
+    assert done.returncode == 1
+    assert "would grow its baseline" in done.stderr
+    assert "test_new.py" in done.stderr
+
+
+def test_R3_capture_refuses_a_linters_finding_without_a_rule(tmp_path: Path):
+    root = _project(tmp_path)
+    data = _principles(root)
+    data["baselines"][0]["pattern"] = PATTERN + "?"
+    (root / "docs/alpha/principles.toml").write_text(render_principles(data))
+    _findings(root, E501=2)
+    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _findings(root, E501=2, nameless=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "api/src/app.py -: 1 now, 0 in the baseline" in done.stderr
+
+
+def test_R3_capture_refuses_a_rule_fixed_on_the_branch(tmp_path: Path, git_env: None):
+    # The pull request check compares with where the branch started.
+    root = _project(tmp_path)
+    _findings(root, E501=2)
+    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Start")
+    git(root, "switch", "-q", "-c", "feature")
+    _findings(root)
+    assert run_cli("baseline", "tighten", str(root)).returncode == 0
+    assert _counts(root) == {}
+    _findings(root, E501=4, C901=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "api/src/app.py E501: 4 now, 0 in the baseline" in done.stderr
+    assert "C901" not in done.stderr
+    assert _counts(root) == {}
 
 
 def test_capture_unknown_check(tmp_path: Path):

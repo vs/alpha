@@ -313,6 +313,55 @@ def test_R3_a_rule_the_baseline_lacks_joins_it(baselined: Path):
     assert "takes the findings of new rules: E2." in result.stdout
 
 
+def test_R3_a_rule_joins_an_empty_baseline(repo: Path):
+    git(repo, "checkout", "-q", "main")
+    _baseline(repo, {})
+    commit(repo)
+    git(repo, "checkout", "-q", "-B", "feature")
+    _baseline(repo, {"api/a.py": {"E2": 1}})
+    commit(repo)
+    result = run(repo, "baselines")
+    assert result.returncode == 0, result.stdout
+    assert "takes the findings of new rules: E2." in result.stdout
+
+
+def test_R3_only_the_new_rule_joins_beside_growth(baselined: Path):
+    _baseline(baselined, {"api/a.py": {"E1": 3, "E2": 1}})
+    commit(baselined)
+    result = run(baselined, "baselines")
+    assert result.returncode == 1
+    assert "takes the findings of new rules: E2." in result.stdout
+    assert "api/a.py E1: 3 findings, 2 before" in result.stdout
+    assert "api/a.py E2" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("check", "old", "new"),
+    [
+        ("test:api", "test_old", "test_new"),
+        ("links", "file://docs/old.md", "file://docs/new.md"),
+    ],
+)
+def test_R3_a_new_finding_that_names_no_rule_is_growth(
+    repo: Path, check: str, old: str, new: str
+):
+    path = (repo / BASELINE).with_name(check.replace(":", ".") + ".json")
+    path.parent.mkdir(parents=True)
+
+    def commit_counts(*names: str) -> None:
+        counts = {"a": dict.fromkeys(names, 1)}
+        path.write_text(json.dumps({"check": check, "counts": counts}))
+        commit(repo)
+
+    git(repo, "checkout", "-q", "main")
+    commit_counts(old)
+    git(repo, "checkout", "-q", "-B", "feature")
+    commit_counts(old, new)
+    result = run(repo, "baselines")
+    assert result.returncode == 1
+    assert f"a {new}: 1 findings, 0 before" in result.stdout
+
+
 def test_new_baseline_file_needs_an_exception(repo: Path):
     _baseline(repo, {"api/a.py": {"E1": 1}})
     commit(repo)

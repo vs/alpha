@@ -32,6 +32,19 @@ TAIL_LINES = 40
 SHOWN = 20
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 NONE = "-"
+# The checks whose findings name a rule their tool can turn on. The others name
+# a test, a word or a URL, so a name they lack is a new finding, never a new rule.
+RULE_CHECKS = frozenset(
+    {
+        "lint",
+        "typecheck",
+        "structure",
+        "actions",
+        "agent-config",
+        "consistency",
+        "markdown",
+    }
+)
 
 Counts = dict[str, dict[str, int]]
 Finding = tuple[str, str, str]  # file, rule, the output it came from
@@ -190,13 +203,15 @@ def compare(
     return grown, shrunk
 
 
-def of_baselined_rules(
-    grown: list[tuple[str, str, int, int]], before: Counts
+def held_growth(
+    check: str, grown: list[tuple[str, str, int, int]], *baselines: Counts
 ) -> list[tuple[str, str, int, int]]:
-    """The grown entries whose rule `before` holds for some file. A rule it
-    holds for none was just turned on: its findings join the baseline once."""
-    rules = {rule for per in before.values() for rule in per}
-    return [entry for entry in grown if entry[1] in rules]
+    """The grown entries that need an Exceptions row: all but those of a tool's
+    rule that none of the `baselines` holds, whose findings join once."""
+    if check.split(":")[0] not in RULE_CHECKS:
+        return grown
+    held = {rule for counts in baselines for per in counts.values() for rule in per}
+    return [entry for entry in grown if entry[1] in held | {NONE}]
 
 
 def tightened(now: Counts, before: Counts, only_file: str | None = None) -> Counts:

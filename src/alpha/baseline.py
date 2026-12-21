@@ -363,12 +363,17 @@ def excepted_on_branch(target: Path, check: str) -> bool:
         now = (target / contributing).read_text(encoding="utf-8")
     except OSError:
         return False
+    before = _at_branch_point(target, contributing)
+    return common.newly_excepted(now, before, check)
+
+
+def _at_branch_point(target: Path, path: str) -> str:
+    """The file's text where the branch started, "" where it had none."""
     point = _branch_point(target)
     if point is None:
-        return common.newly_excepted(now, "", check)
-    shown = git(target, "show", f"{point}:{contributing}")
-    before = shown.stdout if shown.returncode == 0 else ""
-    return common.newly_excepted(now, before, check)
+        return ""
+    shown = git(target, "show", f"{point}:{path}")
+    return shown.stdout if shown.returncode == 0 else ""
 
 
 def _branch_point(target: Path) -> str | None:
@@ -380,22 +385,38 @@ def _branch_point(target: Path) -> str | None:
     return None
 
 
+def _counts_at_branch_point(target: Path, check: str) -> dict[str, dict[str, int]]:
+    rel = baseline_file(target, check).relative_to(target).as_posix()
+    text = _at_branch_point(target, rel)
+    try:
+        return ratchet().parse_baseline(text) if text else {}
+    except ValueError as e:
+        raise BaselineError(
+            f"{rel} can't be read where this branch started ({e}). Fix it on the "
+            "default branch, then rebase this branch on it."
+        ) from None
+
+
 def capture(target: Path, check: str) -> str:
     """Record the check's findings as its baseline. A baseline that already
-    exists grows in a rule it holds only with a new Exceptions row naming the
-    check; the findings of a rule it holds for no file join it freely."""
+    exists grows only with a new Exceptions row naming the check, but for the
+    findings of a tool's rule that neither it nor the branch's start holds."""
     _known(target, check)
-    before = counts(target, check) or {}
+    before = counts(target, check)
+    started = _counts_at_branch_point(target, check)
     path = baseline_file(target, check)
     old = path.read_bytes() if path.is_file() else None
     done = _run_ratchet(target, check, "--capture")
     if done.code != 0:
         raise BaselineError(done.err.strip() or done.out.strip())
+    if before is None:
+        return done.out.strip()
     now = counts(target, check) or {}
     module = ratchet()
-    grown = module.of_baselined_rules(module.compare(now, before)[0], before)
+    grown, _ = module.compare(now, before)
+    grown = module.held_growth(check, grown, before, started)
     if grown and not excepted_on_branch(target, check):
-        assert old is not None  # a rule it holds means the file was there
+        assert old is not None
         path.write_bytes(old)
         lines = [f"  {f} {r}: {n} now, {b} in the baseline" for f, r, n, b in grown]
         raise BaselineError(
