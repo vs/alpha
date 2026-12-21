@@ -64,7 +64,7 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 ## Spec changes the build made (wait for the user's yes)
 
 - **F4 (output-pins).** An apply dry run's diff bodies of alpha's own files are left out (Task 1, Q11 (f4-own-diffs)).
-- **Folder states.** `interview` counts a saved survey (Task 4, Q12 (interview-survey)); `empty` allows alpha's working data (Task 11, Q17 (empty-row-wording)).
+- **Folder states.** `interview` counts a saved survey (Task 4, Q12 (interview-survey)); `empty` allows alpha's working data (Task 11, Q17 (empty-row-wording), approved by the user on 2026-12-21).
 - **R9 (render-base).** Its acceptance names a folder inside another repository and a project reached by another path (Task 6, Q13 (nested-no-base)).
 
 ## Left for later stages

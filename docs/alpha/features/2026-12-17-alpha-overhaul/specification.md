@@ -108,6 +108,7 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | A second requirement row with a taken number is a dead id only when its name differs; an `R<n>` that isn't a requirement is code in Markdown or excused by an Exceptions row, a code comment included | An identical quote of a row is harmless; the user on 2026-12-20 (Q8 duplicate-rows) | User |
 | `docs/specification.md` lagged the code from stage 1's Task 4 (e279843) to Task 5 on `overhaul/vocabulary`, with a doc waiver; accepted once, and docs-with-code keeps no override, so later stages update the docs in the same commit | The lag stayed on one branch and ended before any merge; the user on 2026-12-20 (Q9 spec-lags-code) | User |
 | Where an avoided word meant something outside the glossary, it becomes a plain description, and the glossary keeps only alpha's own concepts | mise's and git's config and a project's commit conventions aren't alpha's; the user on 2026-12-20 (Q10 plain-descriptions) | User |
+| The Folder states `empty` row reads "Nothing but `.DS_Store`, `.claude/settings.local.json` and alpha's working data": a folder holding only alpha's notes or state is empty, and install sets up a new project there | alpha's working data is never the user's project; the user on 2026-12-21 (Q17 empty-row-wording): "Keep it (Recommended)" | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope
