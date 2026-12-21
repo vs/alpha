@@ -61,6 +61,12 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 - **Files by owner.** It gains the working-data row in Run needs (Task 11).
 - **Change list.** It gains C70 (own-files-pin) (Task 1).
 
+## Spec changes the build made (wait for the user's yes)
+
+- **F4 (output-pins).** An apply dry run's diff bodies of alpha's own files are left out (Task 1, Q11 (f4-own-diffs)).
+- **Folder states.** `interview` counts a saved survey (Task 4, Q12 (interview-survey)); `empty` allows alpha's working data (Task 11, Q17 (empty-row-wording)).
+- **R9 (render-base).** Its acceptance names a folder inside another repository and a project reached by another path (Task 6, Q13 (nested-no-base)).
+
 ## Left for later stages
 
 - **Stage 3 (behavior rows).** The hooks still keep their own check-step lists and their own secret and migration checks. To read when each check runs from the records, `runs` has to be rendered into the principles file, which changes every scenario's files pin, so it needs its own changed row.
@@ -187,7 +193,7 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 - Files: change `src/alpha/adopt.py`, `src/alpha/apply.py`; test `tests/integration/test_adopt.py`.
 - Interfaces:
   - Produces `adopt.branch_for(target: Path) -> tuple[str, bool]`: the branch, and whether to create it. It raises `GenerateError` with today's refusal texts.
-  - Produces the field `apply.Plan.branch: str | None`. `apply.write` switches to it; `switch_branch` goes.
+  - Produces the field `apply.Plan.branch: tuple[str, bool] | None` (the branch and whether to create it), and `adopt.switch_to(target, branch, create) -> str`, which `apply.write` calls; `switch_branch` goes.
 - Steps:
   1. Write the tests below. Run `uv run pytest tests/integration/test_adopt.py -k dry_run_refuses`. Expected: both fail, since the refusals fire only in `write`.
      - `test_R3_a_dry_run_refuses_an_existing_adopt_branch`. `run_cli("apply", repo, "--dry-run")` exits 1, and its stderr holds "already exists. Switch to it".
@@ -227,7 +233,7 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 `refactor(alpha): Share the full render with purge`
 
 - Files: change `src/alpha/apply.py`, `src/alpha/purge.py`; test `tests/integration/test_purge.py`.
-- Interfaces: produces `apply.full_render(target: Path, plugin_root: Path, source: Source, a: Answers, today: date) -> tuple[dict[str, str], frozenset[str]]`, which returns the texts and the executable paths. `apply.plan` and `purge.plan` both call it.
+- Interfaces: produces `apply.full_render(after: Rendered, copies: Mapping[str, Path]) -> tuple[Rendered, frozenset[str]]`, which adds the kit's copies to a render each caller makes and returns it with the executable paths; purge renders without lock versions, log dates or the install year. `apply.plan` and `purge.plan` both call it.
 - Steps:
   1. No new behavior. The existing `test_R18_*` tests in `tests/integration/test_purge.py` guard the paths purge finds. Run them first. Expected: all pass.
   2. Extract `full_render` from `apply.plan`, and replace purge's own render and `copied_files` call with it.
@@ -286,7 +292,7 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 - Files: change `src/alpha/owners.py`, `src/alpha/apply.py`; test `tests/integration/test_update.py`.
 - Interfaces:
   - Consumes Task 11's `row_of`.
-  - `alphas` holds the copied files, plus the render base's paths under `.claude/skills/` and `.claude/agents/` that the kit copied. The special row for the `debt` skill goes.
+  - `alphas` holds the copied files, plus the render base's paths of the shape the kit copies (`.claude/skills/<n>/SKILL.md`, `.claude/agents/<n>.md`). The special row for the `debt` skill goes.
 - Steps:
   1. Write `test_R8_a_skill_the_kit_retires_is_deleted`. Install with `copied_files` patched to add `.claude/skills/old/SKILL.md`, commit, then plan without it. The file's kind is `deleted`, and a committed `.claude/skills/mine/SKILL.md` gets no change. Run `uv run pytest tests/integration/test_update.py -k retires`. Expected: fails with kind `stale`.
   2. Build it.
