@@ -12,7 +12,7 @@ import difflib
 import re
 import tomllib
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -124,8 +124,10 @@ def _mode(target: Path, top: Mapping[str, Any], installed: Installed | None) -> 
     return "adopt" if adopting else "new"
 
 
-def _extra_files(target: Path, license_file: str | None) -> list[str]:
-    """What a new project's folder holds besides what an interview leaves."""
+def _refuse_nonempty(target: Path, a: Answers) -> None:
+    """Refuse a new project in a folder that holds more than an interview
+    leaves there."""
+    license_file = a.identity.license_file if a.identity else None
     found: list[str] = []
 
     def walk(folder: Path) -> None:
@@ -139,7 +141,12 @@ def _extra_files(target: Path, license_file: str | None) -> list[str]:
                 found.append(rel)
 
     walk(target)
-    return sorted(found)
+    if found:
+        raise GenerateError(
+            f"{target} is not empty (found: {', '.join(sorted(found))}). A new "
+            "project starts in an empty folder; /alpha:install adopts an existing "
+            "repo instead (commit its files first)."
+        )
 
 
 def _upgraded_from(target: Path, old: str) -> str | None:
@@ -568,6 +575,38 @@ def _refuse_uncommitted(
                 )
 
 
+def full_render(
+    target: Path, plugin_root: Path, source: Source, a: Answers, today: date
+) -> tuple[Rendered, frozenset[str]]:
+    """Every file alpha writes for these answers, the rendered ones and the
+    kit's copied ones, and which of them are executable. The license keeps
+    the year alpha was installed in."""
+    installed = read_installed(target)
+    defaults = load_defaults(source)
+    after = render_project(
+        target,
+        a,
+        defaults,
+        (installed.on if installed else today).year,
+        today,
+        _logged(read_text(target / DEPENDENCY_LOG)),
+        registry=load_registry(source),
+        locked=locked_versions(target, a, defaults),
+    )
+    copies = copied_files(plugin_root)
+    texts = dict(after.texts)
+    for rel, src in copies.items():
+        if rel in texts or rel in after.component_of:
+            raise GenerateError(
+                f"{rel} is both rendered and copied by the kit. Report this bug."
+            )
+        texts[rel] = src.read_text(encoding="utf-8")
+    executable = frozenset(
+        rel for rel, src in copies.items() if src.stat().st_mode & 0o111
+    )
+    return replace(after, texts=texts), executable
+
+
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     """What `write` would change, and why. Writes nothing."""
     if not target.is_dir():
@@ -594,46 +633,18 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             else f"Fix {record_of(e.where)}: {e}"
         ) from None
     if mode == "new":
-        license_file = a.identity.license_file if a.identity else None
-        extra = _extra_files(target, license_file)
-        if extra:
-            raise GenerateError(
-                f"{target} is not empty (found: {', '.join(extra)}). A new project "
-                "starts in an empty folder; /alpha:install adopts an existing repo "
-                "instead (commit its files first)."
-            )
+        _refuse_nonempty(target, a)
     if mode == "adopt":
         adopt.check_adoptable(target, top)
     branch = adopt.branch_for(target) if mode == "adopt" else None
-    registry = load_registry(source)
-    defaults = load_defaults(source)
-    after = render_project(
-        target,
-        a,
-        defaults,
-        prior.on.year,
-        today,
-        _logged(read_text(target / DEPENDENCY_LOG)),
-        registry=registry,
-        locked=locked_versions(target, a, defaults),
-    )
-    copies = copied_files(plugin_root)
-    texts: dict[str, str] = dict(after.texts)
-    for rel, src in copies.items():
-        if rel in texts or rel in after.component_of:
-            raise GenerateError(
-                f"{rel} is both rendered and copied by the kit. Report this bug."
-            )
-        texts[rel] = src.read_text(encoding="utf-8")
-    executable = frozenset(
-        rel for rel, src in copies.items() if src.stat().st_mode & 0o111
-    )
+    after, executable = full_render(target, plugin_root, source, a, today)
+    texts = after.texts
     preexisting = _preexisting(target, installed, texts)
     keep = set(preexisting)
     moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
     changes: list[Change] = []
-    owned = set(copies)
+    owned = set(copied_files(plugin_root))
     on_disk = set(_owned_on_disk(target))
     paths: list[str] = sorted(set(texts) | set(base.texts if base else ()) | on_disk)
     for path in paths:
@@ -676,7 +687,10 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             + _left_dependency_folders(target, before_comps, after)
             + (
                 _new_component_notes(
-                    target, a, {p["id"] for p in defaults["principles"]}, new_components
+                    target,
+                    a,
+                    {p["id"] for p in load_defaults(source)["principles"]},
+                    new_components,
                 )
                 if new_components
                 else []
