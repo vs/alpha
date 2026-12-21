@@ -45,7 +45,8 @@ from alpha.gitops import (
     status_paths,
     update_waiting,
 )
-from alpha.merge import Change, classify, merge_settings, union_lines
+from alpha.merge import Change, classify, merge3, merge_settings, union_lines
+from alpha.owners import ROWS, Row, row_of
 from alpha.principles import workspace_members
 from alpha.records import (
     ADOPTION_JSON,
@@ -61,26 +62,13 @@ from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
 from alpha.shell import git
-from alpha.status import numeric_version
+from alpha.status import contents, numeric_version
 from alpha.validate import AnswersError, prefixed
 
-GITIGNORE = ".gitignore"
-SETTINGS = ".claude/settings.json"
-# Folders whose every file is alpha's own: one the kit no longer ships goes.
-OWNED_DIRS = (
-    ".claude/alpha/hooks/",
-    ".claude/alpha/checks/",
-    ".claude/alpha/githooks/",
-)
-# alpha's own files outside those folders that an older kit shipped.
-RETIRED = (".claude/skills/debt/SKILL.md",)
 OSV_CONFIG = "osv-scanner.toml"
 # osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
 # effectiveUntil, and warns on every scan of a file that still has it.
 _IGNORE_UNTIL = re.compile(r"(?m)((?:^|[{,])[ \t]*)ignoreUntil(?=[ \t]*=)")
-# Files a new project's folder may hold before alpha writes into it.
-_NEW_FOLDER_FILES = frozenset({PROJECT_JSON, ".claude/settings.local.json"})
-_NEW_FOLDER_DIRS = frozenset({".claude", ".claude/alpha"})
 _WRITES = ("new", "change", "merge", "conflict")
 _ORDER = ("new", "change", "merge", "conflict", "deleted", "stale", "skipped")
 _NOTES = {
@@ -128,19 +116,7 @@ def _refuse_nonempty(target: Path, a: Answers) -> None:
     """Refuse a new project in a folder that holds more than an interview
     leaves there."""
     license_file = a.identity.license_file if a.identity else None
-    found: list[str] = []
-
-    def walk(folder: Path) -> None:
-        for entry in folder.iterdir():
-            rel = entry.relative_to(target).as_posix()
-            if entry.name == ".DS_Store" or rel in (".git", ".claude/alpha/state"):
-                continue
-            if rel in _NEW_FOLDER_DIRS and entry.is_dir() and not entry.is_symlink():
-                walk(entry)
-            elif rel not in _NEW_FOLDER_FILES and rel != license_file:
-                found.append(rel)
-
-    walk(target)
+    found = [rel for rel in contents(target) if rel not in (PROJECT_JSON, license_file)]
     if found:
         raise GenerateError(
             f"{target} is not empty (found: {', '.join(sorted(found))}). A new "
@@ -297,11 +273,15 @@ def _left_dependency_folders(
     return notes
 
 
-def _owned_on_disk(target: Path) -> list[str]:
-    found: list[str] = [p for p in RETIRED if (target / p).is_file()]
-    for folder in OWNED_DIRS:
-        root = target / folder
-        if root.is_dir():
+def _replaced_on_disk(target: Path) -> list[str]:
+    """The files on disk under the rows a sync replaces, so it deletes one
+    the kit no longer ships."""
+    found: list[str] = []
+    for row in ROWS:
+        root = target / row.pattern
+        if row.sync == "replace" and root.is_file():
+            found.append(row.pattern)
+        elif row.sync == "replace" and root.is_dir():
             found += [
                 p.relative_to(target).as_posix()
                 for p in root.rglob("*")
@@ -370,27 +350,52 @@ def _osv_renames(target: Path, notes: list[str]) -> list[Change]:
     return changes
 
 
+def _replaced(path: str, after: str | None, disk: str | None) -> Change | None:
+    """alpha's own file brought to the render whole, or deleted once the kit
+    no longer ships it."""
+    if after is None:
+        return Change(path, "deleted", None) if disk is not None else None
+    if disk == after:
+        return None
+    return Change(path, "new" if disk is None else "change", after)
+
+
+def _proposed(
+    path: str, before: str | None, after: str | None, disk: str | None
+) -> Change | None:
+    """The user's file, which alpha never writes: alpha's change to it as a
+    proposal, merged into the user's text where it can be."""
+    if after is None or after in (before, disk):
+        return None
+    if disk is None:
+        return Change(path, "skipped", None)
+    return Change(path, "conflict", merge3(before or "", disk, after)[0])
+
+
 def _change(
     path: str,
     before: str | None,
     after: str | None,
     disk: str | None,
-    owned: bool,
+    row: Row,
     notes: list[str],
 ) -> Change | None:
-    if owned:
-        if after is None:
-            return Change(path, "deleted", None) if disk is not None else None
-        if disk == after:
-            return None
-        return Change(path, "new" if disk is None else "change", after)
-    if after is not None and disk is not None and path == SETTINGS:
+    if row.sync == "replace":
+        return _replaced(path, after, disk)
+    if row.sync == "never":
+        return _proposed(path, before, after, disk)
+    if after is not None and disk is not None and row.sync == "settings":
         merged = merge_settings(disk, after, before)
         if merged is not None:
             text, kept = merged
-            notes += [f"{SETTINGS}: {note}" for note in kept]
+            notes += [f"{path}: {note}" for note in kept]
             return None if text == disk else Change(path, "merge", text)
-    if after is not None and disk is not None and before is None and path == GITIGNORE:
+    if (
+        after is not None
+        and disk is not None
+        and before is None
+        and row.sync == "lines"
+    ):
         text = union_lines(disk, after)
         return None if text == disk else Change(path, "merge", text)
     return classify(path, before, after, disk)
@@ -644,16 +649,13 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
     changes: list[Change] = []
-    owned = set(copies)
-    on_disk = set(_owned_on_disk(target))
+    on_disk = set(_replaced_on_disk(target))
     paths: list[str] = sorted(set(texts) | set(base.texts if base else ()) | on_disk)
     for path in paths:
-        is_owned = (
-            path in owned or path.startswith(OWNED_DIRS) or path in RETIRED
-        ) and path not in keep
+        row = row_of(path, copies, keep)
         before = base.texts.get(_written_as(path, after, moves)) if base else None
         disk = read_text(target / path)
-        change = _change(path, before, texts.get(path), disk, is_owned, notes)
+        change = _change(path, before, texts.get(path), disk, row, notes)
         if change is not None and (change.text is None or change.text != disk):
             changes.append(change)
     if mode == "update":

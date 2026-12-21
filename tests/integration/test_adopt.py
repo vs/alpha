@@ -335,6 +335,26 @@ def test_update_after_adoption(repo: Path):
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
 
 
+def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
+    """After the adoption, alpha's change to the repo's README.md is a
+    proposal, merged into the repo's text, and the file stays as it is."""
+    _adopted(repo)
+    readme = (repo / "README.md").read_text()
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
+    path.write_text(json.dumps(data, indent=2))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Reword the purpose")
+    plan = _plan(repo)
+    assert {c.path: c.kind for c in plan.changes}["README.md"] == "conflict"
+    apply.write(repo, plan)
+    assert (repo / "README.md").read_text() == readme
+    proposal = (repo / PROPOSALS / "README.md").read_text()
+    assert EXISTING["README.md"].strip() in proposal
+    assert "Spot leaf diseases offline." in proposal
+
+
 def test_R3_preexisting_paths_are_recorded_once(repo: Path):
     """The paths the repo had before the adoption stay the user's on every
     later sync, and alpha's own files, on disk since then, never join them."""

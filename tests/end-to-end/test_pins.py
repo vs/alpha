@@ -21,6 +21,9 @@ from helpers import (
     run_cli,
 )
 
+from alpha.generate import copied_files
+from alpha.owners import row_of
+
 GOLDEN = PLUGIN_ROOT / "tests" / "fixtures" / "golden"
 KIT_VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())[
     "version"
@@ -107,7 +110,12 @@ def test_F4_one_changed_byte_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         check_pin("t", {"a.txt": "x\nY\n", "b.txt": "z\n"})
 
 
-ALPHAS_OWN = (".claude/alpha/", ".claude/agents/", ".claude/skills/")
+ALPHAS = frozenset(copied_files(PLUGIN_ROOT))
+
+
+def alphas_own(path: str) -> bool:
+    """Whether `path` is one of alpha's own files or records, not shared."""
+    return row_of(path, ALPHAS, ()).owner != "shared"
 
 
 def without_own_diffs(text: str) -> str:
@@ -118,7 +126,7 @@ def without_own_diffs(text: str) -> str:
     own = False
     for line in text.splitlines(keepends=True):
         if line.startswith("--- a/"):
-            own = line.removeprefix("--- a/").startswith(ALPHAS_OWN)
+            own = alphas_own(line.removeprefix("--- a/").rstrip("\n"))
         elif line == "stderr:\n":
             own = False
         if not own:
@@ -131,7 +139,7 @@ def test_F4_a_dry_run_pins_alphas_own_files_by_outcome():
         "stdout:\n"
         "alpha apply (adoption): 3 files to change\n"
         "  new       .claude/alpha/hooks/x.py\n"
-        "  new       .claude/skills/y/SKILL.md\n"
+        "  new       .claude/skills/commit/SKILL.md\n"
         "  new       CLAUDE.md\n"
     )
     claude_md = "--- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -0,0 +1 @@\n+# Project\n"
@@ -143,8 +151,8 @@ def test_F4_a_dry_run_pins_alphas_own_files_by_outcome():
         "+import sys\n"
         "+print(sys.argv)\n"
         f"{claude_md}"
-        "--- a/.claude/skills/y/SKILL.md\n"
-        "+++ b/.claude/skills/y/SKILL.md\n"
+        "--- a/.claude/skills/commit/SKILL.md\n"
+        "+++ b/.claude/skills/commit/SKILL.md\n"
         "@@ -0,0 +1 @@\n"
         "+# Skill\n"
         "stderr:\n"
@@ -163,7 +171,7 @@ def test_F4_generated_files_match_their_pins(
         {
             path: normalize((root / path).read_text("utf-8"), root)
             for path in paths
-            if not path.startswith(ALPHAS_OWN)
+            if not alphas_own(path)
         },
     )
 

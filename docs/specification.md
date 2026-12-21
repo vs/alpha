@@ -127,7 +127,7 @@ The first row that holds is the state.
 | `hooks-off` | Installed, wiring not in place (a fresh clone too) | Switches the hooks on, asking nothing |
 | `installed` | Installed, hooks on | Carries out the next compliance step, or points to `/alpha:update` |
 | `interview` | Answers or a saved survey, nothing installed | Resumes the interview at the first area not done |
-| `empty` | Nothing but `.DS_Store` and `.claude/settings.local.json` | Sets up a new project on `main` |
+| `empty` | Nothing but `.DS_Store`, `.claude/settings.local.json` and alpha's working data | Sets up a new project on `main` |
 | `not-a-repo` | Files but no git repository | Refuses, saying to run `git init` and commit |
 | `uncommitted` | Files but no commit, a dirty tree, or a detached HEAD | Refuses, saying to commit or switch to a branch |
 | `adopting` | `chore/adopt-alpha` exists and isn't checked out | Says to switch to it |
@@ -149,6 +149,7 @@ The first row that holds is the state.
 | `CLAUDE.md`, `README.md`, `LICENSE`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/alpha/*.md`, the principles file, `mise.toml`, tool configs, CI workflows, component scaffolding | shared | merges three ways; a conflict is a proposal |
 | `.gitignore` | shared | merges by lines |
 | the answers, alpha's install record, the compliance plan (`project.json`, `installed.json`, `adoption.json` under `.claude/alpha/`), baselines | alpha's records | written by `alpha answers write`, `adopt`, `baseline` and the sync |
+| `.claude/alpha/state/`, `.claude/alpha/notes/` | alpha's working data, per clone | never synced; ignored by git; purge deletes it |
 | a path the repo had before adoption that alpha would write, and everything else | the user | never writes; proposes for the first |
 
 A merge's outcome per file is one of `new`, `change`, `merge` (the user's edits kept), `conflict` (a proposal), `deleted` (retired by the kit), `stale` (no longer rendered: the user deletes it), `skipped` (the user deleted it).

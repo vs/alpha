@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Literal, cast
 
 from alpha.generate import GenerateError
+from alpha.owners import is_alpha_hook
 from alpha.shell import GitError, git
-from alpha.status import is_alpha_hook
 
 ChangeKind = Literal[
     "new", "change", "merge", "conflict", "stale", "skipped", "deleted"

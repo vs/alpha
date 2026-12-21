@@ -26,7 +26,7 @@ _READ_AS = {
 class Installed:
     """What alpha records of its install: the kit that last wrote the files,
     the day it was installed (the licence's year), every component it has
-    set up, and the paths the repo had before adoption."""
+    set up, and the rendered paths the folder held before alpha's first sync."""
 
     kit_version: str
     on: date

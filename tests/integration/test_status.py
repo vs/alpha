@@ -14,6 +14,7 @@ from helpers import (
     existing_repo,
     generated_repo,
     git,
+    install,
     place_answers,
     run_cli,
     set_kit_version,
@@ -70,6 +71,15 @@ def test_R2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
     out = run_cli("status", str(loose))
     assert out.returncode == 0
     assert out.stdout.startswith("not-a-repo: run git init")
+
+
+def test_R2_an_empty_folder_holds_only_working_files(tmp_path: Path, git_env: None):
+    (tmp_path / ".claude" / "alpha" / "state").mkdir(parents=True)
+    (tmp_path / ".claude" / ".DS_Store").write_text("")
+    (tmp_path / ".claude" / "alpha" / "state" / "x").write_text("{}")
+    assert name(tmp_path) == "empty"
+    place_answers(tmp_path, "python-ml-single")
+    assert ".claude/alpha/state/x" not in install(tmp_path)
 
 
 def compliance_step(sid: str, phase: str, **more: object) -> dict[str, object]:

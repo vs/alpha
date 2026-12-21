@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
+from alpha.owners import is_alpha_hook, row_of
 from alpha.records import (
     ADOPTION_JSON,
     INSTALLED_JSON,
@@ -22,9 +23,10 @@ SETTINGS = ".claude/settings.json"
 CHAIN_STATE = ".claude/alpha/state/chain.json"
 ADOPT_BRANCH = "chore/adopt-alpha"
 UPDATE_BRANCH = "chore/update-alpha"
-ALPHA_HOOKS = ".claude/alpha/hooks/"
-# What an empty folder may hold: macOS litter and Claude Code's local settings.
-_IGNORED = frozenset({".DS_Store", ".git", ".claude/settings.local.json"})
+# What an empty folder may hold besides alpha's working data and macOS's
+# .DS_Store files: git's folder and Claude Code's local settings.
+_IGNORED = frozenset({".git", ".claude/settings.local.json"})
+_WALKED = frozenset({".claude", ".claude/alpha"})
 
 
 @dataclass(frozen=True)
@@ -33,28 +35,26 @@ class Status:
     detail: str = ""
 
 
-def _entries(target: Path) -> list[str]:
+def contents(target: Path) -> list[str]:
+    """What `target` holds that an empty folder doesn't, by path from it."""
     found: list[str] = []
-    for entry in target.iterdir():
-        rel = entry.name
-        if rel in _IGNORED:
-            continue
-        if rel == ".claude" and entry.is_dir():
-            found += [
-                f".claude/{p.name}"
-                for p in entry.iterdir()
-                if f".claude/{p.name}" not in _IGNORED
-            ]
-            continue
-        found.append(rel)
+
+    def walk(folder: Path) -> None:
+        for entry in folder.iterdir():
+            rel = entry.relative_to(target).as_posix()
+            if (
+                entry.name == ".DS_Store"
+                or rel in _IGNORED
+                or row_of(f"{rel}/", (), ()).owner == "working"
+            ):
+                continue
+            if rel in _WALKED and entry.is_dir() and not entry.is_symlink():
+                walk(entry)
+            else:
+                found.append(rel)
+
+    walk(target)
     return sorted(found)
-
-
-def is_alpha_hook(entry: object) -> bool:
-    """Whether a Claude Code hook entry runs one of alpha's hook scripts."""
-    return isinstance(entry, dict) and ALPHA_HOOKS in str(
-        cast("dict[str, object]", entry).get("command", "")
-    )
 
 
 def _hooks_wired(target: Path) -> bool:
@@ -140,14 +140,14 @@ def status(target: Path) -> Status:
         return Status("installed", _next_step(target, answers))
     if answers is not None or (target / ADOPTION_JSON).is_file():
         return Status("interview", "an interview is under way; it resumes")
-    entries = _entries(target)
+    held = contents(target)
     top = git_output(target, "rev-parse", "--show-toplevel")
     in_repo = top is not None
     head = (
         git_output(target, "rev-parse", "--verify", "-q", "HEAD") if in_repo else None
     )
     inside_another = top is not None and Path(top).resolve() != target.resolve()
-    if not entries and (head is None or inside_another):
+    if not held and (head is None or inside_another):
         return Status("empty")
     if not in_repo:
         return Status(

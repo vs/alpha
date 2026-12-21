@@ -20,6 +20,7 @@ from alpha.answers import (
 )
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
+from alpha.owners import row_of
 from alpha.principles import diff_coverage
 from alpha.recipes import RecipeBook, matches
 from alpha.records import (
@@ -212,12 +213,13 @@ SETTINGS = ".claude/settings.json"
 
 
 def _uncommitted(target: Path) -> list[str]:
-    """Uncommitted changes other than the adoption's own records."""
-    own = (PROJECT_JSON, ADOPTION_JSON, ".claude/settings.local.json")
+    """Uncommitted changes other than alpha's records and working data and
+    Claude Code's local settings."""
     return [
         p
         for p in status_paths(target, command="apply")
-        if p not in own and not p.startswith(".claude/alpha/state/")
+        if p != ".claude/settings.local.json"
+        and row_of(p, (), ()).owner not in ("record", "working")
     ]
 
 
