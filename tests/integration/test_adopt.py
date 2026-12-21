@@ -148,6 +148,16 @@ def test_apply_stays_on_a_feature_branch(repo: Path):
     assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "feature"
 
 
+def test_a_branch_made_after_the_plan_stops_the_write(repo: Path):
+    p = _plan(repo)
+    git(repo, "branch", "chore/adopt-alpha")
+    before = git(repo, "status", "--porcelain", "--untracked-files=all")
+    with pytest.raises(AdoptError, match="couldn't create chore/adopt-alpha"):
+        apply.write(repo, p)
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == before
+
+
 def test_apply_refuses_a_dirty_tree(repo: Path):
     (repo / "README.md").write_text("edited\n")
     with pytest.raises(AdoptError, match="Commit or stash your changes first"):
