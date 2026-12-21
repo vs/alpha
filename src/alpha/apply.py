@@ -546,6 +546,28 @@ def _preexisting(
     return tuple(sorted(rel for rel in texts if (target / rel).exists()))
 
 
+def _refuse_uncommitted(
+    target: Path, touched: Collection[str], a: Answers, new: Collection[str]
+) -> None:
+    """Refuse a sync over uncommitted work: in a file alpha writes or deletes,
+    or in the folder of a new component, whose files the user must place."""
+    dirty = status_paths(target, *touched, command="apply") if touched else []
+    if dirty:
+        raise GenerateError(
+            f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
+            "merges its changes into the committed files."
+        )
+    for c in a.components:
+        if c.name in new and c.path != ".":
+            theirs = status_paths(target, c.path, command="update")
+            if theirs:
+                raise GenerateError(
+                    f"Commit or move your files in {c.path}/ first "
+                    f"({', '.join(theirs[:5])}), then run alpha update "
+                    f"{target} again."
+                )
+
+
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     """What `write` would change, and why. Writes nothing."""
     if not target.is_dir():
@@ -626,29 +648,14 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     if mode == "update":
         changes += _osv_renames(target, notes)
     touched = [c.path for c in changes if c.kind in (*_WRITES, "deleted")]
-    if mode != "new" and touched:
-        dirty = status_paths(target, *touched, command="apply")
-        if dirty:
-            raise GenerateError(
-                f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
-                "merges its changes into the committed files."
-            )
     fresh = (
         {c.name for c in a.components} - before_comps.keys()
         if base is not None
         else _unbuilt(target, a)
     )
     new_components = tuple(c.name for c in a.components if c.name in fresh)
-    if mode == "update":
-        for c in a.components:
-            if c.name in new_components and c.path != ".":
-                theirs = status_paths(target, c.path, command="update")
-                if theirs:
-                    raise GenerateError(
-                        f"Commit or move your files in {c.path}/ first "
-                        f"({', '.join(theirs[:5])}), then run alpha update "
-                        f"{target} again."
-                    )
+    if mode != "new":
+        _refuse_uncommitted(target, touched, a, new_components)
     record = Installed(
         VERSION,
         prior.on,
