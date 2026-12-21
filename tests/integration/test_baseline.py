@@ -237,6 +237,22 @@ def test_R3_capture_refuses_a_rule_fixed_on_the_branch(tmp_path: Path, git_env: 
     assert _counts(root) == {}
 
 
+def test_R3_capture_refuses_an_unreadable_start(tmp_path: Path, git_env: None):
+    root = _project(tmp_path)
+    path = root / BASELINE
+    path.parent.mkdir(parents=True)
+    path.write_text("not a baseline")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Start")
+    git(root, "switch", "-q", "-c", "feature")
+    path.write_text(json.dumps({"check": CHECK, "counts": {}}))
+    old = path.read_bytes()
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert f"{BASELINE} can't be read where this branch started" in done.stderr
+    assert path.read_bytes() == old
+
+
 def test_capture_unknown_check(tmp_path: Path):
     root = _project(tmp_path)
     done = run_cli("baseline", "capture", str(root), "--check", "typos")
