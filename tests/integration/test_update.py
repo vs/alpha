@@ -1056,6 +1056,22 @@ def test_R9_a_folder_inside_another_repo_has_no_render_base(
     assert set(kinds(plan(inner)).values()) == {"new"}
 
 
+def test_R9_a_project_reached_by_another_path_keeps_its_base(
+    tmp_path: Path, git_env: None
+):
+    """git prints the toplevel with symlinks resolved and the disk's own
+    case, which differ from the path a user may type."""
+    (tmp_path / "Proj").mkdir()
+    real = generated_repo(tmp_path / "Proj", SCENARIO)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    variant = tmp_path / "proj"
+    other_paths = [link, variant] if variant.exists() else [link]
+    for path in other_paths:
+        assert find_base(path) is not None, path
+        assert kinds(plan(path)) == {}, path
+
+
 def test_R9_the_base_is_the_render_alpha_last_committed(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
     head = git(target, "rev-parse", "HEAD")

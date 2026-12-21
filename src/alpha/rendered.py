@@ -112,7 +112,7 @@ def find_base(target: Path) -> Base | None:
     repository (whose notes git would read), or a clone that never ran
     alpha."""
     top = git(target, "rev-parse", "--show-toplevel")
-    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != target.resolve():
+    if top.returncode != 0 or not Path(top.stdout.strip()).samefile(target):
         return None
     listed = git(target, "notes", f"--ref={NOTES_REF}", "list")
     if listed.returncode != 0 or not listed.stdout.strip():
