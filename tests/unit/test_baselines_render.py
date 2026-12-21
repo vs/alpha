@@ -113,6 +113,20 @@ def test_baselined_repo_check(tmp_path: Path):
         ("format_check:api", "formatting is fixed once"),
         ("setup:api", "isn't a check of the code"),
         ("secrets", "betterleaksignore"),
+        (
+            "vulns",
+            "a known vulnerability gets an osv-scanner.toml exception with a "
+            "reason and a review date",
+        ),
+        ("links-online", "it runs on the schedule only; baseline `links` instead"),
+        ("migrations", "it checks only a pull request's own changes"),
+        ("squawk", "it checks only a pull request's own migrations"),
+        (
+            "palette",
+            'set design_language.palette_check to "advise" while legacy colors remain',
+        ),
+        ("review-dates", "a lapsed scanner ignore is reviewed, not baselined"),
+        ("toolchain", "an outdated tool is upgraded, not baselined"),
         ("baselines", "keeps baselines from growing"),
         ("nope:api", "isn't a step a baseline can hold"),
         ("typecheck:ghost", "no component named 'ghost'"),
