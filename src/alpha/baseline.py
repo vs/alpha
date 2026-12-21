@@ -382,18 +382,20 @@ def _branch_point(target: Path) -> str | None:
 
 def capture(target: Path, check: str) -> str:
     """Record the check's findings as its baseline. A baseline that already
-    exists may only grow with a new Exceptions row naming the check."""
+    exists grows in a rule it holds only with a new Exceptions row naming the
+    check; the findings of a rule it holds for no file join it freely."""
     _known(target, check)
-    before = counts(target, check)
+    before = counts(target, check) or {}
     path = baseline_file(target, check)
     old = path.read_bytes() if path.is_file() else None
     done = _run_ratchet(target, check, "--capture")
     if done.code != 0:
         raise BaselineError(done.err.strip() or done.out.strip())
     now = counts(target, check) or {}
-    grown, _ = ratchet().compare(now, before or {})
-    if before is not None and grown and not excepted_on_branch(target, check):
-        assert old is not None
+    module = ratchet()
+    grown = module.of_baselined_rules(module.compare(now, before)[0], before)
+    if grown and not excepted_on_branch(target, check):
+        assert old is not None  # a rule it holds means the file was there
         path.write_bytes(old)
         lines = [f"  {f} {r}: {n} now, {b} in the baseline" for f, r, n, b in grown]
         raise BaselineError(

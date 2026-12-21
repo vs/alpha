@@ -190,6 +190,15 @@ def compare(
     return grown, shrunk
 
 
+def of_baselined_rules(
+    grown: list[tuple[str, str, int, int]], before: Counts
+) -> list[tuple[str, str, int, int]]:
+    """The grown entries whose rule `before` holds for some file. A rule it
+    holds for none was just turned on: its findings join the baseline once."""
+    rules = {rule for per in before.values() for rule in per}
+    return [entry for entry in grown if entry[1] in rules]
+
+
 def tightened(now: Counts, before: Counts, only_file: str | None = None) -> Counts:
     """The baseline lowered to `now`, never raised; only `only_file` when given."""
     out: Counts = {}

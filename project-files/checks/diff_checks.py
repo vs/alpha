@@ -132,9 +132,25 @@ def _merge_base(base: str) -> str:
     return found.stdout.strip() if found.returncode == 0 else base
 
 
-def _counts_at(ref: str, path: str) -> dict[str, dict[str, int]]:
+def _counts_at(ref: str, path: str) -> ratchet.Counts | None:
+    """The baseline at `ref`, or None where it didn't exist."""
     shown = git("show", f"{ref}:{path}")
-    return ratchet.parse_baseline(shown.stdout) if shown.returncode == 0 else {}
+    return ratchet.parse_baseline(shown.stdout) if shown.returncode == 0 else None
+
+
+def _held_growth(
+    path: str, now: ratchet.Counts, before: ratchet.Counts | None
+) -> list[tuple[str, str, int, int]]:
+    """The growth that needs a newly listed check or an Exceptions row: all of a
+    new baseline's, else that of the rules the old one held."""
+    grown, _ = ratchet.compare(now, before or {})
+    if before is None:
+        return grown
+    held = ratchet.of_baselined_rules(grown, before)
+    joined = sorted({entry[1] for entry in grown if entry not in held})
+    if joined:
+        print(f"alpha: {path} takes the findings of new rules: {', '.join(joined)}.")
+    return held
 
 
 def _baselined(text: str) -> set[str]:
@@ -190,7 +206,7 @@ def baselines() -> int:
             print(f"alpha: {path} can't be read ({e}). Restore it from {base}.")
             failed = True
             continue
-        grown, _ = ratchet.compare(now, before)
+        grown = _held_growth(path, now, before)
         if not grown:
             continue
         if check in listed_now and check not in listed_before:

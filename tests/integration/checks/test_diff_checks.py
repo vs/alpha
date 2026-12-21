@@ -275,7 +275,7 @@ def baselined(repo: Path) -> Path:
     "counts",
     [
         {"api/a.py": {"E1": 3}},  # a count rises
-        {"api/a.py": {"E1": 2, "E2": 1}},  # a new rule
+        {"api/a.py": {"E1": 3, "E2": 1}},  # a count rises beside a new rule
         {"api/a.py": {"E1": 2}, "api/b.py": {"E1": 1}},  # a new file
         {"api/b.py": {"E1": 2}},  # the findings move to another file
     ],
@@ -302,6 +302,15 @@ def test_an_exception_needs_a_row_in_contributing(baselined: Path):
     result = run(baselined, "baselines")
     assert result.returncode == 0, result.stdout
     assert "accepted by an Exceptions row" in result.stdout
+
+
+def test_R3_a_rule_the_baseline_lacks_joins_it(baselined: Path):
+    # The kit turned on E2, and `alpha baseline capture` took its findings.
+    _baseline(baselined, {"api/a.py": {"E1": 2, "E2": 3}, "api/b.py": {"E2": 1}})
+    commit(baselined)
+    result = run(baselined, "baselines")
+    assert result.returncode == 0, result.stdout
+    assert "takes the findings of new rules: E2." in result.stdout
 
 
 def test_new_baseline_file_needs_an_exception(repo: Path):

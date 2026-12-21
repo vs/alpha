@@ -26,16 +26,17 @@ from alpha.principles import render_principles
 from alpha.recipes import load_recipe
 
 FAKE = """\
-import pathlib, sys
+import pathlib, re, sys
 found = 0
 for path in sorted(pathlib.Path(sys.argv[1]).rglob("*.py")):
     for n, line in enumerate(path.read_text().splitlines(), 1):
         if "BAD" in line:
-            print(f"{path.as_posix()}:{n}: E1 bad")
+            named = re.search(r"BAD:(\\w+)", line)
+            print(f"{path.as_posix()}:{n}: {named[1] if named else 'E1'} bad")
             found += 1
 sys.exit(1 if found else 0)
 """
-PATTERN = r"^(?P<file>[^:\s]+):\d+: (?P<rule>E\d+)"
+PATTERN = r"^(?P<file>[^:\s]+):\d+: (?P<rule>[A-Z]+\d+)"
 CHECK = "lint:api"
 BASELINE = ".claude/alpha/baselines/lint.api.json"
 
@@ -122,6 +123,43 @@ def test_capture_growth_needs_an_exceptions_row(tmp_path: Path):
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 0, done.stderr
     assert _counts(root) == {"api/src/app.py": {"E1": 3}}
+
+
+def _findings(root: Path, **rules: int) -> None:
+    """api/src/app.py with that many findings of each rule."""
+    (root / "api" / "src" / "app.py").write_text(
+        "".join(f"x = 'BAD:{rule}'\n" * n for rule, n in rules.items())
+    )
+
+
+def test_R3_capture_takes_a_rule_the_baseline_lacks(tmp_path: Path):
+    # The kit turned on C901: its legacy findings join the baseline once.
+    root = _project(tmp_path)
+    _findings(root, E501=2)
+    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _findings(root, E501=2, C901=3)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 0, done.stderr
+    assert _counts(root) == {"api/src/app.py": {"C901": 3, "E501": 2}}
+
+
+def test_R3_capture_still_refuses_growth_of_a_baselined_rule(tmp_path: Path):
+    root = _project(tmp_path)
+    _findings(root, E501=2)
+    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _findings(root, E501=3, C901=3)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "would grow its baseline" in done.stderr
+    assert "api/src/app.py E501: 3 now, 2 in the baseline" in done.stderr
+    assert "C901" not in done.stderr  # a new rule isn't growth
+    assert _counts(root) == {"api/src/app.py": {"E501": 2}}  # left as it was
+    # A rule another file has is baselined too: a new file of it is growth.
+    (root / "api" / "src" / "other.py").write_text("x = 'BAD:E501'\n")
+    _findings(root, E501=2)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "api/src/other.py E501: 1 now, 0 in the baseline" in done.stderr
 
 
 def test_capture_unknown_check(tmp_path: Path):
