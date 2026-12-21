@@ -7,12 +7,7 @@ from typing import Any, cast
 
 from alpha import core_areas
 from alpha.areas import AREAS, PRODUCT_AREAS
-from alpha.baseline import (
-    BASELINE_STEPS,
-    NOT_BASELINED,
-    REPO_BASELINED,
-    REPO_NOT_BASELINED,
-)
+from alpha.baseline import BASELINE_STEPS, NOT_BASELINED
 from alpha.core_areas import (
     Accessibility,
     Architecture,
@@ -43,6 +38,7 @@ from alpha.records import (
     write_json,
 )
 from alpha.render.ci import REPO_JOB
+from alpha.repo_checks import CATALOG
 from alpha.validate import (
     NAME,
     as_list,
@@ -900,18 +896,19 @@ def _baseline_id(
         raise fail(where, "must be a check id", 'Write e.g. "typecheck:api" or "typos"')
     step, sep, name = check.partition(":")
     if not sep:
-        if check in REPO_NOT_BASELINED:
-            raise fail(
-                where,
-                f"{check} can't be baselined: {REPO_NOT_BASELINED[check]}",
-                "Remove it",
-            )
-        if check not in REPO_BASELINED:
+        if check not in CATALOG:
+            baselinable = [c for c, listed in CATALOG.items() if not listed.unbaselined]
             raise fail(
                 where,
                 f"{check!r} isn't a check a baseline can hold",
                 "Use <step>:<component> (steps: "
-                f"{', '.join(BASELINE_STEPS)}) or one of: {', '.join(REPO_BASELINED)}",
+                f"{', '.join(BASELINE_STEPS)}) or one of: {', '.join(baselinable)}",
+            )
+        if CATALOG[check].unbaselined:
+            raise fail(
+                where,
+                f"{check} can't be baselined: {CATALOG[check].unbaselined}",
+                "Remove it",
             )
         return check
     if step in NOT_BASELINED:

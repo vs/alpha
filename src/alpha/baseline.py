@@ -22,30 +22,6 @@ NOT_BASELINED = {
     "setup": "setup installs the toolchain; it isn't a check of the code",
     "format_check": "formatting is fixed once, in one commit, instead of baselined",
 }
-# Repository checks whose tool can name each finding's file and rule (the
-# registry pin's `baseline`, or for consistency, alpha's own check,
-# CONSISTENCY_BASELINE in alpha.repo_checks), by the check id the answers use.
-REPO_BASELINED = (
-    "actions",
-    "typos",
-    "markdown",
-    "links",
-    "agent-config",
-    "consistency",
-)
-REPO_NOT_BASELINED = {
-    "secrets": "a secret is rotated, or a false positive goes in .betterleaksignore",
-    "vulns": "a known vulnerability gets an osv-scanner.toml exception with a "
-    "reason and a review date",
-    "links-online": "it runs on the schedule only; baseline `links` instead",
-    "migrations": "it checks only a pull request's own changes",
-    "squawk": "it checks only a pull request's own migrations",
-    "palette": 'set design_language.palette_check to "advise" while legacy '
-    "colors remain",
-    "review-dates": "a lapsed scanner ignore is reviewed, not baselined",
-    "toolchain": "an outdated tool is upgraded, not baselined",
-    "baselines": "it is the check that keeps baselines from growing",
-}
 # Where projects keep the ratchet and the baselines.
 RATCHET_SCRIPT = ".claude/alpha/checks/ratchet.py"
 BASELINE_DIR = ".claude/alpha/baselines"

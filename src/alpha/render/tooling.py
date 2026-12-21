@@ -6,7 +6,7 @@ from typing import Any
 
 from alpha.recipes import check_commands
 from alpha.registry import Registry
-from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, RepoCheck
+from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, Check
 from alpha.toml_write import dumps
 
 MISE = "mise.toml"
@@ -102,7 +102,7 @@ def secret_paths(lockfiles: list[str]) -> list[str]:
 
 
 def _mise(
-    checks: list[RepoCheck],
+    checks: list[Check],
     registry: Registry,
     components: Sequence[dict[str, Any]],
     ci: bool,
@@ -128,7 +128,7 @@ def _mise(
         if ci
         else "Run the repository checks",
         "depends": [
-            *(f"check:{c.id}" for c in checks if c.when in ("pr", "both")),
+            *(f"check:{c.id}" for c in checks if "pr" in c.runs),
         ],
     }
     tasks["scheduled"] = {
@@ -139,7 +139,7 @@ def _mise(
         "depends": [
             f"check:{c.id}"
             for c in checks
-            if c.when in ("schedule", "both") and c.id != TOOLCHAIN
+            if "schedule" in c.runs and c.id != TOOLCHAIN
         ],
     }
     tasks["check"] = {
@@ -169,7 +169,7 @@ def _mise(
 
 
 def render_tooling(
-    checks: list[RepoCheck],
+    checks: list[Check],
     registry: Registry,
     ignored: list[str],
     lockfiles: list[str],

@@ -14,10 +14,13 @@ from alpha.answers import AnswersError, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.generate import PRINCIPLES_TOML, render_project
+from alpha.registry import load_registry
 from alpha.render.ci import WORKFLOW
+from alpha.repo_checks import CATALOG, repo_checks
 
 SOURCE = Source(PLUGIN_ROOT, True)
 D = load_defaults(SOURCE)
+REGISTRY = load_registry(SOURCE)
 SCENARIO_NAMES = sorted(p.stem for p in SCENARIOS.glob("*.json"))
 
 
@@ -123,6 +126,41 @@ def test_refused_baselines(tmp_path: Path, check: str, message: str):
     with pytest.raises(AnswersError, match=r"adoption\.baselines\[1\]") as e:
         _texts(tmp_path, data)
     assert message in str(e.value)
+
+
+def _every_condition(baselines: list[str]) -> dict[str, Any]:
+    """A project with every repository check switched on."""
+    data = _scenario("web-ts-plus-python-api")
+    store = data["data"]["components"][0]
+    store["migration_tool"] = "dbmate"
+    store["migrations"] = ["api/db/migrations/**"]
+    data["design_language"]["palette_check"] = "enforce"
+    data["adoption"] = {"baselines": baselines}
+    return data
+
+
+@pytest.mark.parametrize("check", list(CATALOG))
+def test_R3_only_a_check_with_a_reader_is_baselinable(tmp_path: Path, check: str):
+    path = tmp_path / "all" / ".claude" / "alpha" / "project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(_every_condition(["typos"])))
+    a = load_answers(path)
+    rendered = render_project(tmp_path / "all", a, D, 2026, TODAY, registry=REGISTRY)
+    records = {c.id: c for c in repo_checks(a, rendered.principles, REGISTRY)}
+    assert list(records) == list(CATALOG)
+    record = records[check]
+    data = _every_condition([check])
+    if record.reader is None:
+        assert record.unbaselined
+        with pytest.raises(AnswersError, match=r"adoption\.baselines\[0\]") as e:
+            _texts(tmp_path / "one", data)
+        assert record.unbaselined in str(e.value)
+        return
+    assert not record.unbaselined
+    principles = tomllib.loads(_texts(tmp_path / "one", data)[PRINCIPLES_TOML])
+    assert principles["baselines"] == [
+        {"id": check, "dir": ".", **record.reader.to_data()}
+    ]
 
 
 def test_twice_and_unknown_keys_refused(tmp_path: Path):

@@ -249,14 +249,10 @@ def test_mise_tasks_follow_the_catalog(tmp_path: Path):
     tasks = tomllib.loads(rendered.texts["mise.toml"])["tasks"]
     for check in checks:
         assert tasks[f"check:{check.id}"]["run"] == check.command
-    assert tasks["ci"]["depends"] == [
-        f"check:{c.id}" for c in checks if c.when in ("pr", "both")
-    ]
+    assert tasks["ci"]["depends"] == [f"check:{c.id}" for c in checks if "pr" in c.runs]
     # The workflow runs the toolchain check as its own step, after the scans.
     assert tasks["scheduled"]["depends"] == [
-        f"check:{c.id}"
-        for c in checks
-        if c.when in ("schedule", "both") and c.id != "toolchain"
+        f"check:{c.id}" for c in checks if "schedule" in c.runs and c.id != "toolchain"
     ]
     assert "check:toolchain" in tasks
     assert "check:links-online" not in tasks["ci"]["depends"]

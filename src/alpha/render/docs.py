@@ -16,7 +16,7 @@ from alpha.registry import Registry, default_registry
 from alpha.render import area_docs
 from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
-from alpha.repo_checks import CI_STEPS, RepoCheck, repo_checks
+from alpha.repo_checks import CI_STEPS, Check, repo_checks
 
 LICENSES_DIR = Path(__file__).resolve().parents[1] / "licenses"
 _STEPS = ("setup", "test", "lint", "format", "format_check", "typecheck", "structure")
@@ -373,13 +373,12 @@ def _readme(a: Answers, principles: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-_WHEN = {"pr": "pull request", "both": "pull request, weekly", "schedule": "weekly"}
+_RUNS = {"pr": "pull request", "schedule": "weekly", "stop": "at Stop"}
 
 
-def _check_row(c: RepoCheck) -> str:
+def _check_row(c: Check) -> str:
     what = c.description + (f" ({c.tool})" if c.tool else "")
-    runs = _WHEN[c.when] + (", at Stop" if c.stop else "")
-    return row(c.id, what, runs)
+    return row(c.id, what, ", ".join(t for run, t in _RUNS.items() if run in c.runs))
 
 
 def _coverage_diff(a: Answers, principles: dict[str, Any]) -> list[str]:
@@ -437,7 +436,7 @@ def _workflow_section(a: Answers) -> list[str]:
 def _contributing(
     a: Answers,
     principles: dict[str, Any],
-    checks: list[RepoCheck],
+    checks: list[Check],
 ) -> str:
     assert a.git is not None
     git = principles["git"]
