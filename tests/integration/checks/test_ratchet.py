@@ -80,6 +80,7 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
             "lint/correctness/noUnusedFunctionParameters": 1,
             "lint/suspicious/noExplicitAny": 1,
             "lint/suspicious/noDebugger": 1,
+            "lint/complexity/noExcessiveCognitiveComplexity": 1,
         }
     },
     "tsc": {"src/bad.ts": {"TS2322": 1}, "tsconfig.json": {"TS5023": 1}},

@@ -1958,6 +1958,11 @@ module.exports = {
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": "error",
+        "useMaxParams": "error",
+        "noExcessiveLinesPerFunction": "error"
+      },
       "suspicious": { "noExplicitAny": "error", "noTsIgnore": "error" },
       "style": { "noNonNullAssertion": "error", "useThrowOnlyError": "error" }
     }
