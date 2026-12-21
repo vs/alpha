@@ -10,6 +10,7 @@ import pytest
 from helpers import (
     EXISTING,
     adoption_answers,
+    clone_component,
     existing_repo,
     generated_repo,
     git,
@@ -101,6 +102,39 @@ def test_R18_purge_removes_alpha_in_one_commit(project: Path) -> None:
     ), changed
     assert "are gone: consistency, migrations, review-dates." in done.stdout
     assert "xargs -0 -r betterleaks dir" in (project / "mise.toml").read_text()
+
+
+def test_R18_purge_ignores_an_unreadable_lockfile(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = generated_repo(tmp_path / "p", "rust-cli")
+    (repo / "Cargo.lock").write_text("[[package\n")
+    git(repo, "add", "Cargo.lock")
+    git(repo, "commit", "-q", "-m", "build: Add a lockfile cargo can't read")
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 0, done.stderr
+    assert not (repo / ".claude/alpha").exists()
+    assert not (repo / "docs/alpha").exists()
+
+
+def test_R18_purge_keeps_a_component_under_claude_skills(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = generated_repo(
+        tmp_path / "p",
+        "web-ts-plus-python-api",
+        lambda data: clone_component(data, "api", "tool", ".claude/skills/tool"),
+    )
+    theirs = [
+        p
+        for p in git(repo, "ls-files", ".claude/skills/tool").splitlines()
+        if p.startswith(".claude/skills/tool/")
+    ]
+    assert theirs
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 0, done.stderr
+    assert all((repo / p).is_file() for p in theirs), theirs
+    assert not (repo / ".claude/skills/commit").exists()
 
 
 def test_R18_no_kept_file_names_a_deleted_path(project: Path) -> None:

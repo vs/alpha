@@ -25,9 +25,11 @@ from alpha.apply import full_render
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
     GenerateError,
+    copied_files,
     load_project_principles,
     project_book,
     read_text,
+    render_project,
 )
 from alpha.gitops import UPDATE_STATE, status_paths, update_waiting
 from alpha.hooks_wiring import (
@@ -428,14 +430,23 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run purge again"))
     a = parse_answers(top, target, former=installed.components, proven=False)
-    after = full_render(target, plugin_root, source, a, today)[0]
-    rendered_paths = set(after.texts)
+    copies = copied_files(plugin_root)
+    rendered_paths = set(
+        full_render(
+            render_project(
+                target,
+                a,
+                load_defaults(source),
+                today.year,
+                today,
+                registry=load_registry(source),
+            ),
+            copies,
+        )[0].texts
+    )
     preexisting = set(installed.preexisting)
     copied = [
-        rel
-        for rel in rendered_paths
-        if rel.startswith((".claude/agents/", ".claude/skills/"))
-        and rel not in after.component_of
+        rel for rel in copies if rel.startswith((".claude/agents/", ".claude/skills/"))
     ]
     tracked = _tracked(target)
     deletions = [

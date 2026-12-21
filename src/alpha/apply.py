@@ -576,24 +576,10 @@ def _refuse_uncommitted(
 
 
 def full_render(
-    target: Path, plugin_root: Path, source: Source, a: Answers, today: date
+    after: Rendered, copies: Mapping[str, Path]
 ) -> tuple[Rendered, frozenset[str]]:
-    """Every file alpha writes for these answers, the rendered ones and the
-    kit's copied ones, and which of them are executable. The license keeps
-    the year alpha was installed in."""
-    installed = read_installed(target)
-    defaults = load_defaults(source)
-    after = render_project(
-        target,
-        a,
-        defaults,
-        (installed.on if installed else today).year,
-        today,
-        _logged(read_text(target / DEPENDENCY_LOG)),
-        registry=load_registry(source),
-        locked=locked_versions(target, a, defaults),
-    )
-    copies = copied_files(plugin_root)
+    """Every file alpha writes: the render `after` with the kit's copied
+    files (`generate.copied_files`) added, and which of them are executable."""
     texts = dict(after.texts)
     for rel, src in copies.items():
         if rel in texts or rel in after.component_of:
@@ -637,14 +623,28 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     if mode == "adopt":
         adopt.check_adoptable(target, top)
     branch = adopt.branch_for(target) if mode == "adopt" else None
-    after, executable = full_render(target, plugin_root, source, a, today)
+    defaults = load_defaults(source)
+    copies = copied_files(plugin_root)
+    after, executable = full_render(
+        render_project(
+            target,
+            a,
+            defaults,
+            prior.on.year,
+            today,
+            _logged(read_text(target / DEPENDENCY_LOG)),
+            registry=load_registry(source),
+            locked=locked_versions(target, a, defaults),
+        ),
+        copies,
+    )
     texts = after.texts
     preexisting = _preexisting(target, installed, texts)
     keep = set(preexisting)
     moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
     changes: list[Change] = []
-    owned = set(copied_files(plugin_root))
+    owned = set(copies)
     on_disk = set(_owned_on_disk(target))
     paths: list[str] = sorted(set(texts) | set(base.texts if base else ()) | on_disk)
     for path in paths:
@@ -687,10 +687,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             + _left_dependency_folders(target, before_comps, after)
             + (
                 _new_component_notes(
-                    target,
-                    a,
-                    {p["id"] for p in load_defaults(source)["principles"]},
-                    new_components,
+                    target, a, {p["id"] for p in defaults["principles"]}, new_components
                 )
                 if new_components
                 else []
