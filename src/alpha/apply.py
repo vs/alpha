@@ -536,6 +536,16 @@ def _new_component_notes(
     return notes
 
 
+def _preexisting(
+    target: Path, installed: Installed | None, texts: Mapping[str, str]
+) -> tuple[str, ...]:
+    """The rendered paths the folder held before alpha's first sync: the user's
+    for good. Once alpha's files are on disk too, only the record can tell."""
+    if installed is not None:
+        return installed.preexisting
+    return tuple(sorted(rel for rel in texts if (target / rel).exists()))
+
+
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     """What `write` would change, and why. Writes nothing."""
     if not target.is_dir():
@@ -596,11 +606,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     executable = frozenset(
         rel for rel, src in copies.items() if src.stat().st_mode & 0o111
     )
-    preexisting = (
-        tuple(sorted(rel for rel in texts if (target / rel).exists()))
-        if mode == "adopt"
-        else prior.preexisting
-    )
+    preexisting = _preexisting(target, installed, texts)
     keep = set(preexisting)
     moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []

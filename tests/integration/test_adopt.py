@@ -335,6 +335,17 @@ def test_update_after_adoption(repo: Path):
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
 
 
+def test_R3_preexisting_paths_are_recorded_once(repo: Path):
+    """The paths the repo had before the adoption stay the user's on every
+    later sync, and alpha's own files, on disk since then, never join them."""
+    adopted = _plan(repo).installed.preexisting
+    _adopted(repo)
+    assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(adopted)
+    preexisting = _plan(repo).installed.preexisting
+    assert preexisting == adopted
+    assert not [p for p in preexisting if p.startswith(".claude/alpha/hooks/")]
+
+
 def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     repo: Path, tmp_path: Path
 ):
