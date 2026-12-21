@@ -176,6 +176,16 @@ def test_R33_component_checks_keep_the_ci_order():
     assert _ids(recipe) == steps
     assert _ids(recipe, structure="") == [s for s in steps if s != "structure"]
     assert _ids(recipe, lint="", format="f") == [s for s in steps if s != "lint"]
+    comp = {"name": "api", "path": "api", "commands": recipe.commands}
+    # The Stop hook runs typecheck and structure; CI runs every step.
+    assert {c.id: c.runs for c in component_checks(comp, recipe)} == {
+        "setup": {"pr"},
+        "format_check": {"pr"},
+        "lint": {"pr"},
+        "typecheck": {"stop", "pr"},
+        "structure": {"stop", "pr"},
+        "test": {"pr"},
+    }
 
 
 def test_R3_a_component_check_carries_its_recipes_reader():
