@@ -53,12 +53,6 @@ def test_valid_fixture_loads():
     assert a.overrides[0].scope == "component:api"
 
 
-def test_installed_key_is_alphas_own(tmp_path: Path):
-    d = valid()
-    d["installed"] = {"kit_version": "1.0.0"}
-    assert check(tmp_path, d).identity
-
-
 def test_unknown_top_level_key(tmp_path: Path):
     d = valid()
     d["colour"] = 1
@@ -491,7 +485,6 @@ def test_answers_write_replaces_only_the_keys_it_is_given(
         ("[1, 2]", "a JSON object", "{"),
         ("{", "not valid JSON", "one line in single quotes"),
         ('{"colour": 1}', "colour: unknown key", "allowed keys are"),
-        ('{"installed": {}}', "installed", "alpha apply"),
     ],
 )
 def test_answers_write_rejects_bad_input_and_keeps_the_file(

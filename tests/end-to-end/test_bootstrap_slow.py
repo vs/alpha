@@ -511,9 +511,7 @@ def test_R11_an_added_member_builds_at_its_commit(
     commit(tmp_path, load_project_principles(tmp_path), [])
     data = json.loads(answers.read_text())
     clone_component(data, "cli", "vm", "vm")
-    write_answers(
-        tmp_path, json.dumps({k: v for k, v in data.items() if k != "installed"})
-    )
+    write_answers(tmp_path, json.dumps(data))
     apply.write(
         tmp_path, apply.plan(tmp_path, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
     )

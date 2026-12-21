@@ -156,9 +156,10 @@ def test_survey_refusals(tmp_path: Path):
     root = _repo(tmp_path, {"sub/a.txt": "x"})
     with pytest.raises(AdoptError, match="from its root"):
         survey(root / "sub", SOURCE)
-    project = root / ".claude/alpha/project.json"
-    project.parent.mkdir(parents=True)
-    project.write_text(json.dumps({"installed": {}}))
+    record = {"kit_version": "1.0.0", "on": "2026-11-11"}
+    installed = root / ".claude/alpha/installed.json"
+    installed.parent.mkdir(parents=True)
+    installed.write_text(json.dumps({**record, "components": [], "preexisting": []}))
     with pytest.raises(AdoptError, match="/alpha:update"):
         survey(root, SOURCE)
 

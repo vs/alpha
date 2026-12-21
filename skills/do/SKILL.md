@@ -41,7 +41,7 @@ Task: `$ARGUMENTS`
 
 `<root>` is the repository root (`git rev-parse --show-toplevel`).
 
-- No `<root>/.claude/alpha/project.json` with an `installed` key: alpha isn't installed in this repo, or its install isn't finished, so there are no principles to follow. Point to `/alpha:install`, and stop.
+- No `<root>/.claude/alpha/installed.json`: alpha isn't installed in this repo, or its install isn't finished, so there are no principles to follow. Point to `/alpha:install`, and stop.
 - Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" status <root>`. When it prints `hooks-off`, tell the user which hooks it names after `switched off:`, say `/alpha:install` switches them back on, then go on.
 - With `installed`, read before the first step:
   - project.json's `areas`: a product area marked `open` isn't settled yet, so its section is missing and the principles it gates are off; docs/alpha/specification.md lists them under "Not settled yet". Only `/alpha:update` settles one, when the user asks: a task that needs one names it to the user with its `/alpha:update <area>` request, and keeps its own choices in its own spec.

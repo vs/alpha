@@ -47,7 +47,14 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge_settings, union_lines
 from alpha.principles import workspace_members
-from alpha.records import PROJECT_JSON, read_record, write_json
+from alpha.records import (
+    PROJECT_JSON,
+    Installed,
+    read_installed,
+    read_record,
+    write_installed,
+    write_json,
+)
 from alpha.registry import load_registry
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.rendered import Base, find_base, write_tree
@@ -91,7 +98,7 @@ class Plan:
     executable: frozenset[str]
     new_components: tuple[str, ...]
     groups: dict[str, str]
-    answers: dict[str, Any]  # project.json, `installed` included
+    installed: Installed
     notes: tuple[str, ...] = ()
     upgraded_from: str | None = None
     git_hooks: str = "alpha"
@@ -107,8 +114,8 @@ def _project_json(target: Path) -> dict[str, Any]:
     return top
 
 
-def _mode(top: Mapping[str, Any]) -> str:
-    if "installed" in top:
+def _mode(top: Mapping[str, Any], installed: Installed | None) -> str:
+    if installed is not None:
         return "update"
     return "adopt" if "adoption" in top else "new"
 
@@ -131,13 +138,7 @@ def _extra_files(target: Path, license_file: str | None) -> list[str]:
     return sorted(found)
 
 
-def _installed(top: Mapping[str, Any]) -> dict[str, Any]:
-    raw: object = top.get("installed", {})
-    return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-
-
-def _upgraded_from(target: Path, installed: Mapping[str, Any]) -> str | None:
-    old: object = installed.get("kit_version")
+def _upgraded_from(target: Path, old: str) -> str | None:
     was, now = numeric_version(old), numeric_version(VERSION)
     if was is None or now is None or was == now:
         return None
@@ -146,22 +147,7 @@ def _upgraded_from(target: Path, installed: Mapping[str, Any]) -> str | None:
             f"{target} was set up by alpha {old}, newer than this alpha ({VERSION}). "
             "Update alpha (claude plugin update alpha@alpha), then retry."
         )
-    return cast(str, old)
-
-
-def _dates(
-    installed: Mapping[str, Any], names: list[str], today: date
-) -> dict[str, date]:
-    raw: object = installed.get("components", {})
-    known = cast(dict[str, object], raw) if isinstance(raw, dict) else {}
-    out: dict[str, date] = {}
-    for name in names:
-        day = known.get(name)
-        try:
-            out[name] = date.fromisoformat(day) if isinstance(day, str) else today
-        except ValueError:
-            out[name] = today
-    return out
+    return old
 
 
 def _logged(log: str | None) -> dict[tuple[str, str], date]:
@@ -537,18 +523,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             f"{target} is not a folder. Create it, then run /alpha:install."
         )
     top = _project_json(target)
-    mode = _mode(top)
+    installed = read_installed(target)
+    mode = _mode(top, installed)
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run this again"))
-    installed = _installed(top)
-    upgraded_from = _upgraded_from(target, installed)
+    prior = installed or Installed(VERSION, today, (), ())
+    upgraded_from = _upgraded_from(target, prior.kit_version)
     base = find_base(target) if mode == "update" else None
     before_comps = _base_components(base)
-    raw_known: object = installed.get("components", {})
-    known = cast(dict[str, object], raw_known) if isinstance(raw_known, dict) else {}
     try:
         # A scoped override may outlive its component; it then applies to nothing.
-        a = parse_answers(top, target, former={*before_comps, *known})
+        a = parse_answers(top, target, former={*before_comps, *prior.components})
     except AnswersError as e:
         area = area_of(e.where)
         raise GenerateError(
@@ -565,17 +550,13 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             )
     if mode == "adopt":
         adopt.check_adoptable(target, top)
-    names = [c.name for c in a.components]
-    dates = _dates(installed, names, today)
-    on = installed.get("on")
-    year = date.fromisoformat(on).year if isinstance(on, str) else today.year
     registry = load_registry(source)
     defaults = load_defaults(source)
     after = render_project(
         target,
         a,
         defaults,
-        year,
+        prior.on.year,
         today,
         _logged(read_text(target / DEPENDENCY_LOG)),
         registry=registry,
@@ -592,14 +573,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     executable = frozenset(
         rel for rel, src in copies.items() if src.stat().st_mode & 0o111
     )
-    preexisting: list[str]
-    if mode == "adopt":
-        preexisting = sorted(rel for rel in texts if (target / rel).exists())
-    else:
-        raw: object = installed.get("preexisting", [])
-        preexisting = (
-            [str(p) for p in cast(list[object], raw)] if isinstance(raw, list) else []
-        )
+    preexisting = (
+        tuple(sorted(rel for rel in texts if (target / rel).exists()))
+        if mode == "adopt"
+        else prior.preexisting
+    )
     keep = set(preexisting)
     moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
@@ -642,19 +620,12 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
                         f"({', '.join(theirs[:5])}), then run alpha update "
                         f"{target} again."
                     )
-    answers = {
-        **top,
-        "installed": {
-            "kit_version": VERSION,
-            "mode": installed.get("mode", "adopted" if mode == "adopt" else "new"),
-            "on": on if isinstance(on, str) else today.isoformat(),
-            "components": {
-                **{str(k): v for k, v in known.items()},
-                **{name: day.isoformat() for name, day in dates.items()},
-            },
-            "preexisting": preexisting,
-        },
-    }
+    record = Installed(
+        VERSION,
+        prior.on,
+        tuple(dict.fromkeys([*prior.components, *(c.name for c in a.components)])),
+        preexisting,
+    )
     return Plan(
         mode=mode,
         changes=tuple(changes),
@@ -662,7 +633,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         executable=executable,
         new_components=new_components,
         groups={p: commit_group(p, after.component_of) for p in touched},
-        answers=answers,
+        installed=record,
         notes=tuple(
             notes
             + _moved_lockfiles(target, before_comps, after)
@@ -703,7 +674,7 @@ def write(target: Path, p: Plan) -> list[str]:
             if c.path in p.executable:
                 path.chmod(0o755)
     tree = write_tree(target, p.texts, set(p.executable))
-    write_json(target / PROJECT_JSON, p.answers)
+    write_installed(target, p.installed)
     if p.mode in ("new", "adopt"):
         if p.git_hooks == "alpha":
             set_hooks_path(target)

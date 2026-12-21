@@ -252,6 +252,7 @@ def _names(root: Path, old: str, new: str) -> list[str]:
 
 
 ANSWERS = ".claude/alpha/project.json"
+INSTALL_RECORD = ".claude/alpha/installed.json"
 # execute copies a build's ledger lines into it word for word, after the review.
 BUILD_LOG = re.compile(
     f"({'|'.join(map(re.escape, _common.FULL_TRACK_FOLDERS))})[^/]+/build-log\\.md"
@@ -269,9 +270,9 @@ def _answers_at(root: Path, tree: str) -> dict[str, Any] | None:
 
 
 def _decisions(answers: dict[str, Any]) -> dict[str, Any]:
-    """The answers without what alpha's CLI records there: the installed
-    record (apply and update) and each compliance step's status and branch."""
-    kept = {k: v for k, v in answers.items() if k != "installed"}
+    """The answers without what alpha's CLI records there: each compliance
+    step's status and branch."""
+    kept = dict(answers)
     adoption: object = kept.get("adoption")
     if isinstance(adoption, dict):
         plan = cast("dict[str, Any]", adoption)
@@ -307,10 +308,15 @@ def _only_alphas_records(root: Path, old: str, new: str) -> bool:
 def files_to_review(root: Path, last_tree: str | None) -> list[str]:
     """What the branch changed since main, and since the last review if any,
     leaving out each file whose content is alpha's render, each build log,
-    and the answers when only alpha's own records in them changed."""
+    alpha's install record, and the answers when only alpha's own records in
+    them changed."""
     head = tree_of(root, "HEAD")
     base = tree_of(root, main_base(root))
-    files = [f for f in _names(root, base, head) if not BUILD_LOG.fullmatch(f)]
+    files = [
+        f
+        for f in _names(root, base, head)
+        if f != INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
+    ]
     if last_tree is not None:
         since = set(_names(root, last_tree, head))
         files = [f for f in files if f in since]

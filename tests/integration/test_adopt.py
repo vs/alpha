@@ -14,9 +14,10 @@ from helpers import (
     git,
     place_rust_monorepo,
     run_cli,
+    set_kit_version,
 )
 
-from alpha import apply
+from alpha import VERSION, apply
 from alpha.adopt import AdoptError
 from alpha.apply import Plan, describe
 from alpha.defaults import Source
@@ -160,14 +161,16 @@ def test_apply_on_an_adopted_repo_is_an_update(repo: Path):
     assert _plan(repo).mode == "update"
 
 
-def test_apply_records_the_installation(repo: Path):
+def test_R3_apply_records_the_install_in_installed_json(repo: Path):
     apply.write(repo, _plan(repo))
-    data = json.loads((repo / ".claude/alpha/project.json").read_text())
-    installed = data["installed"]
-    assert installed["mode"] == "adopted" and installed["on"] == "2026-11-11"
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert list(record) == ["kit_version", "on", "components", "preexisting"]
+    assert record["on"] == "2026-11-11" and record["components"] == ["ml"]
     assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(
-        installed["preexisting"]
+        record["preexisting"]
     )
+    answers = json.loads((repo / ".claude/alpha/project.json").read_text())
+    assert "installed" not in answers
     state = json.loads((repo / ".claude/alpha/state/update.json").read_text())
     assert state["kind"] == "adopt" and state["new_components"] == []
     with pytest.raises(GenerateError, match="waiting for alpha commit"):
@@ -290,10 +293,7 @@ def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     rel = ".claude/alpha/hooks/guard_bash.py"
     current = (PLUGIN_ROOT / "project-files/hooks/guard_bash.py").read_text()
     (repo / rel).write_text(current + "# written by the older kit\n")
-    path = repo / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["installed"]["kit_version"] = "0.0.1"
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    set_kit_version(repo, "0.0.1")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "chore: As the older kit left it")
     plan = apply.plan(repo, PLUGIN_ROOT, SOURCE, TODAY)
@@ -302,7 +302,8 @@ def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     apply.write(repo, plan)
     assert (repo / rel).read_text() == current
     assert EXISTING["README.md"].strip() in (repo / "README.md").read_text()
-    assert json.loads(path.read_text())["installed"]["kit_version"] != "0.0.1"
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert record["kit_version"] == VERSION
 
 
 def test_apply_without_answers_points_to_install(tmp_path: Path, git_env: None):

@@ -41,7 +41,7 @@ from alpha.hooks_wiring import (
 )
 from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import PROJECT_JSON, read_installed, read_record
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
@@ -415,17 +415,14 @@ def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
 
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     top = read_record(target, PROJECT_JSON)
-    if top is None or "installed" not in top:
+    installed = read_installed(target)
+    if top is None or installed is None:
         raise GenerateError(
             f"alpha isn't installed in {target}, so there is nothing to purge."
         )
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run purge again"))
-    raw: object = cast(dict[str, Any], top["installed"]).get("components", {})
-    former: set[str] = (
-        set(cast(dict[str, object], raw)) if isinstance(raw, dict) else set()
-    )
-    a = parse_answers(top, target, former=former, proven=False)
+    a = parse_answers(top, target, former=installed.components, proven=False)
     registry = load_registry(source)
     rendered_paths = {
         *render_project(
@@ -433,12 +430,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         ).texts,
         *copied_files(plugin_root),
     }
-    raw_pre: object = cast(dict[str, Any], top["installed"]).get("preexisting", [])
-    preexisting: set[str] = (
-        {str(p) for p in cast(list[object], raw_pre)}
-        if isinstance(raw_pre, list)
-        else set()
-    )
+    preexisting = set(installed.preexisting)
     copied = [
         rel
         for rel in copied_files(plugin_root)

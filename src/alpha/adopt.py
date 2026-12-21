@@ -22,7 +22,7 @@ from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
 from alpha.principles import diff_coverage
 from alpha.recipes import RecipeBook, matches
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed, read_record
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
 from alpha.status import ADOPT_BRANCH, alphas_hooks_path
@@ -43,10 +43,7 @@ def _out(target: Path, *args: str) -> str | None:
 
 
 def _refuse_alpha(target: Path) -> None:
-    top = read_record(target, PROJECT_JSON)
-    if top is None:
-        return
-    if "installed" in top:
+    if read_installed(target) is not None:
         raise AdoptError(
             f"alpha is already installed in {target}. Change it with /alpha:update "
             "instead."
@@ -225,6 +222,7 @@ _MUST_TRACK = (
     "mise.toml",
     SETTINGS,
     PROJECT_JSON,
+    INSTALLED_JSON,
     ".claude/alpha/hooks/stop_checks.py",
     ".claude/alpha/githooks/commit-msg",
 )

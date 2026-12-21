@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed, read_record
 from alpha.shell import git_output
 from alpha.validate import AnswersError
 
@@ -127,9 +127,11 @@ def status(target: Path) -> Status:
         return Status("missing", f"{target} isn't a folder; create it first")
     try:
         answers = read_record(target, PROJECT_JSON)
+        installed = read_installed(target)
     except AnswersError:
-        answers = None  # routes like a folder without one; install says why
-    if answers is not None and "installed" in answers:
+        # Routes like a folder without them; install says why.
+        answers = installed = None
+    if answers is not None and installed is not None:
         off = hooks_off(target, answers)
         if off:
             return Status("hooks-off", "switched off: " + ", ".join(off))
@@ -236,28 +238,20 @@ def gap_messages(gap: KitGap, root: Path) -> tuple[str, str]:
     return user, f"alpha: {user} Don't update the project."
 
 
-def _kit_version(answers: object) -> object:
-    installed: object = (
-        cast(dict[str, object], answers).get("installed")
-        if isinstance(answers, dict)
-        else None
-    )
-    return (
-        cast(dict[str, object], installed).get("kit_version")
-        if isinstance(installed, dict)
-        else None
-    )
-
-
 def _waiting_version(target: Path) -> object:
     """The kit_version of the update waiting on UPDATE_BRANCH, if any."""
-    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{PROJECT_JSON}")
+    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{INSTALLED_JSON}")
     if shown is None:
         return None
     try:
-        return _kit_version(json.loads(shown))
+        record: object = json.loads(shown)
     except ValueError:
         return None
+    return (
+        cast(dict[str, object], record).get("kit_version")
+        if isinstance(record, dict)
+        else None
+    )
 
 
 def session_start_output(target: Path) -> dict[str, Any] | None:
@@ -265,11 +259,12 @@ def session_start_output(target: Path) -> dict[str, Any] | None:
     the installed plugin; None when there is nothing to say."""
     try:
         answers = read_record(target, PROJECT_JSON)
+        installed = read_installed(target)
     except AnswersError:
         return None
-    if answers is None or "installed" not in answers or hooks_off(target, answers):
+    if answers is None or installed is None or hooks_off(target, answers):
         return None
-    project = _kit_version(answers)
+    project = installed.kit_version
     gap = kit_gap(project, VERSION, None)
     if gap is not None and gap.state == "behind":
         gap = kit_gap(project, VERSION, _waiting_version(target))

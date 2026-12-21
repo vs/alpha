@@ -1,6 +1,6 @@
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -35,7 +35,7 @@ from alpha.recipes import (
     recipe_from_data,
     recipe_hash,
 )
-from alpha.records import PROJECT_JSON, read_record, write_json
+from alpha.records import PROJECT_JSON, read_installed, read_record, write_json
 from alpha.render.ci import REPO_JOB
 from alpha.validate import (
     NAME,
@@ -136,7 +136,6 @@ _TOP_KEYS = frozenset(
         "auth",
         "overrides",
         "recipes",
-        "installed",
         "adoption",
     }
 )
@@ -866,13 +865,21 @@ def _override(raw: object, i: int, names: set[str] | None) -> Override:
     )
 
 
-def _no_decisions() -> AnswersError:
-    return fail(
-        "decisions",
-        "isn't part of the answers: a decision updates the docs it governs",
-        "Remove it, after putting each rule still in force into docs/alpha/ or "
-        "CONTRIBUTING.md",
-    )
+def _known_keys(keys: Iterable[str]) -> None:
+    for key in keys:
+        if key == "decisions":
+            raise fail(
+                "decisions",
+                "isn't part of the answers: a decision updates the docs it governs",
+                "Remove it, after putting each rule still in force into docs/alpha/ "
+                "or CONTRIBUTING.md",
+            )
+        if key not in _TOP_KEYS:
+            raise fail(
+                key,
+                "unknown key",
+                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
+            )
 
 
 _ADOPTION_KEYS = ("baselines", "survey", "git_hooks", "steps")
@@ -1148,21 +1155,12 @@ def parse_answers(
     top: Mapping[str, Any],
     base: Path,
     require_areas: Sequence[str] = AREAS,
-    generated: bool | None = None,
     former: Collection[str] = (),
     proven: bool = True,
 ) -> Answers:
     """`proven`: a drafted recipe must be proven in this clone, as anything
     that renders and runs its commands needs; purge, which runs none, doesn't."""
-    for key in top:
-        if key == "decisions":
-            raise _no_decisions()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
-            )
+    _known_keys(top)
     for area in require_areas:
         if area not in AREAS:
             raise fail(
@@ -1207,7 +1205,7 @@ def parse_answers(
         top.get("recipes", {}),
         require_proven=proven and active("components"),
         proofs=read_proofs(base),
-        generated="installed" in top if generated is None else generated,
+        generated=read_installed(base) is not None,
     )
     identity = _identity(get(top, "identity", ""), base) if active("identity") else None
     layout: str | None = None
@@ -1362,24 +1360,9 @@ def write_answers(target: Path, text: str) -> Path:
             f"expected a JSON object, got {type(update).__name__}",
             'Send the keys to save as one object, e.g. {"layout": "single"}',
         )
-    for key in cast(dict[str, Any], update):
-        if key == "installed":
-            raise fail(
-                key,
-                "is written by alpha apply, not by the interview",
-                "Leave it out",
-            )
-        if key == "decisions":
-            raise _no_decisions()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are "
-                f"{', '.join(sorted(_TOP_KEYS - {'installed'}))}",
-            )
-    data = read_record(target, PROJECT_JSON) or {}
     fields = cast(dict[str, Any], update)
+    _known_keys(fields)
+    data = read_record(target, PROJECT_JSON) or {}
     if "adoption" in fields:
         _keep_step_records(data.get("adoption"), fields["adoption"])
     data.update(fields)

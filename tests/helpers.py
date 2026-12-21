@@ -22,7 +22,7 @@ from alpha.defaults import Source
 from alpha.generate import load_project_principles
 from alpha.gitops import commit
 from alpha.recipes import record_proof
-from alpha.records import PROJECT_JSON
+from alpha.records import INSTALLED_JSON, PROJECT_JSON
 
 GenerateScenario = Callable[[Path, str], list[str]]
 
@@ -35,7 +35,15 @@ def install(target: Path, today: date = TODAY) -> list[str]:
     """`alpha apply` on a folder that holds finished answers: what it wrote."""
     p = plan(target, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), today)
     write(target, p)
-    return sorted({*(c.path for c in p.changes), PROJECT_JSON})
+    return sorted({*(c.path for c in p.changes), INSTALLED_JSON})
+
+
+def set_kit_version(target: Path, version: str) -> None:
+    """`target`'s install record, as if the kit at `version` last wrote it."""
+    path = target / INSTALLED_JSON
+    data = json.loads(path.read_text())
+    data["kit_version"] = version
+    path.write_text(json.dumps(data))
 
 
 def show_signatures(repo: Path, keys: Path) -> None:

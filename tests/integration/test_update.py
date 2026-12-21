@@ -17,11 +17,12 @@ from helpers import (
     place_rust_monorepo,
     prove,
     run_cli,
+    set_kit_version,
     shell_recipe,
     show_signatures,
 )
 
-from alpha import apply, gitops
+from alpha import VERSION, apply, gitops
 from alpha.answers import DocMapping, write_answers
 from alpha.apply import PROPOSALS, UPDATE_STATE, Plan, describe
 from alpha.cli import PLUGIN_ROOT
@@ -29,7 +30,7 @@ from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
-from alpha.records import PROJECT_JSON
+from alpha.records import PROJECT_JSON, read_installed
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -43,9 +44,7 @@ def answers(target: Path) -> dict[str, Any]:
 
 
 def save(target: Path, data: dict[str, Any]) -> None:
-    write_answers(
-        target, json.dumps({k: v for k, v in data.items() if k != "installed"})
-    )
+    write_answers(target, json.dumps(data))
 
 
 def plan(target: Path) -> Plan:
@@ -947,9 +946,7 @@ def test_commit_update_handles_a_deleted_file_with_a_proposal(
 
 def test_update_refuses_a_project_from_a_newer_alpha(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
-    data = answers(target)
-    data["installed"]["kit_version"] = "99.0.0"
-    (target / PROJECT_JSON).write_text(json.dumps(data))
+    set_kit_version(target, "99.0.0")
     with pytest.raises(GenerateError, match=r"set up by alpha 99\.0\.0, newer than"):
         plan(target)
 
@@ -1144,11 +1141,13 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     hook = target / ".claude/alpha/hooks/guard_bash.py"
     hook.write_text(hook.read_text() + "# as an older kit wrote it\n")
     commit(target, "docs: Add our section")
+    set_kit_version(target, "0.0.1")
     data = answers(target)
-    data["installed"]["kit_version"] = "0.0.1"
     add_a_risk_path(data)
     (target / PROJECT_JSON).write_text(json.dumps(data))
     commit(target, "chore: As an older kit left it")
+    installed = read_installed(target)
+    assert installed is not None
     p = plan(target)
     assert p.upgraded_from == "0.0.1"
     found = kinds(p)
@@ -1157,7 +1156,7 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     apply.write(target, p)
     assert contributing.read_text().endswith("Our own section.\n")
     assert not retired.exists()
-    assert answers(target)["installed"]["kit_version"] != "0.0.1"
+    assert read_installed(target) == replace(installed, kit_version=VERSION)
 
 
 def test_R8_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):

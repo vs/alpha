@@ -1,21 +1,41 @@
-"""Where a project keeps alpha's records, read as they are and written whole."""
+"""Where a project keeps alpha's records, how they are read, and how they
+are written whole."""
 
 import json
 import os
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
-from alpha.validate import AnswersError
+from alpha.validate import AnswersError, string, strings
 
 PROJECT_JSON = ".claude/alpha/project.json"
+INSTALLED_JSON = ".claude/alpha/installed.json"
+_READ_AS = {
+    PROJECT_JSON: "the interview answers",
+    INSTALLED_JSON: "alpha's install record",
+}
+
+
+@dataclass(frozen=True)
+class Installed:
+    """What alpha records of its install: the kit that last wrote the files,
+    the day it was installed (the licence's year), every component it has
+    set up, and the paths the repo had before adoption."""
+
+    kit_version: str
+    on: date
+    components: tuple[str, ...]
+    preexisting: tuple[str, ...]
 
 
 def read_record(target: Path, rel: str) -> dict[str, Any] | None:
     """`target`'s record at `rel` as it is, for a reader that needs more or
-    less than finished answers (an interview under way, the installed record),
-    or None when there is none. One that isn't a readable JSON object stops."""
+    less than finished answers (an interview under way), or None when there
+    is none. One that isn't a readable JSON object stops."""
     path = target / rel
     try:
         data: object = json.loads(path.read_text(encoding="utf-8"))
@@ -27,10 +47,43 @@ def read_record(target: Path, rel: str) -> dict[str, Any] | None:
         if isinstance(data, dict):
             return cast(dict[str, Any], data)
         problem = "it isn't a JSON object"
-    raise AnswersError(
-        f"{path} can't be read as the interview answers ({problem}). Restore it "
+    raise _unreadable(target, rel, problem)
+
+
+def _unreadable(target: Path, rel: str, problem: object) -> AnswersError:
+    path = target / rel
+    return AnswersError(
+        f"{path} can't be read as {_READ_AS[rel]} ({problem}). Restore it "
         f"with git checkout {rel}, or fix it by hand, then retry.",
         str(path),
+    )
+
+
+def read_installed(target: Path) -> Installed | None:
+    """alpha's install record in `target`, or None when alpha isn't installed."""
+    data = read_record(target, INSTALLED_JSON)
+    if data is None:
+        return None
+    try:
+        return Installed(
+            string(data, "kit_version", ""),
+            date.fromisoformat(string(data, "on", "")),
+            strings(data, "components", ""),
+            strings(data, "preexisting", ""),
+        )
+    except (AnswersError, ValueError) as e:  # ValueError: `on` isn't a date
+        raise _unreadable(target, INSTALLED_JSON, e) from None
+
+
+def write_installed(target: Path, record: Installed) -> None:
+    write_json(
+        target / INSTALLED_JSON,
+        {
+            "kit_version": record.kit_version,
+            "on": record.on.isoformat(),
+            "components": list(record.components),
+            "preexisting": list(record.preexisting),
+        },
     )
 
 

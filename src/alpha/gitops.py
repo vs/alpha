@@ -10,7 +10,7 @@ from typing import Any, cast
 
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_record
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
@@ -417,7 +417,10 @@ def commit(
     baselines = [BASELINE_DIR] if (target / BASELINE_DIR).is_dir() else []
     groups: list[tuple[str, list[str]]] = [
         (_DOCS_SUBJECT, paths_of("docs")),
-        (_CLAUDE_SUBJECT, [*paths_of("chore"), *baselines, PROJECT_JSON]),
+        (
+            _CLAUDE_SUBJECT,
+            [*paths_of("chore"), *baselines, PROJECT_JSON, INSTALLED_JSON],
+        ),
         (_TOOLING_SUBJECT, paths_of("tooling")),
     ]
     notes: list[str] = []
