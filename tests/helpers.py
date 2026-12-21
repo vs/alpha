@@ -1,3 +1,4 @@
+import argparse
 import ast
 import copy
 import fcntl
@@ -17,8 +18,8 @@ import pytest
 
 from alpha import apply
 from alpha.apply import plan, write
-from alpha.areas import PRODUCT_AREAS
-from alpha.cli import PLUGIN_ROOT
+from alpha.areas import AREAS, PRODUCT_AREAS
+from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.defaults import Source
 from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
@@ -150,6 +151,55 @@ def run_cli(*args: str, env: dict[str, str] | None = None):
         text=True,
         env={**os.environ, **(env or {})},
     )
+
+
+CLI = '"${CLAUDE_PLUGIN_ROOT}/bin/alpha"'
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    for action in parser._actions:
+        if action.nargs == argparse.PARSER:
+            return cast(dict[str, argparse.ArgumentParser], action.choices)
+    return {}
+
+
+def _options(parser: argparse.ArgumentParser) -> set[str]:
+    return {flag for action in parser._actions for flag in action.option_strings}
+
+
+def cli_calls(text: str) -> list[str]:
+    """What follows each CLI call in a skill or agent prompt, past its frontmatter."""
+    body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
+    return re.findall(rf"{re.escape(CLI)} ([^`\n]*)", body)
+
+
+def assert_cli_through_plugin_root(where: str, text: str) -> None:
+    names = "|".join(map(re.escape, _subcommands(build_parser())))
+    bare = re.findall(rf"(?<![/\w])alpha ({names})\b", text)
+    assert not bare, f'{where}: write "alpha {bare[0]}" as {CLI} {bare[0]}'
+    for match in re.finditer(r"bin/alpha", text):
+        start = match.start() - len('"${CLAUDE_PLUGIN_ROOT}/')
+        assert text[start : match.end() + 1] == CLI, (
+            f"{where}: call the CLI as {CLI}, not {text[start : match.end() + 1]!r}"
+        )
+
+
+def assert_cli_calls_are_real(where: str, text: str) -> None:
+    top = _subcommands(build_parser())
+    for call in cli_calls(text):
+        words = call.split()
+        assert words[0] in top, f"{where}: no subcommand {words[0]!r} in: {call}"
+        parser = top[words[0]]
+        nested = _subcommands(parser)
+        if nested:
+            assert len(words) > 1 and words[1] in nested, (
+                f"{where}: {words[0]} needs one of {sorted(nested)}: {call}"
+            )
+            parser = nested[words[1]]
+        for flag in re.findall(r"(?<!\S)(--[a-z][a-z-]*)", call):
+            assert flag in _options(parser), f"{where}: unknown {flag} in: {call}"
+        for area in re.findall(r"--area (\S+)", call):
+            assert area in AREAS, f"{where}: unknown area {area} in: {call}"
 
 
 def setup_only(data: dict[str, Any]) -> None:

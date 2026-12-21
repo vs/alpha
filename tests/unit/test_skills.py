@@ -2,23 +2,26 @@
 R4 (compliance-steps), R8 (update-keeps-edits), R13 (update-branch),
 R35 (not-code) and R49 (component-run))."""
 
-import argparse
 import re
 import tomllib
 import types
 import typing
 from dataclasses import is_dataclass
 from pathlib import Path
-from typing import cast
 
 import pytest
+from helpers import (
+    CLI,
+    assert_cli_calls_are_real,
+    assert_cli_through_plugin_root,
+    cli_calls,
+)
 
 from alpha import answers, areas, core_areas
-from alpha.cli import PLUGIN_ROOT, build_parser
+from alpha.cli import PLUGIN_ROOT
 from alpha.recipes import RecipeBook
 
 SKILLS = PLUGIN_ROOT / "skills"
-CLI = '"${CLAUDE_PLUGIN_ROOT}/bin/alpha"'
 ALLOWED_CLI = 'Bash("${CLAUDE_PLUGIN_ROOT}/bin/alpha" *)'
 ENTRY = ["install", "update", "hooks-off", "purge"]
 USER_ONLY = ["install", "hooks-off", "purge"]
@@ -71,23 +74,6 @@ def _section(rel: str, title: str) -> str:
     )
     assert match, f"{rel}: missing section '## {title}'"
     return match.group(1)
-
-
-def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
-    for action in parser._actions:
-        if action.nargs == argparse.PARSER:
-            return cast(dict[str, argparse.ArgumentParser], action.choices)
-    return {}
-
-
-def _options(parser: argparse.ArgumentParser) -> set[str]:
-    return {flag for action in parser._actions for flag in action.option_strings}
-
-
-def _calls(rel: str) -> list[str]:
-    text = _text(rel)
-    body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
-    return re.findall(rf"{re.escape(CLI)} ([^`\n]*)", body)
 
 
 def _unwrap(hint: object) -> tuple[object, bool]:
@@ -204,7 +190,7 @@ def test_R13_update_commits_on_its_own_branch_from_main() -> None:
     chore/update-alpha from main; every exit before the apply returns to the
     branch it started on without deleting a commit, and one after it waits
     on the update branch for its commit."""
-    calls = _calls("update/SKILL.md")
+    calls = cli_calls(_text("update/SKILL.md"))
     assert "update-branch <target>" in calls
     assert calls.index("update-branch <target>") < calls.index(
         "update <target> --dry-run"
@@ -281,38 +267,16 @@ def test_docs_stay_short(rel: str) -> None:
 
 @pytest.mark.parametrize("rel", DOCS)
 def test_cli_is_always_called_through_the_plugin_root(rel: str) -> None:
-    text = _text(rel)
-    names = "|".join(map(re.escape, _subcommands(build_parser())))
-    bare = re.findall(rf"(?<![/\w])alpha ({names})\b", text)
-    assert not bare, f'{rel}: write "alpha {bare[0]}" as {CLI} {bare[0]}'
-    for match in re.finditer(r"bin/alpha", text):
-        start = match.start() - len('"${CLAUDE_PLUGIN_ROOT}/')
-        assert text[start : match.end() + 1] == CLI, (
-            f"{rel}: call the CLI as {CLI}, not {text[start : match.end() + 1]!r}"
-        )
+    assert_cli_through_plugin_root(rel, _text(rel))
 
 
 @pytest.mark.parametrize("rel", DOCS)
 def test_cli_calls_name_real_subcommands_and_options(rel: str) -> None:
-    top = _subcommands(build_parser())
-    for call in _calls(rel):
-        words = call.split()
-        assert words[0] in top, f"{rel}: no subcommand {words[0]!r} in: {call}"
-        parser = top[words[0]]
-        nested = _subcommands(parser)
-        if nested:
-            assert len(words) > 1 and words[1] in nested, (
-                f"{rel}: {words[0]} needs one of {sorted(nested)}: {call}"
-            )
-            parser = nested[words[1]]
-        for flag in re.findall(r"(?<!\S)(--[a-z][a-z-]*)", call):
-            assert flag in _options(parser), f"{rel}: unknown {flag} in: {call}"
-        for area in re.findall(r"--area (\S+)", call):
-            assert area in areas.AREAS, f"{rel}: unknown area {area} in: {call}"
+    assert_cli_calls_are_real(rel, _text(rel))
 
 
 def test_skills_use_every_cli_command_alpha_needs() -> None:
-    calls = [" ".join(c.split()[:2]) for rel in DOCS for c in _calls(rel)]
+    calls = [" ".join(c.split()[:2]) for rel in DOCS for c in cli_calls(_text(rel))]
     needed = ["status <target>", "hooks on", "hooks off", "purge <target>"]
     needed += ["defaults show", "defaults set", "answers check", "answers write"]
     needed += ["apply <target>", "update <target>", "bootstrap <target>"]
@@ -401,7 +365,7 @@ def test_the_final_report_names_the_review_at_merge_and_hooks_off() -> None:
 
 
 def test_adopt_installs_in_order() -> None:
-    calls = [" ".join(c.split()[:2]) for c in _calls("install/adopt.md")]
+    calls = [" ".join(c.split()[:2]) for c in cli_calls(_text("install/adopt.md"))]
     order = ["adopt survey", "adopt gaps", "apply <target>", "bootstrap <target>"]
     order += ["commit <target>"]
     found = [next(i for i, c in enumerate(calls) if c == step) for step in order]

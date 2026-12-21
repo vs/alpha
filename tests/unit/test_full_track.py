@@ -5,6 +5,7 @@ import re
 import tomllib
 
 import pytest
+from helpers import assert_cli_calls_are_real, assert_cli_through_plugin_root
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -92,3 +93,11 @@ def test_R43_every_agent_alpha_starts_is_named():
         for path in sorted((PLUGIN_ROOT / folder).rglob("*.md")):
             named = set(re.findall(r"`alpha:([a-z-]+)`", path.read_text()))
             assert named <= agents | skills, (path, named - agents - skills)
+
+
+def test_R43_agent_prompts_call_real_commands():
+    """The task reviewer was told to run a bare `alpha status --build`,
+    which no project has on its path: the CLI lives in the plugin."""
+    for path in sorted((PLUGIN_ROOT / "agents").glob("*.md")):
+        assert_cli_through_plugin_root(path.name, path.read_text())
+        assert_cli_calls_are_real(path.name, path.read_text())
