@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from helpers import (
     EXISTING,
+    TODAY,
     adoption_answers,
     clone_component,
     existing_repo,
@@ -18,8 +19,13 @@ from helpers import (
     run_cli,
 )
 
-from alpha.generate import load_project_principles
+from alpha.cli import PLUGIN_ROOT
+from alpha.defaults import Source
+from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
+from alpha.owners import row_of
+from alpha.purge import plan
+from alpha.records import read_installed
 from alpha.status import status
 
 ALPHA_PATHS = (".claude/alpha/", "docs/alpha/")
@@ -211,6 +217,51 @@ def test_R18_purge_keeps_the_repos_own_files(tmp_path: Path, git_env: None) -> N
     assert (repo / ".claude/agents/committer.md").read_text() == own
     assert not (repo / ".claude/agents/principles-reviewer.md").exists()
     assert "Commit with the committer agent." in (repo / "README.md").read_text()
+
+
+def test_R18_purge_deletes_what_the_table_deletes(
+    tmp_path: Path, git_env: None
+) -> None:
+    own = "# Our committer\n\nWe commit our own way.\n"
+    settings = {"permissions": {"allow": ["Bash(make *)"]}}
+    repo = existing_repo(
+        tmp_path / "repo",
+        {
+            **EXISTING,
+            ".claude/agents/committer.md": own,
+            ".claude/settings.json": json.dumps(settings),
+        },
+    )
+    head = git(repo, "rev-parse", "HEAD")
+    adoption_answers(repo, survey={"git": {"head": head}})
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
+    (repo / ".claude/agents/committer.md").write_text(own)
+    commit(repo, load_project_principles(repo), [])
+    installed = read_installed(repo)
+    assert installed is not None
+    preexisting = set(installed.preexisting)
+    assert {".claude/agents/committer.md", ".claude/settings.json"} <= preexisting
+    copies = copied_files(PLUGIN_ROOT)
+    tracked = git(repo, "ls-files").splitlines()
+    deleted = [p for p in tracked if row_of(p, copies, preexisting).purge == "delete"]
+    p = plan(repo, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
+    assert list(p.deletions) == sorted(deleted)
+    assert ".claude/agents/principles-reviewer.md" in p.deletions
+    assert not preexisting & set(p.deletions)
+
+
+def test_R18_purge_keeps_the_users_own_skill(project: Path) -> None:
+    mine = project / ".claude/skills/mine/SKILL.md"
+    mine.parent.mkdir()
+    mine.write_text("---\nname: mine\n---\n\nOur own way to do things.\n")
+    git(project, "add", ".claude/skills/mine/SKILL.md")
+    git(project, "commit", "-q", "-m", "docs: Add our own skill")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert mine.read_text() == "---\nname: mine\n---\n\nOur own way to do things.\n"
+    assert not (project / ".claude/skills/commit").exists()
+    assert git(project, "status", "--porcelain") == ""
 
 
 def test_ratcheted_checks_run_plain_after_purge(tmp_path: Path, git_env: None) -> None:
