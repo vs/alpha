@@ -896,6 +896,20 @@ def test_answers_write_keeps_the_compliance_plan_in_adoption_json(tmp_path: Path
     assert plan == {"steps": [], "survey": {"tracked": 1}}
 
 
+def test_answers_write_refused_by_the_answers_leaves_the_plan(tmp_path: Path):
+    """A refusal changes nothing: the plan isn't saved before project.json
+    turns out unreadable."""
+    write_answers(tmp_path, '{"adoption": {"steps": []}}')
+    folder = tmp_path / ".claude" / "alpha"
+    (folder / "project.json").write_text("{not json")
+    before = (folder / "adoption.json").read_bytes()
+    step = {"id": "p4-a", "phase": "P4", "status": "pending"}
+    sent = json.dumps({"adoption": {"git_hooks": "chain", "steps": [step]}})
+    with pytest.raises(AnswersError, match="can't be read as the interview answers"):
+        write_answers(tmp_path, sent)
+    assert (folder / "adoption.json").read_bytes() == before
+
+
 def test_a_compliance_plan_in_the_answers_is_refused(tmp_path: Path):
     """2.x kept the plan in project.json; nothing reads it there now."""
     d = valid()

@@ -1367,6 +1367,7 @@ def write_answers(target: Path, text: str) -> Path:
         )
     fields = cast(dict[str, Any], update)
     _known_keys(fields)
+    data = read_record(target, PROJECT_JSON) or {}
     sent: object = fields.get("adoption")
     if isinstance(sent, dict):
         adoption = cast(dict[str, Any], sent)
@@ -1377,7 +1378,6 @@ def write_answers(target: Path, text: str) -> Path:
             save_adoption(target, {**saved, **plan})
         if not adoption:
             del fields["adoption"]
-    data = read_record(target, PROJECT_JSON) or {}
     data.update(fields)
     return _save(target / PROJECT_JSON, data)
 
