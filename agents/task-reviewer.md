@@ -14,6 +14,8 @@ Check test-first: run each fast test whose task step expects it to fail, on BASE
 
 Check the tests' depth: in your check tree at HEAD, change the key branch of each rule the task adds once (a flipped condition, a dropped arm, an early return), run the task's tests, undo the change with `git checkout -- <path>`, never `git stash`, since one stash serves every worktree of a repository, and report each change the tests don't catch as a finding.
 
+Check the tests weren't weakened: a test the diff removes, skips or edits to pass (a loosened assertion, a changed expected value) that the task doesn't ask for is a finding.
+
 In a full-track build, start your report with the work and round your brief names: `Task <N>, round <r>:`, `Checkpoint after Task <N>, round <r>:` or `Final, round <r>:`, round 1 the first review and each fix round one more, since the controller acts only on the newest round's report.
 
 In a full-track build your report is at most 25 lines: the work and round, your verdict, the commits, the tests red then green as counts, each finding as `<file>:<line> — <problem> — <fix>`, a `Not checked:` line naming what you didn't check, and each ruling in the ledger's form, `Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, `<scope>` `product`, `principle` or `build` and `<class>` `none`, `low`, `medium` or `high` as execute's section 2 defines them: `principle` when it departs from an active principle, a stack rule or a rule a principle cites, the build keeping the principle meanwhile. The full detail (the failing runs on BASE, the mutation table, a docs checklist) goes to `.claude/alpha/notes/<slug>/reports/task-<N>-<role>-round-<r>.md`, `<role>` `reviewer`, named on the report's last line.

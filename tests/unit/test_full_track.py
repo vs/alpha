@@ -79,7 +79,7 @@ def test_R43_every_agent_alpha_starts_is_named():
     for path in sorted(SKILLS.rglob("*.md")):
         text = path.read_text().replace("never `general-purpose`", "")
         assert "general-purpose" not in text, path
-    names = (SKILLS / "execute" / "subagents.md").read_text()
+    names = (SKILLS / "execute" / "reviews.md").read_text()
     for name in (
         "`Checkpoint follow-up review after Task <N>`",
         "`Final follow-up review`",

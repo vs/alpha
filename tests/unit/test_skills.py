@@ -29,7 +29,11 @@ INSTALL_PATHS = ["install/new-project.md", "install/adopt.md"]
 INSTALL_GUIDES = [f"install/areas/{a}.md" for a in areas.INSTALL_AREAS]
 PRODUCT_GUIDES = [f"install/areas/{a}.md" for a in areas.PRODUCT_AREAS]
 GUIDES = INSTALL_GUIDES + PRODUCT_GUIDES
-EXECUTE_PARTS = ["execute/subagents.md", "execute/checkpoints.md"]
+EXECUTE_PARTS = sorted(
+    f"execute/{p.name}"
+    for p in (SKILLS / "execute").glob("*.md")
+    if p.name != "SKILL.md"
+)
 DOCS = [f"{s}/SKILL.md" for s in ALL_SKILLS] + EXECUTE_PARTS + INSTALL_PATHS + GUIDES
 # The answers each guide owns, beyond its area's own status.
 OWNED: dict[str, tuple[str, ...]] = {
@@ -705,30 +709,20 @@ def test_F16_the_kit_says_the_drift_rules() -> None:
         "never a `shortcut:` note",
     ):
         assert part in review, part
-    execute = _text("execute/SKILL.md")
     assert "the build keeps the principle" in _section(
         "execute/SKILL.md", "2. Rulings, not stalls"
     )
-    starters = [
-        _section("execute/SKILL.md", "5. The final principles review"),
-        _text("execute/checkpoints.md"),
-        _text("execute/autopilot.md"),
-    ]
-    for text in starters:
-        for part in (
-            "`python3 .claude/alpha/hooks/review.py parts`",
-            "one principles-reviewer per part, in parallel",
-            "`all parts recorded`",
-        ):
-            assert part in text, part
-        assert "alpha-review show" not in text
-    assert "alpha-review show" not in execute
-    checkpoints = _text("execute/checkpoints.md")
+    reviews = _text("execute/reviews.md")
     for part in (
-        "again as step 1 says, one for each part still `waiting`,",
+        "`python3 .claude/alpha/hooks/review.py parts`",
+        "one principles-reviewer per part, in parallel",
+        "`all parts recorded`",
+        "a fresh one again for each part still `waiting`, at most three times",
         "as the follow-up review, one per part as step 1 says,",
     ):
-        assert part in checkpoints, part
+        assert part in reviews, part
+    for rel in ["execute/SKILL.md", *EXECUTE_PARTS]:
+        assert "alpha-review show" not in _text(rel), rel
     adopt = _text("install/adopt.md")
     checks = next(b for b in adopt.splitlines() if b.startswith("- Repository checks:"))
     for part in (
