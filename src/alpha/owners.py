@@ -1,6 +1,7 @@
 """Who owns each file alpha writes, how a sync treats it and how purge takes
 it out (spec, Rule 3 and the Files by owner table)."""
 
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -28,7 +29,6 @@ ROWS: tuple[Row, ...] = (
     _HOOKS,
     Row(".claude/alpha/checks/", "alpha", "replace", "delete"),
     Row(".claude/alpha/githooks/", "alpha", "replace", "delete"),
-    Row(".claude/skills/debt/SKILL.md", "alpha", "replace", "delete"),
     Row(".claude/settings.json", "shared", "settings", "settings"),
     Row(".gitignore", "shared", "lines", "lines"),
     Row("CLAUDE.md", "shared", "merge", "markdown"),
@@ -45,15 +45,27 @@ ROWS: tuple[Row, ...] = (
     Row(".claude/alpha/notes/", "working", "never", "delete"),
 )
 _KEEPS_THE_USERS = ("settings", "lines")
+_COPIED_SKILL_OR_AGENT = re.compile(r"\.claude/(?:skills/[^/]+/SKILL|agents/[^/]+)\.md")
 
 
 def _matches(pattern: str, path: str) -> bool:
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
+def alpha_files(copies: Collection[str], rendered: Collection[str]) -> set[str]:
+    """The paths of alpha's own files: the kit's `copies`, and the skills and
+    agents the kit copied into the render alpha last committed (`rendered`,
+    empty without one), so one the kit has since retired is still alpha's to
+    delete. A component's files under `.claude/skills/` stay shared."""
+    return {
+        *copies,
+        *(p for p in rendered if _COPIED_SKILL_OR_AGENT.fullmatch(p)),
+    }
+
+
 def row_of(path: str, alphas: Collection[str], preexisting: Collection[str]) -> Row:
-    """The row `path` falls under. `alphas`: the kit's copied files, alpha's
-    wherever they are. A path in `preexisting` is the user's: a sync never
+    """The row `path` falls under. `alphas`: alpha's own files wherever they
+    are (`alpha_files`). A path in `preexisting` is the user's: a sync never
     writes it but merges entries or lines into it, and purge cleans it but
     never deletes it. Otherwise the longest pattern that matches wins, and a
     path none matches is a shared file that merges."""

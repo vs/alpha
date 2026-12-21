@@ -15,11 +15,12 @@ from typing import Any, cast
 
 import pytest
 
+from alpha import apply
 from alpha.apply import plan, write
 from alpha.areas import PRODUCT_AREAS
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
-from alpha.generate import load_project_principles
+from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
 from alpha.recipes import record_proof
 from alpha.records import INSTALLED_JSON, PROJECT_JSON
@@ -172,6 +173,24 @@ def generated_repo(
     install(tmp_path)
     commit(tmp_path, load_project_principles(tmp_path), [])
     return tmp_path
+
+
+RETIRED_SKILL = ".claude/skills/old/SKILL.md"
+
+
+def repo_with_a_retired_skill(tmp_path: Path, scenario: str) -> Path:
+    """A project installed by a kit that also copied RETIRED_SKILL, which the
+    kit has since retired."""
+    old = tmp_path / "old-kit" / "SKILL.md"
+    old.parent.mkdir(parents=True)
+    old.write_text("---\nname: old\n---\n\nA skill an older kit shipped.\n")
+
+    def older_kit(plugin_root: Path) -> dict[str, Path]:
+        return {**copied_files(plugin_root), RETIRED_SKILL: old}
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(apply, "copied_files", older_kit)
+        return generated_repo(tmp_path / "project", scenario)
 
 
 def clone_component(data: dict[str, Any], source: str, name: str, path: str) -> None:

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from helpers import (
     EXISTING,
+    RETIRED_SKILL,
     TODAY,
     adoption_answers,
     clone_component,
@@ -16,6 +17,7 @@ from helpers import (
     generated_repo,
     git,
     install,
+    repo_with_a_retired_skill,
     run_cli,
 )
 
@@ -435,3 +437,11 @@ def test_a_purge_refused_by_the_answers_leaves_the_hooks_off(project: Path) -> N
     assert done.returncode == 1 and "decisions" in done.stderr
     assert status(project).name == "hooks-off"
     assert ".claude/alpha/hooks/" not in (project / ".claude/settings.json").read_text()
+
+
+def test_R18_purge_deletes_a_skill_the_kit_retired(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = repo_with_a_retired_skill(tmp_path, "web-ts-plus-python-api")
+    p = plan(repo, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
+    assert RETIRED_SKILL in p.deletions

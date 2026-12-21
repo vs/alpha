@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import pytest
 from helpers import (
+    RETIRED_SKILL,
     SCENARIOS,
     clone_component,
     generated_repo,
@@ -16,6 +17,7 @@ from helpers import (
     place_answers,
     place_rust_monorepo,
     prove,
+    repo_with_a_retired_skill,
     run_cli,
     set_kit_version,
     shell_recipe,
@@ -1194,6 +1196,45 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     assert contributing.read_text().endswith("Our own section.\n")
     assert not retired.exists()
     assert read_installed(target) == replace(installed, kit_version=VERSION)
+
+
+def test_R8_a_skill_the_kit_retires_is_deleted(tmp_path: Path, git_env: None):
+    target = repo_with_a_retired_skill(tmp_path, SCENARIO)
+    mine = target / ".claude/skills/mine/SKILL.md"
+    mine.parent.mkdir()
+    mine.write_text("---\nname: mine\n---\n\nOur own skill.\n")
+    commit(target, "docs: Add our own skill")
+    p = plan(target)
+    found = kinds(p)
+    assert found[RETIRED_SKILL] == "deleted"
+    assert ".claude/skills/mine/SKILL.md" not in found
+    apply.write(target, p)
+    assert not (target / RETIRED_SKILL).exists()
+    assert mine.is_file()
+
+
+def test_R8_a_removed_component_under_claude_skills_is_not_retired(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(
+        tmp_path,
+        SCENARIO,
+        lambda data: clone_component(data, "api", "tool", ".claude/skills/tool"),
+    )
+    data = answers(target)
+    talk = data["components_talk"]
+    remove_component(data, "tool")
+    data["components_talk"] = talk
+    save(target, data)
+    found = kinds(plan(target))
+    theirs = {k for p, k in found.items() if p.startswith(".claude/skills/tool/")}
+    assert theirs == {"stale"}
+
+
+def test_R8_without_a_render_base_no_skill_is_retired(tmp_path: Path, git_env: None):
+    project = repo_with_a_retired_skill(tmp_path, SCENARIO)
+    clone = cloned(tmp_path, project)
+    assert RETIRED_SKILL not in kinds(plan(clone))
 
 
 def test_R8_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):

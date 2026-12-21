@@ -41,7 +41,7 @@ from alpha.hooks_wiring import (
     unmarked_calls,
 )
 from alpha.merge import strip_alpha_hooks
-from alpha.owners import ROWS, Row, row_of
+from alpha.owners import ROWS, Row, alpha_files, row_of
 from alpha.principles import build_principles
 from alpha.records import (
     ADOPTION_JSON,
@@ -57,9 +57,7 @@ from alpha.repo_checks import repo_checks
 from alpha.shell import git
 from alpha.status import CHAIN_STATE, SETTINGS
 
-DELETED_FOLDERS = tuple(
-    row.pattern for row in ROWS if row.purge == "delete" and row.pattern.endswith("/")
-)
+DELETED_FOLDERS = tuple(row.pattern for row in ROWS if row.purge == "delete")
 REVIEW_NOTES = "refs/notes/alpha-review"
 RATCHET = re.compile(
     r"python3 (?:\.\./)*\.claude/alpha/checks/ratchet\.py ([\w:.-]+)"
@@ -443,7 +441,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         )[0].texts
     )
     preexisting = set(installed.preexisting)
-    rows = {p: row_of(p, copies, preexisting) for p in _tracked(target)}
+    base = rendered.find_base(target)
+    alphas = alpha_files(copies, base.texts if base else ())
+    rows = {p: row_of(p, alphas, preexisting) for p in _tracked(target)}
     deletions = [p for p, row in rows.items() if row.purge == "delete"]
     removed = Removed(
         frozenset(deletions),

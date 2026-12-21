@@ -46,7 +46,7 @@ from alpha.gitops import (
     update_waiting,
 )
 from alpha.merge import Change, classify, merge3, merge_settings, union_lines
-from alpha.owners import ROWS, Row, row_of
+from alpha.owners import ROWS, Row, alpha_files, row_of
 from alpha.principles import workspace_members
 from alpha.records import (
     ADOPTION_JSON,
@@ -274,14 +274,12 @@ def _left_dependency_folders(
 
 
 def _replaced_on_disk(target: Path) -> list[str]:
-    """The files on disk under the rows a sync replaces, so it deletes one
+    """The files on disk under the folders a sync replaces, so it deletes one
     the kit no longer ships."""
     found: list[str] = []
     for row in ROWS:
         root = target / row.pattern
-        if row.sync == "replace" and root.is_file():
-            found.append(row.pattern)
-        elif row.sync == "replace" and root.is_dir():
+        if row.sync == "replace" and root.is_dir():
             found += [
                 p.relative_to(target).as_posix()
                 for p in root.rglob("*")
@@ -650,10 +648,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     notes: list[str] = []
     changes: list[Change] = []
     on_disk = set(_replaced_on_disk(target))
-    paths: list[str] = sorted(set(texts) | set(base.texts if base else ()) | on_disk)
-    for path in paths:
-        row = row_of(path, copies, keep)
-        before = base.texts.get(_written_as(path, after, moves)) if base else None
+    base_texts = base.texts if base else {}
+    alphas = alpha_files(copies, base_texts)
+    for path in sorted(set(texts) | set(base_texts) | on_disk):
+        row = row_of(path, alphas, keep)
+        before = base_texts.get(_written_as(path, after, moves))
         disk = read_text(target / path)
         change = _change(path, before, texts.get(path), disk, row, notes)
         if change is not None and (change.text is None or change.text != disk):
