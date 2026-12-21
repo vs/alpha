@@ -1723,6 +1723,23 @@ def test_R20_an_old_stop_cache_is_not_read(project: Project) -> None:
     assert marks(project, "t.marker") == 1
 
 
+def test_R20_a_corrupt_results_file_remembers_nothing(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    results = project.write(".claude/alpha/state/results.json", "{")
+    assert run(project).stdout == ""
+    assert marks(project, "t.marker") == 1
+    assert set(json.loads(results.read_text())) == {"api"}
+
+
+def test_R20_files_that_cannot_be_hashed_are_judged_on_nothing(
+    project: Project,
+) -> None:
+    assert stop_checks.judged(project.root, project.principles(), None, "x") is None
+
+
 def test_R20_a_result_is_kept_as_a_hash_not_its_command(project: Project) -> None:
     unquoted = ["python3 -V", "python3 -B -V", "python3 -E -V", "mise run check:typos"]
     project.set_commands(

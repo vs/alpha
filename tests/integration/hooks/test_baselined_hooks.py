@@ -131,13 +131,13 @@ def test_a_fixed_legacy_finding_tightens_the_baseline(baselined: Project):
 
 
 def test_a_remembered_result_follows_the_baseline(baselined: Project):
-    baselined.write("api/src/app.py", "x = 'BAD'\nlegacy = 'BAD'\n")
+    baselined.write("api/src/app.py", "ok = 2\nlegacy = 'BAD'\n")
     baselined.write("api/tests/test_app.py", "def test_x(): pass\n")
-    assert "typecheck failed" in json.loads(_stop(baselined).stdout)["reason"]
-    # The finding is accepted (alpha baseline capture), and only the baseline
-    # changes: the cached block must not stand.
+    assert _stop(baselined).stdout == ""
+    # Only the baseline changes, outside the component's files: the pass is void.
     baselined.write(
         ".claude/alpha/baselines/typecheck.api.json",
-        json.dumps({"check": "typecheck:api", "counts": {"api/src/app.py": {"E1": 2}}}),
+        json.dumps({"check": "typecheck:api", "counts": {}}),
     )
-    assert "typecheck" not in _stop(baselined).stdout
+    proc = _stop(baselined)
+    assert "api: typecheck failed" in proc.stdout, proc.stdout
