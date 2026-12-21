@@ -372,7 +372,7 @@ def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
     path.write_text(json.dumps(data, indent=2))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "chore: Drop the readme")
-    assert {c.path: c.kind for c in _plan(repo).changes}["README.md"] == "skipped"
+    assert _kinds(repo)["README.md"] == "skipped"
 
 
 def test_R3_preexisting_paths_are_recorded_once(repo: Path):
