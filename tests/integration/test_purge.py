@@ -107,7 +107,44 @@ def test_R18_purge_removes_alpha_in_one_commit(project: Path) -> None:
         for p in changed
     ), changed
     assert "are gone: consistency, migrations, review-dates." in done.stdout
+    assert "review-dates" not in (project / "CONTRIBUTING.md").read_text()
     assert "xargs -0 -r betterleaks dir" in (project / "mise.toml").read_text()
+
+
+def test_R18_purge_cleans_the_workflows_and_nothing_else_beside_them(
+    project: Path,
+) -> None:
+    workflows = project / ".github/workflows"
+    ci = workflows / "ci.yml"
+    last = '      - name: "Checks left the tree unchanged"\n'
+    step = '      - name: "review dates"\n        run: "mise run check:review-dates"\n'
+    ci.write_text(ci.read_text().replace(last, step + last, 1))
+    readme = "# Our workflows\n\n- mise run check:review-dates\n  needs the network.\n"
+    (workflows / "README.md").write_text(readme)
+    png = b"\x89PNG\r\n\x1a\n\xff\xfe"
+    (workflows / "diagram.png").write_bytes(png)
+    git(project, "add", ".github/workflows")
+    git(project, "commit", "-q", "-m", "ci: Check review dates on every push")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert "check:review-dates" not in ci.read_text()
+    assert (workflows / "README.md").read_text() == readme
+    assert (workflows / "diagram.png").read_bytes() == png
+
+
+def test_purge_over_a_broken_untracked_settings_json_names_purge(
+    project: Path,
+) -> None:
+    git(project, "rm", "-q", "--cached", ".claude/settings.json")
+    git(project, "commit", "-q", "-m", "chore: Stop tracking the settings")
+    (project / ".claude/settings.json").write_text("{not json\n")
+    head = git(project, "rev-parse", "HEAD")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert f'rerun "alpha purge {project}"' in done.stderr
+    assert git(project, "rev-parse", "HEAD") == head
+    assert git(project, "status", "--porcelain") == "?? .claude/settings.json"
+    assert hooks_path(project) == ".claude/alpha/githooks"
 
 
 def test_R18_purge_ignores_an_unreadable_lockfile(

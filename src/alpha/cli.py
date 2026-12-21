@@ -573,7 +573,11 @@ def _apply(target: Path, dry_run: bool, updating: bool) -> None:
 
 
 def _wiring(target: Path, on: bool) -> None:
-    done = hooks_wiring.hooks_on(target) if on else hooks_wiring.hooks_off(target)
+    done = (
+        hooks_wiring.hooks_on(target, "hooks on")
+        if on
+        else hooks_wiring.hooks_off(target, "hooks off")
+    )
     state = "on" if on else "off"
     print("\n".join(done) if done else f"alpha's hooks were already {state}.")
 

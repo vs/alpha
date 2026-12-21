@@ -498,13 +498,16 @@ def _cleaned(
 ) -> tuple[dict[str, str | None], tuple[str, ...]]:
     """Each tracked file purge keeps, cleaned by the cleaner its row names
     (None for a settings.json with nothing of the user's left, which goes),
-    and the repository checks whose mise tasks ran alpha's scripts."""
+    and the repository checks whose mise tasks ran alpha's scripts. A file
+    beside the workflows that GitHub doesn't run stays as it is."""
     mise_first = sorted(rows.items(), key=lambda item: item[1].purge != "mise")
     out: dict[str, str | None] = {}
     gone: list[str] = []
     checks: tuple[str, ...] = ()
     for rel, row in mise_first:
         cleaner = row.purge
+        if cleaner == "workflow" and not rel.endswith((".yml", ".yaml")):
+            cleaner = "keep"
         if cleaner in ("delete", "keep") or (text := read_text(target / rel)) is None:
             continue
         match cleaner:
@@ -660,7 +663,7 @@ def purge(
     and notes."""
     was_off = (target / HOOKS_STATE).exists() or (target / CHAIN_STATE).exists()
     if was_off:
-        hooks_on(target)  # put back what hooks off took out, so it's committed
+        hooks_on(target, "purge")  # put back what hooks off took out, so it's committed
     planned = False
     try:
         p = plan(target, plugin_root, source, today)
@@ -675,8 +678,8 @@ def purge(
         planned = True
     finally:
         if was_off and not planned:  # a refusal of any kind leaves them off
-            hooks_off(target)
-    notes = hooks_off(target)
+            hooks_off(target, "purge")
+    notes = hooks_off(target, "purge")
     for rel, text in p.edits.items():
         (target / rel).write_text(text, encoding="utf-8")
     for rel in p.deletions:
