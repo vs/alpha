@@ -987,7 +987,7 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
     if glob == ALPHA_GLOB:
         how = (
             " Change the answers with alpha answers write, then alpha update."
-            if rel.endswith("project.json")
+            if rel.endswith(("project.json", "adoption.json"))
             else " alpha update rewrites alpha's own files."
         )
         return (

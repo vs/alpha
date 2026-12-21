@@ -21,6 +21,9 @@ from helpers import (
     run_cli,
 )
 
+from alpha.generate import copied_files
+from alpha.owners import row_of
+
 GOLDEN = PLUGIN_ROOT / "tests" / "fixtures" / "golden"
 KIT_VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_text())[
     "version"
@@ -107,7 +110,54 @@ def test_F4_one_changed_byte_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         check_pin("t", {"a.txt": "x\nY\n", "b.txt": "z\n"})
 
 
-ALPHAS_OWN = (".claude/alpha/", ".claude/agents/", ".claude/skills/")
+ALPHAS = frozenset(copied_files(PLUGIN_ROOT))
+
+
+def alphas_own(path: str) -> bool:
+    """Whether `path` is one of alpha's own files or records, not shared."""
+    return row_of(path, ALPHAS, ()).owner != "shared"
+
+
+def without_own_diffs(text: str) -> str:
+    """A dry run's text with the diff body of each of alpha's own files left
+    out, its outcome line kept: a diff runs from its `--- a/` line to the next
+    one, or to the `stderr:` line that ends stdout."""
+    kept: list[str] = []
+    own = False
+    for line in text.splitlines(keepends=True):
+        if line.startswith("--- a/"):
+            own = alphas_own(line.removeprefix("--- a/").rstrip("\n"))
+        elif line == "stderr:\n":
+            own = False
+        if not own:
+            kept.append(line)
+    return "".join(kept)
+
+
+def test_F4_a_dry_run_pins_alphas_own_files_by_outcome():
+    outcomes = (
+        "stdout:\n"
+        "alpha apply (adoption): 3 files to change\n"
+        "  new       .claude/alpha/hooks/x.py\n"
+        "  new       .claude/skills/commit/SKILL.md\n"
+        "  new       CLAUDE.md\n"
+    )
+    claude_md = "--- a/CLAUDE.md\n+++ b/CLAUDE.md\n@@ -0,0 +1 @@\n+# Project\n"
+    text = (
+        f"{outcomes}"
+        "--- a/.claude/alpha/hooks/x.py\n"
+        "+++ b/.claude/alpha/hooks/x.py\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+import sys\n"
+        "+print(sys.argv)\n"
+        f"{claude_md}"
+        "--- a/.claude/skills/commit/SKILL.md\n"
+        "+++ b/.claude/skills/commit/SKILL.md\n"
+        "@@ -0,0 +1 @@\n"
+        "+# Skill\n"
+        "stderr:\n"
+    )
+    assert without_own_diffs(text) == f"{outcomes}{claude_md}stderr:\n"
 
 
 @pytest.mark.parametrize("scenario", sorted(p.stem for p in SCENARIOS.glob("*.json")))
@@ -121,7 +171,7 @@ def test_F4_generated_files_match_their_pins(
         {
             path: normalize((root / path).read_text("utf-8"), root)
             for path in paths
-            if not path.startswith(ALPHAS_OWN)
+            if not alphas_own(path)
         },
     )
 
@@ -142,11 +192,12 @@ PLAN = """# Pin: plan
 """
 
 
-def _run(entries: dict[str, str], root: Path, *args: str) -> None:
+def _run(entries: dict[str, str], root: Path, *args: str) -> str:
     done = run_cli(*args)
-    key = f"{len(entries) + 1:02} $ alpha {' '.join(args)} (exit {done.returncode})"
-    out = f"stdout:\n{done.stdout}stderr:\n{done.stderr}"
-    entries[normalize(key, root)] = normalize(out, root)
+    command = f"{len(entries) + 1:02} $ alpha {' '.join(args)}"
+    key = normalize(f"{command} (exit {done.returncode})", root)
+    entries[key] = normalize(f"stdout:\n{done.stdout}stderr:\n{done.stderr}", root)
+    return key
 
 
 @pytest.mark.parametrize("scenario", sorted(p.stem for p in SCENARIOS.glob("*.json")))
@@ -183,7 +234,8 @@ def test_F4_adoption_commands_match_their_pin(tmp_path: Path, git_env: None):
     adoption_answers(repo)
     entries: dict[str, str] = {}
     _run(entries, tmp_path, "adopt", "survey", str(repo))
-    _run(entries, tmp_path, "apply", str(repo), "--dry-run")
+    dry_run = _run(entries, tmp_path, "apply", str(repo), "--dry-run")
+    entries[dry_run] = without_own_diffs(entries[dry_run])
     _run(entries, tmp_path, "apply", str(repo))
     _run(entries, tmp_path, "commit", str(repo))
     check_pin("adoption/commands", entries)

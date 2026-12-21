@@ -16,13 +16,21 @@ from alpha.answers import (
     Step,
     describe_condition,
     load_answers,
-    save_answers,
+    save_adoption,
 )
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
+from alpha.owners import row_of
 from alpha.principles import diff_coverage
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import RecipeBook, matches
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+    record_of,
+)
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
 from alpha.status import ADOPT_BRANCH, alphas_hooks_path
@@ -43,10 +51,7 @@ def _out(target: Path, *args: str) -> str | None:
 
 
 def _refuse_alpha(target: Path) -> None:
-    top = read_project_json(target)
-    if top is None:
-        return
-    if "installed" in top:
+    if read_installed(target) is not None:
         raise AdoptError(
             f"alpha is already installed in {target}. Change it with /alpha:update "
             "instead."
@@ -168,7 +173,7 @@ def _components(files: list[str], book: RecipeBook) -> list[dict[str, Any]]:
 
 def _saved_not_code(target: Path) -> list[str]:
     """The `<folder>/**` globs of the not-code folders an interview saved."""
-    top = read_project_json(target) or {}
+    top = read_record(target, PROJECT_JSON) or {}
     folders = strings(top, "not_code", "") if "not_code" in top else ()
     return [f"{folder}/**" for folder in folders]
 
@@ -198,9 +203,8 @@ def survey(
 
 
 def saved_adoption(target: Path) -> dict[str, Any]:
-    """The `adoption` object project.json holds now, or an empty one."""
-    adoption: object = (read_project_json(target) or {}).get("adoption", {})
-    return cast(dict[str, Any], adoption) if isinstance(adoption, dict) else {}
+    """The compliance plan adoption.json holds now, or an empty one."""
+    return read_record(target, ADOPTION_JSON) or {}
 
 
 # --- installing alpha onto the repo ---
@@ -209,12 +213,13 @@ SETTINGS = ".claude/settings.json"
 
 
 def _uncommitted(target: Path) -> list[str]:
-    """Uncommitted changes other than the adoption's own answers."""
-    own = (PROJECT_JSON, ".claude/settings.local.json")
+    """Uncommitted changes other than the interview's records, alpha's working
+    data and Claude Code's local settings."""
+    own = (PROJECT_JSON, ADOPTION_JSON, ".claude/settings.local.json")
     return [
         p
         for p in status_paths(target, command="apply")
-        if p not in own and not p.startswith(".claude/alpha/state/")
+        if p not in own and row_of(p, (), ()).owner != "working"
     ]
 
 
@@ -225,6 +230,8 @@ _MUST_TRACK = (
     "mise.toml",
     SETTINGS,
     PROJECT_JSON,
+    INSTALLED_JSON,
+    ADOPTION_JSON,
     ".claude/alpha/hooks/stop_checks.py",
     ".claude/alpha/githooks/commit-msg",
 )
@@ -289,25 +296,9 @@ def check_adoptable(target: Path, top: dict[str, Any]) -> None:
         )
 
 
-def new_components(target: Path, a: Answers) -> set[str]:
-    """The components alpha writes the skeleton of: on a kit or drafted recipe,
-    with none of its manifests in their folder yet. A component on an adopted
-    recipe is the repo's own code."""
-    book = a.book()
-    return {
-        c.name
-        for c in a.components
-        if not book.get(c.stack).adopted
-        and not any(
-            (target / c.path / manifest).is_file()
-            for manifest in book.get(c.stack).manifests
-        )
-    }
-
-
-def switch_branch(target: Path) -> str:
-    """The branch the adoption goes on: chore/adopt-alpha from the default branch,
-    or the branch the user is on."""
+def branch_for(target: Path) -> tuple[str, bool]:
+    """The branch the adoption goes on, and whether to create it: chore/adopt-alpha
+    from the default branch, or the branch the user is on."""
     branch = _out(target, "rev-parse", "--abbrev-ref", "HEAD") or ""
     if branch in ("", "HEAD"):
         raise AdoptError(
@@ -316,24 +307,29 @@ def switch_branch(target: Path) -> str:
             f"{ADOPT_BRANCH}) or to a branch of yours, then retry."
         )
     if branch != _default_branch(target, branch):
-        return branch
+        return branch, False
     if _out(target, "rev-parse", "--verify", "--quiet", f"refs/heads/{ADOPT_BRANCH}"):
         raise AdoptError(
             f"A branch {ADOPT_BRANCH} already exists. Switch to it (git switch "
             f"{ADOPT_BRANCH}) to go on with that adoption, or delete it, then retry."
         )
-    done = git(target, "switch", "--quiet", "-c", ADOPT_BRANCH)
-    if done.returncode != 0:
-        raise AdoptError(
-            f"git couldn't create {ADOPT_BRANCH}: {done.stderr.strip()}. Fix that, "
-            "then retry."
-        )
-    return ADOPT_BRANCH
+    return ADOPT_BRANCH, True
+
+
+def switch_to(target: Path, branch: str, create: bool) -> str:
+    """Puts the repo on the branch `branch_for` chose; returns its name."""
+    if create:
+        done = git(target, "switch", "--quiet", "-c", branch)
+        if done.returncode != 0:
+            raise AdoptError(
+                f"git couldn't create {branch}: {done.stderr.strip()}. Fix that, "
+                "then retry."
+            )
+    return branch
 
 
 # --- the compliance plan ---
 
-_CHECK_STEPS = ("lint", "typecheck", "test")
 _TITLES = {
     "lint": "Add a linter",
     "typecheck": "Add a type checker",
@@ -406,13 +402,13 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
                     c.name,
                 )
             )
-        for step in _CHECK_STEPS:
+        for step, title in _TITLES.items():
             if not recipe.commands.get(step):
                 found.append(
                     _gap(
                         f"p2-{step}-{c.name}",
                         "P2",
-                        f"{_TITLES[step]} for {c.name}",
+                        f"{title} for {c.name}",
                         f"Nothing runs a {step} check on {c.name}. Add the tool, "
                         "set it in the recipe, and baseline its legacy findings.",
                         _principles_for(defaults, step),
@@ -559,7 +555,7 @@ def _load_steps(target: Path) -> tuple[Answers, dict[str, Any], list[dict[str, A
     try:
         a = load_answers(target / PROJECT_JSON)
     except AnswersError as e:
-        raise AdoptError(f"Fix {PROJECT_JSON}: {e}") from None
+        raise AdoptError(f"Fix {record_of(e.where)}: {e}") from None
     saved = saved_adoption(target)
     return (
         a,
@@ -588,9 +584,7 @@ def _save_step(
             entry.update(fields)
     # Not write_answers: it refuses a step's status and branch, which only
     # these commands set.
-    data = read_project_json(target) or {}
-    data["adoption"] = {**saved, "steps": raw}
-    save_answers(target, data)
+    save_adoption(target, {**saved, "steps": raw})
 
 
 def start(target: Path, sid: str) -> Step:

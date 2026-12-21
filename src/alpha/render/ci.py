@@ -2,8 +2,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
-from alpha.baseline import ratchet_command
-from alpha.recipes import Recipe, RecipeBook, check_commands
+from alpha.recipes import Recipe, RecipeBook, component_checks
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import TOOLCHAIN
 from alpha.yaml_write import Commented, dumps
@@ -84,9 +83,9 @@ def _job(
     # diff-cover compares against the base branch, so it needs the history.
     steps: list[object] = [_checkout(registry, full_history=gated)]
     steps += [_step(step, folder) for step in recipe.ci.steps]
-    for step, command in check_commands(component["commands"]):
-        entry: dict[str, object] = {"name": step, "run": command}
-        if gated and step == "test":
+    for check in component_checks(component, recipe):
+        entry: dict[str, object] = {"name": check.id, "run": check.command}
+        if gated and check.id == "test":
             entry["if"] = _PUSH
         steps.append(entry)
     if gated:
@@ -134,12 +133,13 @@ def coverage_run(
     component: dict[str, Any], principles: dict[str, Any], coverage: str
 ) -> str:
     """The coverage run, through the ratchet when the tests are baselined, so
-    the legacy failures the baseline holds don't fail every pull request."""
+    the legacy failures the baseline holds don't fail every pull request: the
+    test command already runs through it then."""
     check = f"test:{component['name']}"
     baselined = {str(e.get("id")) for e in principles.get("baselines", [])}
     if check not in baselined:
         return coverage
-    return ratchet_command(check, component["path"]) + " --coverage"
+    return component["commands"]["test"] + " --coverage"
 
 
 def _checkout(registry: Registry, *, full_history: bool) -> dict[str, object]:

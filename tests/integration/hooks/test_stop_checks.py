@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1377,7 +1378,7 @@ def test_slot_wait_past_deadline_is_a_problem_and_not_cached(
         f"budget ran out; run {STUB} by hand"
     ) in problems[0]
     assert not (project.root / "api" / "t.marker").exists()
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
     assert not cache.exists() or "typecheck" not in cache.read_text()
 
 
@@ -1620,9 +1621,9 @@ def test_dependency_folders_leave_the_cache_key_alone(project: Project) -> None:
 
 
 def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> None:
-    gone = {"key": "k", "problems": ["viewer: lint failed"]}
+    gone = {"judged": "k", "problems": ["viewer: lint failed"]}
     cache = project.write(
-        ".claude/alpha/state/stop-cache.json",
+        ".claude/alpha/state/results.json",
         json.dumps({"viewer": gone, "test:viewer": gone, "repo:old": gone}),
     )
     commit_all(project)
@@ -1651,7 +1652,7 @@ def test_R20_failures_are_not_cached(project: Project) -> None:
     assert run(project).stdout == ""
     assert run(project).stdout == ""
     assert marks(project, "t.marker") == 1
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
     assert "api" in json.loads(cache.read_text())
 
     enable_repo_checks(project, "typos")
@@ -1666,20 +1667,96 @@ def test_R20_failures_are_not_cached(project: Project) -> None:
     assert len(calls(project)) == 1
 
 
-def test_a_component_failure_cached_by_an_older_kit_reruns(project: Project) -> None:
+@pytest.mark.parametrize("kind", ["component check", "repository check"])
+def test_R20_a_remembered_result_is_void_after_its_files_or_command_change(
+    project: Project, kind: str
+) -> None:
+    component = kind == "component check"
+    marker = marker_cmd("../t.marker")
+    if component:
+        project.set_commands("api", typecheck=marker)
+        read = "api/src/a.py"
+    else:
+        enable_repo_checks(project, "typos")
+        read = "README.md"
+    commit_all(project)
+    if component:
+        project.write("api/tests/test_a.py", "x\n")
+    env = fake_mise(project)
+
+    def runs() -> int:
+        proc = run_with(project, env)
+        assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+        return marks(project, "t.marker") if component else len(calls(project))
+
+    project.write(read, "x\n")
+    assert runs() == 1
+    assert runs() == 1
+    project.write(read, "y\n")
+    assert runs() == 2
+    if component:
+        project.set_commands("api", typecheck=marker.replace("-c", "-B -c"))
+    else:
+        data = project.principles()
+        for check in data["repo_checks"]:
+            check["command"] = check["command"].replace("run", "run --quiet")
+        project.write_principles(data)
+    assert runs() == 3
+
+
+def test_R20_an_old_stop_cache_is_not_read(project: Project) -> None:
     project.set_commands("api", typecheck=marker_cmd("../t.marker"))
     commit_all(project)
     project.write("api/src/a.py", "x\n")
     project.write("api/tests/test_a.py", "x\n")
+    data = project.principles()
+    comp = data["components"][0]
+    steps = stop_checks.step_commands(comp, data, ("typecheck", "structure"))
+    old_key = json.dumps(
+        [stop_checks.tree_hash(project.root, comp, data), steps], sort_keys=True
+    )
+    project.write(
+        ".claude/alpha/state/stop-cache.json",
+        json.dumps({"api": {"key": old_key, "problems": []}}),
+    )
     assert run(project).stdout == ""
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
-    data = json.loads(cache.read_text())
-    data["api"]["problems"] = ["api: typecheck failed (old):\nboom"]
-    cache.write_text(json.dumps(data))
-    proc = run(project)
-    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
-    assert marks(project, "t.marker") == 2
-    assert json.loads(cache.read_text())["api"]["problems"] == []
+    assert marks(project, "t.marker") == 1
+
+
+def test_R20_a_corrupt_results_file_remembers_nothing(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    results = project.write(".claude/alpha/state/results.json", "{")
+    assert run(project).stdout == ""
+    assert marks(project, "t.marker") == 1
+    assert set(json.loads(results.read_text())) == {"api"}
+
+
+def test_R20_files_that_cannot_be_hashed_are_judged_on_nothing(
+    project: Project,
+) -> None:
+    assert stop_checks.judged(project.root, project.principles(), None, "x") is None
+
+
+def test_R20_a_result_is_kept_as_a_hash_not_its_command(project: Project) -> None:
+    unquoted = ["python3 -V", "python3 -B -V", "python3 -E -V", "mise run check:typos"]
+    project.set_commands(
+        "api", typecheck=unquoted[0], structure=unquoted[1], test=unquoted[2]
+    )
+    enable_repo_checks(project, "typos")
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    project.write("README.md", "hello\n")
+    assert run_with(project, fake_mise(project)).stdout == ""
+    assert project.run_tests().returncode == 0
+    results = project.root / ".claude" / "alpha" / "state" / "results.json"
+    kept = json.loads(results.read_text())
+    assert set(kept) == {"api", "test:api", "repo:typos"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", r["judged"]) for r in kept.values())
+    assert not [c for c in unquoted if c in results.read_text()]
 
 
 def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
@@ -1705,8 +1782,8 @@ def test_a_test_pass_recorded_during_a_stop_survives_it(
     enable_repo_checks(project, "typos")
     commit_all(project)
     project.write("README.md", "hello\n")
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
-    passed: dict[str, Any] = {"test:api": {"key": "k", "problems": []}}
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
+    passed: dict[str, Any] = {"test:api": {"judged": "k", "problems": []}}
 
     def tests_finish_meanwhile(*args: Any, **kwargs: Any) -> tuple[str, str]:
         cache.write_text(json.dumps(passed))

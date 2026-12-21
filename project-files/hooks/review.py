@@ -251,7 +251,8 @@ def _names(root: Path, old: str, new: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
-ANSWERS = ".claude/alpha/project.json"
+INSTALL_RECORD = ".claude/alpha/installed.json"
+COMPLIANCE_PLAN = ".claude/alpha/adoption.json"
 # execute copies a build's ledger lines into it word for word, after the review.
 BUILD_LOG = re.compile(
     f"({'|'.join(map(re.escape, _common.FULL_TRACK_FOLDERS))})[^/]+/build-log\\.md"
@@ -259,8 +260,8 @@ BUILD_LOG = re.compile(
 STEP_RECORDS = ("status", "branch")  # what alpha adopt start and done write
 
 
-def _answers_at(root: Path, tree: str) -> dict[str, Any] | None:
-    text = _git(root, "show", f"{tree}:{ANSWERS}")
+def _plan_at(root: Path, tree: str) -> dict[str, Any] | None:
+    text = _git(root, "show", f"{tree}:{COMPLIANCE_PLAN}")
     try:
         data: object = json.loads(text) if text is not None else None
     except ValueError:
@@ -268,35 +269,31 @@ def _answers_at(root: Path, tree: str) -> dict[str, Any] | None:
     return cast("dict[str, Any]", data) if isinstance(data, dict) else None
 
 
-def _decisions(answers: dict[str, Any]) -> dict[str, Any]:
-    """The answers without what alpha's CLI records there: the installed
-    record (apply and update) and each compliance step's status and branch."""
-    kept = {k: v for k, v in answers.items() if k != "installed"}
-    adoption: object = kept.get("adoption")
-    if isinstance(adoption, dict):
-        plan = cast("dict[str, Any]", adoption)
-        steps: object = plan.get("steps")
-        if isinstance(steps, list):
-            kept["adoption"] = {
-                **plan,
-                "steps": [
-                    {
-                        k: v
-                        for k, v in cast("dict[str, Any]", step).items()
-                        if k not in STEP_RECORDS
-                    }
-                    if isinstance(step, dict)
-                    else step
-                    for step in cast("list[object]", steps)
-                ],
+def _decisions(plan: dict[str, Any]) -> dict[str, Any]:
+    """The compliance plan without what alpha's CLI records there: each
+    step's status and branch."""
+    steps: object = plan.get("steps")
+    if not isinstance(steps, list):
+        return plan
+    return {
+        **plan,
+        "steps": [
+            {
+                k: v
+                for k, v in cast("dict[str, Any]", step).items()
+                if k not in STEP_RECORDS
             }
-    return kept
+            if isinstance(step, dict)
+            else step
+            for step in cast("list[object]", steps)
+        ],
+    }
 
 
 def _only_alphas_records(root: Path, old: str, new: str) -> bool:
-    """Whether the answers changed between the two trees only where alpha's
-    CLI records its own state."""
-    before, after = _answers_at(root, old), _answers_at(root, new)
+    """Whether the compliance plan changed between the two trees only where
+    alpha's CLI records its own state."""
+    before, after = _plan_at(root, old), _plan_at(root, new)
     return (
         before is not None
         and after is not None
@@ -307,10 +304,15 @@ def _only_alphas_records(root: Path, old: str, new: str) -> bool:
 def files_to_review(root: Path, last_tree: str | None) -> list[str]:
     """What the branch changed since main, and since the last review if any,
     leaving out each file whose content is alpha's render, each build log,
-    and the answers when only alpha's own records in them changed."""
+    alpha's install record, and the compliance plan when only alpha's own
+    records in it changed."""
     head = tree_of(root, "HEAD")
     base = tree_of(root, main_base(root))
-    files = [f for f in _names(root, base, head) if not BUILD_LOG.fullmatch(f)]
+    files = [
+        f
+        for f in _names(root, base, head)
+        if f != INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
+    ]
     if last_tree is not None:
         since = set(_names(root, last_tree, head))
         files = [f for f in files if f in since]
@@ -320,8 +322,8 @@ def files_to_review(root: Path, last_tree: str | None) -> list[str]:
         files = [
             f for f in files if render.get(f) is None or render[f] != current.get(f)
         ]
-    if ANSWERS in files and _only_alphas_records(root, last_tree or base, head):
-        files.remove(ANSWERS)
+    if COMPLIANCE_PLAN in files and _only_alphas_records(root, last_tree or base, head):
+        files.remove(COMPLIANCE_PLAN)
     return files
 
 

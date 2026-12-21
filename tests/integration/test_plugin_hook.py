@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from helpers import generated_repo, git
+from helpers import generated_repo, git, set_kit_version
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -43,10 +43,7 @@ def stub_path(tmp_path: Path) -> dict[str, str]:
 
 def behind_project(target: Path) -> Path:
     project = generated_repo(target, "python-ml-single")
-    path = project / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["installed"]["kit_version"] = "0.0.1"
-    path.write_text(json.dumps(data))
+    set_kit_version(project, "0.0.1")
     return project
 
 

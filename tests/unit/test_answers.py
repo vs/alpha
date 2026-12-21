@@ -16,9 +16,9 @@ from alpha.answers import (
     load_answers,
     parse_answers,
     write_answers,
-    write_json,
 )
 from alpha.areas import AREAS, INSTALL_AREAS, PRODUCT_AREAS
+from alpha.records import write_json
 from alpha.validate import fail
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
@@ -51,12 +51,6 @@ def test_valid_fixture_loads():
     assert a.git and a.git.scopes == ("api", "web")
     assert a.agent_workflow and a.agent_workflow.extra_risk_paths == ()
     assert a.overrides[0].scope == "component:api"
-
-
-def test_installed_key_is_alphas_own(tmp_path: Path):
-    d = valid()
-    d["installed"] = {"kit_version": "1.0.0"}
-    assert check(tmp_path, d).identity
 
 
 def test_unknown_top_level_key(tmp_path: Path):
@@ -491,7 +485,6 @@ def test_answers_write_replaces_only_the_keys_it_is_given(
         ("[1, 2]", "a JSON object", "{"),
         ("{", "not valid JSON", "one line in single quotes"),
         ('{"colour": 1}', "colour: unknown key", "allowed keys are"),
-        ('{"installed": {}}', "installed", "alpha apply"),
     ],
 )
 def test_answers_write_rejects_bad_input_and_keeps_the_file(
@@ -890,6 +883,41 @@ def test_answers_write_keeps_a_steps_status_as_saved(tmp_path: Path):
     plan["adoption"]["steps"][0]["title"] = "Retitled"
     plan["adoption"]["steps"].append({"id": "p4-b", "phase": "P4", "status": "pending"})
     write_answers(tmp_path, json.dumps(plan))
+
+
+def test_answers_write_keeps_the_compliance_plan_in_adoption_json(tmp_path: Path):
+    """Sending only the plan leaves the answers' part of `adoption` as saved."""
+    write_answers(tmp_path, '{"adoption": {"git_hooks": "chain", "steps": []}}')
+    write_answers(tmp_path, '{"adoption": {"survey": {"tracked": 1}}}')
+    folder = tmp_path / ".claude" / "alpha"
+    answers = json.loads((folder / "project.json").read_text())
+    assert answers == {"adoption": {"git_hooks": "chain"}}
+    plan = json.loads((folder / "adoption.json").read_text())
+    assert plan == {"steps": [], "survey": {"tracked": 1}}
+
+
+def test_answers_write_refused_by_the_answers_leaves_the_plan(tmp_path: Path):
+    """A refusal changes nothing: the plan isn't saved before project.json
+    turns out unreadable."""
+    write_answers(tmp_path, '{"adoption": {"steps": []}}')
+    folder = tmp_path / ".claude" / "alpha"
+    (folder / "project.json").write_text("{not json")
+    before = (folder / "adoption.json").read_bytes()
+    step = {"id": "p4-a", "phase": "P4", "status": "pending"}
+    sent = json.dumps({"adoption": {"git_hooks": "chain", "steps": [step]}})
+    with pytest.raises(AnswersError, match="can't be read as the interview answers"):
+        write_answers(tmp_path, sent)
+    assert (folder / "adoption.json").read_bytes() == before
+
+
+def test_a_compliance_plan_in_the_answers_is_refused(tmp_path: Path):
+    """2.x kept the plan in project.json; nothing reads it there now."""
+    d = valid()
+    d["adoption"] = {"git_hooks": "alpha", "steps": []}
+    with pytest.raises(
+        AnswersError, match=r"adoption\.steps: unknown key.*baselines, git_hooks$"
+    ):
+        check(tmp_path, d)
 
 
 def test_R35_not_code_folders_are_checked(tmp_path: Path):

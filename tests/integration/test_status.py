@@ -14,11 +14,14 @@ from helpers import (
     existing_repo,
     generated_repo,
     git,
+    install,
     place_answers,
     run_cli,
+    set_kit_version,
 )
 
 from alpha import VERSION
+from alpha.records import INSTALLED_JSON
 from alpha.status import status
 
 
@@ -70,6 +73,15 @@ def test_R2_each_folder_state_is_told_apart(tmp_path: Path, git_env: None):
     assert out.stdout.startswith("not-a-repo: run git init")
 
 
+def test_R2_an_empty_folder_holds_only_working_files(tmp_path: Path, git_env: None):
+    (tmp_path / ".claude" / "alpha" / "state").mkdir(parents=True)
+    (tmp_path / ".claude" / ".DS_Store").write_text("")
+    (tmp_path / ".claude" / "alpha" / "state" / "x").write_text("{}")
+    assert name(tmp_path) == "empty"
+    place_answers(tmp_path, "python-ml-single")
+    assert ".claude/alpha/state/x" not in install(tmp_path)
+
+
 def compliance_step(sid: str, phase: str, **more: object) -> dict[str, object]:
     return {
         "id": sid,
@@ -84,9 +96,9 @@ def compliance_step(sid: str, phase: str, **more: object) -> dict[str, object]:
 
 def installed_with(repo: Path, steps: list[dict[str, object]]) -> None:
     """repo, adopted with alpha's hooks on and this plan."""
-    data = adoption_answers(repo, steps=steps)
-    data["installed"] = {"kit_version": "1.0.0", "mode": "adopted"}
-    (repo / ".claude/alpha/project.json").write_text(json.dumps(data))
+    adoption_answers(repo, steps=steps)
+    record = {"kit_version": "1.0.0", "on": "2026-11-11", "components": ["ml"]}
+    (repo / INSTALLED_JSON).write_text(json.dumps({**record, "preexisting": []}))
     git(repo, "config", "core.hooksPath", ".claude/alpha/githooks")
     settings = repo / ".claude/settings.json"
     settings.write_text(
@@ -107,6 +119,27 @@ def installed_with(repo: Path, steps: list[dict[str, object]]) -> None:
             }
         )
     )
+
+
+def test_R2_installed_json_marks_a_project_installed(tmp_path: Path, git_env: None):
+    project = generated_repo(tmp_path, "python-ml-single")
+    assert (project / ".claude/alpha/installed.json").is_file()
+    answers = json.loads((project / ".claude/alpha/project.json").read_text())
+    assert "installed" not in answers
+    assert name(project) == "installed"
+    (project / ".claude/alpha/installed.json").unlink()
+    assert name(project) == "interview"
+
+
+def test_R2_a_saved_survey_is_an_interview(tmp_path: Path, git_env: None):
+    """An adoption's interview starts by saving the survey, before any
+    answer: /alpha:install must resume it, not adopt the repo afresh."""
+    repo = existing_repo(tmp_path / "repo")
+    done = run_cli("adopt", "survey", str(repo), "--save")
+    assert done.returncode == 0, done.stderr
+    assert (repo / ".claude/alpha/adoption.json").is_file()
+    assert not (repo / ".claude/alpha/project.json").exists()
+    assert name(repo) == "interview"
 
 
 def test_R4_an_adopted_repo_names_its_next_step(tmp_path: Path, git_env: None):
@@ -190,13 +223,6 @@ def test_R2_a_worktree_running_the_main_checkouts_hooks_has_them_on(
     git(main, "config", "core.hooksPath", str(tmp_path / "elsewhere"))
     off = status(tree)
     assert off.name == "hooks-off" and "core.hooksPath" in off.detail
-
-
-def set_kit_version(target: Path, version: str) -> None:
-    path = target / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["installed"]["kit_version"] = version
-    path.write_text(json.dumps(data))
 
 
 def session_start(target: Path) -> dict[str, Any]:
@@ -283,7 +309,7 @@ def test_R14_session_start_waits_on_the_update_branch(tmp_path: Path, git_env: N
     assert "AskUserQuestion" not in claude
     commit_on_update_branch(target, lambda: set_kit_version(target, "0.0.1"))
     assert "AskUserQuestion" in said(session_start(target))[1]
-    broken = target / ".claude/alpha/project.json"
+    broken = target / INSTALLED_JSON
     commit_on_update_branch(target, lambda: broken.write_text("{"))
     assert "AskUserQuestion" in said(session_start(target))[1]
 

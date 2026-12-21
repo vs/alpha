@@ -542,6 +542,27 @@ def test_bootstrap_names_unreadable_project_json(
     assert "Restore it with git checkout .claude/alpha/project.json" in message
 
 
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        ({"on": "someday"}, "'someday'"),
+        ({"components": "ml"}, "components: must be a list"),
+    ],
+)
+def test_update_names_an_unreadable_installed_json(
+    tmp_path: Path, git_env: None, edit: dict[str, object], problem: str
+):
+    project = generated_repo(tmp_path, "python-ml-single")
+    record = project / ".claude/alpha/installed.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), **edit}))
+    with pytest.raises(AnswersError) as err:
+        install(project)
+    message = str(err.value)
+    assert message.startswith(f"{record} can't be read as alpha's install record")
+    assert problem in message
+    assert "Restore it with git checkout .claude/alpha/installed.json" in message
+
+
 def test_bootstrap_step_times_out_with_a_fix(
     tmp_path: Path, generate_scenario: GenerateScenario, monkeypatch: pytest.MonkeyPatch
 ):
@@ -720,8 +741,7 @@ def test_cli_apply_uses_the_plugin_and_your_defaults(tmp_path: Path):
     assert "warning" not in out.stderr
     principles = tomllib.loads((project / "docs/alpha/principles.toml").read_text())
     assert principles["review"]["risk_paths"][0] == "docs/**"
-    data = json.loads((project / ".claude/alpha/project.json").read_text())
-    assert data["installed"]["mode"] == "new"
+    assert (project / ".claude/alpha/installed.json").is_file()
 
 
 def test_cli_apply_error_exits_1(tmp_path: Path):
@@ -769,6 +789,20 @@ def test_R11_an_install_commit_refuses_a_body(
     )
     assert commits.stdout == ""
     assert (tmp_path / ".claude/alpha/state/update.json").is_file()
+
+
+def test_R11_the_install_commits_installed_json(tmp_path: Path, git_env: None):
+    repo = generated_repo(tmp_path, "python-ml-single")
+    chore = git(
+        repo,
+        "log",
+        "--format=%H",
+        "--fixed-strings",
+        "--grep=chore: Add Claude Code settings and guardrails",
+    )
+    files = git(repo, "show", "--name-only", "--format=", chore).splitlines()
+    assert ".claude/alpha/installed.json" in files
+    assert git(repo, "status", "--porcelain") == ""
 
 
 def test_answers_still_load_after_the_install_record_is_added(

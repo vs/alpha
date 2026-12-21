@@ -14,7 +14,7 @@ from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles, render_principles
 from alpha.registry import load_registry
-from alpha.repo_checks import repo_checks
+from alpha.repo_checks import principles_entries, repo_checks
 
 SOURCE = Source(PLUGIN_ROOT, True)
 D = load_defaults(SOURCE)
@@ -171,24 +171,44 @@ def test_checks_use_the_registry_commands(tmp_path: Path):
     assert checks["squawk"].tool == "squawk"
 
 
-def test_principles_carry_stop_checks(tmp_path: Path):
-    a, _ = scenario(tmp_path, "web-ts-plus-python-api")
+def _entry(check: str, globs: list[str], *, stop: bool) -> dict[str, Any]:
+    return {
+        "id": check,
+        "command": f"mise run check:{check}",
+        "globs": globs,
+        "stop": stop,
+    }
+
+
+def test_R33_every_check_record_says_when_it_runs(tmp_path: Path):
+    a, _ = scenario(tmp_path, "web-ts-plus-python-api", dbmate)
     principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
     checks = repo_checks(a, principles, REGISTRY)
-    entries = principles["repo_checks"]
-    assert [e["id"] for e in entries] == [c.id for c in checks if c.when != "schedule"]
-    for entry in entries:
-        assert entry["command"] == f"mise run check:{entry['id']}"
-        assert set(entry) == {"id", "command", "globs", "stop"}
-    stop = {e["id"] for e in entries if e["stop"]}
-    assert stop == {
+    assert all(c.runs for c in checks)
+    assert all(c.scope == "repository" and c.folder == "." for c in checks)
+    assert [c.id for c in checks if "stop" in c.runs] == [
         "actions",
         "typos",
         "markdown",
         "links",
         "agent-config",
         "consistency",
-    }
+    ]
+    # The [[repo_checks]] the hooks read: every check CI runs on a pull request.
+    assert principles_entries(checks) == principles["repo_checks"]
+    assert principles["repo_checks"] == [
+        _entry("actions", [".github/**"], stop=True),
+        _entry("secrets", ["**"], stop=False),
+        _entry("vulns", ["api/uv.lock", "web/pnpm-lock.yaml"], stop=False),
+        _entry("typos", ["**"], stop=True),
+        _entry("markdown", ["**/*.md"], stop=True),
+        _entry("links", ["**/*.md"], stop=True),
+        _entry("agent-config", ["CLAUDE.md", ".claude/**"], stop=True),
+        _entry("consistency", ["**"], stop=True),
+        _entry("migrations", [], stop=False),
+        _entry("squawk", [], stop=False),
+        _entry("review-dates", [], stop=False),
+    ]
 
 
 def test_principles_file_round_trips_repo_checks(tmp_path: Path):

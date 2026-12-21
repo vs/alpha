@@ -1,3 +1,4 @@
+import argparse
 import ast
 import copy
 import fcntl
@@ -15,14 +16,15 @@ from typing import Any, cast
 
 import pytest
 
+from alpha import apply
 from alpha.apply import plan, write
-from alpha.areas import PRODUCT_AREAS
-from alpha.cli import PLUGIN_ROOT
+from alpha.areas import AREAS, PRODUCT_AREAS
+from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.defaults import Source
-from alpha.generate import load_project_principles
+from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
-from alpha.project_json import PROJECT_JSON
 from alpha.recipes import record_proof
+from alpha.records import INSTALLED_JSON, PROJECT_JSON
 
 GenerateScenario = Callable[[Path, str], list[str]]
 
@@ -35,7 +37,15 @@ def install(target: Path, today: date = TODAY) -> list[str]:
     """`alpha apply` on a folder that holds finished answers: what it wrote."""
     p = plan(target, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), today)
     write(target, p)
-    return sorted({*(c.path for c in p.changes), PROJECT_JSON})
+    return sorted({*(c.path for c in p.changes), INSTALLED_JSON})
+
+
+def set_kit_version(target: Path, version: str) -> None:
+    """`target`'s install record, as if the kit at `version` last wrote it."""
+    path = target / INSTALLED_JSON
+    data = json.loads(path.read_text())
+    data["kit_version"] = version
+    path.write_text(json.dumps(data))
 
 
 def show_signatures(repo: Path, keys: Path) -> None:
@@ -143,6 +153,57 @@ def run_cli(*args: str, env: dict[str, str] | None = None):
     )
 
 
+CLI = '"${CLAUDE_PLUGIN_ROOT}/bin/alpha"'
+
+
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    for action in parser._actions:
+        if action.nargs == argparse.PARSER:
+            return cast(dict[str, argparse.ArgumentParser], action.choices)
+    return {}
+
+
+def _options(parser: argparse.ArgumentParser) -> set[str]:
+    return {flag for action in parser._actions for flag in action.option_strings}
+
+
+def cli_calls(text: str) -> list[str]:
+    """What follows each CLI call in a skill or agent prompt, past its frontmatter."""
+    body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
+    return re.findall(rf"{re.escape(CLI)} ([^`\n]*)", body)
+
+
+def assert_cli_through_plugin_root(where: str, text: str) -> None:
+    names = "|".join(map(re.escape, _subcommands(build_parser())))
+    bare = re.findall(rf"(?<![/\w])alpha ({names})\b", text)
+    assert not bare, f'{where}: write "alpha {bare[0]}" as {CLI} {bare[0]}'
+    for match in re.finditer(r"bin/alpha", text):
+        start = match.start() - len('"${CLAUDE_PLUGIN_ROOT}/')
+        assert text[start : match.end() + 1] == CLI, (
+            f"{where}: call the CLI as {CLI}, not {text[start : match.end() + 1]!r}"
+        )
+    for path in re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]*[\w/])", text):
+        assert (PLUGIN_ROOT / path).exists(), f"{where}: no {path} in the plugin"
+
+
+def assert_cli_calls_are_real(where: str, text: str) -> None:
+    top = _subcommands(build_parser())
+    for call in cli_calls(text):
+        words = call.split()
+        assert words[0] in top, f"{where}: no subcommand {words[0]!r} in: {call}"
+        parser = top[words[0]]
+        nested = _subcommands(parser)
+        if nested:
+            assert len(words) > 1 and words[1] in nested, (
+                f"{where}: {words[0]} needs one of {sorted(nested)}: {call}"
+            )
+            parser = nested[words[1]]
+        for flag in re.findall(r"(?<!\S)(--[a-z][a-z-]*)", call):
+            assert flag in _options(parser), f"{where}: unknown {flag} in: {call}"
+        for area in re.findall(r"--area (\S+)", call):
+            assert area in AREAS, f"{where}: unknown area {area} in: {call}"
+
+
 def setup_only(data: dict[str, Any]) -> None:
     """Answers as install leaves them: every product area open."""
     for area in PRODUCT_AREAS:
@@ -164,6 +225,27 @@ def generated_repo(
     install(tmp_path)
     commit(tmp_path, load_project_principles(tmp_path), [])
     return tmp_path
+
+
+RETIRED_SKILL = ".claude/skills/old/SKILL.md"
+RETIRED_AGENT = ".claude/agents/old.md"
+
+
+def repo_with_a_retired_copy(
+    tmp_path: Path, scenario: str, retired: str = RETIRED_SKILL
+) -> Path:
+    """A project installed by a kit that also copied `retired`, a skill or an
+    agent the kit has since retired."""
+    old = tmp_path / "old-kit" / Path(retired).name
+    old.parent.mkdir(parents=True)
+    old.write_text("---\nname: old\n---\n\nWhat an older kit shipped.\n")
+
+    def older_kit(plugin_root: Path) -> dict[str, Path]:
+        return {**copied_files(plugin_root), retired: old}
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(apply, "copied_files", older_kit)
+        return generated_repo(tmp_path / "project", scenario)
 
 
 def clone_component(data: dict[str, Any], source: str, name: str, path: str) -> None:
@@ -379,15 +461,18 @@ def existing_repo(target: Path, files: dict[str, str] | None = None) -> Path:
 
 def adoption_answers(target: Path, **adoption: Any) -> dict[str, Any]:
     """The ML scenario's answers, fitted to `existing_repo`: its one component
-    runs an adopted recipe, and the repo's LICENSE is kept."""
+    runs an adopted recipe, and the repo's LICENSE is kept. `survey` and
+    `steps` go to the compliance plan, the rest of `adoption` to the answers."""
     data: dict[str, Any] = json.loads((SCENARIOS / "python-ml-single.json").read_text())
     data["components"][0]["stack"] = "ml-python"
     data["identity"]["license_file"] = "LICENSE"
     data["recipes"] = {"ml-python": {"adopted": True, "extends": "python"}}
+    plan = {key: adoption.pop(key) for key in ("survey", "steps") if key in adoption}
     data["adoption"] = {"git_hooks": "alpha", **adoption}
-    path = target / ".claude" / "alpha" / "project.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2))
+    folder = target / ".claude" / "alpha"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "project.json").write_text(json.dumps(data, indent=2))
+    (folder / "adoption.json").write_text(json.dumps(plan, indent=2))
     prove(target)
     return data
 

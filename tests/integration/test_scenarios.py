@@ -93,7 +93,7 @@ def test_scenario_skeleton(
         ".claude/skills/commit/SKILL.md",
         ".claude/agents/committer.md",
         ".claude/alpha/githooks/commit-msg",
-        ".claude/alpha/project.json",
+        ".claude/alpha/installed.json",
     ]:
         assert f in files
     assert files == sorted(files)

@@ -7,7 +7,7 @@ from pathlib import Path
 from helpers import generated_repo, git, install, place_answers, run_cli
 
 from alpha.cli import PLUGIN_ROOT
-from alpha.project_json import PROJECT_JSON
+from alpha.records import PROJECT_JSON
 
 SCENARIO = "web-ts-plus-python-api"
 # A digest a committed file must never hold (requirement 16).

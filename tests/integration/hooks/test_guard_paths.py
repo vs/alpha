@@ -452,6 +452,15 @@ def test_the_review_state_is_not_editable(project: Project) -> None:
     assert "alpha's hooks keep their state there" in proc.stderr
 
 
+@pytest.mark.parametrize("record", ["project.json", "adoption.json"])
+def test_an_edit_of_alphas_records_points_at_answers_write(
+    project: Project, record: str
+) -> None:
+    path = str(project.root / ".claude/alpha" / record)
+    proc = run(project, "Write", {"file_path": path, "content": "{}\n"})
+    assert "Change the answers with alpha answers write" in reason(proc)
+
+
 def test_a_resume_note_beside_the_state_is_writable(project: Project) -> None:
     path = str(project.root / ".claude/alpha/notes/resume-main.md")
     proc = run(project, "Write", {"file_path": path, "content": "# Resume\n"})

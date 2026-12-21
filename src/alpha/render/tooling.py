@@ -4,9 +4,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from alpha.recipes import check_commands
+from alpha.recipes import RecipeBook, component_checks
 from alpha.registry import Registry
-from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, RepoCheck
+from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, Check
 from alpha.toml_write import dumps
 
 MISE = "mise.toml"
@@ -102,9 +102,10 @@ def secret_paths(lockfiles: list[str]) -> list[str]:
 
 
 def _mise(
-    checks: list[RepoCheck],
+    checks: list[Check],
     registry: Registry,
     components: Sequence[dict[str, Any]],
+    book: RecipeBook,
     ci: bool,
     pins: Mapping[str, str],
     diff_coverage: Sequence[DiffCoverage],
@@ -121,14 +122,16 @@ def _mise(
     for c in components:
         tasks[f"check:component:{c['name']}"] = {
             "dir": c["path"],
-            "run": [command for _, command in check_commands(c["commands"])],
+            "run": [
+                check.command for check in component_checks(c, book.get(c["stack"]))
+            ],
         }
     tasks["ci"] = {
         "description": "Run the repository checks CI runs on a pull request"
         if ci
         else "Run the repository checks",
         "depends": [
-            *(f"check:{c.id}" for c in checks if c.when in ("pr", "both")),
+            *(f"check:{c.id}" for c in checks if "pr" in c.runs),
         ],
     }
     tasks["scheduled"] = {
@@ -139,7 +142,7 @@ def _mise(
         "depends": [
             f"check:{c.id}"
             for c in checks
-            if c.when in ("schedule", "both") and c.id != TOOLCHAIN
+            if "schedule" in c.runs and c.id != TOOLCHAIN
         ],
     }
     tasks["check"] = {
@@ -169,12 +172,13 @@ def _mise(
 
 
 def render_tooling(
-    checks: list[RepoCheck],
+    checks: list[Check],
     registry: Registry,
     ignored: list[str],
     lockfiles: list[str],
     *,
     components: Sequence[dict[str, Any]],
+    book: RecipeBook,
     ci: bool,
     pins: Mapping[str, str],
     diff_coverage: Sequence[DiffCoverage],
@@ -184,7 +188,8 @@ def render_tooling(
     .gitignore lines) and the lockfiles, and of betterleaks, which skips the
     lockfiles.
 
-    `components` are the principles file's, for the `check:component:*` tasks;
+    `components` are the principles file's, for the `check:component:*` tasks,
+    and `book` holds their recipes;
     `ci` says whether the project has CI, for the tasks' wording; `pins` are
     mise tools beyond the checks' own, each mise spec with its version;
     `diff_coverage` are the gated components, for the `coverage:diff` tasks.
@@ -192,7 +197,7 @@ def render_tooling(
     excludes = [g for g in ignored if not g.startswith("!")] + lockfiles
     skip = list(dict.fromkeys(excludes))
     return {
-        MISE: _mise(checks, registry, components, ci, pins, diff_coverage),
+        MISE: _mise(checks, registry, components, book, ci, pins, diff_coverage),
         TYPOS: _TYPOS_HEADER
         + "\n"
         + dumps({"files": {"extend-exclude": [*skip, *_TYPOS_ONLY]}}),

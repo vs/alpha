@@ -11,12 +11,12 @@ from alpha.answers import (
     Documentation,
     Identity,
 )
-from alpha.recipes import OPTIONAL_STEPS, check_commands
+from alpha.recipes import OPTIONAL_COMMANDS, component_checks
 from alpha.registry import Registry, default_registry
 from alpha.render import area_docs
 from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
-from alpha.repo_checks import CI_STEPS, RepoCheck, repo_checks
+from alpha.repo_checks import CI_STEPS, Check, repo_checks
 
 LICENSES_DIR = Path(__file__).resolve().parents[1] / "licenses"
 _STEPS = ("setup", "test", "lint", "format", "format_check", "typecheck", "structure")
@@ -179,10 +179,14 @@ def _build_section(a: Answers, principles: dict[str, Any]) -> list[str]:
             "| Component | Checks |",
             "|---|---|",
         ]
+        book = a.book()
         lines += [
             row(
                 c["name"],
-                ", ".join(f"`{cmd}`" for _, cmd in check_commands(c["commands"])),
+                ", ".join(
+                    f"`{check.command}`"
+                    for check in component_checks(c, book.get(c["stack"]))
+                ),
             )
             for c in principles["components"]
         ]
@@ -234,7 +238,7 @@ def _command_table(c: Component, comp: dict[str, Any]) -> list[str]:
     rows += [
         row(s, f"`{commands[s]}`")
         for s in _STEPS
-        if commands.get(s) or s not in OPTIONAL_STEPS
+        if commands.get(s) or s not in OPTIONAL_COMMANDS
     ]
     run = commands["run"]
     rows.append(
@@ -373,13 +377,12 @@ def _readme(a: Answers, principles: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-_WHEN = {"pr": "pull request", "both": "pull request, weekly", "schedule": "weekly"}
+_RUNS = {"pr": "pull request", "schedule": "weekly", "stop": "at Stop"}
 
 
-def _check_row(c: RepoCheck) -> str:
+def _check_row(c: Check) -> str:
     what = c.description + (f" ({c.tool})" if c.tool else "")
-    runs = _WHEN[c.when] + (", at Stop" if c.stop else "")
-    return row(c.id, what, runs)
+    return row(c.id, what, ", ".join(t for run, t in _RUNS.items() if run in c.runs))
 
 
 def _coverage_diff(a: Answers, principles: dict[str, Any]) -> list[str]:
@@ -437,7 +440,7 @@ def _workflow_section(a: Answers) -> list[str]:
 def _contributing(
     a: Answers,
     principles: dict[str, Any],
-    checks: list[RepoCheck],
+    checks: list[Check],
 ) -> str:
     assert a.git is not None
     git = principles["git"]

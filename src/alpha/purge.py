@@ -21,6 +21,7 @@ from typing import Any, cast
 
 from alpha import rendered, toml_write
 from alpha.answers import Answers, parse_answers
+from alpha.apply import full_render
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
     GenerateError,
@@ -40,8 +41,15 @@ from alpha.hooks_wiring import (
     unmarked_calls,
 )
 from alpha.merge import strip_alpha_hooks
+from alpha.owners import ROWS, Row, alpha_files, row_of
 from alpha.principles import build_principles
-from alpha.project_json import read_project_json
+from alpha.records import (
+    ADOPTION_JSON,
+    PROJECT_JSON,
+    chained,
+    read_installed,
+    read_record,
+)
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
@@ -49,12 +57,7 @@ from alpha.repo_checks import repo_checks
 from alpha.shell import git
 from alpha.status import CHAIN_STATE, SETTINGS
 
-REMOVED_DIRS = (".claude/alpha/", "docs/alpha/")
-MARKDOWN = ("CLAUDE.md", "CONTRIBUTING.md", "README.md")
-TOOL_CONFIGS = ("_typos.toml", ".rumdl.toml", "lychee.toml")
-MISE = "mise.toml"
-GITIGNORE = ".gitignore"
-WORKFLOWS = ".github/workflows/"
+DELETED_FOLDERS = tuple(row.pattern for row in ROWS if row.purge == "delete")
 REVIEW_NOTES = "refs/notes/alpha-review"
 RATCHET = re.compile(
     r"python3 (?:\.\./)*\.claude/alpha/checks/ratchet\.py ([\w:.-]+)"
@@ -74,7 +77,7 @@ class Removed:
 
     def named_in(self, text: str) -> bool:
         flat = text.replace("\\", "")  # a regex in a tool config escapes its dots
-        if "/alpha:" in flat or any(d in flat for d in REMOVED_DIRS):
+        if "/alpha:" in flat or any(d in flat for d in DELETED_FOLDERS):
             return True
         if text.strip() in (CHAIN_BEGIN, CHAIN_END):
             return True
@@ -414,42 +417,34 @@ def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
 
 
 def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
-    top = read_project_json(target)
-    if top is None or "installed" not in top:
+    top = read_record(target, PROJECT_JSON)
+    installed = read_installed(target)
+    if top is None or installed is None:
         raise GenerateError(
             f"alpha isn't installed in {target}, so there is nothing to purge."
         )
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run purge again"))
-    raw: object = cast(dict[str, Any], top["installed"]).get("components", {})
-    former: set[str] = (
-        set(cast(dict[str, object], raw)) if isinstance(raw, dict) else set()
+    a = parse_answers(top, target, former=installed.components, proven=False)
+    copies = copied_files(plugin_root)
+    rendered_paths = set(
+        full_render(
+            render_project(
+                target,
+                a,
+                load_defaults(source),
+                today.year,
+                today,
+                registry=load_registry(source),
+            ),
+            copies,
+        )[0].texts
     )
-    a = parse_answers(top, target, former=former, proven=False)
-    registry = load_registry(source)
-    rendered_paths = {
-        *render_project(
-            target, a, load_defaults(source), today.year, today, registry=registry
-        ).texts,
-        *copied_files(plugin_root),
-    }
-    raw_pre: object = cast(dict[str, Any], top["installed"]).get("preexisting", [])
-    preexisting: set[str] = (
-        {str(p) for p in cast(list[object], raw_pre)}
-        if isinstance(raw_pre, list)
-        else set()
-    )
-    copied = [
-        rel
-        for rel in copied_files(plugin_root)
-        if rel.startswith((".claude/agents/", ".claude/skills/"))
-    ]
-    tracked = _tracked(target)
-    deletions = [
-        p
-        for p in tracked
-        if (p.startswith(REMOVED_DIRS) or p in copied) and p not in preexisting
-    ]
+    preexisting = set(installed.preexisting)
+    base = rendered.find_base(target)
+    alphas = alpha_files(copies, base.texts if base else ())
+    rows = {p: row_of(p, alphas, preexisting) for p in _tracked(target)}
+    deletions = [p for p, row in rows.items() if row.purge == "delete"]
     removed = Removed(
         frozenset(deletions),
         tuple(
@@ -463,76 +458,131 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     )
     plain = _plain_commands(a, source)
     principles = load_project_principles(target)
-    edits: dict[str, str] = {}
-
-    gone: list[str] = []
-    text = read_text(target / MISE)
-    if text is not None:
-        kept = unwrapped_secret_scan(unratcheted(text, plain, MISE))
-        edits[MISE], gone = clean_mise(kept, removed)
-        dangling = _dangling_depends(edits[MISE], gone)
-        if dangling:
-            raise Uncleanable(
-                f"{MISE} still lists {', '.join(dangling)} under a `depends` alpha "
-                "couldn't rewrite (it isn't on one line), so purge wrote nothing. "
-                "Remove those names from it by hand, then rerun alpha purge."
-            )
-    checks = tuple(t.removeprefix("check:") for t in gone)
-    for rel in MARKDOWN:
-        text = read_text(target / rel)
-        if text is not None:
-            edits[rel] = clean_markdown(
-                text, removed, checks if rel == "CONTRIBUTING.md" else ()
-            )
-    for rel in TOOL_CONFIGS:
-        text = read_text(target / rel)
-        if text is not None:
-            edits[rel] = clean_toml_arrays(text, removed)
-    text = read_text(target / GITIGNORE)
-    if text is not None:
-        edits[GITIGNORE] = clean_lines(text, removed)
-    for rel in tracked:
-        if rel.startswith(WORKFLOWS) and rel.endswith((".yml", ".yaml")):
-            text = read_text(target / rel)
-            if text is not None:
-                edits[rel] = clean_workflow(unratcheted(text, plain, rel), gone)
-    text = read_text(target / SETTINGS)
-    if text is not None:
-        try:
-            settings: object = json.loads(text)
-        except ValueError:
-            settings = None
-        if not isinstance(settings, dict):
-            raise Uncleanable(
-                f"{SETTINGS} isn't a JSON object, so alpha can't take its entries "
-                "out. Fix its JSON, then rerun alpha purge."
-            )
-        perms = cast(
-            dict[str, list[str]],
-            render_settings(principles, project_book(target))["permissions"],
-        )
-        if SETTINGS in preexisting:
-            perms = _without_own_rules(target, top, perms)
-        cleaned = clean_settings(cast(dict[str, object], settings), perms)
-        if cleaned or SETTINGS in preexisting:
-            edits[SETTINGS] = json.dumps(cleaned, indent=2) + "\n"
-        elif SETTINGS in tracked:
-            deletions.append(SETTINGS)
-    chain = _chain_edit(target, top)
+    cleaned, checks = _cleaned(target, rows, removed, plain, principles)
+    deletions += [rel for rel, text in cleaned.items() if text is None]
+    edits = {rel: text for rel, text in cleaned.items() if text is not None}
+    chain = _chain_edit(target)
     if chain is not None:
         edits[chain[0]] = chain[1]
-    calls = (
-        unmarked_calls(hook_files(target)) if _chained(top) and chain is None else []
-    )
     edits = {
         rel: new
         for rel, new in edits.items()
-        if rel in tracked and new != read_text(target / rel)
+        if rel in rows and new != read_text(target / rel)
     }
+    kept = sorted(
+        rel
+        for rel in rendered_paths | set(edits)
+        if rel not in deletions and not rel.startswith(DELETED_FOLDERS)
+    )
+    calls = (
+        unmarked_calls(hook_files(target)) if chained(target) and chain is None else []
+    )
+    _refuse_leftovers(target, kept, edits, removed, calls)
+    git = cast(dict[str, Any], principles.get("git", {}))
+    conventional = git.get("convention", "conventional") == "conventional"
+    return Purge(
+        tuple(sorted(deletions)),
+        edits,
+        checks,
+        tuple(sorted(check for check in plain if " " not in check)),
+        "chore: Remove alpha" if conventional else "Remove alpha",
+    )
+
+
+def _cleaned(
+    target: Path,
+    rows: Mapping[str, Row],
+    removed: Removed,
+    plain: Mapping[str, str],
+    principles: dict[str, Any],
+) -> tuple[dict[str, str | None], tuple[str, ...]]:
+    """Each tracked file purge keeps, cleaned by the cleaner its row names
+    (None for a settings.json with nothing of the user's left, which goes),
+    and the repository checks whose mise tasks ran alpha's scripts. A file
+    beside the workflows that GitHub doesn't run stays as it is."""
+    mise_first = sorted(rows.items(), key=lambda item: item[1].purge != "mise")
+    out: dict[str, str | None] = {}
+    gone: list[str] = []
+    checks: tuple[str, ...] = ()
+    for rel, row in mise_first:
+        cleaner = row.purge
+        if cleaner == "workflow" and not rel.endswith((".yml", ".yaml")):
+            cleaner = "keep"
+        if cleaner in ("delete", "keep") or (text := read_text(target / rel)) is None:
+            continue
+        match cleaner:
+            case "mise":
+                out[rel], gone = _purged_mise(rel, text, removed, plain)
+                checks = tuple(t.removeprefix("check:") for t in gone)
+            case "markdown":
+                out[rel] = clean_markdown(
+                    text, removed, checks if rel == "CONTRIBUTING.md" else ()
+                )
+            case "toml-arrays":
+                out[rel] = clean_toml_arrays(text, removed)
+            case "lines":
+                out[rel] = clean_lines(text, removed)
+            case "workflow":
+                out[rel] = clean_workflow(unratcheted(text, plain, rel), gone)
+            case "settings":
+                out[rel] = _purged_settings(
+                    target, rel, text, principles, own=row.owner == "user"
+                )
+    return out, checks
+
+
+def _purged_mise(
+    rel: str, text: str, removed: Removed, plain: Mapping[str, str]
+) -> tuple[str, list[str]]:
+    """mise.toml with alpha's tasks gone and the ratcheted and wrapped
+    commands plain, and the tasks it removed."""
+    kept = unwrapped_secret_scan(unratcheted(text, plain, rel))
+    out, gone = clean_mise(kept, removed)
+    dangling = _dangling_depends(out, gone)
+    if dangling:
+        raise Uncleanable(
+            f"{rel} still lists {', '.join(dangling)} under a `depends` alpha "
+            "couldn't rewrite (it isn't on one line), so purge wrote nothing. "
+            "Remove those names from it by hand, then rerun alpha purge."
+        )
+    return out, gone
+
+
+def _purged_settings(
+    target: Path, rel: str, text: str, principles: dict[str, Any], *, own: bool
+) -> str | None:
+    """settings.json without alpha's entries; None when nothing is left and the
+    file wasn't the repo's own before the adoption."""
+    try:
+        settings: object = json.loads(text)
+    except ValueError:
+        settings = None
+    if not isinstance(settings, dict):
+        raise Uncleanable(
+            f"{rel} isn't a JSON object, so alpha can't take its entries "
+            "out. Fix its JSON, then rerun alpha purge."
+        )
+    perms = cast(
+        dict[str, list[str]],
+        render_settings(principles, project_book(target))["permissions"],
+    )
+    if own:
+        perms = _without_own_rules(target, perms)
+    cleaned = clean_settings(cast(dict[str, object], settings), perms)
+    return json.dumps(cleaned, indent=2) + "\n" if cleaned or own else None
+
+
+def _refuse_leftovers(
+    target: Path,
+    kept: list[str],
+    edits: Mapping[str, str],
+    removed: Removed,
+    calls: list[str],
+) -> None:
+    """Stop purge when a file it keeps still points at what it removes."""
     problems = calls + [
         found
-        for rel in sorted(rendered_paths | set(edits))
-        if rel not in deletions and not rel.startswith(REMOVED_DIRS)
+        for rel in kept
         for found in leftovers(
             rel,
             edits[rel] if rel in edits else (read_text(target / rel) or ""),
@@ -545,28 +595,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
             f"nothing. Remove these lines by hand, then rerun alpha purge: "
             f"{', '.join(problems)}"
         )
-    git = cast(dict[str, Any], principles.get("git", {}))
-    conventional = git.get("convention", "conventional") == "conventional"
-    return Purge(
-        tuple(sorted(deletions)),
-        edits,
-        checks,
-        tuple(sorted(check for check in plain if " " not in check)),
-        "chore: Remove alpha" if conventional else "Remove alpha",
-    )
 
 
-def _chained(top: dict[str, Any]) -> bool:
-    adoption: object = top.get("adoption")
-    return (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
-
-
-def _chain_edit(target: Path, top: dict[str, Any]) -> tuple[str, str] | None:
+def _chain_edit(target: Path) -> tuple[str, str] | None:
     """The hook manager's file that holds alpha's marked call, without it."""
-    if not _chained(top):
+    if not chained(target):
         return None
     for hook in hook_files(target):
         lines = (read_text(hook.path) or "").splitlines(keepends=True)
@@ -597,12 +630,12 @@ def _dangling_depends(text: str, gone: list[str]) -> list[str]:
 
 
 def _without_own_rules(
-    target: Path, top: dict[str, Any], perms: dict[str, list[str]]
+    target: Path, perms: dict[str, list[str]]
 ) -> dict[str, list[str]]:
     """alpha's permission rules less the ones the repo's own settings.json had
     when the adoption surveyed it."""
-    adoption = cast(dict[str, Any], top.get("adoption", {}))
-    survey = cast(dict[str, Any], adoption.get("survey", {}))
+    plan = read_record(target, ADOPTION_JSON) or {}
+    survey = cast(dict[str, Any], plan.get("survey", {}))
     head = cast(dict[str, Any], survey.get("git", {})).get("head")
     if not isinstance(head, str):
         return perms
@@ -630,7 +663,7 @@ def purge(
     and notes."""
     was_off = (target / HOOKS_STATE).exists() or (target / CHAIN_STATE).exists()
     if was_off:
-        hooks_on(target)  # put back what hooks off took out, so it's committed
+        hooks_on(target, "purge")  # put back what hooks off took out, so it's committed
     planned = False
     try:
         p = plan(target, plugin_root, source, today)
@@ -645,8 +678,8 @@ def purge(
         planned = True
     finally:
         if was_off and not planned:  # a refusal of any kind leaves them off
-            hooks_off(target)
-    notes = hooks_off(target)
+            hooks_off(target, "purge")
+    notes = hooks_off(target, "purge")
     for rel, text in p.edits.items():
         (target / rel).write_text(text, encoding="utf-8")
     for rel in p.deletions:

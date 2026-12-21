@@ -14,13 +14,13 @@ from alpha.answers import Answers, drafted_recipes
 from alpha.baseline import BaselineError, baseline_file
 from alpha.baseline import capture as capture_baseline
 from alpha.principles import build_principles, render_principles
-from alpha.project_json import read_project_json
 from alpha.recipes import (
     RecipeBook,
-    check_commands,
+    component_checks,
     render_component,
     render_workspace,
 )
+from alpha.records import PROJECT_JSON, read_record
 from alpha.registry import Registry, default_registry
 from alpha.render.ci import (
     coverage_run,
@@ -206,6 +206,7 @@ def render_project(
             _ignored(principles, book),
             [lock for c in principles["components"] for lock in c["lockfiles"]],
             components=principles["components"],
+            book=book,
             ci=a.build is not None and a.build.ci != "none",
             pins=pins,
             diff_coverage=diff_coverage,
@@ -314,7 +315,7 @@ def _principles_problem(data: dict[str, Any]) -> str | None:
 
 
 def project_book(target: Path) -> RecipeBook:
-    data = read_project_json(target)
+    data = read_record(target, PROJECT_JSON)
     if data is None:
         return RecipeBook()
     raw: object = data.get("recipes", {})
@@ -469,9 +470,10 @@ def bootstrap(
                 f'Component "{c["name"]}" folder {cwd} is missing. Fix its path in '
                 f"{PRINCIPLES_TOML}, or set the project up again in an empty folder."
             )
+        recipe = book.get(c["stack"])
         steps = [
-            *(("bootstrap", command) for command in book.get(c["stack"]).bootstrap),
-            *check_commands(c["commands"]),
+            *(("bootstrap", command) for command in recipe.bootstrap),
+            *((check.id, check.command) for check in component_checks(c, recipe)),
         ]
         plans.append((c, cwd, steps))
     _require_mise(target)  # after the answers are read, before the slow steps

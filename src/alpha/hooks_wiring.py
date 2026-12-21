@@ -16,7 +16,7 @@ from typing import Any, cast
 from alpha.generate import GenerateError, read_text
 from alpha.gitops import set_hooks_path, unset_hooks_path
 from alpha.merge import merge_settings, strip_alpha_hooks
-from alpha.project_json import read_project_json
+from alpha.records import PROJECT_JSON, chained, read_installed, read_record
 from alpha.render.claude_settings import alpha_hooks
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git_output
@@ -33,22 +33,12 @@ class HookFile:
     rel: str
 
 
-def _installed(target: Path, command: str) -> dict[str, Any]:
-    answers = read_project_json(target)
-    if answers is None or "installed" not in answers:
+def _installed(target: Path, command: str) -> None:
+    if read_record(target, PROJECT_JSON) is None or read_installed(target) is None:
         raise GenerateError(
             f"alpha isn't installed in {target}, so it has no hooks to switch. "
             f'Run "alpha {command} <project>" on a folder alpha installed.'
         )
-    return answers
-
-
-def _chained(answers: dict[str, Any]) -> bool:
-    adoption: object = answers.get("adoption")
-    return (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
 
 
 def _hook_file(target: Path, path: Path) -> HookFile:
@@ -125,10 +115,10 @@ def _write_settings(target: Path, settings: dict[str, object]) -> None:
     (target / SETTINGS).write_text(json.dumps(settings, indent=2) + "\n")
 
 
-def _settings_off(target: Path) -> bool:
+def _settings_off(target: Path, command: str) -> bool:
     """Take alpha's hook entries out, keeping the hooks table they were in so
     `hooks on` can put it back as it was."""
-    settings = _settings(target, f"hooks off {target}")
+    settings = _settings(target, f"{command} {target}")
     if "hooks" not in settings:
         return False
     hooks = strip_alpha_hooks(settings["hooks"])
@@ -141,10 +131,10 @@ def _settings_off(target: Path) -> bool:
     return True
 
 
-def _settings_on(target: Path) -> bool:
+def _settings_on(target: Path, command: str) -> bool:
     """Put alpha's hook entries back: the hooks table hooks off replaced when
     nobody changed the file since, else alpha's entries merged into it."""
-    settings = _settings(target, f"hooks on {target}")
+    settings = _settings(target, f"{command} {target}")
     state = target / HOOKS_STATE
     try:
         saved: object = json.loads(state.read_text(encoding="utf-8"))
@@ -205,21 +195,22 @@ def _chain_off(target: Path) -> list[str]:
     ]
 
 
-def hooks_off(target: Path) -> list[str]:
-    """Switch alpha's hooks off; returns what was switched off."""
-    answers = _installed(target, "hooks off")
+def hooks_off(target: Path, command: str) -> list[str]:
+    """Switch alpha's hooks off; returns what was switched off. `command`: the
+    alpha command the user ran, which an error tells them to rerun."""
+    _installed(target, command)
     done: list[str] = []
-    if _settings_off(target):
+    if _settings_off(target, command):
         done.append(f"removed alpha's hook entries from {SETTINGS}")
-    if _chained(answers):
+    if chained(target):
         done += _chain_off(target)
     elif alphas_hooks_path(target):
-        unset_hooks_path(target, "hooks off")
+        unset_hooks_path(target, command)
         done.append(f"unset core.hooksPath ({HOOKS_PATH})")
     return done
 
 
-def _chain_on(target: Path) -> list[str]:
+def _chain_on(target: Path, command: str) -> list[str]:
     state = target / CHAIN_STATE
     try:
         saved: object = json.loads(state.read_text(encoding="utf-8"))
@@ -234,7 +225,7 @@ def _chain_on(target: Path) -> list[str]:
             f"{state} doesn't hold alpha's chained call as hooks off saved it. Add "
             f"{CHAIN_BEGIN}, {CHAINED_COMMIT_MSG} and {CHAIN_END} as three lines to "
             "your hook manager's commit-msg hook, delete that file, then rerun "
-            f'"alpha hooks on {target}".'
+            f'"alpha {command} {target}".'
         )
     path = target / rel
     text = read_text(path)
@@ -242,7 +233,7 @@ def _chain_on(target: Path) -> list[str]:
         raise GenerateError(
             f"{path} is gone, so alpha can't put its commit check back into it. "
             "Set your hook manager's commit-msg hook up again, then rerun "
-            f'"alpha hooks on {target}".'
+            f'"alpha {command} {target}".'
         )
     lines = text.splitlines(keepends=True)
     if lines and not lines[-1].endswith("\n"):
@@ -254,15 +245,16 @@ def _chain_on(target: Path) -> list[str]:
     return [f"put alpha's call back into {rel}"]
 
 
-def hooks_on(target: Path) -> list[str]:
-    """Switch alpha's hooks back on; returns what was switched on."""
-    answers = _installed(target, "hooks on")
+def hooks_on(target: Path, command: str) -> list[str]:
+    """Switch alpha's hooks back on; returns what was switched on. `command`:
+    the alpha command the user ran, which an error tells them to rerun."""
+    _installed(target, command)
     done: list[str] = []
-    if _settings_on(target):
+    if _settings_on(target, command):
         done.append(f"put alpha's hook entries back into {SETTINGS}")
-    if _chained(answers):
-        done += _chain_on(target)
+    if chained(target):
+        done += _chain_on(target, command)
     elif not alphas_hooks_path(target):
-        set_hooks_path(target, "hooks on")
+        set_hooks_path(target, command)
         done.append(f"set core.hooksPath to {HOOKS_PATH}")
     return done

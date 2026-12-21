@@ -8,6 +8,8 @@ from typing import Any, cast
 
 import pytest
 from helpers import (
+    RETIRED_AGENT,
+    RETIRED_SKILL,
     SCENARIOS,
     clone_component,
     generated_repo,
@@ -16,12 +18,14 @@ from helpers import (
     place_answers,
     place_rust_monorepo,
     prove,
+    repo_with_a_retired_copy,
     run_cli,
+    set_kit_version,
     shell_recipe,
     show_signatures,
 )
 
-from alpha import apply, gitops
+from alpha import VERSION, apply, gitops
 from alpha.answers import DocMapping, write_answers
 from alpha.apply import PROPOSALS, UPDATE_STATE, Plan, describe
 from alpha.cli import PLUGIN_ROOT
@@ -29,7 +33,7 @@ from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
-from alpha.project_json import PROJECT_JSON
+from alpha.records import PROJECT_JSON, read_installed
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -43,9 +47,7 @@ def answers(target: Path) -> dict[str, Any]:
 
 
 def save(target: Path, data: dict[str, Any]) -> None:
-    write_answers(
-        target, json.dumps({k: v for k, v in data.items() if k != "installed"})
-    )
+    write_answers(target, json.dumps(data))
 
 
 def plan(target: Path) -> Plan:
@@ -947,9 +949,7 @@ def test_commit_update_handles_a_deleted_file_with_a_proposal(
 
 def test_update_refuses_a_project_from_a_newer_alpha(tmp_path: Path, git_env: None):
     target = generated_repo(tmp_path, SCENARIO)
-    data = answers(target)
-    data["installed"]["kit_version"] = "99.0.0"
-    (target / PROJECT_JSON).write_text(json.dumps(data))
+    set_kit_version(target, "99.0.0")
     with pytest.raises(GenerateError, match=r"set up by alpha 99\.0\.0, newer than"):
         plan(target)
 
@@ -1045,6 +1045,43 @@ def test_R9_the_base_is_found_when_git_shows_signatures(
     git(target, "commit", "-q", "--allow-empty", "-m", "chore: Sign a commit")
     base = find_base(target)
     assert base is not None and "CLAUDE.md" in base.texts
+
+
+def test_R9_a_folder_inside_another_repo_has_no_render_base(
+    tmp_path: Path, git_env: None
+):
+    """git reads the notes of the repository a folder sits in, so a new
+    project inside another repo would take that repo's render as its base."""
+    outer = generated_repo(tmp_path, SCENARIO)
+    inner = outer / "inner"
+    place_answers(inner, "rust-cli")
+    assert find_base(inner) is None
+    assert set(kinds(plan(inner)).values()) == {"new"}
+
+
+def test_R9_a_project_reached_by_another_path_keeps_its_base(
+    tmp_path: Path, git_env: None
+):
+    """git prints the toplevel with symlinks resolved and the disk's own
+    case, which differ from the path a user may type."""
+    (tmp_path / "Proj").mkdir()
+    real = generated_repo(tmp_path / "Proj", SCENARIO)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    variant = tmp_path / "proj"
+    other_paths = [link, variant] if variant.exists() else [link]
+    for path in other_paths:
+        assert find_base(path) is not None, path
+        assert kinds(plan(path)) == {}, path
+
+
+def test_R9_a_folder_name_ending_in_a_space_keeps_its_base(
+    tmp_path: Path, git_env: None
+):
+    (tmp_path / "Proj ").mkdir()
+    target = generated_repo(tmp_path / "Proj ", SCENARIO)
+    assert find_base(target) is not None
+    assert kinds(plan(target)) == {}
 
 
 def test_R9_the_base_is_the_render_alpha_last_committed(tmp_path: Path, git_env: None):
@@ -1144,11 +1181,13 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     hook = target / ".claude/alpha/hooks/guard_bash.py"
     hook.write_text(hook.read_text() + "# as an older kit wrote it\n")
     commit(target, "docs: Add our section")
+    set_kit_version(target, "0.0.1")
     data = answers(target)
-    data["installed"]["kit_version"] = "0.0.1"
     add_a_risk_path(data)
     (target / PROJECT_JSON).write_text(json.dumps(data))
     commit(target, "chore: As an older kit left it")
+    installed = read_installed(target)
+    assert installed is not None
     p = plan(target)
     assert p.upgraded_from == "0.0.1"
     found = kinds(p)
@@ -1157,7 +1196,49 @@ def test_R8_a_kit_change_merges_and_replaces_alphas_files(
     apply.write(target, p)
     assert contributing.read_text().endswith("Our own section.\n")
     assert not retired.exists()
-    assert answers(target)["installed"]["kit_version"] != "0.0.1"
+    assert read_installed(target) == replace(installed, kit_version=VERSION)
+
+
+@pytest.mark.parametrize("retired", [RETIRED_SKILL, RETIRED_AGENT])
+def test_R8_a_skill_or_agent_the_kit_retires_is_deleted(
+    tmp_path: Path, git_env: None, retired: str
+):
+    target = repo_with_a_retired_copy(tmp_path, SCENARIO, retired)
+    mine = target / ".claude/skills/mine/SKILL.md"
+    mine.parent.mkdir()
+    mine.write_text("---\nname: mine\n---\n\nOur own skill.\n")
+    commit(target, "docs: Add our own skill")
+    p = plan(target)
+    found = kinds(p)
+    assert found[retired] == "deleted"
+    assert ".claude/skills/mine/SKILL.md" not in found
+    apply.write(target, p)
+    assert not (target / retired).exists()
+    assert mine.is_file()
+
+
+def test_R8_a_removed_component_under_claude_skills_is_not_retired(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(
+        tmp_path,
+        SCENARIO,
+        lambda data: clone_component(data, "api", "tool", ".claude/skills/tool"),
+    )
+    data = answers(target)
+    talk = data["components_talk"]
+    remove_component(data, "tool")
+    data["components_talk"] = talk
+    save(target, data)
+    found = kinds(plan(target))
+    theirs = {k for p, k in found.items() if p.startswith(".claude/skills/tool/")}
+    assert theirs == {"stale"}
+
+
+def test_R8_without_a_render_base_no_skill_is_retired(tmp_path: Path, git_env: None):
+    project = repo_with_a_retired_copy(tmp_path, SCENARIO)
+    clone = cloned(tmp_path, project)
+    assert RETIRED_SKILL not in kinds(plan(clone))
 
 
 def test_R8_a_changed_answer_merges_and_keeps_an_edit(tmp_path: Path, git_env: None):
@@ -1188,6 +1269,55 @@ def test_R8_a_new_component_merges_and_keeps_an_edit(tmp_path: Path, git_env: No
     assert (target / "worker/pyproject.toml").is_file()
     assert claude.read_text().endswith("Team rule.\n")
     assert describe(plan(target), target) == "alpha update: nothing to change"
+
+
+def test_R12_an_added_component_with_its_manifest_is_new(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path, SCENARIO)
+    (target / "worker").mkdir()
+    (target / "worker/pyproject.toml").write_bytes(
+        (target / "api/pyproject.toml").read_bytes()
+    )
+    commit(target, "feat(worker): Add the worker package")
+    add_worker(target)
+    assert find_base(target) is not None
+    assert plan(target).new_components == ("worker",)
+
+
+def cloned(tmp_path: Path, project: Path) -> Path:
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", str(project), str(clone))
+    assert find_base(clone) is None
+    return clone
+
+
+def test_R10_fresh_clone_update_changes_nothing(tmp_path: Path, git_env: None):
+    clone = cloned(tmp_path, generated_repo(tmp_path / "project", SCENARIO))
+    p = plan(clone)
+    assert p.changes == ()
+    assert p.new_components == ()
+    done = run_cli("update", str(clone), "--dry-run")
+    assert done.stdout == "alpha update: nothing to change\n", done.stderr
+
+
+def test_R10_a_clone_names_only_the_component_it_adds(tmp_path: Path, git_env: None):
+    clone = cloned(tmp_path, generated_repo(tmp_path / "project", SCENARIO))
+    add_worker(clone)
+    assert not (clone / "worker").exists()
+    assert plan(clone).new_components == ("worker",)
+
+
+def test_R10_a_clone_keeps_an_edited_file(tmp_path: Path, git_env: None):
+    project = generated_repo(tmp_path / "project", SCENARIO)
+    claude = project / "CLAUDE.md"
+    claude.write_text(claude.read_text() + "Team rule.\n")
+    commit(project, "docs: Add a team rule")
+    clone = cloned(tmp_path, project)
+    edited = (clone / "CLAUDE.md").read_bytes()
+    assert kinds(plan(clone)) == {"CLAUDE.md": "conflict"}
+    done = run_cli("update", str(clone))
+    assert done.returncode == 0, done.stderr
+    assert (clone / "CLAUDE.md").read_bytes() == edited
+    assert (clone / PROPOSALS / "CLAUDE.md").is_file()
 
 
 OWN_PRINCIPLES = """

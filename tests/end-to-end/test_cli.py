@@ -6,7 +6,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from helpers import generated_repo, git, uv_python
+from helpers import generated_repo, git, set_kit_version, uv_python
 
 from alpha import pyguard
 
@@ -76,10 +76,7 @@ def test_R50_startup_budget_session_start_under_200_ms(tmp_path: Path, git_env: 
     project, so it holds bin/alpha's budget on the slowest path: a behind
     project with an update branch to read."""
     target = generated_repo(tmp_path / "p", "python-ml-single")
-    answers = target / ".claude/alpha/project.json"
-    data = json.loads(answers.read_text())
-    data["installed"]["kit_version"] = "0.0.1"
-    answers.write_text(json.dumps(data))
+    set_kit_version(target, "0.0.1")
     git(target, "commit", "-qam", "chore: Pin an old kit")
     git(target, "branch", "chore/update-alpha")
     times: list[float] = []

@@ -21,7 +21,7 @@ from alpha import adopt, apply, cli, shell
 from alpha.adopt import AdoptError, done, drop, gaps, merge_steps
 from alpha.answers import AnswersError, load_answers, next_step
 from alpha.defaults import Source, load_defaults
-from alpha.generate import load_project_principles, render_project
+from alpha.generate import GenerateError, load_project_principles, render_project
 from alpha.gitops import PROPOSALS, commit
 from alpha.principles import build_principles
 from alpha.registry import default_registry
@@ -29,6 +29,7 @@ from alpha.repo_checks import CONSISTENCY_BASELINE
 from alpha.shell import GitError
 
 PROJECT = ".claude/alpha/project.json"
+PLAN = ".claude/alpha/adoption.json"
 
 
 def step(sid: str = "p2-lint-ml", **fields: Any) -> dict[str, Any]:
@@ -154,7 +155,7 @@ def test_gaps_from_baselines_and_recipe(tmp_path: Path):
         {"run": "mise run check:component:ml"},
     ]
     # They're valid steps as they stand.
-    data["adoption"]["steps"] = found
+    (tmp_path / PLAN).write_text(json.dumps({"steps": found}))
     assert [s.id for s in _load(tmp_path, data).steps] == list(by_id)
 
 
@@ -205,8 +206,9 @@ def test_gaps_cli_prints_and_saves(tmp_path: Path):
     done = run_cli("adopt", "gaps", str(tmp_path), "--save")
     assert done.returncode == 0, done.stderr
     assert "Added 2 steps to adoption.steps." in done.stdout  # coverage, typos
-    saved = json.loads((tmp_path / PROJECT).read_text())["adoption"]
-    assert saved["baselines"] == ["typos"] and len(saved["steps"]) == 2
+    assert len(json.loads((tmp_path / PLAN).read_text())["steps"]) == 2
+    answers = json.loads((tmp_path / PROJECT).read_text())
+    assert answers["adoption"]["baselines"] == ["typos"]
     again = run_cli("adopt", "gaps", str(tmp_path), "--save")
     assert "Added 0 steps" in again.stdout
 
@@ -221,7 +223,7 @@ def plan_repo(tmp_path: Path, steps: list[dict[str, Any]], **adoption: Any) -> P
 
 
 def statuses(root: Path) -> dict[str, str]:
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"]
+    saved = json.loads((root / PLAN).read_text())["steps"]
     return {s["id"]: s["status"] for s in saved}
 
 
@@ -323,7 +325,7 @@ def test_drop_needs_a_reason_and_keeps_it(tmp_path: Path, git_env: None):
     with pytest.raises(AdoptError, match="--reason"):
         drop(root, "p2-a", "  ")
     drop(root, "p2-a", " The repo has no stored data. ")
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"][0]
+    saved = json.loads((root / PLAN).read_text())["steps"][0]
     assert saved["status"] == "dropped"
     assert saved["reason"] == "The repo has no stored data."
 
@@ -332,7 +334,7 @@ def test_start_sets_in_progress_and_branch(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [ok("p2-a")])
     result = run_cli("adopt", "start", str(root), "p2-a")
     assert "p2-a is in progress on alpha/p2-a" in result.stdout
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"][0]
+    saved = json.loads((root / PLAN).read_text())["steps"][0]
     assert saved["status"] == "in_progress" and saved["branch"] == "alpha/p2-a"
 
 
@@ -348,10 +350,72 @@ def test_a_step_that_cant_be_saved_says_why(tmp_path: Path, git_env: None):
     assert "Check the folder's permissions and free space" in result.stderr
 
 
+def test_R4_answers_write_keeps_step_records_in_adoption_json(
+    tmp_path: Path, git_env: None
+):
+    """A step started by alpha adopt start can be reworded with answers write,
+    but only alpha adopt done marks it done, after checking its acceptance."""
+    root = plan_repo(tmp_path, [])
+    plan = root / PLAN
+    started = ok("p2-a", status="in_progress", branch="alpha/p2-a")
+    plan.write_text(json.dumps({"survey": {}, "steps": [started]}))
+    reworded = {**started, "title": "Lint ml"}
+    sent = json.dumps({"adoption": {"steps": [reworded]}})
+    saved = run_cli("answers", "write", str(root), "--json", sent)
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(plan.read_text())["steps"] == [reworded]
+    before = plan.read_bytes()
+    sent = json.dumps({"adoption": {"steps": [{**reworded, "status": "done"}]}})
+    refused = run_cli("answers", "write", str(root), "--json", sent)
+    assert refused.returncode == 3
+    assert "adoption.steps[0].status: is 'done'" in refused.stderr
+    assert plan.read_bytes() == before
+
+
 def test_unknown_step_lists_the_ids(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [ok("p2-a")])
     result = run_cli("adopt", "done", str(root), "p9")
     assert result.returncode == 1 and "steps: p2-a" in result.stderr
+
+
+def _steps_left_in_answers(root: Path) -> None:
+    """A 2.x project.json, which kept the compliance plan."""
+    path = root / PROJECT
+    data = json.loads(path.read_text())
+    data["adoption"]["steps"] = []
+    path.write_text(json.dumps(data))
+
+
+def _unreadable_plan(root: Path) -> None:
+    (root / PLAN).write_text("{not json")
+
+
+@pytest.mark.parametrize("command", ["apply", "adopt drop"])
+@pytest.mark.parametrize(
+    ("spoil", "record", "problem"),
+    [
+        (_steps_left_in_answers, PROJECT, "adoption.steps: unknown key"),
+        (_unreadable_plan, PLAN, "can't be read as the compliance plan"),
+    ],
+)
+def test_an_answers_error_names_the_record_it_is_in(
+    tmp_path: Path,
+    git_env: None,
+    command: str,
+    spoil: Any,
+    record: str,
+    problem: str,
+):
+    root = plan_repo(tmp_path, [ok("p2-a")])
+    spoil(root)
+    with pytest.raises((GenerateError, AdoptError)) as err:
+        if command == "apply":
+            apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
+        else:
+            drop(root, "p2-a", "Not needed.")
+    message = str(err.value)
+    assert message.startswith(f"Fix {record}: ")
+    assert problem in message
 
 
 # --- docs/alpha/adoption.md ---

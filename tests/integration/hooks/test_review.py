@@ -416,42 +416,59 @@ def test_R23_the_build_log_after_the_final_review_needs_no_review(
 
 
 ANSWERS = ".claude/alpha/project.json"
+INSTALLED = ".claude/alpha/installed.json"
+COMPLIANCE_PLAN = ".claude/alpha/adoption.json"
+STEP = {"id": "p4-a", "status": "pending", "reason": ""}
+RECORD = {
+    "kit_version": "1.1.0",
+    "on": "2026-11-11",
+    "components": ["api"],
+    "preexisting": [],
+}
 
 
 def answers_on_main(project: Project) -> dict[str, Any]:
-    """main with an adopted project's answers, and a feature branch off it."""
+    """main with an adopted project's answers, install record and compliance
+    plan, and a feature branch off it."""
     data: dict[str, Any] = {
         "releases": {"process": "Tag vX.Y.Z on main."},
-        "installed": {"kit_version": "1.1.0"},
-        "adoption": {
-            "steps": [{"id": "p4-a", "status": "pending", "reason": ""}],
-        },
+        "adoption": {"git_hooks": "alpha"},
     }
+    project.write(INSTALLED, json.dumps(RECORD, indent=2))
+    project.write(COMPLIANCE_PLAN, json.dumps({"steps": [STEP]}, indent=2))
     commit(project, ANSWERS, json.dumps(data, indent=2))
     project.git("update-ref", "refs/remotes/origin/main", "HEAD")
     project.git("switch", "-q", "-c", "feature")
     return data
 
 
-def test_alphas_records_in_the_answers_need_no_review(project: Project) -> None:
-    """alpha update moves installed.kit_version and alpha adopt start and done
-    set a step's status and branch: alpha's own records, not decisions."""
-    data = answers_on_main(project)
-    data["installed"]["kit_version"] = "1.1.1"
-    data["adoption"]["steps"][0].update(status="done", branch="alpha/p4-a")
-    commit(project, ANSWERS, json.dumps(data, indent=2))
+def test_R23_installed_json_needs_no_review(project: Project) -> None:
+    """alpha update moves the install record's kit_version: alpha's own
+    record, not a decision."""
+    answers_on_main(project)
+    bumped = {**RECORD, "kit_version": "1.1.1"}
+    commit(project, INSTALLED, json.dumps(bumped, indent=2))
     assert review.files_to_review(project.root, None) == []
     assert gate(project) is None
 
 
-@pytest.mark.parametrize("changed", ["an answer", "a dropped step's reason"])
-def test_a_changed_answer_is_still_reviewed(project: Project, changed: str) -> None:
+def test_R23_a_steps_status_needs_no_review(project: Project) -> None:
+    """alpha adopt start and done set a step's status and branch: alpha's own
+    records, not decisions. A dropped step's reason is the user's."""
+    answers_on_main(project)
+    step = {**STEP, "status": "done", "branch": "alpha/p4-a"}
+    plan = {"steps": [step]}
+    commit(project, COMPLIANCE_PLAN, json.dumps(plan, indent=2))
+    assert review.files_to_review(project.root, None) == []
+    assert gate(project) is None
+    step["reason"] = "not worth it"
+    commit(project, COMPLIANCE_PLAN, json.dumps(plan, indent=2))
+    assert review.files_to_review(project.root, None) == [COMPLIANCE_PLAN]
+
+
+def test_a_changed_answer_is_still_reviewed(project: Project) -> None:
     data = answers_on_main(project)
-    data["installed"]["kit_version"] = "1.1.1"
-    if changed == "an answer":
-        data["releases"]["process"] = "Tag and publish."
-    else:
-        data["adoption"]["steps"][0]["reason"] = "not worth it"
+    data["releases"]["process"] = "Tag and publish."
     commit(project, ANSWERS, json.dumps(data, indent=2))
     assert review.files_to_review(project.root, None) == [ANSWERS]
 

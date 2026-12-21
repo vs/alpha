@@ -25,7 +25,7 @@ def load(
     if mutate:
         mutate(data)
     path = tmp_path / ".claude" / "alpha" / "project.json"
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data))
     return load_answers(path)
 
@@ -199,7 +199,7 @@ WORKFLOW = [
 ]
 
 
-def with_a_plan(data: dict[str, Any]) -> None:
+def adopted_with_a_plan(tmp_path: Path) -> Answers:
     step = {
         "id": "p4-tests",
         "phase": "P4",
@@ -209,7 +209,10 @@ def with_a_plan(data: dict[str, Any]) -> None:
         "acceptance": [{"run": "uv run pytest"}],
         "status": "pending",
     }
-    data["adoption"] = {"git_hooks": "alpha", "steps": [step]}
+    plan = tmp_path / ".claude" / "alpha" / "adoption.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(json.dumps({"steps": [step]}))
+    return load(tmp_path, lambda data: data.update(adoption={"git_hooks": "alpha"}))
 
 
 def workflow(contributing: str) -> str:
@@ -262,7 +265,7 @@ def test_R6_contributing_describes_the_alpha_workflow(tmp_path: Path):
     assert lines and all("/alpha:" in line for line in lines)
     assert "adoption.md" not in section
     adopted = workflow(
-        render(load(tmp_path / "adopted", with_a_plan))["CONTRIBUTING.md"]
+        render(adopted_with_a_plan(tmp_path / "adopted"))["CONTRIBUTING.md"]
     )
     assert "adopted this repo on `chore/adopt-alpha`" in adopted
     assert "next step of `docs/alpha/adoption.md`" in adopted

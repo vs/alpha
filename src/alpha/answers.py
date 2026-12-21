@@ -1,20 +1,12 @@
 import json
-import os
 import re
-import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from alpha import core_areas
 from alpha.areas import AREAS, PRODUCT_AREAS
-from alpha.baseline import (
-    BASELINE_STEPS,
-    NOT_BASELINED,
-    REPO_BASELINED,
-    REPO_NOT_BASELINED,
-)
 from alpha.core_areas import (
     Accessibility,
     Architecture,
@@ -29,8 +21,9 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
+    BASELINABLE,
+    COMPONENT_STEPS,
     Recipe,
     RecipeBook,
     adopted_data,
@@ -38,7 +31,15 @@ from alpha.recipes import (
     recipe_from_data,
     recipe_hash,
 )
+from alpha.records import (
+    ADOPTION_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+    write_json,
+)
 from alpha.render.ci import REPO_JOB
+from alpha.repo_checks import CATALOG
 from alpha.validate import (
     NAME,
     as_list,
@@ -138,7 +139,6 @@ _TOP_KEYS = frozenset(
         "auth",
         "overrides",
         "recipes",
-        "installed",
         "adoption",
     }
 )
@@ -868,16 +868,25 @@ def _override(raw: object, i: int, names: set[str] | None) -> Override:
     )
 
 
-def _no_decisions() -> AnswersError:
-    return fail(
-        "decisions",
-        "isn't part of the answers: a decision updates the docs it governs",
-        "Remove it, after putting each rule still in force into docs/alpha/ or "
-        "CONTRIBUTING.md",
-    )
+def _known_keys(keys: Iterable[str]) -> None:
+    for key in keys:
+        if key == "decisions":
+            raise fail(
+                "decisions",
+                "isn't part of the answers: a decision updates the docs it governs",
+                "Remove it, after putting each rule still in force into docs/alpha/ "
+                "or CONTRIBUTING.md",
+            )
+        if key not in _TOP_KEYS:
+            raise fail(
+                key,
+                "unknown key",
+                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
+            )
 
 
-_ADOPTION_KEYS = ("baselines", "survey", "git_hooks", "steps")
+_ADOPTION_KEYS = ("baselines", "git_hooks")
+_PLAN_KEYS = ("survey", "steps")
 GIT_HOOKS = ("alpha", "chain")
 
 
@@ -888,29 +897,30 @@ def _baseline_id(
         raise fail(where, "must be a check id", 'Write e.g. "typecheck:api" or "typos"')
     step, sep, name = check.partition(":")
     if not sep:
-        if check in REPO_NOT_BASELINED:
-            raise fail(
-                where,
-                f"{check} can't be baselined: {REPO_NOT_BASELINED[check]}",
-                "Remove it",
-            )
-        if check not in REPO_BASELINED:
+        if check not in CATALOG:
+            baselinable = [c for c, listed in CATALOG.items() if not listed.unbaselined]
             raise fail(
                 where,
                 f"{check!r} isn't a check a baseline can hold",
                 "Use <step>:<component> (steps: "
-                f"{', '.join(BASELINE_STEPS)}) or one of: {', '.join(REPO_BASELINED)}",
+                f"{', '.join(BASELINABLE)}) or one of: {', '.join(baselinable)}",
+            )
+        if CATALOG[check].unbaselined:
+            raise fail(
+                where,
+                f"{check} can't be baselined: {CATALOG[check].unbaselined}",
+                "Remove it",
             )
         return check
-    if step in NOT_BASELINED:
+    if COMPONENT_STEPS.get(step):
         raise fail(
-            where, f"{step} can't be baselined: {NOT_BASELINED[step]}", "Remove it"
+            where, f"{step} can't be baselined: {COMPONENT_STEPS[step]}", "Remove it"
         )
-    if step not in BASELINE_STEPS:
+    if step not in BASELINABLE:
         raise fail(
             where,
             f"{step!r} isn't a step a baseline can hold",
-            f"Use one of: {', '.join(BASELINE_STEPS)}",
+            f"Use one of: {', '.join(BASELINABLE)}",
         )
     if comps is None:
         return check
@@ -932,11 +942,9 @@ def _baseline_id(
     return check
 
 
-def _hook_files(raw: object) -> tuple[str, ...]:
-    survey: object = obj(raw, "adoption").get("survey", {})
-    git: object = (
-        cast(dict[str, Any], survey).get("git", {}) if isinstance(survey, dict) else {}
-    )
+def _hook_files(plan: Mapping[str, Any]) -> tuple[str, ...]:
+    survey = obj(plan.get("survey", {}), "adoption.survey")
+    git: object = survey.get("git", {})
     found: object = (
         cast(dict[str, Any], git).get("hook_managers", [])
         if isinstance(git, dict)
@@ -962,7 +970,6 @@ def _adoption(
                 "unknown key",
                 f"Remove it; allowed keys are {', '.join(_ADOPTION_KEYS)}",
             )
-    obj(d.get("survey", {}), "adoption.survey")  # alpha adopt survey writes it
     checks = as_list(d.get("baselines", []), "adoption.baselines")
     out: list[str] = []
     for i, check in enumerate(checks):
@@ -1020,11 +1027,10 @@ def _condition(
 
 
 def _steps(
-    raw: object, comps: tuple[Component, ...] | None, book: RecipeBook
+    plan: Mapping[str, Any], comps: tuple[Component, ...] | None, book: RecipeBook
 ) -> tuple[Step, ...]:
-    d = obj(raw, "adoption")
     steps: list[Step] = []
-    for i, entry in enumerate(as_list(d.get("steps", []), "adoption.steps")):
+    for i, entry in enumerate(as_list(plan.get("steps", []), "adoption.steps")):
         where = f"adoption.steps[{i}]"
         e = obj(entry, where)
         for key in e:
@@ -1104,6 +1110,18 @@ def _steps(
     return tuple(steps)
 
 
+def _compliance_plan(
+    base: Path, comps: tuple[Component, ...] | None, book: RecipeBook
+) -> tuple[tuple[str, ...], tuple[Step, ...]]:
+    """adoption.json's hook files and steps; an error in it is located at
+    that record."""
+    try:
+        plan = read_record(base, ADOPTION_JSON) or {}
+        return _hook_files(plan), _steps(plan, comps, book)
+    except AnswersError as e:
+        raise AnswersError(str(e), ADOPTION_JSON) from None
+
+
 FINISHED = ("done", "dropped")
 
 
@@ -1150,21 +1168,12 @@ def parse_answers(
     top: Mapping[str, Any],
     base: Path,
     require_areas: Sequence[str] = AREAS,
-    generated: bool | None = None,
     former: Collection[str] = (),
     proven: bool = True,
 ) -> Answers:
     """`proven`: a drafted recipe must be proven in this clone, as anything
     that renders and runs its commands needs; purge, which runs none, doesn't."""
-    for key in top:
-        if key == "decisions":
-            raise _no_decisions()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
-            )
+    _known_keys(top)
     for area in require_areas:
         if area not in AREAS:
             raise fail(
@@ -1209,7 +1218,7 @@ def parse_answers(
         top.get("recipes", {}),
         require_proven=proven and active("components"),
         proofs=read_proofs(base),
-        generated="installed" in top if generated is None else generated,
+        generated=read_installed(base) is not None,
     )
     identity = _identity(get(top, "identity", ""), base) if active("identity") else None
     layout: str | None = None
@@ -1311,7 +1320,7 @@ def parse_answers(
         if active("performance")
         else None
     )
-    baselines = _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted))
+    hook_files, steps = _compliance_plan(base, comps_or_none, RecipeBook(drafted))
     return Answers(
         1,
         areas,
@@ -1337,10 +1346,10 @@ def parse_answers(
         performance,
         overrides,
         drafted,
-        baselines,
+        _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
         _git_hooks(top.get("adoption", {})),
-        _hook_files(top.get("adoption", {})),
-        _steps(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
+        hook_files,
+        steps,
         boolean(top, "workspace", "") if "workspace" in top else None,
         requirements,
         auth,
@@ -1349,6 +1358,8 @@ def parse_answers(
 
 
 def write_answers(target: Path, text: str) -> Path:
+    """Save the JSON object `text`: each key replaces that key in project.json,
+    but `adoption`'s survey and steps each replace theirs in adoption.json."""
     try:
         update: object = json.loads(text)
     except json.JSONDecodeError as e:
@@ -1364,33 +1375,30 @@ def write_answers(target: Path, text: str) -> Path:
             f"expected a JSON object, got {type(update).__name__}",
             'Send the keys to save as one object, e.g. {"layout": "single"}',
         )
-    for key in cast(dict[str, Any], update):
-        if key == "installed":
-            raise fail(
-                key,
-                "is written by alpha apply, not by the interview",
-                "Leave it out",
-            )
-        if key == "decisions":
-            raise _no_decisions()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are "
-                f"{', '.join(sorted(_TOP_KEYS - {'installed'}))}",
-            )
-    data = read_project_json(target) or {}
     fields = cast(dict[str, Any], update)
-    if "adoption" in fields:
-        _keep_step_records(data.get("adoption"), fields["adoption"])
+    _known_keys(fields)
+    data = read_record(target, PROJECT_JSON) or {}
+    sent: object = fields.get("adoption")
+    if isinstance(sent, dict):
+        adoption = cast(dict[str, Any], sent)
+        saved = read_record(target, ADOPTION_JSON) or {}
+        _keep_step_records(saved, adoption)
+        plan = {key: adoption.pop(key) for key in _PLAN_KEYS if key in adoption}
+        if plan:
+            save_adoption(target, {**saved, **plan})
+        if not adoption:
+            del fields["adoption"]
     data.update(fields)
-    return save_answers(target, data)
+    return _save(target / PROJECT_JSON, data)
 
 
-def save_answers(target: Path, data: Mapping[str, Any]) -> Path:
-    """Replace `target`'s project.json with `data`, or stop saying why not."""
-    path = target / PROJECT_JSON
+def save_adoption(target: Path, data: Mapping[str, Any]) -> Path:
+    """Replace `target`'s compliance plan, its survey and steps, with `data`."""
+    return _save(target / ADOPTION_JSON, data)
+
+
+def _save(path: Path, data: Mapping[str, Any]) -> Path:
+    """Replace the record at `path` with `data`, or stop saying why not."""
     try:
         write_json(path, data)
     except OSError as e:
@@ -1439,28 +1447,3 @@ def _keep_step_records(saved: object, update: object) -> None:
                     "Keep it as saved, and run alpha adopt start, done or drop "
                     "for the step",
                 )
-
-
-def write_json(path: Path, data: Mapping[str, Any]) -> None:
-    """Replace `path` with `data` in one step: an interrupted write leaves the
-    old file as it was."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        # mkstemp makes the file owner-only; keep the mode the file had, or the
-        # one any other new file would get.
-        os.chmod(tmp, _mode_for(path))
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def _mode_for(path: Path) -> int:
-    if path.exists():
-        return path.stat().st_mode & 0o777
-    umask = os.umask(0)
-    os.umask(umask)
-    return 0o666 & ~umask

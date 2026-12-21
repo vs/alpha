@@ -5,6 +5,7 @@ import re
 import tomllib
 
 import pytest
+from helpers import assert_cli_calls_are_real, assert_cli_through_plugin_root
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -79,7 +80,7 @@ def test_R43_every_agent_alpha_starts_is_named():
     for path in sorted(SKILLS.rglob("*.md")):
         text = path.read_text().replace("never `general-purpose`", "")
         assert "general-purpose" not in text, path
-    names = (SKILLS / "execute" / "subagents.md").read_text()
+    names = (SKILLS / "execute" / "reviews.md").read_text()
     for name in (
         "`Checkpoint follow-up review after Task <N>`",
         "`Final follow-up review`",
@@ -92,3 +93,13 @@ def test_R43_every_agent_alpha_starts_is_named():
         for path in sorted((PLUGIN_ROOT / folder).rglob("*.md")):
             named = set(re.findall(r"`alpha:([a-z-]+)`", path.read_text()))
             assert named <= agents | skills, (path, named - agents - skills)
+
+
+def test_R43_agent_prompts_call_real_commands():
+    """The task reviewer was told to run a bare `alpha status --build`,
+    which runs whatever alpha the session's PATH holds, not the loaded
+    plugin: there it was 2.13.1, which has no `--build`. A path under the
+    plugin root that doesn't exist fails only when an agent reads it."""
+    for path in sorted((PLUGIN_ROOT / "agents").glob("*.md")):
+        assert_cli_through_plugin_root(path.name, path.read_text())
+        assert_cli_calls_are_real(path.name, path.read_text())

@@ -11,16 +11,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from alpha.baseline import BASELINE_STEPS, NOT_BASELINED, Baseline, baseline_from_data
+from alpha.baseline import Baseline, baseline_from_data
 from alpha.defaults import USER_RECIPES, DefaultsError, locate_source
+from alpha.repo_checks import Check, Runs
 from alpha.validate import AnswersError, unmatchable
 
 if TYPE_CHECKING:
     from alpha.answers import Component
 
 RECIPES_DIR = Path(__file__).resolve().parents[2] / "recipes"
-CHECK_STEPS = ("setup", "format_check", "lint", "typecheck", "structure", "test")
-OPTIONAL_STEPS = frozenset({"structure"})
+# Each component check, in the order CI runs it, with why a baseline can't
+# hold its findings ("" when one can).
+COMPONENT_STEPS = {
+    "setup": "setup installs the toolchain; it isn't a check of the code",
+    "format_check": "formatting is fixed once, in one commit, instead of baselined",
+    "lint": "",
+    "typecheck": "",
+    "structure": "",
+    "test": "",
+}
+BASELINABLE = tuple(step for step, why in COMPONENT_STEPS.items() if not why)
+_PR: frozenset[Runs] = frozenset({"pr"})
+_STOP_PR: frozenset[Runs] = frozenset({"stop", "pr"})
+_AT_STOP = frozenset({"typecheck", "structure"})
 
 
 @dataclass(frozen=True)
@@ -98,8 +111,8 @@ class RecipeError(AnswersError):
     pass
 
 
-COMMAND_KEYS = (*CHECK_STEPS, "format", "format_file", "lint_file", "run")
-_OPTIONAL_COMMANDS = OPTIONAL_STEPS | {"run"}
+COMMAND_KEYS = (*COMPONENT_STEPS, "format", "format_file", "lint_file", "run")
+OPTIONAL_COMMANDS = frozenset({"structure", "run"})
 _RECIPE_KEYS = frozenset(
     {
         "stack",
@@ -306,13 +319,15 @@ def _baselines(
     out: dict[str, Baseline] = {}
     for step, entry in cast("dict[str, object]", value).items():
         here = f"{where}.{step}"
-        if step in NOT_BASELINED:
-            raise _fail(here, f"can't be baselined: {NOT_BASELINED[step]}", "Remove it")
-        if step not in BASELINE_STEPS:
+        if COMPONENT_STEPS.get(step):
+            raise _fail(
+                here, f"can't be baselined: {COMPONENT_STEPS[step]}", "Remove it"
+            )
+        if step not in BASELINABLE:
             raise _fail(
                 here,
                 "isn't a step a baseline can hold",
-                f"Use one of: {', '.join(BASELINE_STEPS)}",
+                f"Use one of: {', '.join(BASELINABLE)}",
             )
         if not commands.get(step):
             raise _fail(
@@ -514,7 +529,7 @@ def recipe_from_data(
     commands: dict[str, str] = {}
     for key in COMMAND_KEYS:
         here = f"{where}.commands.{key}"
-        if key not in commands_in and key in _OPTIONAL_COMMANDS:
+        if key not in commands_in and key in OPTIONAL_COMMANDS:
             commands[key] = ""
             continue
         if key not in commands_in:
@@ -856,8 +871,24 @@ def render_template(text: str, values: Mapping[str, str]) -> str:
     )
 
 
-def check_commands(commands: Mapping[str, str]) -> list[tuple[str, str]]:
-    return [(step, commands[step]) for step in CHECK_STEPS if commands.get(step)]
+def component_checks(comp: Mapping[str, Any], recipe: Recipe) -> list[Check]:
+    """The component's checks in the order CI runs them, each step with a
+    command; `comp["commands"]` already runs a baselined one through the
+    ratchet."""
+    commands: Mapping[str, str] = comp["commands"]
+    return [
+        Check(
+            id=step,
+            scope="component",
+            command=commands[step],
+            folder=comp["path"],
+            runs=_STOP_PR if step in _AT_STOP else _PR,
+            reader=recipe.baselines.get(step),
+            unbaselined=why,
+        )
+        for step, why in COMPONENT_STEPS.items()
+        if commands.get(step)
+    ]
 
 
 def render_component(

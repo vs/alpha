@@ -18,7 +18,7 @@ from alpha.apply import locked_versions
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.generate import GenerateError, render_project
-from alpha.recipes import check_commands
+from alpha.recipes import component_checks
 from alpha.registry import load_registry
 from alpha.render.ci import WORKFLOW
 from alpha.render.tooling import render_tooling
@@ -59,6 +59,7 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
         ["target/"],
         ["Cargo.lock"],
         components=components,
+        book=a.book(),
         ci=True,
         pins={},
         diff_coverage=[],
@@ -98,6 +99,7 @@ def test_mise_pins_registry_versions(tmp_path: Path):
         [],
         [],
         components=rendered.principles["components"],
+        book=a.book(),
         ci=True,
         pins={INSTA: "1.49.0"},
         diff_coverage=[],
@@ -249,14 +251,10 @@ def test_mise_tasks_follow_the_catalog(tmp_path: Path):
     tasks = tomllib.loads(rendered.texts["mise.toml"])["tasks"]
     for check in checks:
         assert tasks[f"check:{check.id}"]["run"] == check.command
-    assert tasks["ci"]["depends"] == [
-        f"check:{c.id}" for c in checks if c.when in ("pr", "both")
-    ]
+    assert tasks["ci"]["depends"] == [f"check:{c.id}" for c in checks if "pr" in c.runs]
     # The workflow runs the toolchain check as its own step, after the scans.
     assert tasks["scheduled"]["depends"] == [
-        f"check:{c.id}"
-        for c in checks
-        if c.when in ("schedule", "both") and c.id != "toolchain"
+        f"check:{c.id}" for c in checks if "schedule" in c.runs and c.id != "toolchain"
     ]
     assert "check:toolchain" in tasks
     assert "check:links-online" not in tasks["ci"]["depends"]
@@ -269,7 +267,8 @@ def test_mise_tasks_follow_the_catalog(tmp_path: Path):
     for c in rendered.principles["components"]:
         task = tasks[f"check:component:{c['name']}"]
         assert task["dir"] == c["path"]
-        assert task["run"] == [cmd for _, cmd in check_commands(c["commands"])]
+        own = component_checks(c, a.book().get(c["stack"]))
+        assert task["run"] == [check.command for check in own]
 
 
 def run_toolchain(tmp_path: Path, outdated: str) -> subprocess.CompletedProcess[str]:

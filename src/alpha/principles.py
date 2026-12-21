@@ -12,14 +12,7 @@ from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
 from alpha.recipes import RecipeBook
 from alpha.registry import Registry, default_registry
-from alpha.repo_checks import (
-    CONSISTENCY,
-    CONSISTENCY_BASELINE,
-    PALETTE,
-    RepoCheck,
-    principles_entries,
-    repo_checks,
-)
+from alpha.repo_checks import PALETTE, Check, principles_entries, repo_checks
 from alpha.toml_write import dumps
 from alpha.validate import fail, prefixed
 
@@ -417,7 +410,7 @@ def build_principles(
     checks = repo_checks(a, out, pins)
     out["repo_checks"] = principles_entries(checks)
     if a.baselines:
-        out["baselines"] = _baselines(a, out, book, checks, pins)
+        out["baselines"] = _baselines(a, out, book, checks)
     return out
 
 
@@ -425,8 +418,7 @@ def _baselines(
     a: Answers,
     out: dict[str, Any],
     book: RecipeBook,
-    checks: list[RepoCheck],
-    registry: Registry,
+    checks: list[Check],
 ) -> list[dict[str, Any]]:
     """The [[baselines]] entries the ratchet reads, with each baselined check's
     commands pointed at it."""
@@ -462,18 +454,13 @@ def _baselines(
                 "switch it on). Remove it.",
                 where,
             )
-        pin = registry.tool(found.tool).pin if found.tool else None
-        if check == CONSISTENCY:
-            baseline = CONSISTENCY_BASELINE
-        else:
-            baseline = pin.baseline if pin else None
-        if baseline is None:
+        if found.reader is None:
             raise AnswersError(
                 f"{where}: the registry doesn't say how {check}'s findings read "
                 "(no pin.baseline), so it can't be baselined. Remove it.",
                 where,
             )
-        entries.append({"id": check, "dir": ".", **baseline.to_data()})
+        entries.append({"id": check, "dir": ".", **found.reader.to_data()})
     return entries
 
 

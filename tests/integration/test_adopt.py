@@ -14,9 +14,10 @@ from helpers import (
     git,
     place_rust_monorepo,
     run_cli,
+    set_kit_version,
 )
 
-from alpha import apply
+from alpha import VERSION, apply
 from alpha.adopt import AdoptError
 from alpha.apply import Plan, describe
 from alpha.defaults import Source
@@ -100,10 +101,45 @@ def test_R3_adoption_installs_on_its_branch(repo: Path):
     assert "p2-lint-ml" in (repo / "docs/alpha/adoption.md").read_text()
 
 
+def test_R3_survey_and_gaps_save_to_adoption_json(repo: Path):
+    """The compliance plan is alpha's record, kept apart from the answers."""
+    adoption_answers(repo, baselines=["typos"])
+    for command in ("survey", "gaps"):
+        done = run_cli("adopt", command, str(repo), "--save")
+        assert done.returncode == 0, done.stderr
+    plan = json.loads((repo / ".claude/alpha/adoption.json").read_text())
+    assert plan["survey"]["git"]["branch"] == "main"
+    assert [s["id"] for s in plan["steps"]] == ["p2-coverage-ml", "p5-baseline-typos"]
+    answers = json.loads((repo / ".claude/alpha/project.json").read_text())
+    assert answers["adoption"] == {"git_hooks": "alpha", "baselines": ["typos"]}
+
+
+def test_a_broken_step_names_the_compliance_plan(repo: Path):
+    adoption_answers(repo, steps=[{"id": "Lint"}])
+    with pytest.raises(
+        GenerateError, match=r"^Fix \.claude/alpha/adoption\.json: adoption\.steps"
+    ):
+        _plan(repo)
+
+
 def test_existing_adopt_branch_is_refused(repo: Path):
     git(repo, "branch", "chore/adopt-alpha")
     with pytest.raises(AdoptError, match="already exists. Switch to it"):
-        apply.write(repo, _plan(repo))
+        _plan(repo)
+
+
+def test_R3_a_dry_run_refuses_an_existing_adopt_branch(repo: Path):
+    git(repo, "branch", "chore/adopt-alpha")
+    done = run_cli("apply", str(repo), "--dry-run")
+    assert done.returncode == 1
+    assert "already exists. Switch to it" in done.stderr
+
+
+def test_R3_a_dry_run_refuses_a_detached_head(repo: Path):
+    git(repo, "checkout", "-q", "--detach")
+    done = run_cli("apply", str(repo), "--dry-run")
+    assert done.returncode == 1
+    assert "HEAD is detached" in done.stderr
 
 
 def test_apply_stays_on_a_feature_branch(repo: Path):
@@ -112,9 +148,27 @@ def test_apply_stays_on_a_feature_branch(repo: Path):
     assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "feature"
 
 
+def test_a_branch_made_after_the_plan_stops_the_write(repo: Path):
+    p = _plan(repo)
+    git(repo, "branch", "chore/adopt-alpha")
+    before = git(repo, "status", "--porcelain", "--untracked-files=all")
+    with pytest.raises(AdoptError, match="couldn't create chore/adopt-alpha"):
+        apply.write(repo, p)
+    assert git(repo, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert git(repo, "status", "--porcelain", "--untracked-files=all") == before
+
+
 def test_apply_refuses_a_dirty_tree(repo: Path):
     (repo / "README.md").write_text("edited\n")
     with pytest.raises(AdoptError, match="Commit or stash your changes first"):
+        _plan(repo)
+
+
+def test_R3_apply_refuses_an_uncommitted_baseline(repo: Path):
+    """A baseline alpha didn't write is the user's work: alpha won't commit it."""
+    (repo / ".claude/alpha/baselines").mkdir()
+    (repo / ".claude/alpha/baselines/mine.json").write_text("{}\n")
+    with pytest.raises(AdoptError, match=r"first \(\.claude/alpha/baselines/mine"):
         _plan(repo)
 
 
@@ -147,8 +201,14 @@ def test_apply_refuses_a_new_projects_interview(repo: Path):
     data = adoption_answers(repo)
     del data["adoption"]
     _answers(repo, data)
+    plan = repo / ".claude/alpha/adoption.json"
+    plan.unlink()
     with pytest.raises(GenerateError, match=r"not empty.*/alpha:install adopts"):
         _plan(repo)
+    plan.write_text("{}")  # the survey saved: an adoption's interview
+    with pytest.raises(AdoptError, match="adoption.git_hooks is missing"):
+        _plan(repo)
+    plan.unlink()
     data["adoption"] = {}
     _answers(repo, data)
     with pytest.raises(AdoptError, match="adoption.git_hooks is missing"):
@@ -160,14 +220,16 @@ def test_apply_on_an_adopted_repo_is_an_update(repo: Path):
     assert _plan(repo).mode == "update"
 
 
-def test_apply_records_the_installation(repo: Path):
+def test_R3_apply_records_the_install_in_installed_json(repo: Path):
     apply.write(repo, _plan(repo))
-    data = json.loads((repo / ".claude/alpha/project.json").read_text())
-    installed = data["installed"]
-    assert installed["mode"] == "adopted" and installed["on"] == "2026-11-11"
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert list(record) == ["kit_version", "on", "components", "preexisting"]
+    assert record["on"] == "2026-11-11" and record["components"] == ["ml"]
     assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(
-        installed["preexisting"]
+        record["preexisting"]
     )
+    answers = json.loads((repo / ".claude/alpha/project.json").read_text())
+    assert "installed" not in answers
     state = json.loads((repo / ".claude/alpha/state/update.json").read_text())
     assert state["kind"] == "adopt" and state["new_components"] == []
     with pytest.raises(GenerateError, match="waiting for alpha commit"):
@@ -281,6 +343,49 @@ def test_update_after_adoption(repo: Path):
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
 
 
+def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
+    """After the adoption, alpha's change to the repo's README.md is a
+    proposal, merged into the repo's text, and the file stays as it is."""
+    _adopted(repo)
+    readme = (repo / "README.md").read_text()
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
+    path.write_text(json.dumps(data, indent=2))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Reword the purpose")
+    plan = _plan(repo)
+    assert {c.path: c.kind for c in plan.changes}["README.md"] == "conflict"
+    apply.write(repo, plan)
+    assert (repo / "README.md").read_text() == readme
+    proposal = (repo / PROPOSALS / "README.md").read_text()
+    assert EXISTING["README.md"].strip() in proposal
+    assert "Spot leaf diseases offline." in proposal
+
+
+def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
+    _adopted(repo)
+    git(repo, "rm", "-q", "README.md")
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
+    path.write_text(json.dumps(data, indent=2))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Drop the readme")
+    assert _kinds(repo)["README.md"] == "skipped"
+
+
+def test_R3_preexisting_paths_are_recorded_once(repo: Path):
+    """The paths the repo had before the adoption stay the user's on every
+    later sync, and alpha's own files, on disk since then, never join them."""
+    adopted = _plan(repo).installed.preexisting
+    _adopted(repo)
+    assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(adopted)
+    preexisting = _plan(repo).installed.preexisting
+    assert preexisting == adopted
+    assert not [p for p in preexisting if p.startswith(".claude/alpha/hooks/")]
+
+
 def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     repo: Path, tmp_path: Path
 ):
@@ -290,10 +395,7 @@ def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     rel = ".claude/alpha/hooks/guard_bash.py"
     current = (PLUGIN_ROOT / "project-files/hooks/guard_bash.py").read_text()
     (repo / rel).write_text(current + "# written by the older kit\n")
-    path = repo / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["installed"]["kit_version"] = "0.0.1"
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    set_kit_version(repo, "0.0.1")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "chore: As the older kit left it")
     plan = apply.plan(repo, PLUGIN_ROOT, SOURCE, TODAY)
@@ -302,7 +404,8 @@ def test_kit_upgrade_brings_the_kits_changes_and_keeps_the_repos(
     apply.write(repo, plan)
     assert (repo / rel).read_text() == current
     assert EXISTING["README.md"].strip() in (repo / "README.md").read_text()
-    assert json.loads(path.read_text())["installed"]["kit_version"] != "0.0.1"
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert record["kit_version"] == VERSION
 
 
 def test_apply_without_answers_points_to_install(tmp_path: Path, git_env: None):
@@ -311,20 +414,24 @@ def test_apply_without_answers_points_to_install(tmp_path: Path, git_env: None):
         apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
 
 
-def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path):
-    (repo / ".gitignore").write_text(EXISTING[".gitignore"] + ".claude/\n")
+@pytest.mark.parametrize(
+    "ignored",
+    [".claude/", ".claude/alpha/installed.json", ".claude/alpha/adoption.json"],
+)
+def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path, ignored: str):
+    (repo / ".gitignore").write_text(EXISTING[".gitignore"] + f"{ignored}\n")
     git(repo, "add", ".gitignore")
     git(repo, "commit", "-q", "-m", "chore: Ignore Claude Code")
     with pytest.raises(AdoptError, match="ignore rules cover files alpha must") as e:
         _plan(repo)
-    assert ".gitignore:4:.claude/" in str(e.value)
+    assert f".gitignore:4:{ignored}" in str(e.value)
     assert ".claude/settings.local.json only" in str(e.value)
 
 
 def test_apply_refuses_a_detached_head(repo: Path):
     git(repo, "checkout", "-q", "--detach")
     with pytest.raises(AdoptError, match="HEAD is detached"):
-        apply.write(repo, _plan(repo))
+        _plan(repo)
 
 
 def test_alpha_mode_refuses_to_replace_the_repos_hooks(repo: Path):

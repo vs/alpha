@@ -1,17 +1,17 @@
 # Install: an existing repo
 
-Bring an existing repo up to alpha's principles without stopping its work: alpha's files go in on the branch `chore/adopt-alpha`, today's findings are baselined so only new ones fail, and a compliance plan lists the rest, one step at a time. alpha's CLI writes only its own files; reworking app code is ordinary work done under the project's new hooks. The rules of `SKILL.md` beside this file hold throughout. Send `adoption`, `areas` and `overrides` whole with each `answers write`.
+Bring an existing repo up to alpha's principles without stopping its work: alpha's files go in on the branch `chore/adopt-alpha`, today's findings are baselined so only new ones fail, and a compliance plan lists the rest, one step at a time. alpha's CLI writes only its own files; reworking app code is ordinary work done under the project's new hooks. The rules of `SKILL.md` beside this file hold throughout. Send `adoption` (`git_hooks` and `baselines`), `areas` and `overrides` whole with each `answers write`. The survey and the steps are the compliance plan, in `<target>/.claude/alpha/adoption.json`: the `adopt` commands write them, and `adoption.steps` sent with `answers write` replaces the steps there.
 
 ## 1. Resume
 
-When `<target>/.claude/alpha/project.json` has an `adoption` key, an adoption is under way: report which areas are done, then go on at the first step not finished (step 4 while an install area is pending, else step 5). When every install area is done, finish a product area marked `in_progress`, then offer the ones after the last product area settled, in `new-project.md` step 3's order (all of them when none is settled); an area before it was already offered. Then go on to step 5. Otherwise start at step 2.
+When `<target>/.claude/alpha/adoption.json` exists, an adoption is under way: report which areas are done, then go on at the first step not finished (step 4 while an install area is pending, else step 5). When every install area is done, finish a product area marked `in_progress`, then offer the ones after the last product area settled, in `new-project.md` step 3's order (all of them when none is settled); an area before it was already offered. Then go on to step 5. Otherwise start at step 2.
 
 ## 2. Survey
 
 Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" adopt survey <target> --save`. If it refuses, show its message and stop.
 
-Then save the start, keeping what the survey saved in `adoption`:
-`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '{"schema": 1, "areas": {…the install areas "pending", the product areas "open", as new-project.md step 1…}, "overrides": [], "adoption": {…the saved adoption…}}'`
+Then save the start:
+`"${CLAUDE_PLUGIN_ROOT}/bin/alpha" answers write <target> --json '{"schema": 1, "areas": {…the install areas "pending", the product areas "open", as new-project.md step 1…}, "overrides": []}'`
 
 Tell the user in a few lines what the survey found: candidate components and stacks, CI, docs, hook managers, and how many recent commits follow the convention. A repo with docs and no code yet has no candidates: say that alpha generates the skeleton of each component the interview settles.
 

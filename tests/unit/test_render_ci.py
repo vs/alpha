@@ -11,7 +11,7 @@ from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
-from alpha.recipes import check_commands
+from alpha.recipes import RecipeBook, component_checks
 from alpha.registry import default_registry
 from alpha.render.ci import (
     DEPENDABOT,
@@ -61,8 +61,9 @@ def test_R33_ci_runs_each_components_checks():
     assert api["steps"][0]["uses"].startswith("actions/checkout@")
     extra = {"test with coverage", "diff coverage"}  # pull requests only
     runs = [s for s in api["steps"][:-1] if "run" in s and s["name"] not in extra]
-    commands = PRINCIPLES["components"][0]["commands"]
-    assert [(s["name"], s["run"]) for s in runs] == check_commands(commands)
+    api_comp = PRINCIPLES["components"][0]
+    own = component_checks(api_comp, RecipeBook().get(api_comp["stack"]))
+    assert [(s["name"], s["run"]) for s in runs] == [(c.id, c.command) for c in own]
     assert "env" not in jobs["web"]
     node = next(s for s in jobs["web"]["steps"] if "setup-node" in s["uses"])
     assert node["with"]["node-version-file"] == "web/.node-version"
