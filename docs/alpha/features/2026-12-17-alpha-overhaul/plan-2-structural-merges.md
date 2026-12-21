@@ -61,11 +61,12 @@ Task 1 comes first because every later hook edit would otherwise rewrite the ado
 - **Files by owner.** It gains the working-data row in Run needs (Task 11).
 - **Change list.** It gains C70 (own-files-pin) (Task 1).
 
-## Spec changes the build made (wait for the user's yes)
+## Spec changes the build made (approved by the user on 2026-12-21)
 
 - **F4 (output-pins).** An apply dry run's diff bodies of alpha's own files are left out (Task 1, Q11 (f4-own-diffs)).
-- **Folder states.** `interview` counts a saved survey (Task 4, Q12 (interview-survey)); `empty` allows alpha's working data (Task 11, Q17 (empty-row-wording), approved by the user on 2026-12-21).
+- **Folder states.** `interview` counts a saved survey (Task 4, Q12 (interview-survey)); `empty` allows alpha's working data (Task 11, Q17 (empty-row-wording)).
 - **R9 (render-base).** Its acceptance names a folder inside another repository and a project reached by another path (Task 6, Q13 (nested-no-base)).
+- **Rule 3 (owners).** It names its one exception, the merges into a `.claude/settings.json` and `.gitignore` the repo had, and that an update skips a preexisting file the user deleted (Task 11, Q15 (settings-merge-kept), Q16 (preexisting-proposed)).
 
 ## Left for later stages
 
