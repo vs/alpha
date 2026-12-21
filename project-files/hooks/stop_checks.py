@@ -347,21 +347,24 @@ def step_commands(
     }
 
 
-def steps_key(
-    root: Path, comp: dict[str, Any], principles: dict[str, Any], steps: dict[str, str]
+def judged(
+    root: Path,
+    principles: dict[str, Any],
+    files: str | None,
+    command: str | dict[str, str],
 ) -> str | None:
-    """What a result of these steps holds for: the component's files and the
-    commands (and the baselines, when the project has any)."""
-    files = tree_hash(root, comp, principles)
+    """What a result holds for, as one hash: the hash of the files it read
+    and the command that read them, and the baselines when the project has
+    any. None when the files couldn't be hashed: nothing is remembered."""
     if files is None:
         return None
-    key = json.dumps([files, steps], sort_keys=True)
+    seen = [files, command]
     if principles.get("baselines"):
-        key = json.dumps([key, baselines_hash(root, principles)])
-    return key
+        seen.append(baselines_hash(root, principles))
+    return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
 
 
-CACHE = "stop-cache.json"
+RESULTS = "results.json"
 CACHED = (
     "[cached: nothing it reads changed since this result; it reruns when a file "
     "it reads changes]"
@@ -375,27 +378,27 @@ def mark_cached(problem: str) -> str:
     return f"{first.removesuffix(':')} {CACHED}:\n{rest}"
 
 
-def cached_entry(cache: dict[str, Any], slot: str, key: str | None) -> list[str] | None:
-    hit: object = cache.get(slot)
-    if key is None or not isinstance(hit, dict):
+def remembered(root: Path, slot: str, judged: str | None) -> list[str] | None:
+    """The problems remembered for this slot on what `judged` hashes, or None
+    when nothing is remembered on it."""
+    entry: object = read_json(_common.state_path(root, RESULTS)).get(slot)
+    if judged is None or not isinstance(entry, dict):
         return None
-    entry = cast("dict[str, Any]", hit)
-    if entry.get("key") != key or not isinstance(entry.get("problems"), list):
+    record = cast("dict[str, Any]", entry)
+    problems: object = record.get("problems")
+    if record.get("judged") != judged or not isinstance(problems, list):
         return None
-    return [str(p) for p in cast("list[Any]", entry["problems"])]
+    return [str(p) for p in cast("list[Any]", problems)]
 
 
-def cached_problems(root: Path, slot: str, key: str | None) -> list[str] | None:
-    return cached_entry(read_json(_common.state_path(root, CACHE)), slot, key)
-
-
-def store_results(
-    root: Path, principles: dict[str, Any], results: dict[str, Any]
+def remember(
+    root: Path, principles: dict[str, Any], results: dict[str, dict[str, Any]]
 ) -> None:
-    """Add these slots' results to the cache, keeping only the slots of the
-    components and checks the principles still have: a removed one's results
-    go with it. Under a lock, re-reading the file first, since `stop_checks.py
-    tests` and other agents' hooks write it at the same time."""
+    """Add these slots' results to the remembered ones, keeping only the
+    slots of the components and checks the principles still have: a removed
+    one's results go with it. Under a lock, re-reading the file first, since
+    `stop_checks.py tests` and other agents' hooks write it at the same
+    time."""
     names = [component_label(c) for c in principles.get("components", [])]
     entries: object = principles.get("repo_checks")
     listed = cast("list[object]", entries) if isinstance(entries, list) else []
@@ -405,11 +408,11 @@ def store_results(
         *(f"test:{n}" for n in names),
         *(f"repo:{c.get('id', c.get('command'))}" for c in checks),
     }
-    path = _common.state_path(root, CACHE)
-    with _common.state_lock(root, CACHE):
-        cache = {**read_json(path), **results}
-        kept = {slot: entry for slot, entry in cache.items() if slot in live}
-        fresh = path.with_name(f"{CACHE}.{os.getpid()}")
+    path = _common.state_path(root, RESULTS)
+    with _common.state_lock(root, RESULTS):
+        merged = {**read_json(path), **results}
+        kept = {slot: entry for slot, entry in merged.items() if slot in live}
+        fresh = path.with_name(f"{RESULTS}.{os.getpid()}")
         fresh.write_text(json.dumps(kept))
         fresh.replace(path)
 
@@ -432,15 +435,15 @@ def command_problems(
         return []
     name = component_label(comp)
     slot = f"test:{name}" if keys == TESTS else name
-    key = steps_key(root, comp, principles, steps)
-    if cached_problems(root, slot, key) == []:
+    key = judged(root, principles, tree_hash(root, comp, principles), steps)
+    if remembered(root, slot, key) == []:
         return []
     alone = keys == TESTS
     problems, complete = run_steps(
         comp, steps, root, deadline, TESTS_LIMIT if alone else TIMEOUT
     )
     if key is not None and complete and not problems:
-        store_results(root, principles, {slot: {"key": key, "problems": problems}})
+        remember(root, principles, {slot: {"judged": key, "problems": problems}})
     return problems
 
 
@@ -482,9 +485,9 @@ def untested_problem(root: Path, principles: dict[str, Any]) -> str | None:
     waiting: list[str] = []
     for comp in components_to_test(root, principles):
         steps = step_commands(comp, principles, TESTS)
-        key = steps_key(root, comp, principles, steps)
+        key = judged(root, principles, tree_hash(root, comp, principles), steps)
         slot = f"test:{component_label(comp)}"
-        if steps and cached_problems(root, slot, key) != []:
+        if steps and remembered(root, slot, key) != []:
             waiting.append(component_label(comp))
     if not waiting:
         return None
@@ -616,9 +619,8 @@ def repo_check_problems(
     entries = principles.get("repo_checks")
     if not isinstance(entries, list) or untracked(root, principles)[1]:
         return []
-    cache = read_json(_common.state_path(root, CACHE))
     whole_tree: str | None = None
-    results: dict[str, Any] = {}
+    results: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
     for raw in cast("list[Any]", entries):
         if not isinstance(raw, dict):
@@ -633,11 +635,9 @@ def repo_check_problems(
         if not hit:
             continue
         whole_tree = whole_tree or tree_hash(root, {"path": "."}, principles)
-        key = None if whole_tree is None else json.dumps([whole_tree, command])
-        if key is not None and principles.get("baselines"):
-            key = json.dumps([key, baselines_hash(root, principles)])
+        key = judged(root, principles, whole_tree, command)
         name = f"repo:{check_id}"
-        cached = cached_entry(cache, name, key)
+        cached = remembered(root, name, key)
         if cached is not None:
             problems += [mark_cached(p) for p in cached]
             continue
@@ -668,9 +668,9 @@ def repo_check_problems(
             ]
         problems += found
         if key is not None and status in ("ok", "failed"):
-            results[name] = {"key": key, "problems": found}
+            results[name] = {"judged": key, "problems": found}
     if results:
-        store_results(root, principles, results)
+        remember(root, principles, results)
     return problems
 
 

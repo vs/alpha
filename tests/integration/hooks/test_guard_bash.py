@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import review
+import stop_checks
 
 from .conftest import Project
 
@@ -507,6 +508,24 @@ def test_R22_main_waits_for_a_test_pass(project: Project) -> None:
     project.write("api/src/x.py", "x = 2\n")
     mark_reviewed(project)
     assert bash(project, "git push").returncode == 2  # tested files changed
+
+
+def test_R22_a_test_pass_is_void_after_the_test_command_changes(
+    project: Project,
+) -> None:
+    committed(project)
+    published(project)
+    project.write("api/src/x.py", "x = 1\n")
+    mark_reviewed(project)
+    assert project.run_tests().returncode == 0
+    assert bash(project, "git push").returncode == 0
+    project.set_commands("api", test='python3 -B -c "import sys; sys.exit(0)"')
+    mark_reviewed(project)
+    untested = stop_checks.untested_problem(project.root, project.principles())
+    assert untested is not None and "the tests of api haven't passed" in untested
+    proc = bash(project, "git push")
+    assert proc.returncode == 2
+    assert proc.stderr.startswith("Nothing reaches main untested: the tests of api")
 
 
 def test_a_failing_suite_keeps_main_closed(project: Project) -> None:

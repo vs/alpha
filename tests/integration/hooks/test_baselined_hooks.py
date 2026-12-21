@@ -130,7 +130,7 @@ def test_a_fixed_legacy_finding_tightens_the_baseline(baselined: Project):
     assert json.loads(path.read_text())["counts"] == {}
 
 
-def test_stop_cache_follows_the_baseline(baselined: Project):
+def test_a_remembered_result_follows_the_baseline(baselined: Project):
     baselined.write("api/src/app.py", "x = 'BAD'\nlegacy = 'BAD'\n")
     baselined.write("api/tests/test_app.py", "def test_x(): pass\n")
     assert "typecheck failed" in json.loads(_stop(baselined).stdout)["reason"]
