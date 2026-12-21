@@ -294,9 +294,9 @@ def check_adoptable(target: Path, top: dict[str, Any]) -> None:
         )
 
 
-def switch_branch(target: Path) -> str:
-    """The branch the adoption goes on: chore/adopt-alpha from the default branch,
-    or the branch the user is on."""
+def branch_for(target: Path) -> tuple[str, bool]:
+    """The branch the adoption goes on, and whether to create it: chore/adopt-alpha
+    from the default branch, or the branch the user is on."""
     branch = _out(target, "rev-parse", "--abbrev-ref", "HEAD") or ""
     if branch in ("", "HEAD"):
         raise AdoptError(
@@ -305,19 +305,25 @@ def switch_branch(target: Path) -> str:
             f"{ADOPT_BRANCH}) or to a branch of yours, then retry."
         )
     if branch != _default_branch(target, branch):
-        return branch
+        return branch, False
     if _out(target, "rev-parse", "--verify", "--quiet", f"refs/heads/{ADOPT_BRANCH}"):
         raise AdoptError(
             f"A branch {ADOPT_BRANCH} already exists. Switch to it (git switch "
             f"{ADOPT_BRANCH}) to go on with that adoption, or delete it, then retry."
         )
-    done = git(target, "switch", "--quiet", "-c", ADOPT_BRANCH)
-    if done.returncode != 0:
-        raise AdoptError(
-            f"git couldn't create {ADOPT_BRANCH}: {done.stderr.strip()}. Fix that, "
-            "then retry."
-        )
-    return ADOPT_BRANCH
+    return ADOPT_BRANCH, True
+
+
+def switch_to(target: Path, branch: str, create: bool) -> str:
+    """Puts the repo on the branch `branch_for` chose; returns its name."""
+    if create:
+        done = git(target, "switch", "--quiet", "-c", branch)
+        if done.returncode != 0:
+            raise AdoptError(
+                f"git couldn't create {branch}: {done.stderr.strip()}. Fix that, "
+                "then retry."
+            )
+    return branch
 
 
 # --- the compliance plan ---

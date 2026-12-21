@@ -104,6 +104,7 @@ class Plan:
     notes: tuple[str, ...] = ()
     upgraded_from: str | None = None
     git_hooks: str = "alpha"
+    branch: tuple[str, bool] | None = None  # where an adoption goes: `adopt.branch_for`
 
 
 def _project_json(target: Path) -> dict[str, Any]:
@@ -571,6 +572,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             )
     if mode == "adopt":
         adopt.check_adoptable(target, top)
+    branch = adopt.branch_for(target) if mode == "adopt" else None
     registry = load_registry(source)
     defaults = load_defaults(source)
     after = render_project(
@@ -669,6 +671,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         ),
         upgraded_from=upgraded_from,
         git_hooks=a.git_hooks or "alpha",
+        branch=branch,
     )
 
 
@@ -682,8 +685,8 @@ def write(target: Path, p: Plan) -> list[str]:
     notes: list[str] = []
     if p.mode == "new":
         git_init(target)
-    if p.mode == "adopt":
-        notes.append(f"On branch {adopt.switch_branch(target)}.")
+    if p.branch is not None:
+        notes.append(f"On branch {adopt.switch_to(target, *p.branch)}.")
     for c in p.changes:
         path = target / c.path
         if c.kind == "deleted":

@@ -125,7 +125,21 @@ def test_a_broken_step_names_the_compliance_plan(repo: Path):
 def test_existing_adopt_branch_is_refused(repo: Path):
     git(repo, "branch", "chore/adopt-alpha")
     with pytest.raises(AdoptError, match="already exists. Switch to it"):
-        apply.write(repo, _plan(repo))
+        _plan(repo)
+
+
+def test_R3_a_dry_run_refuses_an_existing_adopt_branch(repo: Path):
+    git(repo, "branch", "chore/adopt-alpha")
+    done = run_cli("apply", str(repo), "--dry-run")
+    assert done.returncode == 1
+    assert "already exists. Switch to it" in done.stderr
+
+
+def test_R3_a_dry_run_refuses_a_detached_head(repo: Path):
+    git(repo, "checkout", "-q", "--detach")
+    done = run_cli("apply", str(repo), "--dry-run")
+    assert done.returncode == 1
+    assert "HEAD is detached" in done.stderr
 
 
 def test_apply_stays_on_a_feature_branch(repo: Path):
@@ -356,7 +370,7 @@ def test_apply_refuses_a_repo_that_ignores_alphas_files(repo: Path, ignored: str
 def test_apply_refuses_a_detached_head(repo: Path):
     git(repo, "checkout", "-q", "--detach")
     with pytest.raises(AdoptError, match="HEAD is detached"):
-        apply.write(repo, _plan(repo))
+        _plan(repo)
 
 
 def test_alpha_mode_refuses_to_replace_the_repos_hooks(repo: Path):
