@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import re
@@ -178,18 +179,48 @@ def test_R20_an_added_line_that_looks_like_a_header_is_content(
 def test_R20_a_secret_is_found_in_a_file_git_shows_no_diff_of(
     project: Project,
 ) -> None:
-    """A real binary file isn't read, changed or deleted."""
+    """A real binary file isn't read, changed or deleted, and neither it nor a
+    file nobody may read hides the others."""
     project.write(".gitattributes", "*.lock -diff\n")
-    project.write("a.lock", "one\n")
+    for name in ("a.lock", "a.bin", "closed.txt"):
+        project.write(name, "one\n")
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n")
     for name in ("old.bin", "new.bin"):
         (project.root / name).write_bytes(b"\0\xff\n")
     commit_all(project)
     project.write("a.lock", f"one\n{AWS_KEY}\n")
     (project.root / "old.bin").unlink()
     (project.root / "new.bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    project.write("a.bin", f"one\n{AWS_KEY}\n")
+    project.write("closed.txt", "two\n").chmod(0)
     text = reason(run(project))
-    assert "1. a.lock:2: looks like a secret" in text
-    assert ".bin" not in text
+    assert "1. a.bin:2: looks like a secret" in text
+    assert "2. a.lock:2: looks like a secret" in text
+    assert "3. " not in text
+
+
+def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = [project.root / f"{n}-{'x' * 100}.png" for n in range(10)]
+    for image in images:
+        image.write_bytes(b"\0one")
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    for image in images:
+        image.write_bytes(b"\0two")
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    start: Any = subprocess.run
+
+    def limited(args: list[str], **options: Any) -> Any:
+        if sum(map(len, args)) > 1000:
+            raise OSError(errno.E2BIG, os.strerror(errno.E2BIG))
+        return start(args, **options)
+
+    monkeypatch.setattr(subprocess, "run", limited)
+    found = stop_checks.secret_problems(project.root, {}, ["a.txt"], None)
+    assert [p.split(": ")[0] for p in found] == ["a.txt:2"]
 
 
 def test_R20_stop_blocks_while_the_principles_cant_be_read(

@@ -237,11 +237,13 @@ def added_lines(
             found.extend(whole_file_lines(root, rel))
         return found
     # --text: .gitattributes can mark a text file as one git shows no diff of.
-    options = ("-U0", "--find-renames", "--text", "--diff-filter=d")
     since = base or "HEAD"
+    options = ("-U0", "--find-renames", "--diff-filter=d", since)
     kept = git_paths(root, "diff", "--name-only", "--diff-filter=d", since)
     binary = [f":(exclude,literal){rel}" for rel in kept if is_binary(root / rel)]
-    diff = git_lines(root, *_common.PATCH, *options, since, "--", ".", *binary)
+    diff = git_lines(root, *_common.PATCH, "--text", *options, "--", ".", *binary)
+    if diff is None:  # more binary files than one command line can name
+        diff = git_lines(root, *_common.PATCH, *options)
     found = parse_added(diff or [])
     for rel in untracked(root, principles)[0]:
         found.extend(whole_file_lines(root, rel))
