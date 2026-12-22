@@ -81,10 +81,13 @@ def _failed(name: str, code: int, output: str) -> NotMeasuredError:
 def changed_since(root: Path, base: str) -> list[Change]:
     """The files the commits since `base` changed: a moved file is compared
     with its old path's text, and that path isn't a deleted file."""
-    command = f"git diff --name-status -z --find-renames {base} HEAD 2>/dev/null"
-    code, output = _run(command, root, "git diff")
-    if code != 0:
-        raise _failed("git diff", code, output)
+    args = ["diff", "--name-status", "-z", "--find-renames", base, "HEAD"]
+    try:
+        output = consistency.git(root, args)
+    except consistency.ConsistencyError as e:
+        raise NotMeasuredError(" ".join(str(e).split())) from None
+    except UnicodeDecodeError:
+        raise NotMeasuredError("git diff's output isn't UTF-8") from None
     found: list[Change] = []
     fields = iter(output.split("\0"))
     for status in filter(None, fields):

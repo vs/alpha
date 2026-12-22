@@ -255,7 +255,8 @@ def test_R28_a_base_git_cant_read_is_not_measured(
     commit(project, {"api/src/a.py": "x = 2\n"})
     files, principles = ["api/src/a.py"], project.principles()
     lines = complexity.sections(project.root, "0" * 40, files, principles)
-    assert lines[3].startswith("- api: not measured: git diff failed (exit 128)")
+    assert lines[3].startswith("- api: not measured: `git diff` failed in ")
+    assert f"fatal: bad object {'0' * 40}" in lines[3]
     blob = project.git("rev-parse", "HEAD~1:api/src/a.py").stdout.strip()
     (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
     lines = complexity.sections(project.root, base, files, principles)

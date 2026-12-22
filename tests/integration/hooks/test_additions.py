@@ -344,7 +344,8 @@ def test_R28_additions_say_when_git_fails(project: Project) -> None:
         project.root, "0" * 40, files, project.principles(), files
     )
     assert lines[1] == "## Opt-outs and names not read"
-    assert lines[3].startswith("- not read: git diff failed (exit ")
+    assert lines[3].startswith("- not read: `git diff` failed in ")
+    assert "fatal: " in lines[3]
 
 
 ORDERS = "def one() -> int:\n    return 1\n"
