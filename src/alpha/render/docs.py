@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import date
 from pathlib import Path
 from string import Template
@@ -442,6 +442,7 @@ def _contributing(
     a: Answers,
     principles: dict[str, Any],
     checks: list[Check],
+    tools: Mapping[str, Mapping[str, str]],
 ) -> str:
     assert a.git is not None
     git = principles["git"]
@@ -466,7 +467,7 @@ def _contributing(
         f"- `{c['name']}`: `cd {c['path']} && {c['commands']['setup']}`"
         for c in principles["components"]
     ]
-    lines += ["", *_components_section(a, principles)]
+    lines += ["", *_components_section(a, principles, tools)]
     lines += [
         "",
         "## Checks",
@@ -605,7 +606,26 @@ def _specification(a: Answers) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
+def _tools(
+    a: Answers, principles: dict[str, Any], contracted: Collection[str]
+) -> dict[str, dict[str, str]]:
+    """Each component's tools, with why it has them; `contracted` are the
+    components with an import contract."""
+    out: dict[str, dict[str, str]] = {}
+    for c in principles["components"]:
+        recipe = a.book().get(c["stack"])
+        tools = dict(recipe.why)
+        if c.get("workspace") and recipe.workspace is not None:
+            tools.update(recipe.workspace.why)
+        if c["name"] in contracted and recipe.component_edges is not None:
+            tools.update(recipe.component_edges.why)
+        out[c["name"]] = tools
+    return out
+
+
+def _components_section(
+    a: Answers, principles: dict[str, Any], tools: Mapping[str, Mapping[str, str]]
+) -> list[str]:
     members = [c for c in principles["components"] if c.get("workspace")]
     lines = [
         "## Components",
@@ -628,7 +648,10 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
     book = a.book()
     for stack in dict.fromkeys(c.stack for c in a.components):
         recipe = book.get(stack)
-        tools = ", ".join(recipe.why) or "the stack's own toolchain"
+        used = [
+            tool for c in a.components if c.stack == stack for tool in tools[c.name]
+        ]
+        names = ", ".join(dict.fromkeys(used)) or "the stack's own toolchain"
         shared = [
             f"`{f}`" for c in members if c["stack"] == stack for f in c["workspace"]
         ]
@@ -636,7 +659,7 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         if shared and recipe.workspace is not None:
             steps.update(recipe.workspace.commands)
         commands = [steps[s] for s in _STEPS if steps.get(s)]
-        line = f"- {stack}: {tools}. Commands: " + ", ".join(f"`{c}`" for c in commands)
+        line = f"- {stack}: {names}. Commands: " + ", ".join(f"`{c}`" for c in commands)
         if shared:
             line += (
                 ". Its components form one workspace at the repository root "
@@ -654,6 +677,7 @@ def _dependencies(
     today: date,
     logged: Mapping[tuple[str, str], date],
     locked: Mapping[str, Mapping[str, str]],
+    tools: Mapping[str, Mapping[str, str]],
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
     if theirs is not None:
@@ -681,7 +705,7 @@ def _dependencies(
         }
         lines += [
             row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
-            for tool, why in recipe.why.items()
+            for tool, why in tools[c.name].items()
             if tool not in unlocked
         ]
     return "\n".join(lines) + "\n"
@@ -723,16 +747,18 @@ def render_docs(
     logged: Mapping[tuple[str, str], date] | None = None,
     registry: Registry | None = None,
     locked: Mapping[str, Mapping[str, str]] | None = None,
+    contracted: Collection[str] = (),
 ) -> dict[str, str]:
     checks = repo_checks(a, principles, registry or default_registry())
+    tools = _tools(a, principles, contracted)
     out = {
         "README.md": _readme(a, principles),
         "LICENSE": _license(a, year, root),
-        "CONTRIBUTING.md": _contributing(a, principles, checks),
+        "CONTRIBUTING.md": _contributing(a, principles, checks, tools),
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
         "docs/alpha/dependencies.md": _dependencies(
-            a, today, logged or {}, locked or {}
+            a, today, logged or {}, locked or {}, tools
         ),
     }
     optional = {

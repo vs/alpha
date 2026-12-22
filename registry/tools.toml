@@ -520,8 +520,8 @@ repo = "import-linter/import-linter"
 category = "Python"
 stacks = ["python"]
 rationale = "import contracts (layers, forbidden, independence, protected) that fail CI."
-limitations = "checks imports only; [tach](https://github.com/tach-org/tach) is the alternative for public-interface rules."
-last_reviewed = 2026-10-23
+limitations = "checks imports only; [tach](https://github.com/tach-org/tach) is the alternative for public-interface rules. It reads the packages it is given, not their tests nor a folder without an `__init__.py`. Verified in alpha: 2.18 exits 1 on a broken contract, and on a contract that names a module that doesn't exist. `uv run --with import-linter==2.18 lint-imports <file>` runs it without a dev dependency, offline once uv has cached it."
+last_reviewed = 2026-12-22
 
 [tools.mago]
 name = "Mago"

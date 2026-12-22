@@ -409,7 +409,8 @@ def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
             out[check] = runs[check]
             continue
         commands = by_name[name]["commands"]
-        out[check] = commands[step]
+        # The recipe's own: the ratchet stood in for it alone.
+        out[check] = a.book().get(stacks[name]).commands[step]
         if commands.get("lint_file"):
             out[check + " --file {file}"] = commands["lint_file"]
         coverage = a.book().get(stacks[name]).coverage

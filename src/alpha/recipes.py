@@ -62,6 +62,18 @@ class Workspace:
     commands: dict[str, str]
     # Whether the components share it only once one of them calls another.
     only_with_calls: bool
+    # The dependencies only a member has, each with its reason.
+    why: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ComponentEdges:
+    """The import contracts of a component that may not import every sibling
+    of its stack: `structure` replaces the recipe's structure command, and
+    `why` names the tools only it runs, each with its reason."""
+
+    structure: str
+    why: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -126,6 +138,8 @@ class Recipe:
     dependency_tools: Mapping[str, DependencyTool] = field(default_factory=lambda: {})
     # None for a stack whose tools don't measure single files.
     complexity: Complexity | None = None
+    # None for a stack without import contracts between its components.
+    component_edges: ComponentEdges | None = None
 
 
 class RecipeError(AnswersError):
@@ -141,6 +155,7 @@ _RECIPE_KEYS = frozenset(
         "bootstrap",
         "commands",
         "complexity",
+        "component_edges",
         "lockfiles",
         "manifests",
         "source_globs",
@@ -305,6 +320,14 @@ def _mapping(value: object, where: str) -> dict[str, str]:
     return cast("dict[str, str]", data)
 
 
+def _reasons(value: object, where: str) -> dict[str, str]:
+    why = _mapping(value, where)
+    for tool, reason in why.items():
+        _one_line(tool, where)
+        _one_line(reason, f"{where}.{tool}")
+    return why
+
+
 def _rules(value: object, where: str) -> list[StackRule]:
     if not isinstance(value, list):
         raise _fail(
@@ -429,6 +452,7 @@ def _workspace(
         "rules",
         "commands",
         "only_with_calls",
+        "why",
     )
     _unknown(data, keys, where)
     only_with_calls = data.get("only_with_calls", False)
@@ -457,7 +481,32 @@ def _workspace(
         rules=_rules(data.get("rules", []), f"{where}.rules"),
         commands=_member_commands(data.get("commands", {}), f"{where}.commands"),
         only_with_calls=only_with_calls,
+        why=_reasons(data.get("why", {}), f"{where}.why"),
     )
+
+
+def _component_edges(value: object, where: str, kit: bool) -> ComponentEdges | None:
+    if value is None:
+        return None
+    if not kit:
+        raise _fail(
+            where,
+            "is set, but only a kit recipe has import contracts",
+            "Remove it; alpha doesn't write this recipe's tool configs",
+        )
+    if not isinstance(value, dict):
+        raise _fail(where, "must be a table", "Give structure and why")
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("structure", "why"), where)
+    structure = data.get("structure")
+    if not isinstance(structure, str) or not structure.strip():
+        raise _fail(
+            f"{where}.structure",
+            "is missing",
+            "Write the structure command of a component with a contract",
+        )
+    _one_line(structure, f"{where}.structure")
+    return ComponentEdges(structure, _reasons(data.get("why", {}), f"{where}.why"))
 
 
 def _member_commands(value: object, where: str) -> dict[str, str]:
@@ -633,10 +682,7 @@ def recipe_from_data(
         )
     }
     ignores = _texts(get("ignores"), f"{where}.ignores")
-    why = _mapping(get("why"), f"{where}.why")
-    for tool, reason in why.items():
-        _one_line(tool, f"{where}.why")
-        _one_line(reason, f"{where}.why.{tool}")
+    why = _reasons(get("why"), f"{where}.why")
     ci_raw = get("ci")
     if not isinstance(ci_raw, dict):
         raise _fail(
@@ -806,6 +852,11 @@ def recipe_from_data(
             data.get("dependency_tools", {}), f"{where}.dependency_tools", why
         ),
         complexity=_complexity(data.get("complexity"), f"{where}.complexity"),
+        component_edges=_component_edges(
+            data.get("component_edges"),
+            f"{where}.component_edges",
+            kit=template_dir is not None,
+        ),
     )
 
 

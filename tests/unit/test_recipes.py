@@ -836,6 +836,37 @@ def test_R31_a_malformed_workspace_is_refused(field: str, value: object, problem
     assert str(e.value).startswith(f"python.workspace.{problem}")
 
 
+@pytest.mark.parametrize(
+    ("table", "problem"),
+    [
+        ("lint-imports", ": must be a table"),
+        ({"why": {}}, ".structure: is missing"),
+        ({"structure": " ", "why": {}}, ".structure: is missing"),
+        ({"structure": "a\nb"}, ".structure: 'a\\nb' has a line break"),
+        ({"structure": "uv run deptry .", "whys": {}}, ": unknown key whys"),
+        ({"structure": "uv run deptry .", "why": {"a": "b\nc"}}, ".why.a: 'b\\nc' has"),
+    ],
+)
+def test_R31_a_malformed_component_edges_table_is_refused(table: object, problem: str):
+    data = copy.deepcopy(RecipeBook().data("python"))
+    data["component_edges"] = table
+    with pytest.raises(RecipeError) as e:
+        recipe_from_data("python", data, "python", PLUGIN_ROOT / "recipes")
+    assert str(e.value).startswith(f"python.component_edges{problem}")
+
+
+def test_R31_only_a_kit_recipe_has_component_edges():
+    """alpha doesn't write the tool configs of an adopted or drafted recipe."""
+    raw = shell_recipe()
+    raw["component_edges"] = {"structure": "make edges", "why": {}}
+    with pytest.raises(RecipeError, match="only a kit recipe has import contracts"):
+        recipe_from_data("shellish", raw, "recipes.shellish", None, generated=True)
+    adopted = adopted_data(
+        {"adopted": True, "extends": "python"}, RecipeBook().data("python")
+    )
+    assert "component_edges" not in adopted
+
+
 def test_adopted_recipe_inherits_the_kit_s_vars():
     kit = RecipeBook().data("rust")
     merged = adopted_data({"adopted": True, "extends": "rust"}, kit)

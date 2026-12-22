@@ -24,6 +24,7 @@ from alpha.answers import (
     DocMapping,
     area_of,
     parse_answers,
+    workspace_members,
 )
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
@@ -47,7 +48,6 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge3, merge_settings, union_lines
 from alpha.owners import ROWS, Row, alpha_files, row_of
-from alpha.principles import workspace_members
 from alpha.records import (
     ADOPTION_JSON,
     PROJECT_JSON,

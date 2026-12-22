@@ -423,3 +423,9 @@ def test_bad_alpha_slots_falls_back_to_default(
     files = list((tmp_path / ".cache" / "alpha" / "slots").glob("*.lock"))
     assert expected >= 1
     assert len(files) == 1  # only the first free slot file is opened
+
+
+def test_R31_the_missing_tool_is_named_past_its_environment():
+    assert _common.first_word("PYTHONPATH=src uv run --with a==1 b") == "uv"
+    assert _common.first_word("cargo clippy -- -D warnings") == "cargo"
+    assert _common.first_word("A=1") == "A=1"

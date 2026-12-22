@@ -4,6 +4,7 @@ it out (spec, Rule 3 and the Files by owner table)."""
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal, cast
 
 Owner = Literal["alpha", "shared", "record", "working", "user"]
@@ -15,8 +16,8 @@ PurgeAs = Literal[
 
 @dataclass(frozen=True)
 class Row:
-    """One row of the table: `pattern` is a path, or a folder when it ends in
-    `/`."""
+    """One row of the table: `pattern` is a path, a folder when it ends in `/`,
+    or a file name in any folder after `**/`."""
 
     pattern: str
     owner: Owner
@@ -39,6 +40,7 @@ ROWS: tuple[Row, ...] = (
     Row("lychee.toml", "shared", "merge", "toml-arrays"),
     Row("mise.toml", "shared", "merge", "mise"),
     Row(".github/workflows/", "shared", "merge", "workflow"),
+    Row("**/importlinter.toml", "shared", "merge", "lines"),
     Row("docs/alpha/", "shared", "merge", "delete"),
     Row(".claude/alpha/", "record", "write", "delete"),
     Row(".claude/alpha/state/", "working", "never", "delete"),
@@ -49,6 +51,8 @@ _COPIED_SKILL_OR_AGENT = re.compile(r"\.claude/(?:skills/[^/]+/SKILL|agents/[^/]
 
 
 def _matches(pattern: str, path: str) -> bool:
+    if pattern.startswith("**/"):
+        return PurePosixPath(path).name == pattern.removeprefix("**/")
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 

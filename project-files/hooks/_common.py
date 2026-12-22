@@ -452,7 +452,7 @@ def first_word(command: str) -> str:
         words = shlex.split(command)
     except ValueError:
         words = command.split()
-    return words[0] if words else command
+    return next((word for word in words if "=" not in word), command)
 
 
 def session_of(inp: dict[str, Any]) -> str:

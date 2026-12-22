@@ -4,6 +4,7 @@ R18 (purge-removes-alpha))."""
 import json
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from helpers import (
     generated_repo,
     git,
     install,
+    place_python_monorepo,
     repo_with_a_retired_copy,
     run_cli,
 )
@@ -317,6 +319,32 @@ def test_ratcheted_checks_run_plain_after_purge(tmp_path: Path, git_env: None) -
     mise = (repo / "mise.toml").read_text()
     assert "ratchet.py" not in mise
     assert '[tasks."check:typos"]\nrun = "typos"' in mise
+
+
+def test_R31_purge_keeps_an_import_contract(tmp_path: Path, git_env: None) -> None:
+    """The contract goes on checking; only its line naming alpha's command goes,
+    and a baselined structure check runs the contract once."""
+    answers = place_python_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    data = json.loads(answers.read_text())
+    data["adoption"] = {"git_hooks": "alpha", "baselines": ["structure:core"]}
+    answers.write_text(json.dumps(data))
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [], "Baseline deptry.")
+    assert "ratchet.py structure:core" in (tmp_path / "mise.toml").read_text()
+    done = run_cli("purge", str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    contract = (tmp_path / "core/importlinter.toml").read_text()
+    assert "/alpha:" not in contract
+    kept = tomllib.loads(contract)["contracts"][0]
+    assert kept["forbidden_modules"] == ["leaf_lens_api"]
+    tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
+    structure = next(r for r in tasks["check:component:core"]["run"] if "deptry" in r)
+    assert structure == (
+        "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo "
+        "importlinter.toml && uv run deptry ."
+    )
 
 
 def test_purge_takes_the_chained_call_out_of_the_hook_managers_file(

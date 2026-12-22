@@ -889,3 +889,49 @@ def test_R31_python_members_import_each_other(
         report = (clone / name / "coverage.xml").read_text()
         assert f'filename="src/leaf_lens_{name}/' in report
         assert git(clone, "status", "--porcelain") == ""
+
+
+@pytest.mark.slow
+def test_R31_a_generated_project_fails_on_an_unlisted_import(
+    tmp_path: Path, git_env: None
+):
+    """`api` calls `core`, and `core` starts to import `api`, which its own CI
+    job doesn't install."""
+    place_python_monorepo(tmp_path)
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    core = tmp_path / "core"
+    done = _sh("uv sync", core)  # without --inexact: core alone, as in CI
+    assert done.returncode == 0, done.stderr
+    assert _sh("uv run python -c 'import leaf_lens_api'", core).returncode != 0
+
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # The passing check says which folder it read.
+    assert "core (src/leaf_lens_core/) calls only what" in done.stdout
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    report = core / "src/leaf_lens_core/report.py"
+    report.write_text("from leaf_lens_api.orders import total\n\nprint(total)\n")
+    structure = principles["components"][1]["commands"]["structure"]
+    for installed in (False, True):
+        if installed:  # declared, so deptry passes and only the contract is left
+            done = _sh("uv add ../api", core)
+            assert done.returncode == 0, done.stderr
+            assert _sh("uv run deptry .", core).returncode == 0
+        done = _sh(structure, core)
+        assert done.returncode == 1, done.stdout + done.stderr
+        output = " ".join(done.stdout.split())  # the tool wraps the text
+        assert "leaf_lens_core is not allowed to import leaf_lens_api:" in output
+        assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in output
+        assert (
+            "The architecture doesn't list this call: remove the import, or add the "
+            "call with /alpha:update architecture."
+        ) in output
+    # mise stops at the first failing step: pyright, while total doesn't exist.
+    (tmp_path / "api/src/leaf_lens_api/orders.py").write_text("total = 3\n")
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode != 0
+    assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in done.stdout + done.stderr

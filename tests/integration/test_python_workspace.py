@@ -526,3 +526,54 @@ def test_R31_a_component_joins_and_moves_in_one_update(tmp_path: Path, git_env: 
     assert edit_notes(p) == [
         "libs/core/.python-version holds your edits: carry them into .python-version"
     ]
+
+
+CONTRACT_FILE = "core/importlinter.toml"
+
+
+def test_R31_a_contract_no_longer_needed_is_named(tmp_path: Path, git_env: None):
+    answers = installed(tmp_path)
+    assert (tmp_path / CONTRACT_FILE).is_file()
+    edit(answers, leave)
+    p = planned(tmp_path)
+    assert kinds(p)[CONTRACT_FILE] == "stale"
+    assert "importlinter.toml" not in text_of(p, "docs/alpha/principles.toml")
+    assert "import-linter" not in text_of(p, "docs/alpha/dependencies.md")
+
+
+def test_R31_an_edited_contract_keeps_the_edit(tmp_path: Path, git_env: None):
+    """The contract merges as every tool config does: an edit stays, and a new
+    component is still forbidden, or the two are left to merge by hand."""
+    answers = installed(tmp_path)
+    text = (tmp_path / CONTRACT_FILE).read_text()
+    save(tmp_path, CONTRACT_FILE, text + 'exclude_type_checking_imports = "True"\n')
+    assert "nothing to change" in describe(planned(tmp_path), tmp_path)
+    edit(answers, add_tools)
+    p = planned(tmp_path)
+    assert kinds(p)[CONTRACT_FILE] == "merge"
+    merged = tomllib.loads(text_of(p, CONTRACT_FILE))["contracts"][0]
+    assert merged["forbidden_modules"] == ["leaf_lens_api", "leaf_lens_tools"]
+    assert merged["exclude_type_checking_imports"] == "True"
+
+    save(tmp_path, CONTRACT_FILE, text.replace('["leaf_lens_api"]', "[]"))
+    assert kinds(planned(tmp_path))[CONTRACT_FILE] == "conflict"
+
+
+def test_R31_contracts_of_the_user_s_own_are_kept(tmp_path: Path, git_env: None):
+    """The Python rule had them write contracts and run lint-imports in the
+    structure command, before alpha rendered any."""
+    answers = installed(tmp_path, calls=False)
+    own = "[importlinter]\nroot_package = leaf\n"
+    save(tmp_path, "core/.importlinter", own)
+    save(tmp_path, CONTRACT_FILE, 'root_packages = ["leaf"]\n')
+    principles = (tmp_path / "docs/alpha/principles.toml").read_text()
+    theirs = principles.replace("deptry .", "deptry . && uv run lint-imports")
+    save(tmp_path, "docs/alpha/principles.toml", theirs)
+    edit(answers, join)
+    p = planned(tmp_path)
+    changed = kinds(p)
+    assert "core/.importlinter" not in changed
+    assert changed[CONTRACT_FILE] == "conflict"
+    assert changed["docs/alpha/principles.toml"] == "conflict"
+    apply.write(tmp_path, p)
+    assert (tmp_path / CONTRACT_FILE).read_text() == 'root_packages = ["leaf"]\n'

@@ -93,6 +93,9 @@ member_ignores = ["__pycache__/", ".pytest_cache/", "coverage.xml", ".coverage"]
 [workspace.commands]
 setup = "uv sync --inexact"
 
+[workspace.why]
+uv_build = "Builds the component as a package its siblings can import"
+
 [workspace.files]
 "pyproject.toml" = "workspace/pyproject.toml.tmpl"
 ".python-version" = "python-version.tmpl"
@@ -102,6 +105,16 @@ setup = "uv sync --inexact"
 "tests/test_setup.py" = "test_setup.py.tmpl"
 "src/$module/__init__.py" = "workspace/empty.tmpl"
 "src/$module/py.typed" = "workspace/empty.tmpl"
+
+# A component the architecture doesn't let import every sibling checks that
+# first: deptry fails on the same import while it's undeclared, and says neither
+# that the call isn't listed nor what to do. uv runs import-linter from its
+# cache, so an update needs no new dev dependency in a component.
+[component_edges]
+structure = "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo importlinter.toml && uv run deptry ."
+
+[component_edges.why]
+import-linter = "Imports of a component the architecture doesn't let this one call"
 
 [why]
 pytest = "Test runner"

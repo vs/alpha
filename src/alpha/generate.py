@@ -30,6 +30,7 @@ from alpha.render.ci import (
     render_dependabot,
 )
 from alpha.render.claude_settings import render_settings
+from alpha.render.component_edges import contract_files, unlisted_calls
 from alpha.render.docs import render_docs
 from alpha.render.tooling import MISE, DiffCoverage, render_tooling
 from alpha.repo_checks import repo_checks
@@ -148,6 +149,7 @@ def render_project(
     locked = locked or {}
     principles = build_principles(defaults, a, VERSION, registry=registry)
     book = a.book()
+    unlisted = unlisted_calls(a, defaults)
     texts: dict[str, str] = {PRINCIPLES_TOML: render_principles(principles)}
     texts.update(
         render_docs(
@@ -159,6 +161,7 @@ def render_project(
             logged=logged,
             registry=registry,
             locked=locked,
+            contracted=unlisted,
         )
     )
     versions: dict[str, list[str]] = {}
@@ -179,7 +182,7 @@ def render_project(
         pin = registry.tool("diff-cover").pin
         assert pin is not None  # the registry pins every tool alpha generates
         pins[pin.mise] = pin.version
-    component_files: dict[str, tuple[str, str]] = {}
+    component_files = contract_files(a, principles, unlisted)
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
     for c in a.components:

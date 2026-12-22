@@ -53,3 +53,10 @@ def test_R17_the_guard_protects_alphas_rows():
     assert rows
     for row in rows:
         assert protected_glob(row.pattern + "x", {}) is not None, row
+
+
+def test_R31_an_import_contract_merges_and_outlives_alpha():
+    for path in ("core/importlinter.toml", "importlinter.toml"):
+        row = row_of(path, (), ())
+        assert (row.owner, row.sync, row.purge) == ("shared", "merge", "lines")
+    assert row_of("core/my-importlinter.toml", (), ()).purge == "keep"

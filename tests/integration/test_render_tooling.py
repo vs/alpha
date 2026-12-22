@@ -12,7 +12,14 @@ from typing import Any
 
 import pytest
 import yaml
-from helpers import SCENARIOS, TODAY, place_rust_monorepo
+from helpers import (
+    SCENARIOS,
+    TODAY,
+    clone_component,
+    place_python_monorepo,
+    place_rust_monorepo,
+    set_calls,
+)
 
 from alpha.answers import Answers, load_answers
 from alpha.apply import locked_versions
@@ -496,3 +503,117 @@ def test_ci_wording_with_ci(tmp_path: Path):
     assert "(CI runs the same checks)" in out["CLAUDE.md"]
     assert "what CI runs on a pull request" in out["mise.toml"]
     assert "CI fails when checks change tracked files." in out["CLAUDE.md"]
+
+
+CONTRACT = (
+    "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo "
+    "importlinter.toml && uv run deptry ."
+)
+
+
+def python_monorepo(
+    tmp_path: Path, calls: dict[str, list[str]], **changes: Any
+) -> dict[str, str]:
+    """The rendered files of the Python components `api`, `core` and `tools`
+    with these calls and top-level answers."""
+    path = place_python_monorepo(tmp_path)
+    data = json.loads(path.read_text())
+    clone_component(data, "core", "tools", "libs/tools")
+    set_calls(data, calls)
+    data.update(changes)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    return dict(render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts)
+
+
+def structure_checks(out: dict[str, str]) -> dict[str, set[str]]:
+    """Each component's structure command, wherever the project keeps it."""
+    principles = tomllib.loads(out["docs/alpha/principles.toml"])
+    tasks = tomllib.loads(out["mise.toml"])["tasks"]
+    jobs = yaml.safe_load(out[WORKFLOW])["jobs"]
+    return {
+        c["name"]: {
+            c["commands"]["structure"],
+            *(r for r in tasks[f"check:component:{c['name']}"]["run"] if "deptry" in r),
+            *(
+                s["run"]
+                for s in jobs[c["name"]]["steps"]
+                if "deptry" in s.get("run", "")
+            ),
+        }
+        for c in principles["components"]
+    }
+
+
+def test_R31_component_calls_become_contracts(tmp_path: Path):
+    out = python_monorepo(tmp_path, {"api": ["core", "tools"]})
+    assert tomllib.loads(out["core/importlinter.toml"]) == {
+        "root_packages": ["leaf_lens_core"],
+        "include_external_packages": True,
+        "contracts": [
+            {
+                "name": "core (src/leaf_lens_core/) calls only what the "
+                "architecture lists",
+                "type": "forbidden",
+                "source_modules": ["leaf_lens_core"],
+                "forbidden_modules": ["leaf_lens_api", "leaf_lens_tools"],
+                "allow_indirect_imports": True,
+                "broken_contract_guidance": "The architecture doesn't list this "
+                "call: remove the import, or add the call with /alpha:update "
+                "architecture.",
+            }
+        ],
+    }
+    tools = tomllib.loads(out["libs/tools/importlinter.toml"])["contracts"][0]
+    assert tools["forbidden_modules"] == ["leaf_lens_api", "leaf_lens_core"]
+    # api may import every sibling.
+    assert "api/importlinter.toml" not in out
+    assert structure_checks(out) == {
+        "api": {"uv run deptry ."},
+        "core": {CONTRACT},
+        "tools": {CONTRACT},
+    }
+    log = out["docs/alpha/dependencies.md"].splitlines()
+    assert [r.split(" | ")[1] for r in log if r.startswith("| import-linter |")] == [
+        "core",
+        "tools",
+    ]
+    assert [r.split(" | ")[1] for r in log if r.startswith("| uv_build |")] == [
+        "api",
+        "core",
+        "tools",
+    ]
+    choices = next(
+        line
+        for line in out["CONTRIBUTING.md"].splitlines()
+        if line.startswith("- python: ")
+    )
+    assert "deptry, uv_build, import-linter. Commands:" in choices
+
+
+@pytest.mark.parametrize(
+    ("calls", "changes"),
+    [
+        ({}, {}),
+        # Separate services: none is a package another could import.
+        ({"api": ["core"]}, {"workspace": False}),
+    ],
+)
+def test_R31_no_listed_call_no_contract(
+    tmp_path: Path, calls: dict[str, list[str]], changes: dict[str, Any]
+):
+    out = python_monorepo(tmp_path, calls, **changes)
+    assert not [path for path in out if path.endswith("importlinter.toml")]
+    assert set().union(*structure_checks(out).values()) == {"uv run deptry ."}
+    log = out["docs/alpha/dependencies.md"]
+    assert "import-linter" not in log and "uv_build" not in log
+
+
+def test_R31_a_baselined_structure_check_keeps_its_contract(tmp_path: Path):
+    """The ratchet reads deptry's findings alone, so it stands in for deptry
+    and not for the contract before it."""
+    baselines = {"baselines": ["structure:core"]}
+    out = python_monorepo(tmp_path, {"api": ["core"]}, adoption=baselines)
+    ratchet = "python3 ../.claude/alpha/checks/ratchet.py structure:core"
+    core = tomllib.loads(out["docs/alpha/principles.toml"])["components"][1]
+    assert core["commands"]["structure"] == CONTRACT.replace("uv run deptry .", ratchet)

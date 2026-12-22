@@ -8,12 +8,14 @@ from alpha.answers import (
     AnswersError,
     Component,
     Documentation,
+    workspace_members,
 )
 from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
-from alpha.core_areas import has_contracts, same_stack_calls
+from alpha.core_areas import has_contracts
 from alpha.recipes import Recipe, RecipeBook
 from alpha.registry import Registry, default_registry
+from alpha.render.component_edges import unlisted_calls
 from alpha.repo_checks import (
     DEAD_CODE,
     PALETTE,
@@ -123,28 +125,6 @@ def exhaustive_testing(a: Answers, defaults: dict[str, Any]) -> bool:
     return defaults.get("testing", {}).get("exhaustive") is True
 
 
-def workspace_members(a: Answers, defaults: dict[str, Any]) -> frozenset[str]:
-    """The components that share their stack's workspace at the repository
-    root: in a monorepo, those whose recipe has one, unless
-    the answers or the kit's default switch it off. Where the recipe joins only
-    components that call each other, one call within the stack joins them all."""
-    on = a.workspace
-    if on is None:
-        on = defaults.get("components", {}).get("workspace") is True
-    if not on or a.layout != "monorepo":
-        return frozenset()
-    book = a.book()
-    stacks = {c.name: c.stack for c in a.components}
-    calling = {stacks[name] for name in same_stack_calls(a.architecture, stacks)}
-    return frozenset(
-        c.name
-        for c in a.components
-        if c.path != "."
-        and (workspace := book.get(c.stack).workspace) is not None
-        and (c.stack in calling or not workspace.only_with_calls)
-    )
-
-
 def diff_coverage(a: Answers, defaults: dict[str, Any]) -> int:
     """Every changed line under exhaustive testing; otherwise the answer when
     the interview set one, else the kit's default."""
@@ -250,6 +230,7 @@ def build_principles(
     protected = list(defaults["protected"]["paths"])
     book = a.book()
     members = workspace_members(a, defaults)
+    unlisted = unlisted_calls(a, defaults)
     for c in a.components:
         recipe = book.get(c.stack)
         member = c.name in members
@@ -266,6 +247,9 @@ def build_principles(
             rules.update({r.id: r.rule for r in recipe.workspace.rules})
             commands.update(recipe.workspace.commands)
             shared = sorted(recipe.workspace.root_templates)
+        if c.name in unlisted:
+            assert recipe.component_edges is not None  # unlisted_calls checked it
+            commands["structure"] = recipe.component_edges.structure
         protected += lockfiles
         components.append(
             {
@@ -458,7 +442,12 @@ def _baselines(
             comp = by_name[name]
             baseline = book.get(stacks[name]).baselines[step]
             commands = comp["commands"]
-            commands[step] = ratchet_command(check, comp["path"])
+            # In place of the recipe's own command: an import contract before
+            # it in the structure command has no findings a baseline reads.
+            commands[step] = commands[step].replace(
+                book.get(stacks[name]).commands[step],
+                ratchet_command(check, comp["path"]),
+            )
             if step == "lint" and commands.get("lint_file"):
                 commands["lint_file"] = (
                     ratchet_command(check, comp["path"]) + " --file {file}"
