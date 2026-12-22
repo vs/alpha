@@ -296,20 +296,108 @@ def test_R6_an_update_waits_for_the_linked_docs_commit(tmp_path: Path, git_env: 
     assert git(target, "status", "--porcelain") == 'M "docs/our needs.md"'
 
 
-def test_R6_a_test_filled_in_beside_its_code_needs_no_update(
+SPEC = "docs/alpha/specification.md"
+
+
+def set_requirement(target: Path, item: int, **fields: str | None) -> None:
+    data = answers(target)
+    saved = data["requirements"]["items"][item]
+    for key, value in fields.items():
+        if value is None:
+            del saved[key]
+        else:
+            saved[key] = value
+    save(target, data)
+
+
+def alpha(*args: str) -> str:
+    done = run_cli(*args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+def fill_in_the_first_test(target: Path) -> None:
+    """What the feature playbook does once the test is written, up to its
+    commit."""
+    set_requirement(target, 0, test="api/tests/test_embed.py")
+    test = target / "api/tests/test_embed.py"
+    test.parent.mkdir(parents=True, exist_ok=True)
+    test.write_text("def test_R1_embeds() -> None:\n    assert True\n")
+    alpha("update", str(target))
+
+
+def commit_the_fill(target: Path) -> None:
+    commit(target, "feat(api): Embed the payload")
+    head = git(target, "rev-parse", "HEAD")
+    said = alpha("commit", str(target), "--body", "R1 has its test.")
+    assert "Recorded this render" in said
+    assert git(target, "rev-parse", "HEAD") == head
+    assert git(target, "status", "--porcelain") == ""
+
+
+def update_and_commit(target: Path) -> str:
+    """The specification after an update that needs no merge by hand."""
+    assert "merge by hand" not in alpha("update", str(target))
+    alpha("commit", str(target), "--body", "The requirements changed.")
+    return (target / SPEC).read_text()
+
+
+def test_R8_a_filled_in_test_leaves_later_updates_a_clean_base(
     tmp_path: Path, git_env: None
 ):
-    """The feature playbook saves the test in the answers and writes the same
-    cell in the table, in the commit of the test itself."""
+    """alpha writes the cell in the test's own commit and records the render,
+    so neither a change to the next row nor taking the test back conflicts."""
+    target = generated_repo(tmp_path, SCENARIO)
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+    fill_in_the_first_test(target)
+    assert "| `api/tests/test_embed.py` |" in (target / SPEC).read_text()
+    commit_the_fill(target)
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+
+    set_requirement(target, 1, text="A user can check an image.")
+    spec = update_and_commit(target)
+    assert "A user can check an image." in spec
+    assert "| `api/tests/test_embed.py` |" in spec
+
+    set_requirement(target, 0, test=None)
+    spec = update_and_commit(target)
+    assert "test_embed.py" not in spec and spec.count("| planned |") == 2
+
+
+def test_R8_a_test_filled_in_beside_a_users_edit_is_merged_once(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    spec = target / SPEC
+    theirs = "embed a signed payload (see our wiki)"
+    spec.write_text(spec.read_text().replace("embed a signed trust payload", theirs, 1))
+    commit(target, "docs: Point at the wiki")
+    fill_in_the_first_test(target)
+    assert (target / PROPOSALS / SPEC).is_file()
+    row = next(r for r in spec.read_text().splitlines() if r.startswith("| R1 "))
+    merged = row.replace("| planned |", "| `api/tests/test_embed.py` |")
+    spec.write_text(spec.read_text().replace(row, merged))
+    commit_the_fill(target)
+    assert not (target / PROPOSALS).exists()
+
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+    assert merged in spec.read_text() and theirs in merged
+
+
+def test_R8_a_test_saved_while_an_update_waits_is_filled_in_by_it(
+    tmp_path: Path, git_env: None
+):
+    """With other changes waiting, the playbook commits the answers with the
+    test and leaves the table to the update that brings them all."""
     target = generated_repo(tmp_path, SCENARIO)
     data = answers(target)
-    data["requirements"]["items"][0]["test"] = "api/tests/test_embed.py"
+    add_a_risk_path(data)
     save(target, data)
-    spec = target / "docs/alpha/specification.md"
-    filled = "same payload. | `api/tests/test_embed.py` |"
-    spec.write_text(spec.read_text().replace("same payload. | planned |", filled))
+    commit(target, "chore: Save our risks")
+    assert "nothing to change" not in alpha("update", str(target), "--dry-run")
+    set_requirement(target, 0, test="api/tests/test_embed.py")
     commit(target, "feat(api): Embed the payload")
-    assert "docs/alpha/specification.md" not in kinds(plan(target))
+    assert "| `api/tests/test_embed.py` |" in update_and_commit(target)
 
 
 def test_R36_an_update_says_how_to_name_older_requirements(

@@ -74,10 +74,11 @@ def test_R1_a_new_projects_planned_requirements_pass(
     (target / "tests/unit").mkdir(parents=True, exist_ok=True)
     test = target / "tests/unit/test_history.py"
     test.write_text("def test_R3_history_is_kept() -> None:\n    assert True\n")
-    spec_path = target / "docs/alpha/specification.md"
-    row = next(line for line in spec.splitlines() if line.startswith("| R3 "))
-    tested = row.replace("| planned |", "| `tests/unit/test_history.py` |")
-    spec_path.write_text(spec.replace(row, tested))
+    data["requirements"]["items"][2]["test"] = "tests/unit/test_history.py"
+    path.write_text(json.dumps(data))
+    done = run_cli("update", str(target))
+    assert done.returncode == 0, done.stdout + done.stderr
+    git(target, "add", "-A")
     done = mise_run(target, "check")
     assert done.returncode == 0, done.stdout + done.stderr
     test.write_text("def test_history_is_kept() -> None:\n    assert True\n")

@@ -1051,7 +1051,7 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     [numbered] = on_line(done.stdout, "tools/x.py:1", "dead-id")
     assert "`R1.4`" in numbered and "R<n> (<name>)" in numbered
     [test] = on_line(done.stdout, "tests/test_x.py:1", "dead-id")
-    assert "`R9`" in test
+    assert "`R9`" in test and "requirement you dropped, " in test
 
 
 def test_R29_an_untested_requirement_is_a_finding(
@@ -1073,8 +1073,13 @@ def test_R29_an_untested_requirement_is_a_finding(
     )
     assert "R3 (fresh-clone-update)" in finding and "`test_R3_" in finding
     assert "`planned`" in finding and "Checked by: review" in finding
+    assert "the row by hand where that leaves it" in finding
 
-    half = {**untested, "tests/test_x.py": "def test_R3_x():\n    pass\n"}
+    half = {
+        **untested,
+        "tests/test_x.py": "def test_R3_x():\n    pass\n",
+        "tests/test_y.py": "def test_y():\n    pass\n",
+    }
     done = consistency(project(tmp_path / "half", half, [], None, principles))
     [finding] = findings(done.stdout)
     assert "in `tests/test_y.py`, which its Test cell names" in finding
@@ -1133,17 +1138,39 @@ def test_R29_a_planned_requirement_needs_no_test(tmp_path: Path, git_env: None) 
     rows = requirements(
         "| R1 (share-links) | A user shares. | Given a link. | planned |",
         "| R2 (plan-trips) | A user plans. | Given a trip. | `tests/test_planned.py` |",
+        "| R3 (sort-trips) | A user sorts. | Given trips. | `planned` |",
+        "| R4 (drop-trips) | A user drops. | Given trips. | `tests/x.py` planned |",
     )
     files = {"docs/our needs.md": rows, "CLAUDE.md": "Serves R7 (gone-need).\n"}
     principles = PRINCIPLES + KIT
     done = consistency(project(tmp_path, files, [], None, principles))
-    assert [line.split(": ")[:2] for line in findings(done.stdout)] == [
-        ["CLAUDE.md:1", "consistency/dead-id"],
-        [
-            f"docs/our needs.md:{REQUIREMENT_ROW + 1}",
-            "consistency/untested-requirement",
-        ],
+    assert id_findings(done.stdout, "dead-id") == ["CLAUDE.md:1"]
+    assert id_findings(done.stdout, "untested-requirement") == [
+        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3)
     ]
+
+
+@pytest.mark.parametrize(
+    ("cell", "missing"),
+    [
+        ("`x_links.py`", True),
+        ("`links.py`", False),
+        ("`pytest tests/gone.py`", False),
+        ("`tests/gone`", False),
+    ],
+)
+def test_R29_a_test_cell_names_files_by_their_path(
+    tmp_path: Path, git_env: None, cell: str, missing: bool
+) -> None:
+    """A command or a folder in a code span is no file, and the end of a file's
+    name isn't its path."""
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format(cell)),
+        "tests/links.py": "def test_R3_links():\n    pass\n",
+        "tests/other_x_links.py": "def test_R3_other():\n    pass\n",
+    }
+    done = consistency(project(tmp_path, files, [], None, PRINCIPLES + KIT))
+    assert bool(findings(done.stdout)) == missing
 
 
 def test_R29_a_test_file_in_another_language_is_taken_at_its_word(

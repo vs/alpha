@@ -557,7 +557,7 @@ def _cells(row: str) -> int:
 
 
 def test_pipes_and_line_breaks_in_answers_stay_inside_table_cells(tmp_path: Path):
-    odd = "a | b\nc"
+    odd = "a | b\nc\u2028d\x85e\x0bf\x0cg"
 
     def mutate(data: dict[str, Any]) -> None:
         data["requirements"]["items"][0]["text"] = odd

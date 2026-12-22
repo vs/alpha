@@ -458,6 +458,8 @@ def test_R36_a_product_requirement_may_name_its_test_files(tmp_path: Path, test:
         "/tests/test_links.py",
         "tests/test_links.py,",
         "a test of the links",
+        "tests/test_*.py",
+        "tests/a|b_test.py",
     ],
 )
 def test_R36_a_requirements_test_is_files_or_a_review(tmp_path: Path, test: str):

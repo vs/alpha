@@ -552,7 +552,7 @@ def _test_cell(d: Mapping[str, Any], where: str) -> str:
     listed = test.split(",") if isinstance(test, str) else [""]
     files = [f.strip() for f in listed]
     if test != CHECKED_BY_REVIEW and not all(
-        PurePosixPath(f).suffix and not unmatchable(f) and not re.search("[`:*]", f)
+        PurePosixPath(f).suffix and not unmatchable(f) and not re.search("[`:*|]", f)
         for f in files
     ):
         raise fail(

@@ -70,7 +70,7 @@ TS_CALL = re.compile(
     r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
 )
 TS_TITLE = re.compile(r"\s*\"")
-NOT_TESTED_YET = re.compile(r"\s*planned\s*|.*(?:planned: stage|Checked by: review).*")
+NOT_TESTED_YET = re.compile(r"`?planned`?|.*(?:planned: stage|Checked by: review).*")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PROSE_WORD = re.compile(r"[^\W_]+")
@@ -1013,7 +1013,7 @@ def _untested(
     unread = [p for p in project.tracked if not p.endswith(READABLE)]
     findings: list[Finding] = []
     for r in found.values():
-        if NOT_TESTED_YET.fullmatch(CODE_SPAN.sub("", r.test_cell)):
+        if NOT_TESTED_YET.fullmatch(r.test_cell):
             continue
         spans = (m[2].partition("::")[0] for m in CODE_SPAN.finditer(r.test_cell))
         named = [path for path in spans if Path(path).suffix and " " not in path]
@@ -1039,8 +1039,9 @@ def _untested(
                 f"in Rust, a TypeScript title that starts with `R{r.number} `), or "
                 "correct its Test cell: the test files' paths, `planned` until there "
                 "is a test, or `Checked by: review`. The cells of "
-                "docs/alpha/specification.md come from alpha's answers: "
-                "`/alpha:update requirements` changes both.",
+                "docs/alpha/specification.md come from alpha's answers: change the "
+                "requirement's `test` with `/alpha:update requirements`, and the row "
+                "by hand where that leaves it as it was.",
             )
         )
     return findings
@@ -1087,8 +1088,9 @@ def requirement_ids(project: Project) -> list[Finding]:
             elif meant is None:
                 problem = (
                     f"`{cited_id}` is cited here, but no requirement in {where} "
-                    "has that number: cite one that exists, or add its row; if "
-                    "it isn't a requirement id, write it as code in Markdown, or "
+                    "has that number: cite one that exists, or add its row; for a "
+                    "requirement you dropped, delete the citation or rename the test; "
+                    "if it isn't a requirement id, write it as code in Markdown, or "
                     "excuse it with an Exceptions row for `consistency/dead-id`"
                 )
             elif name and name != meant.name:
