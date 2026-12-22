@@ -137,6 +137,11 @@ run `/alpha:update <area>`. Claude shows you a few options with their
 trade-offs, and you pick one. It then writes that part of the spec and
 switches its principles on.
 
+When the project already has code or docs, run `/alpha:model`. Claude drafts the
+requirements, the component map and the glossary from them, and shows the file
+and line each item comes from. It saves only what you confirm. An adoption offers
+the same draft.
+
 For code that must not fail, run `/alpha:update test this exhaustively`. It
 adds a principle based on [how SQLite is tested](https://www.sqlite.org/testing.html).
 CI then fails any pull request that leaves a changed line or branch untested.

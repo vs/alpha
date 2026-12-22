@@ -25,7 +25,7 @@ ALLOWED_CLI = 'Bash("${CLAUDE_PLUGIN_ROOT}/bin/alpha" *)'
 ENTRY = ["install", "update", "hooks-off", "purge"]
 USER_ONLY = ["install", "hooks-off", "purge"]
 TASK_SKILLS = ["do", "brainstorm", "plan", "execute", "autopilot"]
-ALL_SKILLS = ["grilling", "stack-recipe", *ENTRY, *TASK_SKILLS]
+ALL_SKILLS = ["grilling", "stack-recipe", "model", *ENTRY, *TASK_SKILLS]
 CLI_SKILLS = [s for s in ALL_SKILLS if s not in TASK_SKILLS]
 INSTALL_PATHS = ["install/new-project.md", "install/adopt.md"]
 INSTALL_GUIDES = [f"install/areas/{a}.md" for a in areas.INSTALL_AREAS]
@@ -261,6 +261,12 @@ def test_R30_the_ledger_takes_the_consistency_lines() -> None:
     for line in lines:
         said = line.replace("<N>", "3")
         assert run_status.check_line(said, "", None) == said
+
+
+def test_R52_adoption_names_the_model_skill() -> None:
+    assert "${CLAUDE_PLUGIN_ROOT}/skills/model/SKILL.md" in _text("install/adopt.md")
+    for guide in ("requirements", "architecture"):
+        assert "`/alpha:model`" in _text(f"install/areas/{guide}.md"), guide
 
 
 REMOVED_DOCS = re.compile(
