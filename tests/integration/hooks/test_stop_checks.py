@@ -282,7 +282,12 @@ def test_R20_stop_says_when_git_cant_list_the_changes(
     assert subagent_stop(project, "a2").stdout == ""
 
     assert "nothing checked what you changed. Run git " in reason(run(project))
-    assert "nothing checked these files: a.txt." in reason(subagent_stop(project, "a1"))
+    edited = reason(subagent_stop(project, "a1"))
+    assert "nothing checked these files: a.txt." in edited
+    assert "You edited a.txt." in edited
+    project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert "nothing checked what you changed." in reason(subagent_stop(project, "abc"))
+    (project.root / _common.HEARTBEAT).unlink()
     _common.record_files(_common.session_files_path(project.root, "s1"), ["a.txt"])
     command = f"git diff --name-only {head}" if known_base else "git status"
     for _ in range(3):
@@ -290,6 +295,40 @@ def test_R20_stop_says_when_git_cant_list_the_changes(
         assert f"these files: a.txt. Run {command} to see" in reason(stop)
     stop = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
     assert "decision" not in json.loads(stop.stdout)
+
+
+def test_R20_only_files_changed_since_the_last_pass_went_unchecked(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    record = _common.session_files_path(project.root, "s1")
+    _common.record_files(record, ["a.txt"])
+    assert session_stop(project, "s1").stdout == ""
+    (project.root / ".git/index").write_bytes(b"damaged")
+    assert session_stop(project, "s1").stdout == ""
+    _common.record_files(record, ["b.txt"])
+    assert "these files: b.txt. Run" in reason(session_stop(project, "s1"))
+
+
+def test_R20_stop_says_when_git_is_gone(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    listed = stop_checks.changed_since(project.root, head, {})
+    assert listed == ([], f"git diff --name-only {head}")
+
+
+def test_R20_stop_says_both_when_git_and_the_principles_fail(
+    unreadable: Project,
+) -> None:
+    _common.record_files(_common.session_files_path(unreadable.root, "s1"), ["a.txt"])
+    (unreadable.root / ".git/index").write_bytes(b"damaged")
+    text = reason(session_stop(unreadable, "s1"))
+    assert "nothing checked these files: a.txt." in text
+    assert f"alpha can't read {PRINCIPLES}" in text
 
 
 def test_R20_nothing_counts_as_tested_when_git_cant_list_the_changes(

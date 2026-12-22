@@ -206,10 +206,21 @@ def unlisted_problem(command: str, so: str) -> str:
 
 
 def unchecked_problem(command: str, made: list[str]) -> str:
-    """What Stop says when git can't list the changes: `made` are the files
-    the session or subagent recorded."""
+    """What Stop says when git can't list the changes: `made` are the recorded
+    files no Stop has passed."""
     what = f"these files: {', '.join(made)}" if made else "what you changed"
     return unlisted_problem(command, f"nothing checked {what}")
+
+
+def recorded_since_pass(root: Path, session: str) -> list[str]:
+    """The files the session's tool calls changed since its Stop last passed,
+    or since it started."""
+    try:
+        base = _common.session_state(root, "session-base", session).stat().st_mtime_ns
+    except OSError:
+        base = 0
+    record = _common.session_files_path(root, session)
+    return sorted(_common.recorded_since(record, base))
 
 
 def own_changes(root: Path, changed: list[str], session: str) -> list[str]:
@@ -1132,7 +1143,7 @@ def session_stop(root: Path, session: str) -> NoReturn:
     base = session_base(root, session)
     listed, failed = changed_since(root, base, principles)
     changed = own_changes(root, listed, session)
-    made = _common.recorded_files(_common.session_files_path(root, session))
+    made = recorded_since_pass(root, session)
     unchecked = (
         [unchecked_problem(failed, made)] if failed and (made or not session) else []
     )
