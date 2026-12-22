@@ -336,7 +336,9 @@ def components_for(rel_path: str, principles: dict[str, Any]) -> list[dict[str, 
     return found
 
 
-def changed_files(root: Path) -> list[str]:
+def changed_files(root: Path) -> list[str] | None:
+    """The uncommitted files, or None, with git's error on stderr, when git
+    can't list them."""
     fix = "Make sure this is a git repository (git init) and git is installed."
     try:
         proc = subprocess.run(
@@ -348,13 +350,13 @@ def changed_files(root: Path) -> list[str]:
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
-        return []
+        return None
     if proc.returncode != 0:
         print(
             f"alpha: could not list changes in {root}: {proc.stderr.strip()}. {fix}",
             file=sys.stderr,
         )
-        return []
+        return None
     entries = proc.stdout.split("\0")
     files: list[str] = []
     i = 0

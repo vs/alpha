@@ -56,9 +56,9 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
     return out.split("\n") if out else []
 
 
-def git_paths(root: Path, *args: str) -> list[str]:
+def git_paths(root: Path, *args: str) -> list[str] | None:
     """The NUL-separated entries of a git command's -z output, so a path
-    with a space or a quote comes through as it is."""
+    with a space or a quote comes through as it is; None when it failed."""
     try:
         proc = subprocess.run(
             ["git", *args, "-z"],
@@ -69,8 +69,8 @@ def git_paths(root: Path, *args: str) -> list[str]:
             check=False,
         )
     except OSError:
-        return []
-    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else []
+        return None
+    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else None
 
 
 def is_binary(path: Path) -> bool:
@@ -154,7 +154,7 @@ def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[s
     seen: dict[str, bool] = {}
     files: list[str] = []
     folders: list[str] = []
-    for rel in git_paths(root, "ls-files", "--others", "--exclude-standard"):
+    for rel in git_paths(root, "ls-files", "--others", "--exclude-standard") or []:
         if is_state(rel):
             continue
         folder = dependency_folder(root, rel, markers, seen)
@@ -176,16 +176,35 @@ def folder_problem(folder: str) -> str:
 
 def changed_since(
     root: Path, base: str | None, principles: dict[str, Any]
-) -> list[str]:
+) -> tuple[list[str], str | None]:
+    """The files changed since `base`, or without one the uncommitted ones;
+    and when git can't list them, the command that shows why."""
     files, folders = untracked(root, principles)
     if base is None:
+        uncommitted = _common.changed_files(root)
+        if uncommitted is None:
+            return [], "git status"
         return [
-            n
-            for n in _common.changed_files(root)
-            if not any(n.startswith(f"{f}/") for f in folders)
-        ]
+            n for n in uncommitted if not any(n.startswith(f"{f}/") for f in folders)
+        ], None
     names = git_paths(root, "diff", "--name-only", "--no-renames", base)
-    return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)]
+    if names is None:
+        return [], f"git diff --name-only {base}"
+    return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)], None
+
+
+def unlisted_problem(command: str, so: str) -> str:
+    return (
+        f"git can't list what changed, so {so}. Run {command} to see git's error "
+        "(often a damaged index), fix it, then try again."
+    )
+
+
+def unchecked_problem(command: str, made: list[str]) -> str:
+    """What Stop says when git can't list the changes: `made` are the files
+    the session or subagent recorded."""
+    what = f"these files: {', '.join(made)}" if made else "what you changed"
+    return unlisted_problem(command, f"nothing checked {what}")
 
 
 def own_changes(root: Path, changed: list[str], session: str) -> list[str]:
@@ -242,7 +261,7 @@ def added_lines(
     since = base or "HEAD"
     options = ("-U0", "--find-renames", "--diff-filter=d", since)
     kept = git_paths(root, "diff", "--name-only", "--diff-filter=d", since)
-    binary = [f":(exclude,literal){rel}" for rel in kept if is_binary(root / rel)]
+    binary = [f":(exclude,literal){rel}" for rel in kept or [] if is_binary(root / rel)]
     diff = git_lines(root, *_common.PATCH, "--text", *options, "--", ".", *binary)
     if diff is None:  # more binary files than one command line can name
         diff = git_lines(root, *_common.PATCH, *options)
@@ -510,11 +529,16 @@ def runs_commands(comp: dict[str, Any], files: list[str]) -> bool:
     )
 
 
-def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str, Any]]:
+def components_to_test(
+    root: Path, principles: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str | None]:
     """The components this checkout changed since it left main; every one
-    when the repository has no main to compare against."""
+    when the repository has no main to compare against. When git can't list the
+    changes, none, and a problem that says so."""
     base = review.main_base(root)
-    names = changed_since(root, base, principles)
+    names, failed = changed_since(root, base, principles)
+    if failed:
+        return [], unlisted_problem(failed, "alpha can't tell which tests must pass")
     if base is None:
         tracked = git_paths(root, "ls-files") or names
         names = sorted({*tracked, *names})
@@ -527,14 +551,18 @@ def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str,
             name = component_label(comp)
             found[name] = comp
             by_comp.setdefault(name, []).append(rel)
-    return [c for name, c in found.items() if runs_commands(c, by_comp[name])]
+    changed = [c for name, c in found.items() if runs_commands(c, by_comp[name])]
+    return changed, None
 
 
 def untested_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Why this checkout's work can't reach main yet: a changed component's
     test suite hasn't passed on the files as they are now."""
     waiting: list[str] = []
-    for comp in components_to_test(root, principles):
+    components, problem = components_to_test(root, principles)
+    if problem:
+        return f"Nothing reaches main untested: {problem}"
+    for comp in components:
         steps = step_commands(comp, principles, TESTS)
         key = judged(root, principles, tree_hash(root, comp, principles), steps)
         slot = f"test:{component_label(comp)}"
@@ -560,9 +588,10 @@ def run_tests() -> NoReturn:
         print(_common.unreadable_message(root, problem, so), file=sys.stderr)
         sys.exit(1)
     deadline = time.monotonic() + TESTS_LIMIT
-    problems: list[str] = []
+    components, problem = components_to_test(root, principles)
+    problems = [problem] if problem else []
     names: list[str] = []
-    for comp in components_to_test(root, principles):
+    for comp in components:
         names.append(component_label(comp))
         problems += command_problems(comp, principles, root, deadline, TESTS)
     if problems:
@@ -773,7 +802,7 @@ def migration_problems(
     # Without renames, a moved migration counts as its old path deleted.
     moved = git_paths(root, "diff", "--name-only", "--no-renames", ref)
     problems: list[str] = []
-    for rel in moved:
+    for rel in moved or []:
         if (
             rel not in changed
             or not _common.matches(rel, globs)
@@ -1031,7 +1060,7 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
     orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
     base = session_base(root, session)
-    changed = changed_since(root, base, principles)
+    changed, failed = changed_since(root, base, principles)
     mine = changed if orchestrator else [f for f in changed if f in files]
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
@@ -1051,6 +1080,8 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
         others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
     else:
         secrets, others = [], []
+    if failed and (orchestrator or files):
+        others.append(unchecked_problem(failed, files))
     if problem and mine and (orchestrator or _common.PRINCIPLES in mine):
         others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others
@@ -1066,7 +1097,7 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
         ) + "Fix them; you are this run's main session."
     else:
         listing += (
-            f"\nYou edited {', '.join(mine)}. Fix the problems in those files "
+            f"\nYou edited {', '.join(mine or files)}. Fix the problems in those files "
             "only; report the rest to the main session."
         )
     if secrets:
@@ -1094,13 +1125,19 @@ def session_stop(root: Path, session: str) -> NoReturn:
     """Check the files the session changed."""
     principles, problem = _common.guard_principles(root)
     base = session_base(root, session)
-    changed = own_changes(root, changed_since(root, base, principles), session)
-    if problem and not changed:
+    listed, failed = changed_since(root, base, principles)
+    changed = own_changes(root, listed, session)
+    made = _common.recorded_files(_common.session_files_path(root, session))
+    unchecked = (
+        [unchecked_problem(failed, made)] if failed and (made or not session) else []
+    )
+    if problem and not changed and not unchecked:
         with contextlib.suppress(OSError):
             _common.load_principles(root)  # says so when it isn't valid TOML
         sys.exit(0)
     counter = _common.session_state(root, "stop-blocks", session)
     secrets, others = stop_problems(root, principles, changed, base, session)
+    others += unchecked
     if problem:
         others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others

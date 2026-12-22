@@ -253,6 +253,46 @@ def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
     assert "1. new.txt:1: looks like a secret" in reason(run(project))
 
 
+@pytest.mark.parametrize("known_base", [True, False])
+def test_R20_stop_says_when_git_cant_list_the_changes(
+    project: Project, known_base: bool
+) -> None:
+    """A session or subagent that changed files is told which ones nothing
+    checked, and gives up as for any other check; one that changed none isn't
+    asked."""
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    if known_base:
+        _common.write_baseline(project.root, head, "s1")
+    project.write("a.txt", f"{AWS_KEY}\n")
+    edited_by(project, "a1", "a.txt")
+    (project.root / ".git/index").write_bytes(b"damaged")
+    idle = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s2"})
+    assert (idle.returncode, idle.stdout) == (0, "")
+    assert subagent_stop(project, "a2").stdout == ""
+
+    assert "nothing checked what you changed. Run git " in reason(run(project))
+    assert "nothing checked these files: a.txt." in reason(subagent_stop(project, "a1"))
+    _common.record_files(_common.session_files_path(project.root, "s1"), ["a.txt"])
+    command = f"git diff --name-only {head}" if known_base else "git status"
+    for _ in range(3):
+        stop = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+        assert f"these files: a.txt. Run {command} to see" in reason(stop)
+    stop = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+    assert "decision" not in json.loads(stop.stdout)
+
+
+def test_R20_nothing_counts_as_tested_when_git_cant_list_the_changes(
+    project: Project,
+) -> None:
+    commit_all(project)
+    (project.root / ".git/index").write_bytes(b"damaged")
+    problem = stop_checks.untested_problem(project.root, project.principles())
+    assert problem is not None and "git can't list what changed" in problem
+    done = project.run_tests()
+    assert done.returncode == 1 and "git can't list what changed" in done.stderr
+
+
 def test_R20_stop_blocks_while_the_principles_cant_be_read(
     unreadable: Project,
 ) -> None:

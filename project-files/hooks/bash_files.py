@@ -31,7 +31,7 @@ def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object]:
     entries = stop_checks.git_paths(
         root, "status", "--porcelain=v1", "--no-renames", "--untracked-files=no"
     )
-    rels = [entry[3:] for entry in entries if len(entry) > 3]
+    rels = [entry[3:] for entry in entries or [] if len(entry) > 3]
     rels += stop_checks.untracked(root, principles)[0]
     found: dict[str, object] = {}
     for rel in rels:
@@ -52,9 +52,8 @@ def committed_between(root: Path, before: object, after: str | None) -> list[str
     if after is None or before == after:
         return []
     old = before if isinstance(before, str) else EMPTY_TREE
-    return stop_checks.git_paths(
-        root, "diff", "--name-only", "--no-renames", old, after
-    )
+    diff = ("diff", "--name-only", "--no-renames", old, after)
+    return stop_checks.git_paths(root, *diff) or []
 
 
 def others_since(root: Path, session: str, since: object) -> set[str]:

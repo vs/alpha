@@ -52,7 +52,7 @@ def test_component_for_longest_prefix():
 
 def test_changed_files_no_commits_and_spaces(project: Project):
     project.write("a b.py")
-    assert "a b.py" in _common.changed_files(project.root)
+    assert "a b.py" in (_common.changed_files(project.root) or [])
 
 
 def test_changed_files_tracked_and_state_excluded(project: Project):
@@ -62,7 +62,10 @@ def test_changed_files_tracked_and_state_excluded(project: Project):
     project.write("keep.py", "2")
     project.write("sub/new.py")
     project.write(".claude/alpha/state/x.json", "{}")
-    assert sorted(_common.changed_files(project.root)) == ["keep.py", "sub/new.py"]
+    assert sorted(_common.changed_files(project.root) or []) == [
+        "keep.py",
+        "sub/new.py",
+    ]
 
 
 def test_matches_double_star():
@@ -95,7 +98,7 @@ def test_project_root_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Any)
 def test_changed_files_reports_non_git_dir(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    assert _common.changed_files(tmp_path) == []
+    assert _common.changed_files(tmp_path) is None
     err = capsys.readouterr().err
     assert "could not list changes" in err and "git init" in err
 
@@ -106,7 +109,7 @@ def test_changed_files_reports_missing_git(
     capsys: pytest.CaptureFixture[str],
 ):
     monkeypatch.setenv("PATH", str(project.root / "nowhere"))
-    assert _common.changed_files(project.root) == []
+    assert _common.changed_files(project.root) is None
     err = capsys.readouterr().err
     assert "could not run git" in err and "git is installed" in err
 
