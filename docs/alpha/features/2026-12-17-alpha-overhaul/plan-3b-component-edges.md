@@ -1,6 +1,6 @@
 # alpha 3.0, stage 3b (component-edges): plan
 
-Status: started unattended on the user's instruction of 2026-12-22 ("Continue … 3a, 3b and 3c on autopilot, without stopping and asking me, I'll have a look tomorrow morning"), built with subagents, in a worktree. The user hasn't seen this plan: its open questions, run needs and spec changes wait for their yes.
+Status: started unattended on the user's instruction of 2026-12-22 ("Continue … 3a, 3b and 3c on autopilot, without stopping and asking me, I'll have a look tomorrow morning"), built with subagents, in a worktree. The user answered its questions and approved C73 (component-edges) on 2026-12-22, while it was being built.
 Spec: specification.md · Research: research.md · Built on: `overhaul/component-edges` stacked locally on `overhaul/checks-and-names` (3a), not pushed
 
 Stage 3b builds F9 (component-edges): the calls the architecture lists between components of one stack, and between the packages of a component, become import contracts in the component's `structure` check. alpha renders each contract from the answers into a file of its own, so no template changes: `importlinter.toml` for Python, `.component-edges.cjs` for TypeScript, arguments of a small check for Rust.
@@ -36,15 +36,13 @@ None: 6 tasks or fewer.
 
 - **C73 (component-edges).** One new change-list row, `changed`. Old: Python's `import-contracts` rule telling Claude to write import-linter contracts by hand, `components_talk` always asking for a wire contract, no `crate_edges.py`. New: R31 (component-edges).
   - Tasks: 5, 6. Cost: one row. Instead: none; F5 (pin licences) refuses the pin changes without it.
-  - Answer: asks; the user hasn't seen it, so the build goes on provisionally as this section's last line says
+  - Answer: approved by the user on 2026-12-22 for the new check file: "yes, approve C73". The Python rule's rewording waits for C74 (package-rule).
 - **F9 (component-edges), R31 (component-edges) and R12 (new-component).** F9's text says "in one workspace"; TypeScript gets none, and Rust is checked with or without one. R31 gains packages and cycles, as Task 1 writes it.
   - Tasks: 1. Cost: two rows. Instead: build F9 without packages (drop Task 6).
-  - Answer: asks; the user hasn't seen it, so the build goes on provisionally as this section's last line says
+  - Answer: approved by the user on 2026-12-22, as Q30 (edges-wording): "go with your recommendations on all of them"
 - **dependency: import-linter 2.18** in generated Python projects with a contract, run by `uv run --with import-linter==2.18`, not added to `pyproject.toml` or the lock. alpha itself gets no dependency.
   - Tasks: 3. Cost: about 7 packages in uv's cache. Instead: a dev dependency, which `alpha update` wouldn't install in existing components.
-  - Answer: asks; the user hasn't seen it, so the build goes on provisionally as this section's last line says
-
-Until the user answers: Task 5 adds C73 (component-edges) with its Approved cell empty, so `test_golden_license.py`'s branch test and `test_specification.py`'s change-list test stay red from Task 5 on, and those two tasks are built last; import-linter runs only through `uv run --with` in generated projects and the slow tests, as the approved F9 (component-edges) names it, and nothing is added to alpha's own dependencies.
+  - Answer: not asked on its own: the approved F9 (component-edges) names import-linter
 
 No tool is missing (verified 2026-12-22: `uv` 0.13.15, `pnpm` 12.30.1, `cargo` 1.100.1, `node` 26.15.1 on PATH).
 
