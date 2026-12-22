@@ -184,17 +184,22 @@ def commit_group(path: str, component_of: Mapping[str, str]) -> str:
 
 
 def status_paths(
-    target: Path, *paths: str, command: str, untracked: str = "all"
+    target: Path,
+    *paths: str,
+    command: str,
+    untracked: str = "all",
+    ignored: bool = False,
 ) -> list[str]:
     """The paths `git status` lists, limited to `paths` when given, with
     untracked files shown as `untracked` says (normal: folders, all: every
-    file)."""
+    file), and the ones git ignores when `ignored`."""
     done = git(
         target,
         "status",
         "--porcelain",
         "-z",
         f"-u{untracked}",
+        *(["--ignored"] if ignored else []),
         "--",
         *map(literal, paths),
     )

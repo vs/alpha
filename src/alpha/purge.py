@@ -12,6 +12,7 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import shutil
 import tomllib
 from collections.abc import Callable, Collection, Mapping
@@ -75,7 +76,11 @@ CRATE_EDGES = re.compile(
 )
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6}) ")
-_LINK = re.compile(r"\]\(<?([^)\s>#]+)|^\[[^\]]+\]:\s*<?([^\s>#]+)")
+_LINK = re.compile(
+    r"\]\(\s*<?([^)\s>#?]+)"
+    r"|^ {0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)"
+    r'|\bhref="([^"#?]+)'
+)
 
 
 @dataclass(frozen=True)
@@ -461,8 +466,13 @@ def broken_links(target: Path, deletions: Collection[str]) -> list[str]:
         text = (target / rel).read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
         for n, (line, fenced) in enumerate(zip(lines, _fenced(lines), strict=True), 1):
-            links = [] if fenced else [a or b for a, b in _LINK.findall(line)]
-            to = [os.path.normpath(Path(rel).parent / unquote(x)) for x in links]
+            links = [] if fenced else ["".join(x) for x in _LINK.findall(line)]
+            to = [
+                os.path.normpath(
+                    x.lstrip("/") if x.startswith("/") else Path(rel).parent / x
+                )
+                for x in map(unquote, links)
+            ]
             if any(x in gone and not (target / x).exists() for x in to):
                 found.append(f"{rel}:{n}")
     return found
@@ -769,9 +779,64 @@ def _unsaved(target: Path) -> list[str]:
     data: purge deletes that folder whole."""
     return [
         p
-        for p in status_paths(target, ".claude/alpha", command="purge")
-        if row_of(p, (), ()).owner != "working" and "__pycache__" not in p
+        for p in status_paths(target, ".claude/alpha", command="purge", ignored=True)
+        if row_of(p, (), ()).owner != "working"
+        and not {"__pycache__", ".DS_Store"} & {*PurePosixPath(p).parts}
     ]
+
+
+def _refuse_loss(target: Path, p: Purge) -> None:
+    """Refuse before the first write when purge would delete or edit work git
+    can't give back."""
+    dirty = status_paths(
+        target, *p.deletions, *p.edits, command="purge", untracked="no"
+    )
+    if dirty:
+        raise GenerateError(
+            f"{', '.join(sorted(dirty))} has uncommitted changes, and purge "
+            "would edit or delete it. Commit or stash those changes, then "
+            "rerun alpha purge."
+        )
+    unsaved = _unsaved(target)
+    if unsaved:
+        raise GenerateError(
+            f"{', '.join(unsaved)} isn't in git, and purge deletes .claude/alpha/ "
+            "whole. Move it elsewhere or delete it, then rerun alpha purge."
+        )
+    nested = [rel for rel in p.deletions if (target / rel).is_dir()]
+    if nested:
+        raise GenerateError(
+            f"{', '.join(nested)} is a repository of its own (a git submodule), and "
+            "purge would delete it. Move it with git mv or remove it with git rm, "
+            "commit that, then rerun alpha purge."
+        )
+
+
+def _shown(target: Path, *args: str) -> str:
+    """A git command the user can paste into a shell in any folder, with its
+    paths read as they are written."""
+    folder = shlex.quote(str(target))
+    return f"git -C {folder} --literal-pathspecs {shlex.join(args)}"
+
+
+def _write(target: Path, p: Purge) -> None:
+    """Write the edits and delete the files, and each folder that empties."""
+    try:
+        for rel, text in p.edits.items():
+            (target / rel).write_text(text, encoding="utf-8")
+        for rel in p.deletions:
+            (target / rel).unlink(missing_ok=True)
+        for rel in p.deletions:
+            _remove_empty((target / rel).parent, target)
+    except OSError as e:
+        raise GenerateError(
+            f"purge stopped halfway and committed nothing: {e}. Fix that, put its "
+            "files back as they were committed with this command, then rerun alpha "
+            "purge (alpha's hooks are off until then):\n"
+            f"  {_shown(target, 'restore', '--', *p.deletions, *p.edits)}"
+        ) from None
+    shutil.rmtree(target / ".claude/alpha", ignore_errors=True)  # its local state
+    _remove_empty(target / ".claude", target)
 
 
 def _remove_empty(folder: Path, target: Path) -> None:
@@ -792,33 +857,16 @@ def purge(
     planned = False
     try:
         p = plan(target, plugin_root, source, today)
-        paths = [*p.deletions, *p.edits]
-        dirty = {
-            *status_paths(target, *paths, command="purge", untracked="no"),
-            *_unsaved(target),
-        }
-        if dirty:
-            raise GenerateError(
-                f"{', '.join(sorted(dirty))} has uncommitted changes, and purge "
-                "would edit or delete it. Commit or stash those changes, then "
-                "rerun alpha purge."
-            )
+        _refuse_loss(target, p)
         planned = True
     finally:
         if was_off and not planned:  # a refusal of any kind leaves them off
             hooks_off(target, "purge")
     notes = hooks_off(target, "purge")
-    for rel, text in p.edits.items():
-        (target / rel).write_text(text, encoding="utf-8")
-    for rel in p.deletions:
-        (target / rel).unlink(missing_ok=True)
-    docs = [d for d in (target / DOCS).rglob("*") if d.is_dir() and not d.is_symlink()]
-    for folder in [*((target / rel).parent for rel in p.deletions), *docs]:
-        _remove_empty(folder, target)
-    shutil.rmtree(target / ".claude/alpha", ignore_errors=True)  # its local state
-    _remove_empty(target / ".claude", target)
+    _write(target, p)
     rendered.forget(target)
     git(target, "update-ref", "-d", REVIEW_NOTES)
+    paths = [*p.deletions, *p.edits]
     args = ["commit", "-q", "-m", p.subject]
     for trailer in trailers:
         args += ["--trailer", trailer]
@@ -827,7 +875,7 @@ def purge(
         raise GenerateError(
             f"git commit failed in {target}: {(done.stderr or done.stdout).strip()}\n"
             "alpha's files are removed but not committed. Fix that, then commit "
-            f"them yourself: git commit -m {p.subject!r} -- {' '.join(paths)}"
+            f"them yourself:\n  {_shown(target, *args, '--', *paths)}"
         )
     head = git(target, "rev-parse", "HEAD").stdout.strip()
     if p.plain_checks:
@@ -848,7 +896,7 @@ def purge(
     broken = broken_links(target, p.deletions)
     if broken:
         notes.append(
-            "These lines link to files purge removed, so fix or drop those links: "
-            f"{', '.join(broken)}."
+            "`mise run check:links` fails until you fix or drop the links to files "
+            f"purge removed: {', '.join(broken)}."
         )
     return head, notes

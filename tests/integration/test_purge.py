@@ -333,7 +333,8 @@ def empty_folders(repo: Path) -> list[Path]:
 def test_R18_purge_keeps_task_folders(
     project: Path, tmp_path: Path, clone: bool, hooks: str
 ) -> None:
-    """In a clone too, which has no render of alpha's to compare with."""
+    """In a clone of a project an older kit installed too, which has no render
+    of alpha's to compare with."""
     kinds = ("features", "bug-fixes", "refactorings", "perf")
     tasks = {
         f"docs/alpha/{kind}/2026-12-22-search/{name}": TASK_TEXT
@@ -347,10 +348,11 @@ def test_R18_purge_keeps_task_folders(
     add(project, {**tasks, "CLAUDE.md": claude + rule, "_typos.toml": shown})
     repo = project
     if clone:
+        set_kit_version(project, "2.0.0")
+        git(project, "commit", "-qam", "chore: Install with an older kit")
         repo = tmp_path / "clone"
         git(tmp_path, "clone", "-q", str(project), str(repo))
         assert "alpha" not in refs(repo)
-    (repo / "docs/alpha/features/dropped").mkdir()
     if hooks == "off":
         assert run_cli("hooks", "off", str(repo)).returncode == 0
 
@@ -375,6 +377,33 @@ def test_R18_purge_keeps_task_folders(
     assert (repo / "docs/alpha/specification.md").is_file()
     assert {rel: (repo / rel).read_text() for rel in tasks} == tasks
     assert status(repo).name == "installed"
+
+
+def test_R18_purge_leaves_the_users_folders_alone(project: Path) -> None:
+    """A repository of its own, whose .git holds empty folders git needs, a
+    binary file and a link to a folder."""
+    nested = project / "docs/alpha/nested"
+    nested.mkdir()
+    git(nested, "init", "-q", "-b", "main")
+    (nested / "a.md").write_text("Ours.\n")
+    git(nested, "add", "a.md")
+    git(nested, "commit", "-q", "-m", "docs: Start our own")
+    git(nested, "pack-refs", "--all")
+    outside = project.parent / "outside"
+    (outside / "empty").mkdir(parents=True)
+    (project / "docs/alpha/linked").symlink_to(outside)
+    png = project / "docs/alpha/diagram.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+    git(project, "add", "docs/alpha/linked", "docs/alpha/diagram.png")
+    line = "- Our diagram is docs/alpha/diagram.png, more in docs/alpha/linked.\n"
+    claude = (project / "CLAUDE.md").read_text()
+    add(project, {"CLAUDE.md": claude + line})
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert "them: diagram.png, linked/, nested/." in done.stdout
+    assert git(nested, "log", "--format=%s") == "docs: Start our own"
+    assert (project / "docs/alpha/linked/empty").is_dir()
+    assert (project / "CLAUDE.md").read_text().endswith(line)
 
 
 def test_R18_purge_keeps_what_alpha_did_not_render(project: Path) -> None:
@@ -442,16 +471,109 @@ def test_R18_purge_names_the_links_it_breaks(project: Path) -> None:
         f"[plan](../{TASK}/plan.md)\nand [the folder](alpha/).\n\n"
         "```md\n[Spec](alpha/specification.md)\n```\n\n[terms]: alpha/glossary.md\n"
         "[gone]: alpha/never.md\n"
+        "  [indented]: alpha/glossary.md\n"
+        '<a href="alpha/glossary.md#term">terms</a>\n'
+        "[root](/docs/alpha/glossary.md)\n[raw](alpha/glossary.md?plain=1)\n"
+        "[spaces]( alpha/glossary.md )\n[quoted](alpha%2Fglossary.md)\n"
+        "[commit](../.claude/skills/commit)\n[site](https://example.com/a?b#c)\n"
     )
-    add(project, {f"{TASK}/plan.md": TASK_TEXT, "docs/guide.md": guide})
+    text = "See [Spec](alpha/specification.md).\n"
+    files = {f"{TASK}/plan.md": TASK_TEXT, "docs/guide.md": guide, "docs/a.txt": text}
+    add(project, files)
     assert (project / "docs/alpha/glossary.md").is_file()
     done = run_cli("purge", str(project))
     assert done.returncode == 0, done.stderr
     assert (project / "docs/guide.md").read_text() == guide
+    guides = ", ".join(f"docs/guide.md:{n}" for n in (3, 10, *range(12, 19)))
     assert (
-        "link to files purge removed, so fix or drop those links: "
-        f"{TASK}/plan.md:6, docs/guide.md:3, docs/guide.md:10.\n"
+        "`mise run check:links` fails until you fix or drop the links to files "
+        f"purge removed: {TASK}/plan.md:6, {guides}.\n"
     ) in done.stdout
+
+
+def test_R18_a_file_git_ignores_in_alphas_folder_stops_purge(project: Path) -> None:
+    """alpha's working data, caches and macOS's own files don't."""
+    ignore = (project / ".gitignore").read_text()
+    add(project, {".gitignore": f"{ignore}*.local\n"})
+    keys = project / ".claude/alpha/keys.local"
+    keys.write_text("Ours.\n")
+    for own in ("state/x.local", "hooks/__pycache__/a.pyc", ".DS_Store"):
+        path = project / ".claude/alpha" / own
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert done.stderr.startswith(
+        ".claude/alpha/keys.local isn't in git, and purge deletes .claude/alpha/ whole"
+    )
+    assert keys.read_text() == "Ours.\n"
+    assert hooks_path(project) == ".claude/alpha/githooks"
+    keys.unlink()
+    assert run_cli("purge", str(project)).returncode == 0
+
+
+def test_R18_a_submodule_in_alphas_folder_stops_purge(project: Path) -> None:
+    other = existing_repo(project.parent / "other")
+    where = ".claude/alpha/sub module"
+    allow = ("-c", "protocol.file.allow=always")
+    git(project, *allow, "submodule", "add", "-q", str(other), where)
+    git(project, "commit", "-q", "-m", "build: Add our submodule")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert f"{where} is a repository of its own" in done.stderr
+    assert git(project, "status", "--porcelain") == ""
+    assert hooks_path(project) == ".claude/alpha/githooks"
+
+
+def shown_command(stderr: str, start: str) -> str:
+    return next(
+        line.strip() for line in stderr.splitlines() if line.strip().startswith(start)
+    )
+
+
+@pytest.mark.parametrize("hooks", ["on", "off"])
+def test_R18_a_purge_that_fails_halfway_can_be_run_again(
+    tmp_path: Path, git_env: None, hooks: str
+) -> None:
+    """The command it prints puts back only what purge took."""
+    project = generated_repo(tmp_path / "our project", "web-ts-plus-python-api")
+    add(project, {"notes [1].txt": "one\n"})
+    (project / "notes [1].txt").write_text("two\n")
+    if hooks == "off":
+        assert run_cli("hooks", "off", str(project)).returncode == 0
+    closed = project / "docs/alpha"
+    closed.chmod(0o555)
+    done = run_cli("purge", str(project))
+    closed.chmod(0o755)
+    assert done.returncode == 1
+    assert "Permission denied" in done.stderr
+    assert git(project, "status", "--porcelain").count("D ") > 5
+    command = shown_command(done.stderr, "git -C")
+    subprocess.run(command, shell=True, check=True, cwd=tmp_path)
+    assert git(project, "status", "--porcelain") == 'M "notes [1].txt"'
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert git(project, "status", "--porcelain") == 'M "notes [1].txt"'
+    assert not (project / ".claude").exists()
+
+
+def test_R18_a_purge_git_cant_commit_prints_the_commit(
+    tmp_path: Path, git_env: None
+) -> None:
+    project = generated_repo(tmp_path / "our project", "web-ts-plus-python-api")
+    lock = project / ".git/index.lock"
+    hook = project / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    done = run_cli("purge", str(project), "--trailer", "Reviewed-by: Dana")
+    assert done.returncode == 1 and not lock.exists()
+    hook.unlink()
+    command = shown_command(done.stderr, "git -C")
+    subprocess.run(command, shell=True, check=True, cwd=tmp_path)
+    assert git(project, "status", "--porcelain") == ""
+    assert git(project, "log", "-1", "--format=%s") == "chore: Remove alpha"
+    assert "Reviewed-by: Dana" in git(project, "log", "-1", "--format=%b")
 
 
 def test_R18_an_uncommitted_file_in_alphas_folder_stops_purge(project: Path) -> None:
@@ -465,7 +587,7 @@ def test_R18_an_uncommitted_file_in_alphas_folder_stops_purge(project: Path) -> 
     mine.write_text("Ours.\n")
     done = run_cli("purge", str(project))
     assert done.returncode == 1
-    assert ".claude/alpha/mine.md has uncommitted changes" in done.stderr
+    assert ".claude/alpha/mine.md isn't in git" in done.stderr
     assert "notes/" not in done.stderr
     assert mine.read_text() == "Ours.\n"
     assert hooks_path(project) == ".claude/alpha/githooks"
