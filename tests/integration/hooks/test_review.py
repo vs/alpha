@@ -314,6 +314,42 @@ def test_R36_a_review_with_an_unnamed_open_finding_is_run_again(
     assert gate(project) is None
 
 
+def test_R23_an_unreadable_note_hides_no_other(project: Project) -> None:
+    """Notes that aren't JSON, aren't UTF-8 or whose blob is gone count as
+    none, and one with non-ASCII text ahead of the review doesn't shift it."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    tree = reviewed(project, [FINDING])
+    ref = f"--ref={review.NOTES_REF}"
+    for rel, text in (
+        ("one.md", '{"branch": "feature", "why": "é → ü"}'.encode()),
+        ("two.md", b"not json\n"),
+        ("three.md", b'{"branch": "\xff"}'),
+        ("four.md", b"gone"),
+    ):
+        blob = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=project.root,
+            input=text,
+            capture_output=True,
+            check=True,
+        ).stdout.decode()
+        sha = blob.strip()
+        project.write(rel, rel)
+        on = project.git("hash-object", "-w", rel).stdout.strip()
+        project.git("notes", ref, "add", "-C", sha, on)
+        (project.root / rel).unlink()
+    lost = project.root / ".git/objects" / sha[:2] / sha[2:]
+    lost.unlink()
+    commit(project, "api/src/b.py")
+    for _ in ("missing", "corrupt"):
+        last = review.last_review(project.root)
+        assert last is not None and last[0] == tree
+        [finding] = review.open_findings(last[1])
+        assert finding["name"] == "swallowed-error"
+        lost.write_bytes(b"corrupt")
+
+
 def test_R23_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
     commit(project, "api/src/a.py")
     reviewed(project, [FINDING])  # on main, with an open finding

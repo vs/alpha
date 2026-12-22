@@ -121,13 +121,15 @@ def _noted(root: Path, ref: str) -> dict[str, str]:
 
 
 def read_note(root: Path, obj: str) -> dict[str, Any] | None:
-    """The object's note, unless an open finding in it has no name, as before
-    alpha 3.0: that review is run again."""
     out = _git(root, "notes", f"--ref={NOTES_REF}", "show", obj)
-    if not out:
-        return None
+    return _parsed_note(out) if out else None
+
+
+def _parsed_note(text: str | bytes) -> dict[str, Any] | None:
+    """The note, unless an open finding in it has no name, as before alpha
+    3.0: that review is run again."""
     try:
-        data: object = json.loads(out)
+        data: object = json.loads(text)
     except ValueError:
         return None
     note = cast("dict[str, Any]", data) if isinstance(data, dict) else None
@@ -163,10 +165,34 @@ def waiting_parts(note: dict[str, Any] | None) -> list[int]:
     return [k for k in range(1, count + 1) if k not in recorded]
 
 
-def _complete_note(root: Path, obj: str) -> dict[str, Any] | None:
-    """The object's note, unless it is a review in parts with one not recorded."""
-    note = read_note(root, obj)
-    return None if waiting_parts(note) else note
+def _complete_notes(root: Path) -> dict[str, dict[str, Any]]:
+    """The note of each reviewed object, all read by one git call, but those
+    that can't be read and reviews in parts with one not recorded."""
+    noted = _noted(root, NOTES_REF)
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            input="".join(f"{blob}\n" for blob in noted.values()).encode(),
+            capture_output=True,
+            timeout=_common.GIT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    out = proc.stdout
+    for obj in noted:
+        # `<blob> blob <size>`, a line, then the text; or `<blob> missing`
+        header, _, out = out.partition(b"\n")
+        size = header.rpartition(b" ")[2]
+        if not size.isdigit():
+            continue
+        text, out = out[: int(size)], out[int(size) + 1 :]
+        note = _parsed_note(text)
+        if note is not None and not waiting_parts(note):
+            found[obj] = note
+    return found
 
 
 def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
@@ -178,8 +204,8 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     the newer review still counts, with its open findings. A note on main's
     history carries nothing into the branch, and a review in parts with a
     part not recorded isn't a review yet."""
-    noted = _noted(root, NOTES_REF)
-    if not noted:
+    notes = _complete_notes(root)
+    if not notes:
         return None
     base = main_base(root)
     walk = _git(
@@ -188,9 +214,8 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     found: tuple[str, dict[str, Any]] | None = None
     trees = (walk or "").split()
     for tree in trees:
-        note = _complete_note(root, tree) if tree in noted else None
-        if note is not None:
-            found = (tree, note)
+        if tree in notes:
+            found = (tree, notes[tree])
             break
     if found is not None and found[0] == trees[0]:
         return found  # the review of HEAD's own tree: none can be newer
@@ -198,11 +223,10 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     on_main: set[str] = (
         set((_git(root, "log", "--format=%T", base) or "").split()) if base else set()
     )
-    for obj in noted:
+    for obj, note in notes.items():
         if obj in on_main or (found is not None and obj == found[0]):
             continue
-        note = _complete_note(root, obj)
-        if note is None or not branch or note.get("branch") != branch:
+        if not branch or note.get("branch") != branch:
             continue
         if found is None or _recorded(note) > _recorded(found[1]):
             found = (obj, note)
