@@ -559,6 +559,21 @@ def test_commit_hook_missing_from_the_hook_manager(tmp_path: Path, git_env: None
         done(root, "p2-lint-ml")
 
 
+@pytest.mark.parametrize("hook", ["#!/bin/sh\nsleep 30\n", "#!/no/such/shell\n"])
+def test_a_commit_hook_that_hangs_or_cant_start_leaves_the_step_open(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, hook: str
+):
+    monkeypatch.setattr(adopt, "HOOK_TIMEOUT", 0.1)
+    root = plan_repo(
+        tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
+    )
+    _husky(root, "exit 0")
+    (root / ".husky/_/commit-msg").write_text(hook)
+    with pytest.raises(AdoptError, match="doesn't run alpha's commit check"):
+        done(root, "p2-lint-ml")
+    assert statuses(root) == {"p2-lint-ml": "pending"}
+
+
 def test_survey_hook_files_reach_the_principles(tmp_path: Path, git_env: None):
     survey = {"git": {"hook_managers": [".husky/commit-msg"]}}
     root = plan_repo(tmp_path, [], git_hooks="chain", survey=survey)

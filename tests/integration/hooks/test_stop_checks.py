@@ -25,7 +25,9 @@ PASSWORD = "hunter2" * 2
 MIGRATION = "api/migrations/versions/0001_init.sql"
 RESTORE = (
     f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
-    "which drops uncommitted edits to it and, in a merge, the other branch's side."
+    "which drops uncommitted edits to it and, in a merge, the other branch's side. "
+    "If HEAD has none, write it back from the last commit that had it (git log -- "
+    f"{PRINCIPLES}). "
 )
 
 
@@ -215,6 +217,8 @@ def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
     for image in images:
         image.write_bytes(b"\0two")
     project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.git("add", "a.txt")
+    project.git("config", "diff.mnemonicPrefix", "true")
     start: Any = subprocess.run
 
     def limited(args: list[str], **options: Any) -> Any:

@@ -284,8 +284,9 @@ def unreadable_message(root: Path, problem: str, so: str) -> str:
     return (
         f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. Fix it "
         f"with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, which "
-        "drops uncommitted edits to it and, in a merge, the other branch's side. On "
-        "a branch from before alpha, merge main in."
+        "drops uncommitted edits to it and, in a merge, the other branch's side. If "
+        "HEAD has none, write it back from the last commit that had it (git log -- "
+        f"{PRINCIPLES}). On a branch from before alpha, merge main in."
     )
 
 
