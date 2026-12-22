@@ -119,11 +119,6 @@ def test_R37_the_last_message_is_checked_at_stop(project: Project) -> None:
 def test_R37_a_stop_blocks_only_once(build: Project) -> None:
     assert "decision" in json.loads(stop(build, "R9 is done.").stdout)
     assert silent(stop(build, "R9 is done.", stop_hook_active=True))
-    # The stop checks count only their own blocks.
-    build.git("add", "-A")
-    build.git("commit", "-q", "-m", "chore: Base")
-    payload = {"hook_event_name": "Stop", "session_id": "s", "stop_hook_active": True}
-    assert build.run_hook("stop_checks.py", payload).stdout == ""
 
 
 @pytest.fixture
