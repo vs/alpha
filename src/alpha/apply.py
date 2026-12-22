@@ -10,8 +10,9 @@ agents and skills) are always replaced, never proposed for a hand merge.
 
 import difflib
 import re
+import shlex
 import tomllib
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -24,6 +25,7 @@ from alpha.answers import (
     DocMapping,
     area_of,
     parse_answers,
+    workspace_members,
 )
 from alpha.defaults import Source, load_defaults
 from alpha.generate import (
@@ -47,10 +49,10 @@ from alpha.gitops import (
 )
 from alpha.merge import Change, classify, merge3, merge_settings, union_lines
 from alpha.owners import ROWS, Row, alpha_files, row_of
-from alpha.principles import workspace_members
 from alpha.records import (
     ADOPTION_JSON,
     PROJECT_JSON,
+    RESTORE_PRINCIPLES,
     Installed,
     read_installed,
     read_record,
@@ -64,6 +66,7 @@ from alpha.rendered import Base, find_base, write_tree
 from alpha.shell import git
 from alpha.status import contents, numeric_version
 from alpha.validate import AnswersError, prefixed
+from alpha.workspace_notes import component_moves, workspace_notes
 
 OSV_CONFIG = "osv-scanner.toml"
 # osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
@@ -89,6 +92,7 @@ class Plan:
     new_components: tuple[str, ...]
     groups: dict[str, str]
     installed: Installed
+    left_workspace: tuple[str, ...] = ()  # each gets a lockfile of its own
     notes: tuple[str, ...] = ()
     upgraded_from: str | None = None
     git_hooks: str = "alpha"
@@ -115,8 +119,9 @@ def _mode(target: Path, top: Mapping[str, Any], installed: Installed | None) -> 
 def _refuse_nonempty(target: Path, a: Answers) -> None:
     """Refuse a new project in a folder that holds more than an interview
     leaves there."""
-    license_file = a.identity.license_file if a.identity else None
-    found = [rel for rel in contents(target) if rel not in (PROJECT_JSON, license_file)]
+    own = a.identity.license_file if a.identity else None
+    folders = [p.as_posix() for p in PurePosixPath(own).parents] if own else []
+    found = [r for r in contents(target, folders) if r not in (PROJECT_JSON, own)]
     if found:
         raise GenerateError(
             f"{target} is not empty (found: {', '.join(sorted(found))}). A new "
@@ -189,17 +194,26 @@ def _unbuilt(target: Path, a: Answers) -> set[str]:
 def _moves(
     target: Path,
     before: Mapping[str, dict[str, Any]],
+    base_texts: Mapping[str, str],
     after: Rendered,
     a_paths: Mapping[str, str],
 ) -> dict[str, tuple[str, str]]:
     """The components whose folder moved since the last render. alpha doesn't
-    move app code, so their files must already be in the new folder."""
+    move app code, so the files it wrote in the old folder must already be in
+    the new one; those this render adds can't be."""
     moves: dict[str, tuple[str, str]] = {}
     for name, path in a_paths.items():
         old = before.get(name, {}).get("path")
         if not isinstance(old, str) or old == path:
             continue
-        theirs = [p for p, n in after.component_of.items() if n == name]
+        moved = {name: (old, path)}
+        theirs = [
+            p
+            for p, n in after.component_of.items()
+            if n == name
+            and (was := _written_as(p, after, moved)) != p
+            and was in base_texts
+        ]
         there = (
             all((target / p).is_file() for p in theirs)
             if theirs
@@ -218,12 +232,20 @@ def _moves(
 def _written_as(
     path: str, after: Rendered, moves: Mapping[str, tuple[str, str]]
 ) -> str:
-    """Where alpha wrote `path` before: its old place when its component moved."""
+    """Where alpha wrote `path` before: its old place when its component moved.
+    A workspace's root files, its first member's in the render, stay put."""
     name = after.component_of.get(path)
     if name is None or name not in moves:
         return path
     old, new = moves[name]
+    if not PurePosixPath(path).is_relative_to(new):
+        return path
     return (PurePosixPath(old) / PurePosixPath(path).relative_to(new)).as_posix()
+
+
+def _listed(items: Iterable[str]) -> str:
+    *earlier, last = dict.fromkeys(items)
+    return f"{', '.join(earlier)} and {last}" if earlier else last
 
 
 def _moved_lockfiles(
@@ -233,19 +255,31 @@ def _moved_lockfiles(
     manager wrote it, so deleting it is the user's."""
     now = {c["name"]: c for c in after.principles["components"]}
     used = {lock for c in now.values() for lock in c["lockfiles"]}
-    notes: list[str] = []
+    markers: dict[str, str] = after.principles["dependency_folders"]
+    stale: dict[str, list[dict[str, Any]]] = {}
     for name, c in before.items():
         for lock in cast(list[str], c.get("lockfiles", [])):
-            if name not in now or lock in used or not (target / lock).is_file():
-                continue
-            new = ", ".join(now[name]["lockfiles"])
-            notes.append(
-                f"{'stale':<10}{lock} ({name} now locks its dependencies in {new}: "
-                f"delete this file and the build output beside it; "
-                f"`{now[name]['commands']['setup']}` writes {new})"
-                if new
-                else f"{'stale':<10}{lock} ({name} has no lockfile any more: delete it)"
-            )
+            if name in now and lock not in used and (target / lock).is_file():
+                stale.setdefault(lock, []).append(now[name])
+    notes: list[str] = []
+    for lock, comps in stale.items():
+        names = _listed(c["name"] for c in comps)
+        new = [new for c in comps for new in c["lockfiles"]]
+        if not new:
+            notes.append(f"{'stale':<10}{lock} ({names} has no lockfile: delete it)")
+            continue
+        beside = [
+            prefixed(PurePosixPath(lock).parent.as_posix(), folder)
+            for folder, marker in markers.items()
+            if ((target / lock).parent / folder / marker).exists()
+        ]
+        verb = "locks its" if len(comps) == 1 else "lock their"
+        notes.append(
+            f"{'stale':<10}{lock} ({names} now {verb} dependencies in "
+            f"{_listed(new)}: delete {_listed([lock, *beside])}, then run "
+            f"`{comps[0]['commands']['setup']}` in "
+            f"{_listed(c['path'] + '/' for c in comps)})"
+        )
     return notes
 
 
@@ -516,8 +550,8 @@ def _new_component_notes(
         except tomllib.TOMLDecodeError as e:
             notes.append(
                 f"{PRINCIPLES_TOML} isn't valid TOML ({e}), so alpha can't name the "
-                f"principles {', '.join(new)} may need: fix it, then run alpha "
-                "update --dry-run again."
+                f"principles {', '.join(new)} may need. {RESTORE_PRINCIPLES} Then "
+                "run alpha update --dry-run again."
             )
         else:
             for name in new:
@@ -578,6 +612,37 @@ def _refuse_uncommitted(
                 )
 
 
+def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
+    """The licence file the answers name, when alpha's commit must hold it
+    too: a clone without it can't read the answers."""
+    path = a.identity.license_file if a.identity else None
+    if path is None:
+        return []
+    return [path] if mode == "new" else status_paths(target, path, command="apply")
+
+
+def _refuse_what_a_clone_lacks(target: Path, a: Answers) -> None:
+    """Refuse a file the answers name that git ignores, and a linked doc the
+    last commit doesn't hold: it may be half written, so the user commits it."""
+    licence = a.identity.license_file if a.identity else None
+    docs = a.documentation.existing.values() if a.documentation else ()
+    for path in [*([licence] if licence else []), *docs]:
+        if git(target, "check-ignore", "-q", "--", path).returncode == 0:
+            raise GenerateError(
+                f"git ignores {path}, which the answers name, so a clone wouldn't "
+                "have it. Narrow the rule that ignores it, or move the file and "
+                "save its new path, then retry."
+            )
+    for doc in docs:
+        if git(target, "cat-file", "-e", f"HEAD:./{doc}").returncode != 0:
+            raise GenerateError(
+                f"The answers name {doc}, which the last commit doesn't hold under "
+                "that name, so a clone couldn't read them. Commit it first, then "
+                f"retry: git add {shlex.quote(doc)} && git commit -m "
+                "'docs: Add the linked doc'"
+            )
+
+
 def full_render(
     after: Rendered, copies: Mapping[str, Path]
 ) -> tuple[Rendered, frozenset[str]]:
@@ -607,7 +672,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     mode = _mode(target, top, installed)
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run this again"))
-    prior = installed or Installed(VERSION, today, (), ())
+    prior = installed or Installed(VERSION, today, (), (), ())
     upgraded_from = _upgraded_from(target, prior.kit_version)
     base = find_base(target)
     before_comps = _base_components(base)
@@ -644,11 +709,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     texts = after.texts
     preexisting = _preexisting(target, installed, texts)
     keep = set(preexisting)
-    moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
     changes: list[Change] = []
     on_disk = set(_replaced_on_disk(target))
     base_texts = base.texts if base else {}
+    moves = _moves(
+        target,
+        before_comps,
+        base_texts,
+        after,
+        {c.name: c.path for c in a.components},
+    )
     alphas = alpha_files(copies, base_texts)
     for path in sorted(set(texts) | set(base_texts) | on_disk):
         row = row_of(path, alphas, keep)
@@ -668,11 +739,16 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     new_components = tuple(c.name for c in a.components if c.name in fresh)
     if mode != "new":
         _refuse_uncommitted(target, touched, a, new_components)
+        _refuse_what_a_clone_lacks(target, a)
+    shifted = component_moves(
+        before_comps, after.principles["components"], base_texts, texts
+    )
     record = Installed(
         VERSION,
         prior.on,
         tuple(dict.fromkeys([*prior.components, *(c.name for c in a.components)])),
         preexisting,
+        tuple(sorted(after.component_of.keys() - keep)),
     )
     return Plan(
         mode=mode,
@@ -680,12 +756,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         texts=texts,
         executable=executable,
         new_components=new_components,
-        groups={p: commit_group(p, after.component_of) for p in touched},
+        groups={
+            p: commit_group(p, after.component_of)
+            for p in [*touched, *_own_licence(target, a, mode)]
+        },
+        left_workspace=tuple(m.now["name"] for m in shifted if m.left),
         installed=record,
         notes=tuple(
             notes
             + _moved_lockfiles(target, before_comps, after)
             + _left_dependency_folders(target, before_comps, after)
+            + workspace_notes(target, shifted, before_comps, base_texts, texts)
             + (
                 _new_component_notes(
                     target, a, {p["id"] for p in defaults["principles"]}, new_components
@@ -739,6 +820,7 @@ def write(target: Path, p: Plan) -> list[str]:
             "kind": p.mode,
             "groups": p.groups,
             "new_components": list(p.new_components),
+            "left_workspace": list(p.left_workspace),
             "conflicts": {
                 c.path: digest((target / c.path).read_bytes())
                 for c in p.changes

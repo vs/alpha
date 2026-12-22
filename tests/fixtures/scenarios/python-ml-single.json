@@ -165,6 +165,7 @@
     "items": [
       {
         "id": "R1",
+        "name": "classify-photos",
         "text": "A user can classify a leaf photo into a known disease or healthy.",
         "acceptance": "Given a labelled validation set, when the model classifies it, then top-1 accuracy is at least 85%."
       }

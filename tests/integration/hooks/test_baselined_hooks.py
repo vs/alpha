@@ -120,6 +120,7 @@ def test_baseline_edit_is_blocked(baselined: Project):
     assert proc.returncode == 2
     assert "shrink by themselves" in proc.stderr
     assert "alpha baseline capture" in proc.stderr
+    assert "but fix every other new finding first" in proc.stderr
     assert "Secrets belong" not in proc.stderr
 
 

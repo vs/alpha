@@ -4,19 +4,30 @@ it out (spec, Rule 3 and the Files by owner table)."""
 import re
 from collections.abc import Collection
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Literal, cast
 
 Owner = Literal["alpha", "shared", "record", "working", "user"]
 Sync = Literal["replace", "merge", "settings", "lines", "write", "never"]
 PurgeAs = Literal[
-    "delete", "markdown", "toml-arrays", "mise", "lines", "workflow", "settings", "keep"
+    "delete",
+    "rendered",
+    "markdown",
+    "toml-arrays",
+    "mise",
+    "lines",
+    "rule-comments",
+    "workflow",
+    "settings",
+    "keep",
 ]
 
 
 @dataclass(frozen=True)
 class Row:
-    """One row of the table: `pattern` is a path, or a folder when it ends in
-    `/`."""
+    """One row of the table: `pattern` is a path, a folder when it ends in `/`,
+    or a file name in any folder after `**/`. Purge deletes a `rendered` path
+    only when alpha rendered it."""
 
     pattern: str
     owner: Owner
@@ -39,7 +50,9 @@ ROWS: tuple[Row, ...] = (
     Row("lychee.toml", "shared", "merge", "toml-arrays"),
     Row("mise.toml", "shared", "merge", "mise"),
     Row(".github/workflows/", "shared", "merge", "workflow"),
-    Row("docs/alpha/", "shared", "merge", "delete"),
+    Row("**/importlinter.toml", "shared", "merge", "lines"),
+    Row("**/.component-edges.cjs", "shared", "merge", "rule-comments"),
+    Row("docs/alpha/", "shared", "merge", "rendered"),
     Row(".claude/alpha/", "record", "write", "delete"),
     Row(".claude/alpha/state/", "working", "never", "delete"),
     Row(".claude/alpha/notes/", "working", "never", "delete"),
@@ -49,6 +62,8 @@ _COPIED_SKILL_OR_AGENT = re.compile(r"\.claude/(?:skills/[^/]+/SKILL|agents/[^/]
 
 
 def _matches(pattern: str, path: str) -> bool:
+    if pattern.startswith("**/"):
+        return PurePosixPath(path).name == pattern.removeprefix("**/")
     return path.startswith(pattern) if pattern.endswith("/") else path == pattern
 
 
@@ -65,25 +80,27 @@ def alpha_files(copies: Collection[str], rendered: Collection[str]) -> set[str]:
 
 def row_of(path: str, alphas: Collection[str], preexisting: Collection[str]) -> Row:
     """The row `path` falls under. `alphas`: alpha's own files wherever they
-    are (`alpha_files`). A path in `preexisting` is the user's: a sync never
-    writes it but merges entries or lines into it, and purge cleans it but
-    never deletes it. Otherwise the longest pattern that matches wins, and a
-    path none matches is a shared file that merges."""
+    are (`alpha_files`). A path in `preexisting` is the user's, unless it is in
+    a folder of alpha's own, where an alpha removed by hand left it: a sync
+    never writes the user's but merges entries or lines into it, and purge
+    cleans it but never deletes it. Otherwise the longest pattern that matches
+    wins, and a path none matches is a shared file that merges."""
+    row = max(
+        (r for r in ROWS if _matches(r.pattern, path)),
+        key=lambda r: len(r.pattern),
+        default=Row(path, "shared", "merge", "keep"),
+    )
+    if row.owner == "alpha":
+        return row
     if path in alphas:
         row = Row(path, "alpha", "replace", "delete")
-    else:
-        row = max(
-            (r for r in ROWS if _matches(r.pattern, path)),
-            key=lambda r: len(r.pattern),
-            default=Row(path, "shared", "merge", "keep"),
-        )
     if path not in preexisting:
         return row
     return Row(
         path,
         "user",
         row.sync if row.sync in _KEEPS_THE_USERS else "never",
-        "keep" if row.purge == "delete" else row.purge,
+        "keep" if row.purge in ("delete", "rendered") else row.purge,
     )
 
 

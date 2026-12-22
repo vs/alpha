@@ -10,16 +10,19 @@ git refs and commits exactly the paths it changed.
 
 import dataclasses
 import json
+import os
 import re
+import shlex
 import shutil
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
+from urllib.parse import unquote
 
-from alpha import rendered, toml_write
+from alpha import VERSION, rendered, toml_write
 from alpha.answers import Answers, parse_answers
 from alpha.apply import full_render
 from alpha.defaults import Source, load_defaults
@@ -49,34 +52,52 @@ from alpha.records import (
     chained,
     read_installed,
     read_record,
+    record_of,
 )
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
 from alpha.repo_checks import repo_checks
-from alpha.shell import git
+from alpha.shell import git, literal
 from alpha.status import CHAIN_STATE, SETTINGS
+from alpha.validate import AnswersError
 
-DELETED_FOLDERS = tuple(row.pattern for row in ROWS if row.purge == "delete")
+DOCS = "docs/alpha/"
+DELETED_FOLDERS = tuple(
+    row.pattern for row in ROWS if row.purge in ("delete", "rendered")
+)
 REVIEW_NOTES = "refs/notes/alpha-review"
 RATCHET = re.compile(
     r"python3 (?:\.\./)*\.claude/alpha/checks/ratchet\.py ([\w:.-]+)"
     r"( --coverage| --file \{file\})?"
 )
+CRATE_EDGES = re.compile(
+    r"python3 (?:\.\./)*\.claude/alpha/checks/crate_edges\.py [\w -]+ && "
+)
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6}) ")
+_LINK = re.compile(
+    r"\]\(\s*<?([^)\s>#?]+)"
+    r"|^ {0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)"
+    r'|\bhref="([^"#?]+)'
+)
 
 
 @dataclass(frozen=True)
 class Removed:
-    """What purge takes away, for telling which lines point at it."""
+    """What purge takes away, for telling which lines point at it, and the
+    files and folders it keeps in `docs/alpha/`, which a line may name."""
 
     paths: frozenset[str]
     skills: tuple[str, ...]
     agents: tuple[str, ...]
+    kept: tuple[str, ...] = ()
 
     def named_in(self, text: str) -> bool:
         flat = text.replace("\\", "")  # a regex in a tool config escapes its dots
+        for path in self.kept:
+            if path in flat:
+                flat = re.sub(rf"{re.escape(path)}(?![\w-]|\.\w)", "kept", flat)
         if "/alpha:" in flat or any(d in flat for d in DELETED_FOLDERS):
             return True
         if text.strip() in (CHAIN_BEGIN, CHAIN_END):
@@ -184,6 +205,17 @@ def clean_lines(text: str, removed: Removed) -> str:
     return "".join(kept)
 
 
+_RULE_COMMENT = re.compile(r'^[ \t]*comment:\s*"[^"\n]*",\r?\n', re.MULTILINE)
+
+
+def clean_rule_comments(text: str, removed: Removed) -> str:
+    """The comments naming alpha out of dependency-cruiser's rules, each a whole
+    property, whether or not its text has a line of its own."""
+    return _RULE_COMMENT.sub(
+        lambda m: "" if removed.named_in(m.group()) else m.group(), text
+    )
+
+
 def _clean_array_line(line: str, keep: Callable[[str], bool]) -> str:
     """A one-line `key = [...]` with the entries `keep` rejects taken out; the
     line as it was when it isn't one."""
@@ -211,6 +243,12 @@ def clean_toml_arrays(text: str, removed: Removed) -> str:
     )
 
 
+_TEXT_CLEANERS = {
+    "toml-arrays": clean_toml_arrays,
+    "lines": clean_lines,
+    "rule-comments": clean_rule_comments,
+}
+
 # The secrets check's wrapper scans only the files git lists, so local
 # secrets in ignored files (.env) don't fail it; the same pipeline in the
 # shell mise runs tasks in keeps that without alpha's script.
@@ -228,6 +266,17 @@ def unwrapped_secret_scan(text: str) -> str:
         lambda m: f"{LISTED_FILES}{m.group(1)} --",
         text,
     )
+
+
+def without_crate_edges(text: str) -> str:
+    """The structure commands without alpha's crate check before them, and a
+    list of commands naming once those that are now the same."""
+
+    def cleaned(line: str) -> str:
+        kept, dropped = CRATE_EDGES.subn("", line)
+        return re.sub(r"(`[^`]+`)(?:, \1)+", r"\1", kept) if dropped else line
+
+    return "".join(map(cleaned, text.splitlines(keepends=True)))
 
 
 def unratcheted(text: str, plain: Mapping[str, str], where: str) -> str:
@@ -357,7 +406,7 @@ def clean_settings(
 
 def leftovers(rel: str, text: str, removed: Removed) -> list[str]:
     """`file:line` of each line in a kept file that names a removed path."""
-    flat = Removed(removed.paths, (), ())
+    flat = dataclasses.replace(removed, skills=(), agents=())
     return [
         f"{rel}:{n}"
         for n, line in enumerate(text.splitlines(), 1)
@@ -372,8 +421,9 @@ def leftovers(rel: str, text: str, removed: Removed) -> list[str]:
 class Purge:
     deletions: tuple[str, ...]  # tracked paths
     edits: Mapping[str, str]
-    gone_checks: tuple[str, ...]  # mise tasks removed, as check ids
+    gone_checks: tuple[str, ...]  # mise tasks removed, as check ids, and crate checks
     plain_checks: tuple[str, ...]  # checks that ran through the ratchet
+    kept_docs: tuple[str, ...]  # the names left in docs/alpha/
     subject: str
 
 
@@ -385,6 +435,47 @@ def _tracked(target: Path) -> list[str]:
             "then rerun alpha purge."
         )
     return [p for p in done.stdout.split("\0") if p]
+
+
+def _kept_docs(target: Path, deletions: Collection[str]) -> tuple[str, ...]:
+    """What stays in `docs/alpha/`, files and folders: the task folders and
+    whatever else alpha didn't render."""
+    files = [
+        p.relative_to(target).as_posix()
+        for p in (target / DOCS).rglob("*")
+        if p.is_symlink() or not p.is_dir()
+    ]
+    kept = {
+        up.as_posix()
+        for rel in files
+        if rel not in deletions
+        for up in (PurePosixPath(rel), *PurePosixPath(rel).parents)
+    }
+    # A longer path comes before the folders it is in.
+    return tuple(sorted((p for p in kept if p.startswith(DOCS)), reverse=True))
+
+
+def broken_links(target: Path, deletions: Collection[str]) -> list[str]:
+    """`file:line` of each link in the project's Markdown to a file or folder
+    purge has deleted."""
+    gone = {*deletions, *(up.as_posix() for p in deletions for up in Path(p).parents)}
+    found: list[str] = []
+    for rel in _tracked(target):
+        if not rel.endswith(".md") or not (target / rel).is_file():
+            continue
+        text = (target / rel).read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        for n, (line, fenced) in enumerate(zip(lines, _fenced(lines), strict=True), 1):
+            links = [] if fenced else ["".join(x) for x in _LINK.findall(line)]
+            to = [
+                os.path.normpath(
+                    x.lstrip("/") if x.startswith("/") else Path(rel).parent / x
+                )
+                for x in map(unquote, links)
+            ]
+            if any(x in gone and not (target / x).exists() for x in to):
+                found.append(f"{rel}:{n}")
+    return found
 
 
 def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
@@ -407,7 +498,8 @@ def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
             out[check] = runs[check]
             continue
         commands = by_name[name]["commands"]
-        out[check] = commands[step]
+        # The recipe's own: the ratchet stood in for it alone.
+        out[check] = a.book().get(stacks[name]).commands[step]
         if commands.get("lint_file"):
             out[check + " --file {file}"] = commands["lint_file"]
         coverage = a.book().get(stacks[name]).coverage
@@ -425,7 +517,12 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         )
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run purge again"))
-    a = parse_answers(top, target, former=installed.components, proven=False)
+    try:
+        a = parse_answers(top, target, former=installed.components, proven=False)
+    except AnswersError as e:
+        raise GenerateError(
+            f"Fix {record_of(e.where)}, commit it, then rerun alpha purge: {e}"
+        ) from None
     copies = copied_files(plugin_root)
     rendered_paths = set(
         full_render(
@@ -442,9 +539,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     )
     preexisting = set(installed.preexisting)
     base = rendered.find_base(target)
-    alphas = alpha_files(copies, base.texts if base else ())
+    ours = set(base.texts) if base else set[str]()
+    if base is None or installed.kit_version == VERSION:
+        # A fresh clone has no last render, and a squash merge can hide one.
+        ours |= rendered_paths
+    alphas = alpha_files((), ours)
     rows = {p: row_of(p, alphas, preexisting) for p in _tracked(target)}
-    deletions = [p for p, row in rows.items() if row.purge == "delete"]
+    deletions = [
+        p
+        for p, row in rows.items()
+        if row.purge == "delete" or (row.purge == "rendered" and p in ours)
+    ]
     removed = Removed(
         frozenset(deletions),
         tuple(
@@ -455,12 +560,18 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         tuple(
             sorted({Path(p).stem for p in deletions if p.startswith(".claude/agents/")})
         ),
+        _kept_docs(target, deletions),
     )
     plain = _plain_commands(a, source)
     principles = load_project_principles(target)
     cleaned, checks = _cleaned(target, rows, removed, plain, principles)
     deletions += [rel for rel, text in cleaned.items() if text is None]
     edits = {rel: text for rel, text in cleaned.items() if text is not None}
+    checks += tuple(
+        f"{c['name']}'s calls to other crates"
+        for c in principles["components"]
+        if CRATE_EDGES.match(c["commands"].get("structure", ""))
+    )
     chain = _chain_edit(target)
     if chain is not None:
         edits[chain[0]] = chain[1]
@@ -485,6 +596,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         edits,
         checks,
         tuple(sorted(check for check in plain if " " not in check)),
+        tuple(
+            f"{p.removeprefix(DOCS)}{'/' if (target / p).is_dir() else ''}"
+            for p in sorted(removed.kept)
+            if p.count("/") == DOCS.count("/")
+        ),
         "chore: Remove alpha" if conventional else "Remove alpha",
     )
 
@@ -508,8 +624,12 @@ def _cleaned(
         cleaner = row.purge
         if cleaner == "workflow" and not rel.endswith((".yml", ".yaml")):
             cleaner = "keep"
-        if cleaner in ("delete", "keep") or (text := read_text(target / rel)) is None:
+        if (
+            cleaner in ("delete", "rendered", "keep")
+            or (text := read_text(target / rel)) is None
+        ):
             continue
+        text = without_crate_edges(text)
         match cleaner:
             case "mise":
                 out[rel], gone = _purged_mise(rel, text, removed, plain)
@@ -518,10 +638,8 @@ def _cleaned(
                 out[rel] = clean_markdown(
                     text, removed, checks if rel == "CONTRIBUTING.md" else ()
                 )
-            case "toml-arrays":
-                out[rel] = clean_toml_arrays(text, removed)
-            case "lines":
-                out[rel] = clean_lines(text, removed)
+            case "toml-arrays" | "lines" | "rule-comments":
+                out[rel] = _TEXT_CLEANERS[cleaner](text, removed)
             case "workflow":
                 out[rel] = clean_workflow(unratcheted(text, plain, rel), gone)
             case "settings":
@@ -656,6 +774,78 @@ def _without_own_rules(
     }
 
 
+def _unsaved(target: Path) -> list[str]:
+    """The files under `.claude/alpha/` git has no copy of, less alpha's working
+    data: purge deletes that folder whole."""
+    return [
+        p
+        for p in status_paths(target, ".claude/alpha", command="purge", ignored=True)
+        if row_of(p, (), ()).owner != "working"
+        and not {"__pycache__", ".DS_Store"} & {*PurePosixPath(p).parts}
+    ]
+
+
+def _refuse_loss(target: Path, p: Purge) -> None:
+    """Refuse before the first write when purge would delete or edit work git
+    can't give back."""
+    dirty = status_paths(
+        target, *p.deletions, *p.edits, command="purge", untracked="no"
+    )
+    if dirty:
+        raise GenerateError(
+            f"{', '.join(sorted(dirty))} has uncommitted changes, and purge "
+            "would edit or delete it. Commit or stash those changes, then "
+            "rerun alpha purge."
+        )
+    unsaved = _unsaved(target)
+    if unsaved:
+        raise GenerateError(
+            f"{', '.join(unsaved)} isn't in git, and purge deletes .claude/alpha/ "
+            "whole. Move it elsewhere or delete it, then rerun alpha purge."
+        )
+    nested = [rel for rel in p.deletions if (target / rel).is_dir()]
+    if nested:
+        raise GenerateError(
+            f"{', '.join(nested)} is a repository of its own (a git submodule), and "
+            "purge would delete it. Move it with git mv or remove it with git rm, "
+            "commit that, then rerun alpha purge."
+        )
+
+
+def _shown(target: Path, *args: str) -> str:
+    """A git command the user can paste into a shell in any folder, with its
+    paths read as they are written."""
+    folder = shlex.quote(str(target))
+    return f"git -C {folder} --literal-pathspecs {shlex.join(args)}"
+
+
+def _write(target: Path, p: Purge) -> None:
+    """Write the edits and delete the files, and each folder that empties."""
+    try:
+        for rel, text in p.edits.items():
+            (target / rel).write_text(text, encoding="utf-8")
+        for rel in p.deletions:
+            (target / rel).unlink(missing_ok=True)
+        for rel in p.deletions:
+            _remove_empty((target / rel).parent, target)
+    except OSError as e:
+        raise GenerateError(
+            f"purge stopped halfway and committed nothing: {e}. Fix that, put its "
+            "files back as they were committed with this command, then rerun alpha "
+            "purge (alpha's hooks are off until then):\n"
+            f"  {_shown(target, 'restore', '--', *p.deletions, *p.edits)}"
+        ) from None
+    shutil.rmtree(target / ".claude/alpha", ignore_errors=True)  # its local state
+    _remove_empty(target / ".claude", target)
+
+
+def _remove_empty(folder: Path, target: Path) -> None:
+    """Remove `folder` and each folder above it that this leaves empty."""
+    while folder != target and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        folder = folder.parent
+
+
 def purge(
     target: Path, plugin_root: Path, source: Source, today: date, trailers: list[str]
 ) -> tuple[str, list[str]]:
@@ -667,42 +857,25 @@ def purge(
     planned = False
     try:
         p = plan(target, plugin_root, source, today)
-        paths = [*p.deletions, *p.edits]
-        dirty = status_paths(target, *paths, command="purge", untracked="no")
-        if dirty:
-            raise GenerateError(
-                f"{', '.join(sorted(dirty))} has uncommitted changes, and purge "
-                "would edit or delete it. Commit or stash those changes, then "
-                "rerun alpha purge."
-            )
+        _refuse_loss(target, p)
         planned = True
     finally:
         if was_off and not planned:  # a refusal of any kind leaves them off
             hooks_off(target, "purge")
     notes = hooks_off(target, "purge")
-    for rel, text in p.edits.items():
-        (target / rel).write_text(text, encoding="utf-8")
-    for rel in p.deletions:
-        (target / rel).unlink(missing_ok=True)
-        parent = (target / rel).parent
-        while parent != target and parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-            parent = parent.parent
-    shutil.rmtree(target / ".claude/alpha", ignore_errors=True)  # its local state
-    claude = target / ".claude"
-    if claude.is_dir() and not any(claude.iterdir()):
-        claude.rmdir()
+    _write(target, p)
     rendered.forget(target)
     git(target, "update-ref", "-d", REVIEW_NOTES)
+    paths = [*p.deletions, *p.edits]
     args = ["commit", "-q", "-m", p.subject]
     for trailer in trailers:
         args += ["--trailer", trailer]
-    done = git(target, *args, "--", *paths)
+    done = git(target, *args, "--", *map(literal, paths))
     if done.returncode != 0:
         raise GenerateError(
             f"git commit failed in {target}: {(done.stderr or done.stdout).strip()}\n"
             "alpha's files are removed but not committed. Fix that, then commit "
-            f"them yourself: git commit -m {p.subject!r} -- {' '.join(paths)}"
+            f"them yourself:\n  {_shown(target, *args, '--', *paths)}"
         )
     head = git(target, "rev-parse", "HEAD").stdout.strip()
     if p.plain_checks:
@@ -714,5 +887,16 @@ def purge(
         notes.append(
             "These repository checks ran alpha's scripts and are gone: "
             f"{', '.join(p.gone_checks)}."
+        )
+    if p.kept_docs:
+        notes.append(
+            f"These stay in {DOCS}, since alpha didn't write them: "
+            f"{', '.join(p.kept_docs)}."
+        )
+    broken = broken_links(target, p.deletions)
+    if broken:
+        notes.append(
+            "`mise run check:links` fails until you fix or drop the links to files "
+            f"purge removed: {', '.join(broken)}."
         )
     return head, notes

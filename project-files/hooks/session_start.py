@@ -15,7 +15,12 @@ HOOKS_PATH = ".claude/alpha/githooks"
 def git_out(root: Path, *args: str) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
         )
     except OSError:
         return None
@@ -28,14 +33,10 @@ def principles_problem(path: Path) -> str | None:
     try:
         with path.open("rb") as f:
             tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
-        return (
-            f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
-            "the single source of truth for alpha's checks), or restore it with "
-            '"git checkout docs/alpha/principles.toml".'
-        )
+    except ValueError as e:
+        return _common.not_toml(e)
     except OSError as e:
-        return f"docs/alpha/principles.toml is unreadable: {e}. Check its permissions."
+        return f"{_common.PRINCIPLES} can't be read: {e}. {_common.RESTORE_PRINCIPLES}"
     return None
 
 
@@ -70,7 +71,7 @@ def _lenient_principles(root: Path) -> dict[str, Any]:
     try:
         with (root / _common.PRINCIPLES).open("rb") as f:
             return tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         return {}
 
 

@@ -6,12 +6,13 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from posixpath import relpath
 from typing import TYPE_CHECKING, Any, cast
 
-from alpha.baseline import Baseline, baseline_from_data
+from alpha.baseline import CHECKS_DIR, Baseline, baseline_from_data, checked_pattern
 from alpha.defaults import USER_RECIPES, DefaultsError, locate_source
 from alpha.repo_checks import Check, Runs
 from alpha.validate import AnswersError, unmatchable
@@ -56,8 +57,45 @@ class Workspace:
     root_templates: dict[str, str]
     member_templates: dict[str, str]
     member_ignores: list[str]
-    # A rule here replaces the recipe's rule of the same id for a member.
+    # A rule here replaces the recipe's rule of the same id for a member, and a
+    # command the recipe's command of the same step.
     rules: list[StackRule]
+    commands: dict[str, str]
+    # Whether the components share it only once one of them calls another.
+    only_with_calls: bool
+    # The dependencies only a member has, each with its reason.
+    why: dict[str, str]
+
+
+@dataclass(frozen=True)
+class ComponentEdges:
+    """The import contracts of a component that may not import every sibling
+    of its stack, or whose packages may not all import each other: `check` runs
+    before the recipe's structure command, `setup` after its setup command (""
+    when the check needs nothing more), and `why` names the tools only they
+    run, each with its reason. `check` gets the component as `${name}`, those
+    siblings as `${unlisted}` and the folder of alpha's checks as `${checks}`."""
+
+    setup: str
+    check: str
+    why: dict[str, str]
+
+    def added_to(
+        self, commands: Mapping[str, str], c: Mapping[str, Any], unlisted: Sequence[str]
+    ) -> dict[str, str]:
+        """The commands of component `c`, which may not import `unlisted`."""
+        values = {
+            "name": c["name"],
+            "unlisted": " ".join(unlisted),
+            "checks": relpath(CHECKS_DIR, c["path"]),
+        }
+        check = _VAR.sub(lambda m: values.get(m[1], m[0]), self.check)
+        structure = [check, commands.get("structure", "")]
+        return {
+            **commands,
+            "setup": " && ".join(filter(None, [commands["setup"], self.setup])),
+            "structure": " && ".join(filter(None, structure)),
+        }
 
 
 @dataclass(frozen=True)
@@ -67,6 +105,21 @@ class DependencyTool:
 
     tool: str
     mise: str
+
+
+@dataclass(frozen=True)
+class Complexity:
+    """How the review brief measures the functions of a component's changed
+    files, as they are and as they were. `command` gets the files as `{files}`
+    and as `{folder}` the nearest folder, from the component's up, with one of
+    the `config` files other than `.gitignore`, else the component's.
+    `pattern`, matched per line, has `file`, `line` and `rule` groups; a line
+    with no rule names a file the tool can't parse. `config` lists the files
+    the tool reads its settings from, copied beside the older text."""
+
+    command: str
+    pattern: str
+    config: list[str]
 
 
 @dataclass(frozen=True)
@@ -105,6 +158,10 @@ class Recipe:
     dependency_folders: Mapping[str, str] = field(default_factory=lambda: {})
     # Keyed by the locked dependency's package name.
     dependency_tools: Mapping[str, DependencyTool] = field(default_factory=lambda: {})
+    # None for a stack whose tools don't measure single files.
+    complexity: Complexity | None = None
+    # None for a stack without import contracts between its components.
+    component_edges: ComponentEdges | None = None
 
 
 class RecipeError(AnswersError):
@@ -119,6 +176,8 @@ _RECIPE_KEYS = frozenset(
         "proven",
         "bootstrap",
         "commands",
+        "complexity",
+        "component_edges",
         "lockfiles",
         "manifests",
         "source_globs",
@@ -189,14 +248,15 @@ _ALLOW = re.compile(r"Bash\(([A-Za-z0-9_.-]+)((?: [A-Za-z0-9_.=/-]+)*):\*\)")
 _ACTION = re.compile(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@(v\d+(\.\d+){0,2}|[0-9a-f]{40})")
 _SHA_ACTION = re.compile(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}")
 _RULE_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-_TEMPLATE_NAMES = "name|slug|members|root"
+_TEMPLATE_NAMES = "name|slug|members|root|module"
 _TEMPLATE_VALUE = re.compile(
     rf"(?<!\$)\$(?:\{{({_TEMPLATE_NAMES})\}}|({_TEMPLATE_NAMES})\b)"
 )
 _VAR = re.compile(r"\$\{([a-z][a-z0-9_]*)\}")
 _VAR_NAME = re.compile(r"[a-z][a-z0-9_]*")
-# `${dir}` is the component's folder in a CI step; the rest fill templates.
-_RESERVED_VARS = frozenset({"dir", *_TEMPLATE_NAMES.split("|")})
+# `${dir}` is the component's folder in a CI step, `${checks}` and `${unlisted}`
+# are ComponentEdges'; the rest fill templates.
+_RESERVED_VARS = frozenset({"dir", "checks", "unlisted", *_TEMPLATE_NAMES.split("|")})
 
 
 def matches(path: str, globs: list[str]) -> bool:
@@ -274,6 +334,19 @@ def _first_word(command: str) -> str:
     return words[0] if words else ""
 
 
+def _writable(value: object) -> bool:
+    """Whether a UTF-8 file, and a command line or path, can hold its text:
+    JSON may also carry NUL and half of a surrogate pair."""
+    if isinstance(value, str):
+        return not any(c == "\0" or "\ud800" <= c <= "\udfff" for c in value)
+    if isinstance(value, list):
+        return all(_writable(v) for v in cast("list[object]", value))
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value).items()
+        return all(_writable(k) and _writable(v) for k, v in items)
+    return True
+
+
 def _mapping(value: object, where: str) -> dict[str, str]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object of text values", 'Write e.g. {"a": "b"}')
@@ -281,6 +354,14 @@ def _mapping(value: object, where: str) -> dict[str, str]:
     if not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
         raise _fail(where, "must map text to text", 'Write e.g. {"a": "b"}')
     return cast("dict[str, str]", data)
+
+
+def _reasons(value: object, where: str) -> dict[str, str]:
+    why = _mapping(value, where)
+    for tool, reason in why.items():
+        _one_line(tool, where)
+        _one_line(reason, f"{where}.{tool}")
+    return why
 
 
 def _rules(value: object, where: str) -> list[StackRule]:
@@ -400,8 +481,21 @@ def _workspace(
     if not isinstance(value, dict):
         raise _fail(where, "must be a table", "Give files and member_files")
     data = cast("dict[str, object]", value)
-    keys = ("files", "member_files", "member_ignores", "rules")
+    keys = (
+        "files",
+        "member_files",
+        "member_ignores",
+        "rules",
+        "commands",
+        "only_with_calls",
+        "why",
+    )
     _unknown(data, keys, where)
+    only_with_calls = data.get("only_with_calls", False)
+    if not isinstance(only_with_calls, bool):
+        raise _fail(
+            f"{where}.only_with_calls", "must be true or false", "Use true or false"
+        )
     read: dict[str, dict[str, str]] = {}
     for key in ("files", "member_files"):
         if key not in data:
@@ -421,7 +515,55 @@ def _workspace(
             data.get("member_ignores", []), f"{where}.member_ignores"
         ),
         rules=_rules(data.get("rules", []), f"{where}.rules"),
+        commands=_member_commands(data.get("commands", {}), f"{where}.commands"),
+        only_with_calls=only_with_calls,
+        why=_reasons(data.get("why", {}), f"{where}.why"),
     )
+
+
+def _component_edges(value: object, where: str, kit: bool) -> ComponentEdges | None:
+    if value is None:
+        return None
+    if not kit:
+        raise _fail(
+            where,
+            "is set, but only a kit recipe has import contracts",
+            "Remove it; alpha doesn't write this recipe's tool configs",
+        )
+    if not isinstance(value, dict):
+        raise _fail(where, "must be a table", "Give check and why")
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("setup", "check", "why"), where)
+    texts = _mapping({k: data.get(k, "") for k in ("setup", "check")}, where)
+    for key, text in texts.items():
+        _one_line(text, f"{where}.{key}")
+    if not texts["check"].strip():
+        raise _fail(
+            f"{where}.check",
+            "is missing",
+            "Write the command that checks a component's import contract",
+        )
+    return ComponentEdges(**texts, why=_reasons(data.get("why", {}), f"{where}.why"))
+
+
+def _member_commands(value: object, where: str) -> dict[str, str]:
+    commands = _mapping(value, where)
+    _unknown(commands, COMMAND_KEYS, where)
+    for step, command in commands.items():
+        _one_line(command, f"{where}.{step}")
+        if not command.strip():
+            raise _fail(
+                f"{where}.{step}", "is empty", "Remove it to keep the recipe's own"
+            )
+    return commands
+
+
+def _file_names(value: object, where: str, fix: str) -> list[str]:
+    names = _texts(value, where)
+    for i, name in enumerate(names):
+        if "/" in name or set(name) & _GLOB_CHARS:
+            raise _fail(f"{where}[{i}]", f"{name!r} isn't a plain file name", fix)
+    return names
 
 
 def _detect(value: object, where: str) -> tuple[str, ...]:
@@ -429,15 +571,31 @@ def _detect(value: object, where: str) -> tuple[str, ...]:
         raise _fail(where, "must be an object", 'Write {"markers": ["Cargo.toml"]}')
     data = cast("dict[str, object]", value)
     _unknown(data, ("markers",), where)
-    markers = _texts(data.get("markers", []), f"{where}.markers")
-    for i, name in enumerate(markers):
-        if "/" in name or set(name) & _GLOB_CHARS:
-            raise _fail(
-                f"{where}.markers[{i}]",
-                f"{name!r} isn't a plain file name",
-                'Name the file itself, e.g. "Cargo.toml": its folder is the component',
-            )
-    return tuple(markers)
+    fix = 'Name the file itself, e.g. "Cargo.toml": its folder is the component'
+    return tuple(_file_names(data.get("markers", []), f"{where}.markers", fix))
+
+
+def _complexity(value: object, where: str) -> Complexity | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", "Give command, pattern and config")
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("command", "pattern", "config"), where)
+    texts = _mapping({k: data.get(k, "") for k in ("command", "pattern")}, where)
+    for key, text in texts.items():
+        _one_line(text, f"{where}.{key}")
+    if "{files}" not in texts["command"]:
+        raise _fail(
+            f"{where}.command", "doesn't say where the files go", "Put {files} in it"
+        )
+    groups = ("file", "line", "rule")
+    fix = 'Name the file itself, e.g. "ruff.toml": it is copied from every folder'
+    return Complexity(
+        command=texts["command"],
+        pattern=checked_pattern(texts["pattern"], f"{where}.pattern", _fail, groups),
+        config=_file_names(data.get("config", []), f"{where}.config", fix),
+    )
 
 
 def _dependency_folders(value: object, where: str) -> dict[str, str]:
@@ -493,6 +651,19 @@ def recipe_from_data(
 ) -> Recipe:
 
     _unknown(data, _RECIPE_KEYS, where)
+    for key, value in data.items():
+        if not _writable(value):
+            raise _fail(
+                f"{where}.{key}",
+                "holds a character no file can hold (NUL, or half of an emoji)",
+                "Remove it",
+            )
+    if "adopt" in data and template_dir is None:
+        raise _fail(
+            f"{where}.adopt",
+            "is set, but only a kit recipe has commands for the repos that adopt it",
+            "Remove it",
+        )
     data = _expanded(data, where)
 
     def get(key: str) -> object:
@@ -561,10 +732,7 @@ def recipe_from_data(
         )
     }
     ignores = _texts(get("ignores"), f"{where}.ignores")
-    why = _mapping(get("why"), f"{where}.why")
-    for tool, reason in why.items():
-        _one_line(tool, f"{where}.why")
-        _one_line(reason, f"{where}.why.{tool}")
+    why = _reasons(get("why"), f"{where}.why")
     ci_raw = get("ci")
     if not isinstance(ci_raw, dict):
         raise _fail(
@@ -733,6 +901,12 @@ def recipe_from_data(
         dependency_tools=_dependency_tools(
             data.get("dependency_tools", {}), f"{where}.dependency_tools", why
         ),
+        complexity=_complexity(data.get("complexity"), f"{where}.complexity"),
+        component_edges=_component_edges(
+            data.get("component_edges"),
+            f"{where}.component_edges",
+            kit=template_dir is not None,
+        ),
     )
 
 
@@ -740,7 +914,6 @@ def recipe_from_data(
 # installs or writes into the repo (bootstrap and its reasons, templates) nor
 # coverage, which needs a plugin the repo may not have.
 _INHERITED = (
-    "vars",
     "lockfiles",
     "manifests",
     "source_globs",
@@ -751,7 +924,6 @@ _INHERITED = (
     "allow",
     "ci",
     "dependabot",
-    "rules",
 )
 
 
@@ -759,12 +931,16 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
     """An adopted recipe's entry over the kit recipe it extends.
     A step whose command the entry changes drops the kit's baseline reader for
     it, which reads the kit's tool; a changed `lint_file` drops the lint
-    reader too, whose `file_command` runs the kit's."""
+    reader too, whose `file_command` runs the kit's. A changed `lint` drops
+    the complexity command, which runs the kit's lint tool."""
     merged: dict[str, Any] = {k: kit[k] for k in _INHERITED if k in kit}
     merged.update({"bootstrap": [], "why": {}, "templates": {}})
     # The kit's [adopt] variants: commands that keep alpha's own folder out
-    # of a repo whose tool configs don't exclude it.
+    # of a repo whose tool configs don't exclude it, and rules for what alpha
+    # doesn't write there.
     adopt = cast("dict[str, Any]", kit.get("adopt", {}))
+    rules = {rule["id"]: rule for rule in adopt.get("rules", [])}
+    merged["rules"] = [rules.get(rule["id"], rule) for rule in kit.get("rules", [])]
     kit_commands = {
         **cast("dict[str, str]", kit.get("commands", {})),
         **cast("dict[str, str]", adopt.get("commands", {})),
@@ -781,8 +957,12 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
             continue  # its file_command runs the kit's lint_file
         readers[step] = {**cast("dict[str, Any]", reader), **variants.get(step, {})}
     readers.update(cast("dict[str, Any]", entry.get("baseline", {})))
-    merged.update({k: v for k, v in entry.items() if k not in ("commands", "baseline")})
+    if "complexity" in kit and commands.get("lint") == kit_commands.get("lint"):
+        merged["complexity"] = kit["complexity"]
+    combined = ("commands", "baseline", "vars")
+    merged.update({k: v for k, v in entry.items() if k not in combined})
     merged["commands"] = commands
+    merged["vars"] = {**kit.get("vars", {}), **entry.get("vars", {})}
     if readers:
         merged["baseline"] = readers
     return merged
@@ -864,8 +1044,8 @@ def load_recipe(stack: str) -> Recipe:
 
 
 def render_template(text: str, values: Mapping[str, str]) -> str:
-    """The template with `$name`, `$slug`, `$members` and `$root` filled in;
-    one the caller has no value for stays as written."""
+    """The template with `$name`, `$slug`, `$members`, `$root` and `$module`
+    filled in; one the caller has no value for stays as written."""
     return _TEMPLATE_VALUE.sub(
         lambda m: values.get(m.group(1) or m.group(2), m.group(0)), text
     )
@@ -891,6 +1071,18 @@ def component_checks(comp: Mapping[str, Any], recipe: Recipe) -> list[Check]:
     ]
 
 
+def module_name(slug: str, name: str) -> str:
+    """The import name of the project `<slug>-<name>`, as uv derives it: a run
+    of hyphens is one underscore."""
+    return re.sub("-+", "_", f"{slug}-{name}")
+
+
+def package_module(name: str) -> str:
+    """The import name of the package at `name` in a Python component: `src/`
+    is on the import path, not a package."""
+    return name.removeprefix("src/").replace("/", ".")
+
+
 def render_component(
     component: Component,
     project_slug: str,
@@ -908,8 +1100,11 @@ def render_component(
         assert recipe.workspace is not None  # only its members are rendered so
         templates = recipe.workspace.member_templates
         values["root"] = "/".join(".." for _ in base.parts)
+        values["module"] = module_name(project_slug, component.name)
     return {
-        (base / relpath).as_posix(): render_template(text, values)
+        (base / render_template(relpath, values)).as_posix(): render_template(
+            text, values
+        )
         for relpath, text in templates.items()
     }
 
@@ -928,12 +1123,29 @@ def render_workspace(
     }
 
 
-def recipe_hash(data: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(dict(data), sort_keys=True).encode()).hexdigest()
+def merged_recipe(entry: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A drafted or adopted recipe with what it takes from the kit recipe it
+    extends."""
+    base = entry.get("extends")
+    return entry if base is None else adopted_data(entry, RecipeBook().data(base))
 
 
-# A drafted recipe's proof: the hash of the recipe `alpha recipe try` proved,
-# kept in the project's gitignored state, never in a committed file.
+def recipe_hash(entry: Mapping[str, Any]) -> str:
+    """Changes with any edit of the recipe, and with what `alpha recipe try`
+    runs from the kit recipe it extends: each check's command and baseline."""
+    data: dict[str, Any] = dict(entry)
+    if entry.get("extends") is not None:
+        merged = _expanded(merged_recipe(entry), "recipe")
+        checks = [
+            [merged["commands"].get(step), merged.get("baseline", {}).get(step)]
+            for step in COMPONENT_STEPS
+        ]
+        data = {"entry": data, "checks": checks}
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+# A recipe's proof: its hash when `alpha recipe try` proved it, kept in the
+# project's gitignored state, never in a committed file.
 PROOFS = ".claude/alpha/state/proofs.json"
 
 

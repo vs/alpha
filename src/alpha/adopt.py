@@ -3,7 +3,6 @@
 import os
 import posixpath
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, cast
@@ -483,17 +482,12 @@ def _hook_runs_alpha(target: Path, a: Answers) -> bool:
         message.write_text(f"{HOOK_PROBE}\n", encoding="utf-8")
         runner = [str(hook)] if os.access(hook, os.X_OK) else ["sh", str(hook)]
         try:
-            done = subprocess.run(
-                [*runner, str(message)],
-                cwd=target,
-                capture_output=True,
-                text=True,
-                timeout=HOOK_TIMEOUT,
-            )
-        except (OSError, subprocess.TimeoutExpired):
+            done = run_command([*runner, str(message)], target, HOOK_TIMEOUT)
+        except OSError:
             return False
-    said = done.stdout + done.stderr
-    return done.returncode != 0 and f'the header "{HOOK_PROBE}"' in said
+    if done is None:
+        return False
+    return done.code != 0 and f'the header "{HOOK_PROBE}"' in done.out
 
 
 HOOK_TIMEOUT = 120  # seconds: a commit-msg hook that runs longer is stuck

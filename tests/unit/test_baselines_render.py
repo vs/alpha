@@ -121,6 +121,7 @@ def test_baselined_repo_check(tmp_path: Path):
         ("links-online", "it runs on the schedule only; baseline `links` instead"),
         ("migrations", "it checks only a pull request's own changes"),
         ("squawk", "it checks only a pull request's own migrations"),
+        ("duplication", "it checks only a pull request's own clones"),
         (
             "palette",
             'set design_language.palette_check to "advise" while legacy colors remain',

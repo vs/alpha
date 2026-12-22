@@ -53,6 +53,16 @@ structure = "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
 format_file = "pnpm biome format --write {file}"
 lint_file = "pnpm biome lint --error-on-warnings {file}"
 
+# How the review brief measures the functions of changed files. Biome prints no
+# findings for a text on stdin, so a file's older text is a file too, outside
+# the project; the files in `config` are copied beside it (Biome needs the
+# ignore file when its config reads it). It prints a rule the project doesn't
+# set as a notice, and one an override sets aside too.
+[complexity]
+command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --files-max-size=1073741824 --reporter=github --config-path={folder} {files}"
+pattern = '^::(?:error|warning|notice) title=(?:lint/complexity/(?P<rule>\w+)|parse),file=(?P<file>.+?),line=(?P<line>\d+),'
+config = ["biome.json", "biome.jsonc", ".gitignore"]
+
 # How each check's findings read, for an adopted project's baselines.
 # Matched against output recorded from the pinned tools; see
 # tests/fixtures/baseline-output/.
@@ -79,6 +89,12 @@ pattern = '^ FAIL  (?P<file>\S+)(?: > (?P<rule>.+))?$'
 "pnpm-workspace.yaml" = "pnpm-workspace.yaml.tmpl"
 "knip.jsonc" = "knip.jsonc.tmpl"
 ".dependency-cruiser.cjs" = "dependency-cruiser.cjs.tmpl"
+
+# A component the architecture doesn't let import every sibling checks that
+# first, in a run of its own: this config excludes only the component's own
+# folders, while the one above excludes every path that starts with "../".
+[component_edges]
+check = "pnpm depcruise --config .component-edges.cjs --output-type err-long ."
 
 [why]
 typescript = "Type checking and compilation"

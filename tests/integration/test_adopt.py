@@ -62,6 +62,23 @@ def test_apply_dry_run_writes_nothing(repo: Path):
     assert "conflict  README.md" in done.stdout
 
 
+def test_R3_a_licence_with_windows_line_ends_gets_no_proposal(repo: Path):
+    (repo / "LICENSE").write_bytes(b"Ours.\r\nAll rights reserved.\r\n")
+    git(repo, "commit", "-q", "-m", "docs: Edit the licence", "LICENSE")
+    assert "LICENSE" not in _kinds(repo)
+
+
+def test_R3_an_edited_linked_doc_stops_no_update_of_an_adoption(repo: Path):
+    data = json.loads((repo / ".claude/alpha/project.json").read_text())
+    data["documentation"]["existing"] = {"requirements": "README.md"}
+    _answers(repo, data)
+    apply.write(repo, _plan(repo))
+    commit(repo, load_project_principles(repo), [])
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "Half edited.\n")
+    assert _plan(repo).changes == ()
+
+
 def test_R3_root_files_get_proposals(repo: Path):
     apply.write(repo, _plan(repo))
     settings = json.loads((repo / ".claude/settings.json").read_text())
@@ -223,7 +240,9 @@ def test_apply_on_an_adopted_repo_is_an_update(repo: Path):
 def test_R3_apply_records_the_install_in_installed_json(repo: Path):
     apply.write(repo, _plan(repo))
     record = json.loads((repo / ".claude/alpha/installed.json").read_text())
-    assert list(record) == ["kit_version", "on", "components", "preexisting"]
+    keys = ["kit_version", "on", "components", "preexisting", "generated"]
+    assert list(record) == keys
+    assert record["generated"] == []  # ml runs the repo's own tools
     assert record["on"] == "2026-11-11" and record["components"] == ["ml"]
     assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(
         record["preexisting"]
@@ -236,6 +255,23 @@ def test_R3_apply_records_the_install_in_installed_json(repo: Path):
         apply.plan(
             repo, PLUGIN_ROOT, SOURCE, TODAY
         )  # like any update, until alpha commit
+
+
+def test_R3_a_file_the_repo_had_is_not_recorded_as_alphas(repo: Path):
+    """On a kit recipe alpha renders the component's files, but not over one
+    the repo has."""
+    data = adoption_answers(repo)
+    data["components"][0]["stack"] = "python"
+    data["recipes"] = {}
+    _answers(repo, data)
+    (repo / "pyproject.toml").write_text('[project]\nname = "legacy"\n')
+    git(repo, "add", "pyproject.toml")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "build: Name the project")
+    apply.write(repo, _plan(repo))
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert "pyproject.toml" in record["preexisting"]
+    assert "pyproject.toml" not in record["generated"]
+    assert ".python-version" in record["generated"]
 
 
 def test_copied_hook_stays_executable(repo: Path):
@@ -343,17 +379,21 @@ def test_update_after_adoption(repo: Path):
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
 
 
-def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
-    """After the adoption, alpha's change to the repo's README.md is a
-    proposal, merged into the repo's text, and the file stays as it is."""
-    _adopted(repo)
-    readme = (repo / "README.md").read_text()
+def _reword_purpose(repo: Path) -> None:
     path = repo / ".claude/alpha/project.json"
     data = json.loads(path.read_text())
     data["identity"]["value_proposition"] = "Spot leaf diseases offline."
     path.write_text(json.dumps(data, indent=2))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "chore: Reword the purpose")
+
+
+def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
+    """After the adoption, alpha's change to the repo's README.md is a
+    proposal, merged into the repo's text, and the file stays as it is."""
+    _adopted(repo)
+    readme = (repo / "README.md").read_text()
+    _reword_purpose(repo)
     plan = _plan(repo)
     assert {c.path: c.kind for c in plan.changes}["README.md"] == "conflict"
     apply.write(repo, plan)
@@ -363,15 +403,72 @@ def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
     assert "Spot leaf diseases offline." in proposal
 
 
+def _unmerged_note(rel: str) -> str:
+    return f"{rel}: alpha's change wasn't merged in (proposal: {PROPOSALS}/{rel})."
+
+
+def test_R3_proposals_for_the_repos_own_files_dont_stop_the_commit(repo: Path):
+    apply.write(repo, _plan(repo))
+    hashes, notes = commit(repo, load_project_principles(repo), [])
+    assert len(hashes) == 5
+    assert notes == [
+        _unmerged_note(".github/workflows/ci.yml"),
+        _unmerged_note("README.md"),
+    ]
+    assert (repo / "README.md").read_text() == EXISTING["README.md"]
+    assert (repo / PROPOSALS / "README.md").is_file()
+    assert git(repo, "status", "--porcelain") == ""
+
+    _reword_purpose(repo)
+    apply.write(repo, _plan(repo))
+    (repo / PROPOSALS / "README.md").unlink()  # declined: nothing left to note
+    _, notes = commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert not [n for n in notes if n.startswith("README.md")]
+
+
+def test_R3_conflict_markers_in_the_repos_own_file_are_noted(repo: Path):
+    apply.write(repo, _plan(repo))
+    (repo / PROPOSALS / "README.md").replace(repo / "README.md")
+    _, notes = commit(repo, load_project_principles(repo), [])
+    assert notes == [
+        _unmerged_note(".github/workflows/ci.yml"),
+        "README.md: conflict markers left: <<<<<<< yours, ||||||| before, "
+        ">>>>>>> alpha. Finish the merge and commit it.",
+    ]
+
+
+def test_R11_the_refusal_names_only_files_alpha_wrote(repo: Path):
+    _adopted(repo)
+    principles = repo / "docs/alpha/principles.toml"
+    principles.write_text(
+        principles.read_text().replace("risk_paths = [", 'risk_paths = ["ops/**", ', 1)
+    )
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["agent_workflow"]["extra_risk_paths"].append("infra/**")
+    _answers(repo, data)
+    _reword_purpose(repo)
+    plan = _plan(repo)
+    conflicts = {c.path for c in plan.changes if c.kind == "conflict"}
+    assert conflicts == {"README.md", "docs/alpha/principles.toml"}
+    apply.write(repo, plan)
+    head = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(GenerateError, match="Nothing was committed") as refused:
+        commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert "docs/alpha/principles.toml" in str(refused.value)
+    assert "README.md" not in str(refused.value)
+    assert git(repo, "rev-parse", "HEAD") == head
+
+    (repo / PROPOSALS / "docs/alpha/principles.toml").unlink()
+    _, notes = commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert notes == [_unmerged_note("README.md")]
+    assert (repo / PROPOSALS / "README.md").is_file()
+
+
 def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
     _adopted(repo)
     git(repo, "rm", "-q", "README.md")
-    path = repo / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
-    path.write_text(json.dumps(data, indent=2))
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Drop the readme")
+    _reword_purpose(repo)
     assert _kinds(repo)["README.md"] == "skipped"
 
 

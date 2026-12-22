@@ -7,11 +7,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import fake_jscpd
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles, render_principles
+from alpha.recipes import RecipeBook
 
 REPO = Path(__file__).resolve().parents[3]
 HOOKS = REPO / "project-files" / "hooks"
@@ -109,6 +111,78 @@ class Project:
         )
 
 
+PRINCIPLES = "docs/alpha/principles.toml"
+UNREADABLE: dict[str, bytes | None] = {
+    "missing": None,
+    "conflict": b"<<<<<<< HEAD\nschema = 1\n=======\nschema = 2\n>>>>>>> topic\n",
+    "not-utf-8": b'name = "\xff"\n',
+    "protected-text": b'protected = "**/.env"\n',
+    "paths-text": b'[protected]\npaths = "**/.env"\n',
+    "paths-numbers": b"[protected]\npaths = [1]\n",
+    "risk-paths-text": b'[review]\nrisk_paths = "**/auth/**"\n',
+    "not-code-text": b'not_code = "examples"\n',
+    "review-text": b'review = "strict"\n',
+    "extra-text": b'[protected]\nextra = "config/**"\n',
+    "components-number": b"components = 3\n",
+    "principles-table": b'[principles]\nid = "no-secrets"\n',
+    "docs-map-text": b'docs_map = "docs/api.md"\n',
+    "docs-map-value-text": b'[docs_map]\n"api/src/**" = "docs/api.md"\n',
+    "docs-map-value-number": b'[docs_map]\n"api/src/**" = 3\n',
+    "commands-text": b'[[components]]\nname = "api"\ncommands = "make"\n',
+    "command-list": b'[[components]]\n[components.commands]\ntest = ["pytest"]\n',
+    "globs-text": b'[[components]]\nname = "api"\nsource_globs = "**/*.py"\n',
+    "tests-text": b'[[components]]\ntest_globs = "tests/**"\n',
+    "excluded-text": b'[[components]]\nexclude_globs = "dist/**"\n',
+    "manifests-text": b'[[components]]\nmanifests = "pyproject.toml"\n',
+    "lockfiles-text": b'[[components]]\nlockfiles = "uv.lock"\n',
+}
+
+
+@pytest.fixture(params=[*UNREADABLE, "no-permission"])
+def unreadable(project: Project, request: pytest.FixtureRequest) -> Project:
+    """A committed project whose principles file its guards can't read."""
+    project.write(".claude/alpha/hooks/stop_checks.py")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Baseline")
+    path = project.root / PRINCIPLES
+    how: str = request.param
+    if how == "no-permission":
+        path.chmod(0)
+        return project
+    content = UNREADABLE[how]
+    if content is None:
+        path.unlink()
+    else:
+        path.write_bytes(content)
+    return project
+
+
+def measure_with_ruff(project: Project) -> None:
+    """Give `api` the kit's complexity command back, on this suite's own ruff."""
+    data = project.principles()
+    api = next(c for c in data["components"] if c["name"] == "api")
+    table = RecipeBook().data("python")["complexity"]
+    command = table["command"].removeprefix("uv run ")
+    api["complexity"] = {**table, "command": command}
+    project.write_principles(data)
+
+
+def add_rust(project: Project) -> None:
+    """Add a component `vm` on the kit's Rust recipe."""
+    data = project.principles()
+    api = next(c for c in data["components"] if c["name"] == "api")
+    rust = {**api, "name": "vm", "path": "vm", "stack": "rust"}
+    del rust["complexity"]
+    globs = RecipeBook().get("rust").source_globs
+    rust["source_globs"] = [f"vm/{glob}" for glob in globs]
+    data["components"].append(rust)
+    project.write_principles(data)
+
+
+def section(brief: str, heading: str) -> list[str]:
+    return brief.split(f"## {heading}\n\n")[1].split("\n\n")[0].splitlines()
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
     p = Project(tmp_path)
@@ -119,10 +193,25 @@ def project(tmp_path: Path) -> Project:
     data = build_principles(defaults, load_answers(FIXTURE), "0.1.0")
     for comp in data["components"]:
         comp["commands"] = dict.fromkeys(comp["commands"], STUB)
+        if "complexity" in comp:
+            comp["complexity"]["command"] = STUB
     for check in data.get("repo_checks", []):  # nor the real repository checks
         check["stop"] = False
     p.write_principles(data)
     return p
+
+
+def put_first_on_path(monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
+    monkeypatch.setenv("PATH", folder + os.pathsep + os.environ["PATH"])
+
+
+@pytest.fixture(autouse=True)
+def no_clones(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `jscpd` that finds none, whether or not the machine has the real one."""
+    folder = fake_jscpd(tmp_path_factory.mktemp("jscpd"), "no-clone.json")
+    put_first_on_path(monkeypatch, folder)
 
 
 @pytest.fixture(autouse=True)

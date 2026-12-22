@@ -1,6 +1,8 @@
 import hashlib
 import json
+import subprocess
 import tomllib
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -33,7 +35,12 @@ from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
-from alpha.records import PROJECT_JSON, read_installed
+from alpha.records import (
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    RESTORE_PRINCIPLES,
+    read_installed,
+)
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -158,6 +165,27 @@ def test_invalid_answers_name_the_area_to_revisit(tmp_path: Path, git_env: None)
     assert str(err.value).startswith("Revisit the architecture area:")
 
 
+def test_R31_a_cycle_in_an_installed_project_names_the_area(
+    tmp_path: Path, git_env: None
+):
+    generated_repo(tmp_path, SCENARIO)
+    data = answers(tmp_path)
+    clone_component(data, "api", "core", "core")
+    for entry in data["architecture"]["components"]:
+        entry["calls"] = {"api": ["core"], "core": ["api"], "web": ["api"]}[
+            entry["name"]
+        ]
+    save(tmp_path, data)
+    with pytest.raises(GenerateError) as err:
+        plan(tmp_path)
+    assert str(err.value) == (
+        "Revisit the architecture area: architecture.components: api → core → api "
+        "is a cycle. Remove one of these calls, move what both need into a "
+        'component of its own, or set "workspace": false in the components area '
+        "when these calls go over HTTP or a queue"
+    )
+
+
 def test_answers_that_still_hold_decisions_are_refused(tmp_path: Path, git_env: None):
     generated_repo(tmp_path, SCENARIO)
     data = answers(tmp_path)
@@ -185,6 +213,224 @@ def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     text = claude_md.read_text()
     assert text.endswith("Team rule: ask before deploys.\n")
     assert "scopes: api, web, deps," in text
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_R1_an_update_commits_the_licence_the_answers_name(
+    tmp_path: Path, git_env: None, tracked: bool
+):
+    """A clone without that file couldn't read its answers."""
+    target = generated_repo(tmp_path, SCENARIO)
+    theirs = target / "legal" / "EULA.txt"
+    theirs.parent.mkdir()
+    theirs.write_text("A draft.\n")
+    if tracked:
+        commit(target, "docs: Draft a licence")
+    theirs.write_text("Ours.\n")
+    data = answers(target)
+    data["identity"]["license_file"] = "legal/EULA.txt"
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our licence.")
+    assert git(target, "status", "--porcelain") == ""
+    assert git(target, "show", "HEAD:legal/EULA.txt") == "Ours."
+    assert git(target, "show", "HEAD:LICENSE") == "Ours."
+    assert "- docs: LICENSE, legal/EULA.txt" in git(target, "log", "-1", "--format=%b")
+
+
+def test_R1_a_licence_named_like_a_pattern_commits_no_other_file(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    for name in ("E*.txt", "Eother.txt"):
+        (target / name).write_text("Ours.\n")
+    data = answers(target)
+    data["identity"]["license_file"] = "E*.txt"
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our licence.")
+    assert git(target, "status", "--porcelain") == "?? Eother.txt"
+
+
+def test_R1_an_update_leaves_an_edited_licence_no_answer_names(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    licence = target / "LICENSE"
+    licence.write_text(licence.read_text() + "A clause we still discuss.\n")
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our risks.")
+    assert git(target, "status", "--porcelain") == "M LICENSE"
+
+
+def link_requirements(target: Path, doc: str) -> None:
+    data = answers(target)
+    data["documentation"]["existing"] = {"requirements": doc}
+    save(target, data)
+
+
+def test_R6_an_update_waits_for_the_linked_docs_commit(tmp_path: Path, git_env: None):
+    """A clone without the doc couldn't read its answers. An edit to a
+    committed doc stays the user's and stops nothing."""
+    target = generated_repo(tmp_path, SCENARIO)
+    old, new = target / "docs/reqs.md", target / "docs/our needs.md"
+    old.write_text("# Ours\n")
+    link_requirements(target, "docs/reqs.md")
+    with pytest.raises(GenerateError, match=r"docs/reqs\.md, which the last commit"):
+        plan(target)
+    commit(target, "docs: Write our requirements")
+
+    git(target, "mv", str(old), str(new))
+    link_requirements(target, "docs/our needs.md")
+    with pytest.raises(GenerateError) as refused:
+        plan(target)
+    shown = "git add 'docs/our needs.md' && git commit -m 'docs: Add the linked doc'"
+    assert shown in str(refused.value)
+    assert subprocess.run(shown, shell=True, cwd=target).returncode == 0
+    new.write_text("# Ours, half edited\n")
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our doc moved.")
+    assert git(target, "status", "--porcelain") == 'M "docs/our needs.md"'
+
+
+SPEC = "docs/alpha/specification.md"
+
+
+def set_requirement(target: Path, item: int, **fields: str | None) -> None:
+    data = answers(target)
+    saved = data["requirements"]["items"][item]
+    for key, value in fields.items():
+        if value is None:
+            del saved[key]
+        else:
+            saved[key] = value
+    save(target, data)
+
+
+def alpha(*args: str) -> str:
+    done = run_cli(*args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+def fill_in_the_first_test(target: Path) -> None:
+    """What the feature playbook does once the test is written, up to its
+    commit."""
+    set_requirement(target, 0, test="api/tests/test_embed.py")
+    test = target / "api/tests/test_embed.py"
+    test.parent.mkdir(parents=True, exist_ok=True)
+    test.write_text("def test_R1_embeds() -> None:\n    assert True\n")
+    alpha("update", str(target))
+
+
+def commit_the_fill(target: Path) -> None:
+    commit(target, "feat(api): Embed the payload")
+    head = git(target, "rev-parse", "HEAD")
+    said = alpha("commit", str(target), "--body", "R1 has its test.")
+    assert "Recorded this render" in said
+    assert git(target, "rev-parse", "HEAD") == head
+    assert git(target, "status", "--porcelain") == ""
+
+
+def update_and_commit(target: Path) -> str:
+    """The specification after an update that needs no merge by hand."""
+    assert "merge by hand" not in alpha("update", str(target))
+    alpha("commit", str(target), "--body", "The requirements changed.")
+    return (target / SPEC).read_text()
+
+
+def test_R8_a_filled_in_test_leaves_later_updates_a_clean_base(
+    tmp_path: Path, git_env: None
+):
+    """alpha writes the cell in the test's own commit and records the render,
+    so neither a change to the next row nor taking the test back conflicts."""
+    target = generated_repo(tmp_path, SCENARIO)
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+    fill_in_the_first_test(target)
+    assert "| `api/tests/test_embed.py` |" in (target / SPEC).read_text()
+    commit_the_fill(target)
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+
+    set_requirement(target, 1, text="A user can check an image.")
+    spec = update_and_commit(target)
+    assert "A user can check an image." in spec
+    assert "| `api/tests/test_embed.py` |" in spec
+
+    set_requirement(target, 0, test=None)
+    spec = update_and_commit(target)
+    assert "test_embed.py" not in spec and spec.count("| planned |") == 2
+
+
+def test_R8_a_test_filled_in_beside_a_users_edit_is_merged_once(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    spec = target / SPEC
+    theirs = "embed a signed payload (see our wiki)"
+    spec.write_text(spec.read_text().replace("embed a signed trust payload", theirs, 1))
+    commit(target, "docs: Point at the wiki")
+    fill_in_the_first_test(target)
+    assert (target / PROPOSALS / SPEC).is_file()
+    row = next(r for r in spec.read_text().splitlines() if r.startswith("| R1 "))
+    merged = row.replace("| planned |", "| `api/tests/test_embed.py` |")
+    spec.write_text(spec.read_text().replace(row, merged))
+    commit_the_fill(target)
+    assert not (target / PROPOSALS).exists()
+
+    assert "nothing to change" in alpha("update", str(target), "--dry-run")
+    assert merged in spec.read_text() and theirs in merged
+
+
+def test_R8_a_test_saved_while_an_update_waits_is_filled_in_by_it(
+    tmp_path: Path, git_env: None
+):
+    """With other changes waiting, the playbook commits the answers with the
+    test and leaves the table to the update that brings them all."""
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    commit(target, "chore: Save our risks")
+    assert "nothing to change" not in alpha("update", str(target), "--dry-run")
+    set_requirement(target, 0, test="api/tests/test_embed.py")
+    commit(target, "feat(api): Embed the payload")
+    assert "| `api/tests/test_embed.py` |" in update_and_commit(target)
+
+
+def test_R36_an_update_says_how_to_name_older_requirements(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    del data["requirements"]["items"][0]["name"]
+    save(target, data)
+    with pytest.raises(GenerateError) as refused:
+        plan(target)
+    message = str(refused.value)
+    assert message.startswith("Revisit the requirements area: ")
+    assert "/alpha:update requirements" in message
+
+
+@pytest.mark.parametrize("named", ["licence", "doc"])
+def test_R1_an_update_refuses_an_ignored_file_the_answers_name(
+    tmp_path: Path, git_env: None, named: str
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    ignore = target / ".gitignore"
+    ignore.write_text(ignore.read_text() + "ours.*\n")
+    commit(target, "chore: Ignore our files")
+    (target / "ours.md").write_text("Ours.\n")
+    if named == "doc":
+        link_requirements(target, "ours.md")
+    else:
+        data = answers(target)
+        data["identity"]["license_file"] = "ours.md"
+        save(target, data)
+    with pytest.raises(GenerateError, match=r"git ignores ours\.md.*Narrow the rule"):
+        plan(target)
 
 
 def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):
@@ -454,6 +700,7 @@ def test_update_refuses_while_an_update_awaits_commit(tmp_path: Path, git_env: N
     ) as e:
         plan(target)
     assert f"run alpha commit {target} (an update needs --body '<why>')" in str(e.value)
+    assert f"Merge or delete any proposals in {PROPOSALS}/" in str(e.value)
     assert (target / UPDATE_STATE).is_file()
     assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
 
@@ -707,11 +954,11 @@ def test_R11_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
-def test_R11_a_new_component_lands_while_the_principles_conflict(
+def test_R11_a_new_component_lands_with_its_principles_declined(
     tmp_path: Path, git_env: None
 ):
-    """With docs/alpha/principles.toml left unmerged, the principles on disk
-    don't list the new component; its files still go in the one commit."""
+    """With alpha's change to docs/alpha/principles.toml declined, the principles
+    on disk don't list the new component; its files still go in the one commit."""
     target = generated_repo(tmp_path, SCENARIO)
     principles = target / "docs/alpha/principles.toml"
     lines = principles.read_text().splitlines(keepends=True)
@@ -730,15 +977,13 @@ def test_R11_a_new_component_lands_while_the_principles_conflict(
     p = plan(target)
     assert kinds(p)["docs/alpha/principles.toml"] == "conflict"
     apply.write(target, p)
+    (target / PROPOSALS / "docs/alpha/principles.toml").unlink()
     hashes, notes = commit_the_update(target)
     assert len(hashes) == 1
     changed = git(target, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert "vm/pyproject.toml" in changed
     assert "- vm" in group_labels(message_of(target)[1])
-    assert notes == [
-        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
-        ".claude/alpha/state/update/docs/alpha/principles.toml)."
-    ]
+    assert notes == []
     assert git(target, "status", "--porcelain") == ""
 
 
@@ -807,24 +1052,6 @@ def test_commit_update_without_an_update_is_explained(tmp_path: Path, git_env: N
         commit_the_update(target)
 
 
-def test_commit_update_notes_unmerged_conflicts(tmp_path: Path, git_env: None):
-    target = generated_repo(tmp_path, SCENARIO)
-    principles = target / "docs/alpha/principles.toml"
-    principles.write_text(
-        principles.read_text().replace("risk_paths = [", 'risk_paths = ["ops/**", ', 1)
-    )
-    commit(target, "docs: Review smaller batches")
-    data = answers(target)
-    data["agent_workflow"]["extra_risk_paths"].append("infra/**")
-    save(target, data)
-    apply.write(target, plan(target))
-    _, notes = commit_the_update(target)
-    assert notes == [
-        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
-        ".claude/alpha/state/update/docs/alpha/principles.toml)."
-    ]
-
-
 def conflicting_update(target: Path) -> Path:
     principles = target / "docs/alpha/principles.toml"
     principles.write_text(
@@ -838,14 +1065,86 @@ def conflicting_update(target: Path) -> Path:
     return principles
 
 
-def test_commit_update_keeps_proposals_of_unmerged_conflicts(
-    tmp_path: Path, git_env: None
+def merge_the_proposal(principles: Path, proposal: Path) -> None:
+    assert "infra/**" in proposal.read_text()
+    text = principles.read_text()
+    principles.write_text(text.replace('"ops/**", ', '"ops/**", "infra/**", ', 1))
+
+
+def decline_the_proposal(principles: Path, proposal: Path) -> None:
+    proposal.unlink()
+
+
+@pytest.mark.parametrize("resolve", [merge_the_proposal, decline_the_proposal])
+def test_R11_an_unmerged_proposal_refuses_the_commit(
+    tmp_path: Path, git_env: None, resolve: Callable[[Path, Path], None]
 ):
     target = generated_repo(tmp_path, SCENARIO)
-    conflicting_update(target)
-    commit_the_update(target)
-    assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
-    assert not (target / UPDATE_STATE).exists()
+    principles = conflicting_update(target)
+    rel = "docs/alpha/principles.toml"
+    proposal = target / PROPOSALS / rel
+
+    def git_state() -> list[str]:
+        return [
+            git(target, "for-each-ref"),
+            git(target, "ls-files", "--stage"),
+            git(target, "status", "--porcelain"),
+        ]
+
+    before = git_state()
+    waiting = (target / UPDATE_STATE).read_bytes()
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert done.stderr.strip() == (
+        "Nothing was committed: alpha's change isn't merged into these files yet:\n"
+        f"  {rel} (proposal: {PROPOSALS}/{rel})\n"
+        "Edit each file to take in alpha's change. To decline the change for good "
+        "(alpha won't offer it again), keep your version of the file and delete its "
+        f'proposal. Then rerun "alpha commit {target}".'
+    )
+    assert git_state() == before
+    assert (target / UPDATE_STATE).read_bytes() == waiting
+    assert proposal.is_file()
+
+    resolve(principles, proposal)
+    kept = principles.read_text()
+    hashes, notes = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")]
+    assert notes == []
+    assert principles.read_text() == kept
+    assert (rel in message_of(target)[1]) == ("infra/**" in kept)
+    assert not (target / PROPOSALS).exists()
+    assert plan(target).changes == ()
+
+
+@pytest.mark.parametrize("left", ["<<<<<<< yours", "||||||| before", ">>>>>>> alpha\r"])
+def test_R11_a_conflict_marker_left_in_a_file_refuses_the_commit(
+    tmp_path: Path, git_env: None, left: str
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    claude = target / "CLAUDE.md"
+    purpose = data["identity"]["value_proposition"]
+    claude.write_text(claude.read_text().replace(purpose, "Our own words."))
+    commit(target, "docs: Reword the purpose")
+    data["identity"]["value_proposition"] = "Alpha's new words."
+    save(target, data)
+    apply.write(target, plan(target))
+    proposal = target / PROPOSALS / "CLAUDE.md"
+    assert left.strip() in proposal.read_text().splitlines()
+    proposal.unlink()  # as `mv` over the file would
+    merged = claude.read_text().replace("Our own words.", "Our and alpha's words.")
+    claude.write_bytes(f"{merged}{left}\n".encode())
+    head = git(target, "rev-parse", "HEAD")
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert f"  CLAUDE.md (conflict markers left: {left.strip()})\n" in done.stderr
+    assert "indent one your text shows as an example" in done.stderr
+    assert git(target, "rev-parse", "HEAD") == head
+
+    claude.write_text(f"{merged}\n    {left.strip()}\n\nA heading\n=======\n")
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1 and notes == []
 
 
 def test_update_state_labels_conflict_digests(tmp_path: Path, git_env: None):
@@ -871,15 +1170,20 @@ def test_commit_update_deletes_proposals_of_merged_conflicts(
     assert not (target / PROPOSALS).exists()
 
 
-def test_later_update_leaves_an_earlier_kept_proposal(tmp_path: Path, git_env: None):
+def test_R11_an_earlier_updates_proposal_doesnt_stop_the_commit(
+    tmp_path: Path, git_env: None
+):
     target = generated_repo(tmp_path, SCENARIO)
-    conflicting_update(target)
-    commit_the_update(target)
-    kept = (target / PROPOSALS / "docs/alpha/principles.toml").read_bytes()
+    left = target / PROPOSALS / "docs/alpha/principles.toml"
+    left.parent.mkdir(parents=True)
+    left.write_text("as an earlier kit's update left it\n")
     data = answers(target)
+    add_a_risk_path(data)
     save(target, data)
     apply.write(target, plan(target))
-    assert (target / PROPOSALS / "docs/alpha/principles.toml").read_bytes() == kept
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1 and notes == []
+    assert left.read_text() == "as an earlier kit's update left it\n"
 
 
 def test_commit_update_errors_name_commit_update(
@@ -1388,8 +1692,8 @@ def test_R12_an_unreadable_principles_file_is_named_not_fatal(
     [note] = notes_about(lines, "can't name the principles")
     assert note.startswith("docs/alpha/principles.toml isn't valid TOML (")
     assert note.endswith(
-        "), so alpha can't name the principles vm may need: fix it, then run "
-        "alpha update --dry-run again."
+        f"), so alpha can't name the principles vm may need. {RESTORE_PRINCIPLES} "
+        "Then run alpha update --dry-run again."
     )
 
 
@@ -1505,3 +1809,24 @@ def test_R9_the_base_survives_a_rebase(
     assert git(target, "rev-parse", "HEAD~1") != before  # alpha's commit, rewritten
     base = find_base(target)
     assert base is not None and "CLAUDE.md" in base.texts
+
+
+def test_R32_the_install_record_lists_the_components_generated_files(
+    tmp_path: Path, git_env: None
+):
+    """Paths only, so the duplication check can tell alpha's copies of one file
+    from the user's. A project from before the list gets it with its next
+    update, the one that brings the check that reads it."""
+    target = generated_repo(tmp_path, SCENARIO)
+    path = target / INSTALLED_JSON
+    record = json.loads(path.read_text())
+    generated = record.pop("generated")
+    assert {"api/tests/test_setup.py", "web/.dependency-cruiser.cjs"} <= set(generated)
+    assert all((target / file).is_file() for file in generated)
+    assert not {"README.md", "mise.toml"} & set(generated)
+    path.write_text(json.dumps(record))
+    check = target / ".claude/alpha/checks/diff_checks.py"
+    check.write_text("# as an older kit wrote it\n")
+    commit(target, "chore: As an older kit left it")
+    apply.write(target, plan(target))
+    assert json.loads(path.read_text())["generated"] == generated

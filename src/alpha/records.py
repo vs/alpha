@@ -15,6 +15,12 @@ from alpha.validate import AnswersError, string, strings
 PROJECT_JSON = ".claude/alpha/project.json"
 INSTALLED_JSON = ".claude/alpha/installed.json"
 ADOPTION_JSON = ".claude/alpha/adoption.json"
+# As the hooks' `_common.RESTORE_PRINCIPLES` says it.
+RESTORE_PRINCIPLES = (
+    "Fix it with an edit, or restore it with git checkout HEAD -- "
+    "docs/alpha/principles.toml, which drops uncommitted edits to it and, in a "
+    "merge, the other branch's side."
+)
 _READ_AS = {
     PROJECT_JSON: "the interview answers",
     INSTALLED_JSON: "alpha's install record",
@@ -26,12 +32,15 @@ _READ_AS = {
 class Installed:
     """What alpha records of its install: the kit that last wrote the files,
     the day it was installed (the licence's year), every component it has
-    set up, and the rendered paths the folder held before alpha's first sync."""
+    set up, the rendered paths the folder held before alpha's first sync, and
+    the other files it wrote in the components (the duplication check reads
+    them; empty in the record of an alpha older than the list)."""
 
     kit_version: str
     on: date
     components: tuple[str, ...]
     preexisting: tuple[str, ...]
+    generated: tuple[str, ...]
 
 
 def read_record(target: Path, rel: str) -> dict[str, Any] | None:
@@ -78,6 +87,7 @@ def read_installed(target: Path) -> Installed | None:
             date.fromisoformat(string(data, "on", "")),
             strings(data, "components", ""),
             strings(data, "preexisting", ""),
+            strings(data, "generated", "") if "generated" in data else (),
         )
     except (AnswersError, ValueError) as e:  # ValueError: `on` isn't a date
         raise _unreadable(target, INSTALLED_JSON, e) from None
@@ -101,6 +111,7 @@ def write_installed(target: Path, record: Installed) -> None:
             "on": record.on.isoformat(),
             "components": list(record.components),
             "preexisting": list(record.preexisting),
+            "generated": list(record.generated),
         },
     )
 

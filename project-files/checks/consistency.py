@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -35,9 +36,7 @@ ALPHA = ".claude/"
 MANIFEST = "Cargo.toml"
 CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
 LINT_LIST_TIMEOUT = 30
-GIT_FIX = (
-    "Run the consistency check from the root of a git repository, with git installed."
-)
+GIT_FIX = "Run the check from the root of a git repository, with git installed."
 LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
 ON = ("warn", "deny", "forbid")
 # Clippy lints that find nothing until clippy.toml lists what they forbid.
@@ -56,26 +55,55 @@ EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
 CELL_BORDER = re.compile(r"(?<!\\)\|")
 GLOSSARY = ["Term", "Meaning", "Avoid"]
 CHANGELOG = "CHANGELOG.md"
-ID_NAME = r"\(([a-z0-9]+(?:-[a-z0-9]+){1,2})\)"
+ID_NAME = rf"\(({_common.ITEM_NAME})\)"
 REQUIREMENT = re.compile(rf"R(\d+) {ID_NAME}")
 CITED_ID = re.compile(rf"\bR\d+(?:\.\d+)?\b(?: {ID_NAME})?")
 TEST_OF = re.compile(r"test_R(\d+)_")
-NOT_TESTED_YET = ("planned: stage", "Checked by: review")
+RUST_TEST_OF = re.compile(r"test_[rR](\d+)_")
+TITLE_OF = re.compile(r"R(\d+) ")
+# In code whose strings are masked: a test attribute, or the function it is on.
+RUST_TEST = re.compile(r"#\[\s*[\w:]*(?:test|quickcheck)|\bfn\s+(\$?\w+)")
+# A TypeScript test call, and what follows its name up to a call or a table:
+# `.only(`, `.each<Row>(`, `.each` and a template.
+TS_TEST = re.compile(r"(?<![\w$.])(?:[xf]?(?:it|describe)|x?test|suite)(?![\w$])")
+TS_CALL = re.compile(
+    r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
+)
+TS_TITLE = re.compile(r"\s*\"")
+NOT_TESTED_YET = re.compile(r"`?planned`?|.*(?:planned: stage|Checked by: review).*")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
-PROSE_WORD = re.compile(r"[a-z0-9]+")
+PROSE_WORD = re.compile(r"[^\W_]+")
 NAME_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 UPPER_ASSIGNED = re.compile(r"[A-Z][A-Z0-9_]*(?=\s*(?::[^=\n]*)?=(?!=))")
-# Per suffix, its comments and string literals, a comment being a match that
-# starts with `/` or `#`, and the statements that define a name.
+COMMENTS = ("//", "/*", "#")
+
+
+def _template(depth: int) -> str:
+    """A TypeScript template literal whose `${...}` holds braces and templates
+    nested up to `depth` deep."""
+    inside, template = r"(?!)", r"`(?:\\.|[^`\\])*`"
+    for _ in range(depth):
+        inside = rf"(?:[^`{{}}]|\{{{inside}*\}}|{template})"
+        template = rf"`(?:\\.|\$\{{{inside}*\}}|\$(?!\{{)|[^`\\$])*`"
+    return template
+
+
+# Per suffix, its comments, string literals and TypeScript's regex literals, a
+# comment being a match that starts with one of COMMENTS, and the statements
+# that define a name. A template nested too deep ends at its next backtick, and
+# a character class in a regex literal is read up to 200 characters.
 TS_LEXER = re.compile(
-    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`",
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
+    rf"|{_template(4)}|{_template(0)}"
+    r"|(?<=[\s(,=:\[!&|?{;])/(?![*/\s>])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\\[\n])+/",
     re.S,
 )
 TS_DEFINES = re.compile(
     r"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\b"
     r"|\bexport\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)\s*from\b"
-    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
+    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+(?!enum\b)"
+    r"([A-Za-z_$][\w$]*)"
 )
 LEXERS = {
     ".ts": (TS_LEXER, TS_DEFINES),
@@ -84,7 +112,8 @@ LEXERS = {
     ".cts": (TS_LEXER, TS_DEFINES),
     ".rs": (
         re.compile(
-            r"//[^\n]*|/\*.*?\*/|(?<!\w)b?r(#*)\".*?\"\1|b?\"(?:\\.|[^\"\\])*\""
+            r"//[^\n]*|/\*(?:[^*/]|\*(?!/)|/(?!\*)|/\*(?:[^*]|\*(?!/))*\*/)*\*/"
+            r"|/\*.*?(?:\*/|\Z)|(?<!\w)b?r(#*)\".*?(?:\"\1|\Z)|b?\"(?:\\.|[^\"\\])*\""
             r"|b?'(?:\\.|[^'\\\n])'",
             re.S,
         ),
@@ -102,6 +131,7 @@ LEXERS = {
     ),
 }
 READABLE = (*MARKDOWN, ".py", *LEXERS)
+TEST_LANGUAGES = (".py", *(suffix for suffix, (_, code) in LEXERS.items() if code))
 
 
 class Finding(NamedTuple):
@@ -257,6 +287,7 @@ def git(
             input=stdin,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=_common.GIT_TIMEOUT,
             check=False,
         )
@@ -384,6 +415,7 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
             cwd=project.root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=LINT_LIST_TIMEOUT,
             check=False,
         )
@@ -673,7 +705,10 @@ def table_rows(project: Project) -> Iterator[tuple[str, int, list[str], list[str
             if not line.startswith("|"):
                 header = []
                 continue
-            cells = [c.strip() for c in CELL_BORDER.split(line.strip().strip("|"))]
+            cells = [
+                c.strip().replace("\\|", "|")
+                for c in CELL_BORDER.split(line.strip().strip("|"))
+            ]
             if not header:
                 header = cells
             elif line.strip("|-: "):
@@ -756,10 +791,22 @@ def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     lexer, _ = LEXERS.get(suffix, (None, None))
     for m in lexer.finditer(text) if lexer else ():
-        if m[0][0] in "/#":
+        if m[0].startswith(COMMENTS):
             first = text.count("\n", 0, m.start()) + 1
             found += [(first + k, part) for k, part in enumerate(m[0].split("\n"))]
     return found
+
+
+def _masked(lexer: re.Pattern[str], text: str) -> str:
+    """The text at its length, its comments as spaces and the inside of its
+    literals as NULs between double quotes."""
+
+    def mask(m: re.Match[str]) -> str:
+        if m[0].startswith(COMMENTS):
+            return " " * len(m[0])
+        return f'"{chr(0) * (len(m[0]) - 2)}"'
+
+    return lexer.sub(mask, text)
 
 
 def defined_names(path: str, text: str) -> list[tuple[int, str]]:
@@ -767,7 +814,7 @@ def defined_names(path: str, text: str) -> list[tuple[int, str]]:
     module-level `UPPER_CASE` assignments; TypeScript's `function`, `class`,
     `interface`, `type`, `enum`, `const`, `let` and `var`; Rust's `fn`,
     `struct`, `enum`, `trait`, `type`, `mod`, `const` and `static`. Comments
-    and string literals are blanked first; TypeScript's `import … from` and
+    and literals are masked first; TypeScript's `import … from` and
     `export … from` name other code's names and are skipped."""
     suffix = Path(path).suffix
     if suffix == ".py":
@@ -775,12 +822,61 @@ def defined_names(path: str, text: str) -> list[tuple[int, str]]:
     lexer, defines = LEXERS.get(suffix, (None, None))
     if lexer is None or defines is None:
         return []
-    code = lexer.sub(lambda m: "\n" * m[0].count("\n") or " ", text)
     return [
-        (code.count("\n", 0, m.start()) + 1, m[1])
-        for m in defines.finditer(code)
+        (text.count("\n", 0, m.start()) + 1, m[1])
+        for m in defines.finditer(_masked(lexer, text))
         if m[1]
     ]
+
+
+def _rust_tests(code: str) -> Iterator[int]:
+    """Where the name of each function with a test attribute starts."""
+    is_test = False
+    for m in RUST_TEST.finditer(code):
+        if m[1] and is_test:
+            yield m.start(1)
+        is_test = not m[1]
+
+
+def _ts_titles(code: str) -> Iterator[int]:
+    """Where the title of each test call starts, after the calls and tables
+    before it (`.each([...])`, `.skipIf(...)`)."""
+    closes: dict[int, int] = {}
+    opened: list[int] = []
+    for m in re.finditer(r"[()]", code):
+        if m[0] == "(":
+            opened.append(m.end())
+        elif opened:
+            closes[opened.pop()] = m.end()
+    for name in TS_TEST.finditer(code):
+        at: int | None = name.end()
+        while at is not None and (call := TS_CALL.match(code, at)):
+            title = TS_TITLE.match(code, call.end())
+            if call[1] == '"':
+                at = code.find('"', call.end()) + 1 or None
+            elif title:
+                yield title.end()
+                break
+            else:
+                at = closes.get(call.end())
+
+
+def named_tests(path: str, text: str) -> list[tuple[int, int]]:
+    """The requirement numbers a file's tests are named for, by line: Python's
+    `def test_R<n>_…`, Rust's `fn test_r<n>_…` with a test attribute, and a
+    TypeScript `it`, `test` or `describe` title that starts with `R<n>` and a
+    space."""
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        named = ((n, TEST_OF.match(name)) for n, name in defined_names(path, text))
+        return [(n, int(m[1])) for n, m in named if m]
+    if suffix not in TEST_LANGUAGES:
+        return []
+    code = _masked(LEXERS[suffix][0], text)
+    rust = suffix == ".rs"
+    starts = _rust_tests(code) if rust else _ts_titles(code)
+    names = ((RUST_TEST_OF if rust else TITLE_OF).match(text, at) for at in starts)
+    return [(text.count("\n", 0, m.start()) + 1, int(m[1])) for m in names if m]
 
 
 def _forms(word: str) -> Phrase:
@@ -867,7 +963,7 @@ def vocabulary(project: Project) -> list[Finding]:
         for n, line in prose_lines(rel, text) if text else ():
             row = rows.get((rel, n))
             if row:
-                cells = line.split("|")
+                cells = CELL_BORDER.split(line)
                 line = "|".join(cells[:3] + cells[4:])
             own = phrases[row] if row else ()
             read(rel, n, PROSE_WORD.findall(line.lower()), own=own)
@@ -908,37 +1004,87 @@ def vocabulary(project: Project) -> list[Finding]:
     return findings
 
 
+def _names(path: str, files: Iterable[str]) -> bool:
+    """Whether the path is one of the files', which may leave out its first
+    folders, as below a `tests/` its doc names."""
+    return any(f"/{file}".endswith(f"/{path}") for file in files)
+
+
+def _untested(
+    project: Project, found: dict[int, Requirement], tested: dict[int, set[str]]
+) -> list[Finding]:
+    """`untested-requirement` at each row no test is named for, unless its Test
+    cell says so. Where the cell names test files, each must hold one; a tracked
+    file `named_tests` reads no tests in is taken at its word. Code with a space
+    is a command unless a tracked file has that path."""
+    unread = [p for p in project.tracked if not p.endswith(TEST_LANGUAGES)]
+    findings: list[Finding] = []
+    for r in found.values():
+        if NOT_TESTED_YET.fullmatch(r.test_cell):
+            continue
+        spans = (m[2].partition("::")[0] for m in CODE_SPAN.finditer(r.test_cell))
+        named = [
+            path
+            for path in spans
+            if Path(path).suffix and (" " not in path or _names(path, project.tracked))
+        ]
+        missing = [
+            path
+            for path in named
+            if not _names(path, itertools.chain(tested[r.number], unread))
+        ]
+        if not missing and (named or tested[r.number]):
+            continue
+        files = ", ".join(f"`{path}`" for path in missing)
+        which = f" in {files}, which its Test cell names" if missing else ""
+        findings.append(
+            Finding(
+                r.file,
+                r.line,
+                "untested-requirement",
+                f"R{r.number} ({r.name}) has no test{which}: name one for it "
+                f"(`test_R{r.number}_<words>` in Python, `test_r{r.number}_<words>` "
+                f"in Rust, a TypeScript title that starts with `R{r.number} `), or "
+                "correct its Test cell: the test files' paths, `planned` until there "
+                "is a test, or `Checked by: review`. The cells of "
+                "docs/alpha/specification.md come from alpha's answers: change the "
+                "requirement's `test` with `/alpha:update requirements`, and the row "
+                "by hand where that leaves it as it was.",
+            )
+        )
+    return findings
+
+
 def requirement_ids(project: Project) -> list[Finding]:
     """Without named requirements, nothing. With them, `dead-id` for each
-    requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or the
-    `R<n>` of a defined name `test_R<n>_…`) that names no requirement, or
-    whose `(<name>)` after it isn't that requirement's name, and
-    `untested-requirement` at each row no test file defines a `test_R<n>_…`
-    for and whose Test cell holds neither `planned: stage` nor `Checked by:
-    review`."""
+    requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or one a
+    test is named for) that names no requirement, or whose `(<name>)` after it
+    isn't that requirement's name, and `_untested`'s findings. A test counts in
+    a test file or, in Rust, also in the `mod tests` of a source file."""
     found = requirements(project)
     if not found:
         return []
     where = ", ".join(sorted({r.file for r in found.values()}))
     components = project.principles.get("components", [])
-    tested: set[int] = set()
+    tested: dict[int, set[str]] = {number: set() for number in found}
     findings: list[Finding] = []
     for rel in project.tracked:
         if not project.scanned(rel) or is_record(rel) or not rel.endswith(READABLE):
             continue
         text = project.text(rel) or ""
-        in_tests = any(_common.is_test(rel, c) for c in components)
+        in_tests = any(_common.is_test(rel, c) for c in components) or (
+            rel.endswith(".rs") and project.is_code(rel)
+        )
         cited = [
             (n, m[0], m[1])
             for n, line in prose_lines(rel, text)
             for m in CITED_ID.finditer(line)
         ]
-        for n, name in defined_names(rel, text):
-            test = TEST_OF.match(name)
-            if test:
-                cited.append((n, f"R{test[1]}", None))
-                if in_tests:
-                    tested.add(int(test[1]))
+        named = named_tests(rel, text)
+        cited += [(n, f"R{number}", None) for n, number in named]
+        if in_tests:
+            for _, number in named:
+                tested.setdefault(number, set()).add(rel)
         for n, cited_id, name in dict.fromkeys(cited):
             number = cited_id.partition(" ")[0][1:]
             meant = found.get(int(number)) if number.isdigit() else None
@@ -950,8 +1096,9 @@ def requirement_ids(project: Project) -> list[Finding]:
             elif meant is None:
                 problem = (
                     f"`{cited_id}` is cited here, but no requirement in {where} "
-                    "has that number: cite one that exists, or add its row; if "
-                    "it isn't a requirement id, write it as code in Markdown, or "
+                    "has that number: cite one that exists, or add its row; for a "
+                    "requirement you dropped, delete the citation or rename the test; "
+                    "if it isn't a requirement id, write it as code in Markdown, or "
                     "excuse it with an Exceptions row for `consistency/dead-id`"
                 )
             elif name and name != meant.name:
@@ -964,19 +1111,7 @@ def requirement_ids(project: Project) -> list[Finding]:
             else:
                 continue
             findings.append(Finding(rel, n, "dead-id", problem + "."))
-    return findings + [
-        Finding(
-            r.file,
-            r.line,
-            "untested-requirement",
-            f"R{r.number} ({r.name}) has no test: name one `test_R{r.number}_"
-            "<words>` in a test file, or mark its Test cell `planned: stage <n>` "
-            "or `Checked by: review`.",
-        )
-        for r in found.values()
-        if r.number not in tested
-        and not any(mark in r.test_cell for mark in NOT_TESTED_YET)
-    ]
+    return findings + _untested(project, found, tested)
 
 
 def scan(root: Path) -> tuple[list[Finding], list[str]]:

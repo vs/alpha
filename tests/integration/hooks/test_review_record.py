@@ -11,6 +11,7 @@ import review
 from .conftest import Project
 
 FINDING = {
+    "name": "rule2-unquoted",
     "principle": "fail-helpfully",
     "file": "api/src/x.py",
     "line": 3,
@@ -89,6 +90,95 @@ def test_R26_a_review_is_a_note_on_its_tree(project: Project) -> None:
     ]
     shown = project.git("notes", "--ref=alpha-review", "show", tree).stdout
     assert json.loads(shown) == recorded
+
+
+def test_R36_a_finding_needs_a_name(project: Project) -> None:
+    tree = setup(project)
+    unnamed = {k: v for k, v in FINDING.items() if k != "name"}
+    named = {**FINDING, "problem": "Rule 2 says where a bare word ends."}
+    for bad in (
+        unnamed,
+        *({**named, "name": n} for n in ("Bad Name", "unquoted", "a-b-c-d", "", 2)),
+    ):
+        out = json.loads(record(project, report(tree, [named, bad])).stdout)
+        assert out["decision"] == "block"
+        assert "findings[1]" in out["reason"]
+        assert "two or three kebab-case words" in out["reason"]
+        assert note(project, tree) is None
+    assert record(project, report(tree, [named])).stdout == ""
+    label = f"{finding_id(named)} (rule2-unquoted)"
+    blocked = review.gate(project.root, project.principles())
+    assert blocked is not None and f"open review findings ({label})" in blocked
+
+
+def test_R36_a_renamed_finding_keeps_its_id(project: Project) -> None:
+    """The id is the problem's, so two names never make two findings of it, and
+    the reviewer may copy a finding's id from the brief with its name."""
+    tree = setup(project)
+    other = {**FINDING, "name": "bare-word-end"}
+    assert record(project, report(tree, [other])).stdout == ""
+    label = f"{finding_id(FINDING)} (bare-word-end)"
+    project.write("api/src/x.py", "x = 2\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Change x")
+    text = review.brief(project.root)
+    assert f"- {label} fail-helpfully api/src/x.py:3: " in text
+    fix_tree = text.splitlines()[0].removeprefix("Tree: ")
+    checked = [{"id": label, "status": "fixed"}]
+    body = json.dumps({"tree": fix_tree, "checked": checked, "findings": []})
+    assert record(project, f"```json\n{body}\n```").stdout == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [(f["name"], f["status"]) for f in recorded["findings"]] == [
+        ("bare-word-end", "fixed")
+    ]
+
+
+def test_R24_a_checked_id_is_read_or_sent_back(project: Project) -> None:
+    tree = setup(project)
+    assert record(project, report(tree, [FINDING])).stdout == ""
+    project.write("api/src/x.py", "x = 2\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Change x")
+    fix_tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
+
+    def checked(id_: str) -> str:
+        entry = {"id": id_, "status": "fixed"}
+        body = json.dumps({"tree": fix_tree, "checked": [entry], "findings": []})
+        return record(project, f"```json\n{body}\n```").stdout
+
+    for unlisted in ("F-000000", "rule2-unquoted", finding_id(FINDING) + "0"):
+        out = json.loads(checked(unlisted))
+        assert out["decision"] == "block"
+        assert f"checked[0]'s id {unlisted!r}" in out["reason"]
+        assert note(project, fix_tree) is None
+    assert checked(f"{finding_id(FINDING)}(rule2-unquoted)") == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [f["status"] for f in recorded["findings"]] == ["fixed"]
+
+
+def test_an_incomplete_finding_is_sent_back_naming_its_fields(
+    project: Project,
+) -> None:
+    tree = setup(project)
+    bad = {**FINDING, "problem": " ", "line": "3"}
+    del bad["name"]
+    out = json.loads(record(project, report(tree, [bad])).stdout)
+    assert out["reason"].startswith(
+        "findings[0] has fields missing or wrong: name, problem, line. "
+    )
+
+
+def test_R36_two_findings_may_share_a_name(project: Project) -> None:
+    """Reviewers of two parts can't see each other's names; the ids differ."""
+    tree = setup(project)
+    twin = {**FINDING, "problem": "Another place, the same rule."}
+    assert record(project, report(tree, [FINDING, twin])).stdout == ""
+    blocked = review.gate(project.root, project.principles())
+    assert blocked is not None
+    for f in (FINDING, twin):
+        assert f"{finding_id(f)} (rule2-unquoted)" in blocked
 
 
 def test_R26_a_worktree_review_records_from_the_main_checkout(
@@ -298,8 +388,8 @@ def test_F13_a_follow_up_review_in_parts_judges_each_part(project: Project) -> N
         assert lines.split("\n\n")[0] == f"api/src/{rewritten}.py: 1-400"
         listed = text.split("## Findings to check")[1].split("\n\n")[1]
         assert listed.splitlines() == [
-            f"- {finding_id(module(k))} fail-helpfully api/src/m{k:02}.py:3: "
-            f"m{k} problem."
+            f"- {finding_id(module(k))} (rule2-unquoted) fail-helpfully "
+            f"api/src/m{k:02}.py:3: m{k} problem."
             for k in ks
         ]
     every = [{"id": finding_id(module(k)), "status": "fixed"} for k in range(1, 13)]

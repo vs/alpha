@@ -2,6 +2,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from helpers import track_latin1_name
+
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "review_dates.py"
 
 OSV_GOOD = (
@@ -152,6 +154,13 @@ def test_latin1_files_fail_cleanly(tmp_path: Path) -> None:
     assert ".betterleaksignore: not valid UTF-8. Fix: save it as UTF-8" in r.stdout
     assert "osv-scanner.toml: not valid UTF-8. Fix: save it as UTF-8" in r.stdout
     assert "Traceback" not in r.stderr
+
+
+def test_a_name_that_isnt_utf8_is_skipped(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    track_latin1_name(tmp_path, "osv-scanner.toml")
+    r = osv(tmp_path, OSV_GOOD.replace("2026-12-31", "2026-02-31"))
+    assert r.returncode == 1 and "osv-scanner.toml:3" in r.stdout
 
 
 def test_osv_bom_is_accepted(tmp_path: Path) -> None:

@@ -450,6 +450,7 @@ def test_R13_update_branch_refuses_what_would_bury_work(tmp_path: Path, git_env:
     state = applied_update(target)
     code, _, err = update_branch(target)
     assert code == 1 and "waits for its commit" in err
+    assert "(merge or delete its proposals, then commit it" in err
     assert ".claude/alpha/state/update.json" in err
     state.unlink()
 

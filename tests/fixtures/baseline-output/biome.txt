@@ -2,8 +2,8 @@
 
   i The use of the recommended field has been deprecated, and will removed in the next major version of Biome. Use preset instead.
   
-  > 1 │ {"linter":{"enabled":true,"rules":{"recommended":true,"suspicious":{"noExplicitAny":"error"}}}}
-      │           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  > 1 │ {"linter":{"enabled":true,"rules":{"recommended":true,"suspicious":{"noExplicitAny":"error"},"complexity":{"noExcessiveCognitiveComplexity":"error","useMaxParams":"error","noExcessiveLinesPerFunction":"error"}}}}
+      │           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     2 │ 
   
   i Migrate the configuration with the proper command
@@ -11,10 +11,11 @@
   $ biome migrate
   
 
-::notice title=deserialize,file=/ROOT/biome.json,line=1,endLine=1,col=11,endColumn=95::The use of the recommended field has been deprecated, and will removed in the next major version of Biome. Use preset instead.
+::notice title=deserialize,file=/ROOT/biome.json,line=1,endLine=1,col=11,endColumn=212::The use of the recommended field has been deprecated, and will removed in the next major version of Biome. Use preset instead.
 ::warning title=lint/correctness/noUnusedFunctionParameters,file=/ROOT/src/bad.ts,line=1,endLine=1,col=19,endColumn=20::This parameter x is unused.
 ::error title=lint/suspicious/noExplicitAny,file=/ROOT/src/bad.ts,line=1,endLine=1,col=22,endColumn=25::Unexpected any. Specify a different type.
 ::error title=lint/suspicious/noDebugger,file=/ROOT/src/bad.ts,line=3,endLine=3,col=3,endColumn=12::This is an unexpected use of the debugger statement.
+::error title=lint/complexity/noExcessiveCognitiveComplexity,file=/ROOT/src/bad.ts,line=6,endLine=6,col=17,endColumn=24::Excessive complexity of 16 detected (max: 15).
 lint ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   × Some warnings were emitted while running checks.

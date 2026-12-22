@@ -5,8 +5,17 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
-from helpers import TODAY, git, install, place_answers, place_rust_monorepo
+from helpers import (
+    TODAY,
+    clone_component,
+    git,
+    install,
+    place_answers,
+    place_rust_monorepo,
+    set_calls,
+)
 
 from alpha import apply
 from alpha.apply import describe
@@ -176,6 +185,76 @@ def test_skeleton_commits_a_workspace_with_its_members(tmp_path: Path, git_env: 
     assert not [f for f in changed if f.startswith("api/")]
 
 
+@pytest.mark.parametrize("workspace", [None, False])
+def test_R31_rust_calls_reach_the_structure_check(
+    tmp_path: Path, workspace: bool | None
+):
+    """Separate crates depend on each other by path as members do."""
+    answers = place_rust_monorepo(tmp_path, workspace)
+    data = json.loads(answers.read_text())
+    data["components"][1]["path"] = "crates/core"
+    clone_component(data, "cli", "extra", "crates/extra")
+    set_calls(data, {"cli": ["core", "extra"]})
+    answers.write_text(json.dumps(data))
+    install(tmp_path)
+    components = by_name(load_project_principles(tmp_path))
+    check = "python3 ../../.claude/alpha/checks/crate_edges.py core cli extra"
+    core = f"{check} && cargo machete"
+    assert components["core"]["commands"]["structure"] == core
+    assert components["cli"]["commands"]["structure"] == "cargo machete"
+    assert jobs(tmp_path)["core"]["structure"]["run"] == core
+    tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
+    assert core in tasks["check:component:core"]["run"]
+    choices = (tmp_path / "CONTRIBUTING.md").read_text()
+    assert f"`{core}`" in choices and "${" not in choices
+
+
+def test_R31_rust_components_without_calls_run_no_crate_check(tmp_path: Path):
+    components = by_name(generated(tmp_path))
+    for member in ("cli", "core"):
+        assert components[member]["commands"]["structure"] == "cargo machete"
+
+
+def test_R31_crates_leaving_the_workspace_say_what_to_do(tmp_path: Path, git_env: None):
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    (tmp_path / "Cargo.lock").write_text("version = 4\n")
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    clippy = tmp_path / "clippy.toml"
+    clippy.write_text(clippy.read_text() + "msrv = '1.99'\n")
+    git(tmp_path, "commit", "-qam", "chore: Set the oldest Rust", "--no-verify")
+    data = json.loads(answers.read_text())
+    data["workspace"] = False
+    answers.write_text(json.dumps(data))
+
+    text = describe(apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY), tmp_path)
+    # While the root manifest lists them, cargo keeps one Cargo.lock for both.
+    note = "Cargo.toml still joins the components on disk: delete it before you run"
+    assert text.count(note) == 1
+    for member in ("cli", "core"):
+        assert (
+            f"clippy.toml holds your edits: carry them into {member}/clippy.toml"
+        ) in text
+    assert "package" not in text and "rust-toolchain.toml holds" not in text
+
+
+def test_R31_the_workspace_s_first_crate_moves(tmp_path: Path, git_env: None):
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    (tmp_path / "crates").mkdir()
+    git(tmp_path, "mv", "cli", "crates/cli")
+    git(tmp_path, "commit", "-q", "-m", "chore: Move cli")
+    data = json.loads(answers.read_text())
+    data["components"][0]["path"] = "crates/cli"
+    answers.write_text(json.dumps(data))
+    plan = apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY)
+    texts = {c.path: c.text for c in plan.changes}
+    root = tomllib.loads(texts["Cargo.toml"] or "")
+    assert root["workspace"]["members"] == ["crates/cli", "core"]
+    assert not {"clippy.toml", "rust-toolchain.toml"} & texts.keys()
+
+
 def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env: None):
     answers = place_rust_monorepo(tmp_path, workspace=False)
     install(tmp_path)
@@ -195,8 +274,8 @@ def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env
     for member in ("cli", "core"):
         assert (
             f"stale     {member}/Cargo.lock ({member} now locks its dependencies in "
-            "Cargo.lock: delete this file and the build output beside it; "
-            "`cargo fetch --target host-tuple` writes Cargo.lock)"
+            f"Cargo.lock: delete {member}/Cargo.lock, then run "
+            f"`cargo fetch --target host-tuple` in {member}/)"
         ) in text
 
     apply.write(tmp_path, plan)

@@ -11,24 +11,28 @@ from typing import Any
 
 import _common
 import pytest
+import waiver
 from helpers import single_component, union_annotations
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import RESTORE_PRINCIPLES
 
 from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
 
 
 def test_malformed_principles_explains_and_exits_zero(project: Project):
     project.write("docs/alpha/principles.toml", "schema = = 1")
-    r = project.run_hook(
-        "guard_bash.py", {"tool_name": "Bash", "tool_input": {"command": "ls"}}
-    )
+    r = project.run_hook("subagent_start.py", {})
     assert r.returncode == 0
     assert "not valid TOML" in r.stderr
-    assert "git checkout docs/alpha/principles.toml" in r.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in r.stderr
+
+
+def test_the_cli_and_the_hooks_restore_the_principles_alike():
+    assert RESTORE_PRINCIPLES == _common.RESTORE_PRINCIPLES
 
 
 def test_missing_principles_is_silent(project: Project):
@@ -54,7 +58,7 @@ def test_component_for_longest_prefix():
 
 def test_changed_files_no_commits_and_spaces(project: Project):
     project.write("a b.py")
-    assert "a b.py" in _common.changed_files(project.root)
+    assert "a b.py" in (_common.changed_files(project.root) or [])
 
 
 def test_changed_files_tracked_and_state_excluded(project: Project):
@@ -64,7 +68,23 @@ def test_changed_files_tracked_and_state_excluded(project: Project):
     project.write("keep.py", "2")
     project.write("sub/new.py")
     project.write(".claude/alpha/state/x.json", "{}")
-    assert sorted(_common.changed_files(project.root)) == ["keep.py", "sub/new.py"]
+    assert sorted(_common.changed_files(project.root) or []) == [
+        "keep.py",
+        "sub/new.py",
+    ]
+
+
+def test_a_clean_filter_may_print_any_bytes(project: Project):
+    loud = "printf 'caf\\351\\n' >&2; cat"
+    project.write(".gitattributes", "*.py filter=loud\n")
+    project.write("a.py", "1")
+    project.git("add", "-A")
+    project.git("commit", "-qm", "init")
+    project.git("config", "filter.loud.clean", loud)
+    project.write("a.py", "2")
+    assert _common.changed_files(project.root) == ["a.py"]
+    assert waiver.waive(project.root, "a constant", [str(project.root / "a.py")]) == []
+    assert waiver.waivers(project.root) == {"a.py": "a constant"}
 
 
 def test_matches_double_star():
@@ -97,7 +117,7 @@ def test_project_root_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Any)
 def test_changed_files_reports_non_git_dir(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    assert _common.changed_files(tmp_path) == []
+    assert _common.changed_files(tmp_path) is None
     err = capsys.readouterr().err
     assert "could not list changes" in err and "git init" in err
 
@@ -108,7 +128,7 @@ def test_changed_files_reports_missing_git(
     capsys: pytest.CaptureFixture[str],
 ):
     monkeypatch.setenv("PATH", str(project.root / "nowhere"))
-    assert _common.changed_files(project.root) == []
+    assert _common.changed_files(project.root) is None
     err = capsys.readouterr().err
     assert "could not run git" in err and "git is installed" in err
 
@@ -148,7 +168,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     other = tmp_path / "elsewhere"
     other.mkdir()
     r = project.run_hook(
-        "guard_bash.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},
@@ -156,7 +176,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     assert r.returncode == 0
     project.write("docs/alpha/principles.toml", "schema = = 1")
     r = project.run_hook(
-        "guard_bash.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},
@@ -277,6 +297,8 @@ def root_component_principles(tmp_path: Path) -> dict[str, Any]:
         ("web/src/index.ts", "source"),
         ("web/tests/setup.test.ts", "test"),
         ("web/app/page.test.tsx", "test"),
+        ("web/app/[slug]/page.tsx", "source"),
+        ("web/app/[...all]/page.test.tsx", "test"),
         ("web/node_modules/zod/index.ts", None),
         ("web/dist/index.ts", None),
         ("web/vitest.config.ts", None),
@@ -423,3 +445,9 @@ def test_bad_alpha_slots_falls_back_to_default(
     files = list((tmp_path / ".cache" / "alpha" / "slots").glob("*.lock"))
     assert expected >= 1
     assert len(files) == 1  # only the first free slot file is opened
+
+
+def test_R31_the_missing_tool_is_named_past_its_environment():
+    assert _common.first_word("PYTHONPATH=src uv run --with a==1 b") == "uv"
+    assert _common.first_word("cargo clippy -- -D warnings") == "cargo"
+    assert _common.first_word("A=1") == "A=1"

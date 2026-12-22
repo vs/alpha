@@ -1,0 +1,5 @@
+api/dead.py:1: dead-code/unused-function: unused function 'one': remove it.
+api/dead.py:3: dead-code/unreachable-code: unreachable code after 'return': remove it.
+api/dead.py:6: dead-code/unused-function: unused function 'two': remove it.
+api/tests/test_dead.py:1: dead-code/unused-function: unused function 'helper': remove it.
+  If code only looks dead (a name only a string or a config file holds), add a row to the Exceptions table in CONTRIBUTING.md naming the file and `V103` (a function) or `V201` (unreachable code), and why, then put `# noqa: V103` or `# noqa: V201` on its line.

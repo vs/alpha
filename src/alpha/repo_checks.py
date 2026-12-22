@@ -21,9 +21,11 @@ Runs = Literal["stop", "pr", "schedule"]
 BETTERLEAKS_CONFIG = ".betterleaks.toml"  # rendered by alpha.render.tooling
 _MIGRATIONS = "python3 .claude/alpha/checks/diff_checks.py immutable-migrations"
 _SQUAWK = "python3 .claude/alpha/checks/diff_checks.py squawk"
+_DUPLICATION = "python3 .claude/alpha/checks/diff_checks.py duplication"
 _REVIEW_DATES = "python3 .claude/alpha/checks/review_dates.py"
 _BASELINES = "python3 .claude/alpha/checks/diff_checks.py baselines"
 _SECRET_SCAN = "python3 .claude/alpha/checks/secret_scan.py"
+DEAD_CODE = "dead-code"
 PALETTE = "palette"
 _PALETTE = "python3 .claude/alpha/checks/palette.py"
 CONSISTENCY = "consistency"
@@ -133,6 +135,15 @@ CATALOG: dict[str, Listed] = {
         "squawk",
         unbaselined="it checks only a pull request's own migrations",
     ),
+    "duplication": Listed(
+        _PR,
+        "A pull request adds no copy of a block of code",
+        "jscpd",
+        unbaselined="it checks only a pull request's own clones",
+    ),
+    DEAD_CODE: Listed(
+        _PR, "No unused Python function, no code that never runs", "vulture"
+    ),
     PALETTE: Listed(
         _STOP_PR,
         "Colors in diagrams, SVG and stylesheets come from the design "
@@ -183,6 +194,11 @@ def _without_offline(command: str) -> str:
     return " ".join(part for part in command.split() if part != "--offline")
 
 
+def has_python(components: list[dict[str, Any]]) -> bool:
+    """Whether one of the principles file's components holds Python code."""
+    return any(g.endswith(".py") for c in components for g in c["source_globs"])
+
+
 def repo_checks(
     a: "Answers", principles: dict[str, Any], registry: Registry
 ) -> list[Check]:
@@ -199,6 +215,7 @@ def repo_checks(
         "links-online": _without_offline(lychee),
         "agent-config": _pin(registry, "agnix").command,
         CONSISTENCY: CONSISTENCY_BASELINE.command,
+        "duplication": _DUPLICATION,
         "review-dates": _REVIEW_DATES,
         TOOLCHAIN: _TOOLCHAIN,
     }
@@ -217,6 +234,8 @@ def repo_checks(
         osv = _pin(registry, "osv-scanner").command
         commands["vulns"] = f"{osv} {shlex.join(folders)}"
         globs["vulns"] = lockfiles
+    if has_python(principles["components"]):
+        commands[DEAD_CODE] = _pin(registry, "vulture").command
     data = principles["data"]
     if data["migration_paths"]:
         commands["migrations"] = _MIGRATIONS

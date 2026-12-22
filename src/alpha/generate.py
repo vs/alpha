@@ -20,7 +20,7 @@ from alpha.recipes import (
     render_component,
     render_workspace,
 )
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import PROJECT_JSON, RESTORE_PRINCIPLES, read_record
 from alpha.registry import Registry, default_registry
 from alpha.render.ci import (
     coverage_run,
@@ -30,6 +30,7 @@ from alpha.render.ci import (
     render_dependabot,
 )
 from alpha.render.claude_settings import render_settings
+from alpha.render.component_edges import contract_files, unlisted_calls
 from alpha.render.docs import render_docs
 from alpha.render.tooling import MISE, DiffCoverage, render_tooling
 from alpha.repo_checks import repo_checks
@@ -105,10 +106,8 @@ def copied_files(plugin_root: Path) -> dict[str, Path]:
     }
     for skill in sorted((files / "skills").glob("*/SKILL.md")):
         out[f".claude/skills/{skill.parent.name}/SKILL.md"] = skill
-    out[".claude/agents/committer.md"] = files / "agents/committer.md"
-    out[".claude/agents/principles-reviewer.md"] = (
-        files / "agents/principles-reviewer.md"
-    )
+    for agent in sorted((files / "agents").glob("*.md")):
+        out[f".claude/agents/{agent.name}"] = agent
     for script in sorted((files / "checks").glob("*.py")):
         out[f".claude/alpha/checks/{script.name}"] = script
     out[".claude/alpha/githooks/commit-msg"] = files / "githooks/commit-msg"
@@ -148,6 +147,7 @@ def render_project(
     locked = locked or {}
     principles = build_principles(defaults, a, VERSION, registry=registry)
     book = a.book()
+    unlisted = unlisted_calls(a, defaults)
     texts: dict[str, str] = {PRINCIPLES_TOML: render_principles(principles)}
     texts.update(
         render_docs(
@@ -159,6 +159,7 @@ def render_project(
             logged=logged,
             registry=registry,
             locked=locked,
+            unlisted=unlisted,
         )
     )
     versions: dict[str, list[str]] = {}
@@ -176,12 +177,10 @@ def render_project(
             args = diff_cover_args(recipe.coverage_report, testing)
             diff_coverage.append(DiffCoverage(c["name"], c["path"], run, args))
     if diff_coverage:
-        # mise's pipx backend installs diff-cover with uv, else pipx.
-        for tool in ("uv", "diff-cover"):
-            pin = registry.tool(tool).pin
-            assert pin is not None  # the registry pins every tool alpha generates
-            pins[pin.mise] = pin.version
-    component_files: dict[str, tuple[str, str]] = {}
+        pin = registry.tool("diff-cover").pin
+        assert pin is not None  # the registry pins every tool alpha generates
+        pins[pin.mise] = pin.version
+    component_files = contract_files(a, principles, unlisted)
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
     for c in a.components:
@@ -248,15 +247,11 @@ def load_project_principles(target: Path) -> dict[str, Any]:
         ) from None
     except tomllib.TOMLDecodeError as e:
         raise GenerateError(
-            f"{path} is not valid TOML ({e}). Fix the syntax, then retry."
+            f"{path} is not valid TOML ({e}). {RESTORE_PRINCIPLES} Then retry."
         ) from None
     problem = _principles_problem(data)
     if problem:
-        raise GenerateError(
-            f"{path}: {problem}. Fix it by hand, or restore it with "
-            f'"git checkout {PRINCIPLES_TOML}" (or "alpha update {target}"), then '
-            "retry."
-        )
+        raise GenerateError(f"{path}: {problem}. {RESTORE_PRINCIPLES} Then retry.")
     return data
 
 

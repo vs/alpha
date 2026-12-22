@@ -62,22 +62,20 @@ def _run(
 ) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(  # quotepath off: non-ASCII names as they are;
-            # showSignature off: no signature checks in log output; noprefix
-            # off: diffs name files as a/<path> and b/<path>
+            # showSignature off: no signature checks in log output
             [
                 "git",
                 "-c",
                 "core.quotepath=false",
                 "-c",
                 "log.showSignature=false",
-                "-c",
-                "diff.noprefix=false",
                 *args,
             ],
             cwd=root,
             input=stdin,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             env={**os.environ, **(env or {})},
         )
@@ -122,13 +120,18 @@ def _noted(root: Path, ref: str) -> dict[str, str]:
 
 def read_note(root: Path, obj: str) -> dict[str, Any] | None:
     out = _git(root, "notes", f"--ref={NOTES_REF}", "show", obj)
-    if not out:
-        return None
+    return _parsed_note(out) if out else None
+
+
+def _parsed_note(text: str | bytes) -> dict[str, Any] | None:
+    """The note, unless an open finding in it has no name, as before alpha
+    3.0: that review is run again."""
     try:
-        data: object = json.loads(out)
+        data: object = json.loads(text)
     except ValueError:
         return None
-    return cast("dict[str, Any]", data) if isinstance(data, dict) else None
+    note = cast("dict[str, Any]", data) if isinstance(data, dict) else None
+    return note if all("name" in f for f in open_findings(note)) else None
 
 
 def write_note(root: Path, tree: str, note: dict[str, Any]) -> None:
@@ -160,10 +163,34 @@ def waiting_parts(note: dict[str, Any] | None) -> list[int]:
     return [k for k in range(1, count + 1) if k not in recorded]
 
 
-def _complete_note(root: Path, obj: str) -> dict[str, Any] | None:
-    """The object's note, unless it is a review in parts with one not recorded."""
-    note = read_note(root, obj)
-    return None if waiting_parts(note) else note
+def _complete_notes(root: Path) -> dict[str, dict[str, Any]]:
+    """The note of each reviewed object, all read by one git call, but those
+    that can't be read and reviews in parts with one not recorded."""
+    noted = _noted(root, NOTES_REF)
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            input="".join(f"{blob}\n" for blob in noted.values()).encode(),
+            capture_output=True,
+            timeout=_common.GIT_TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    out = proc.stdout
+    for obj in noted:
+        # `<blob> blob <size>`, a line, then the text; or `<blob> missing`
+        header, _, out = out.partition(b"\n")
+        size = header.rpartition(b" ")[2]
+        if not size.isdigit():
+            continue
+        text, out = out[: int(size)], out[int(size) + 1 :]
+        note = _parsed_note(text)
+        if note is not None and not waiting_parts(note):
+            found[obj] = note
+    return found
 
 
 def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
@@ -175,8 +202,8 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     the newer review still counts, with its open findings. A note on main's
     history carries nothing into the branch, and a review in parts with a
     part not recorded isn't a review yet."""
-    noted = _noted(root, NOTES_REF)
-    if not noted:
+    notes = _complete_notes(root)
+    if not notes:
         return None
     base = main_base(root)
     walk = _git(
@@ -185,9 +212,8 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     found: tuple[str, dict[str, Any]] | None = None
     trees = (walk or "").split()
     for tree in trees:
-        note = _complete_note(root, tree) if tree in noted else None
-        if note is not None:
-            found = (tree, note)
+        if tree in notes:
+            found = (tree, notes[tree])
             break
     if found is not None and found[0] == trees[0]:
         return found  # the review of HEAD's own tree: none can be newer
@@ -195,11 +221,10 @@ def last_review(root: Path) -> tuple[str, dict[str, Any]] | None:
     on_main: set[str] = (
         set((_git(root, "log", "--format=%T", base) or "").split()) if base else set()
     )
-    for obj in noted:
+    for obj, note in notes.items():
         if obj in on_main or (found is not None and obj == found[0]):
             continue
-        note = _complete_note(root, obj)
-        if note is None or not branch or note.get("branch") != branch:
+        if not branch or note.get("branch") != branch:
             continue
         if found is None or _recorded(note) > _recorded(found[1]):
             found = (obj, note)
@@ -219,6 +244,10 @@ def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
         for f in items
         if isinstance(f, dict) and cast("dict[str, Any]", f).get("status") == "open"
     ]
+
+
+def finding_label(f: dict[str, Any]) -> str:
+    return f"{f['id']} ({f['name']})"
 
 
 def _blobs(root: Path, treeish: str) -> dict[str, str]:
@@ -246,12 +275,16 @@ def render_blobs(root: Path) -> dict[str, str]:
     return {}
 
 
+# A review compares two trees whole: a moved file as deleted and added, and a
+# bumped submodule even where git's config ignores it.
+WHOLE = ("--no-renames", "--ignore-submodules=none")
+
+
 def _names(root: Path, old: str, new: str) -> list[str]:
-    out = _git(root, "diff", "--name-only", "-z", "--no-renames", old, new) or ""
+    out = _git(root, "diff", "--name-only", "-z", *WHOLE, old, new) or ""
     return [p for p in out.split("\0") if p]
 
 
-INSTALL_RECORD = ".claude/alpha/installed.json"
 COMPLIANCE_PLAN = ".claude/alpha/adoption.json"
 # execute copies a build's ledger lines into it word for word, after the review.
 BUILD_LOG = re.compile(
@@ -311,7 +344,7 @@ def files_to_review(root: Path, last_tree: str | None) -> list[str]:
     files = [
         f
         for f in _names(root, base, head)
-        if f != INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
+        if f != _common.INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
     ]
     if last_tree is not None:
         since = set(_names(root, last_tree, head))
@@ -512,7 +545,8 @@ def cited_rules(
     if not ids:
         return []
     pattern = f"^#{{1,6}}[[:space:]]+({'|'.join(ids)})([^[:alnum:]]|$)"
-    out = _git(root, "grep", "-z", "-n", "-E", pattern, "--", "*.md") or ""
+    plain = ("--no-color", "-z", "-n", "-E")
+    out = _git(root, "grep", *plain, pattern, "--", "*.md") or ""
     found: dict[str, list[tuple[str, int]]] = {}
     for hit in filter(None, out.split("\n")):
         rel, number, text = hit.split("\0", 2)
@@ -548,7 +582,7 @@ def _added_lines(
     if not files:
         return []
     only = [f":(literal){path}" for path in files]
-    out = _git(root, "diff", "--no-renames", "-U0", old, new, "--", *only) or ""
+    out = _git(root, *_common.PATCH, *WHOLE, "-U0", old, new, "--", *only) or ""
     found: list[tuple[str, int, str]] = []
     path, number, header = "", 0, False
     for line in out.split("\n"):
@@ -556,7 +590,7 @@ def _added_lines(
         if line.startswith("diff --git "):
             header = True
         elif header and line.startswith("+++ "):
-            path = line.removeprefix("+++ b/").rstrip("\t")
+            path = _common.patched_path(line)
         elif hunk:
             header, number = False, int(hunk.group(1))
         elif not header and line.startswith("+"):
@@ -598,7 +632,7 @@ def line_ranges(ranges: list[list[int]]) -> str:
 
 def _diff_lines(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
     only = [f":(literal){path}" for path in paths]
-    out = _git(root, "diff", "--no-renames", old, new, "--", *only) or ""
+    out = _git(root, *_common.PATCH, *WHOLE, old, new, "--", *only) or ""
     return out.removesuffix("\n").split("\n") if out else []
 
 
@@ -716,6 +750,17 @@ def _scope(
     )
 
 
+def _refuse_unnamed(scope: Scope) -> None:
+    """A file git names in bytes that aren't UTF-8 has no diff here: a review of
+    the rest would pass its change unseen. A deleted one has nothing to show."""
+    unnamed = [p for p in scope.shown if _common.REPLACED in p and p in scope.present]
+    if unnamed:
+        raise ReviewError(
+            f"the name of {', '.join(unnamed)} isn't UTF-8, so its change can't be "
+            "shown. Rename it, commit, then run this again."
+        )
+
+
 def parts(root: Path) -> list[list[str]]:
     """The files of each part of the next review, in brief order."""
     principles = _common.load_principles(root) or {}
@@ -745,6 +790,7 @@ def parts_status(root: Path) -> str:
     if entry is None:
         principles = _common.load_principles(root) or {}
         scope = _scope(root, principles, last_review(root))
+        _refuse_unnamed(scope)
         if not scope.shown:
             return f"Tree: {head}\nNothing to review: all parts recorded\n"
         packed, diffs = scope.parts, scope.diffs
@@ -795,6 +841,7 @@ def _off_palette(root: Path, files: list[str]) -> list[str]:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
     except OSError:
@@ -817,7 +864,8 @@ def _changed_visuals(
         ]
 
     def touches_a_visual(path: str) -> bool:
-        diff = _git(root, "diff", "--no-renames", "-U15", old, new, "--", path) or ""
+        args = (*WHOLE, "-U15", old, new, "--", f":(literal){path}")
+        diff = _git(root, *_common.PATCH, *args) or ""
         return any(
             _VISUAL_HINT.search(line)
             for line in diff.splitlines()
@@ -846,8 +894,27 @@ def _changed_visuals(
     return lines
 
 
+def _change_facts(
+    root: Path,
+    base: str,
+    files: list[str],
+    principles: dict[str, Any],
+    reviewed: list[str],
+) -> list[str]:
+    """The sections that compare the changed files with their older texts."""
+    # Every Bash call's guard imports this module.
+    import additions  # noqa: PLC0415
+    import complexity  # noqa: PLC0415
+
+    return [
+        *complexity.sections(root, base, files, principles),
+        *additions.sections(root, base, files, principles, reviewed),
+    ]
+
+
 def _finding_line(f: dict[str, Any]) -> str:
-    return f"- {f['id']} {f['principle']} {f['file']}:{f['line']}: {f['problem']}"
+    place = f"{f['file']}:{f['line']}"
+    return f"- {finding_label(f)} {f['principle']} {place}: {f['problem']}"
 
 
 def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
@@ -884,6 +951,7 @@ def brief(root: Path, part: int | None = None) -> str:
         )
     principles = _common.load_principles(root) or {}
     scope = _scope(root, principles, last_review(root))
+    _refuse_unnamed(scope)
     count = len(scope.parts)
     if part is None and count > 1:
         raise ReviewError(
@@ -943,6 +1011,7 @@ def brief(root: Path, part: int | None = None) -> str:
     shortcuts = added_shortcuts(root, base, head, diffed)
     if shortcuts:
         lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
+    lines += _change_facts(root, base, shown, principles, scope.shown)
     exceptions = _common.exception_rows(root)
     if exceptions:
         lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]
@@ -1025,9 +1094,11 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
     last = last_review(root)
     previous = open_findings(last[1]) if last else []
     if previous:
-        ids = ", ".join(str(f["id"]) for f in previous)
+        named = ", ".join(map(finding_label, previous))
         risky = [
-            str(f["id"]) for f in previous if on_risk_path(principles, str(f["file"]))
+            finding_label(f)
+            for f in previous
+            if on_risk_path(principles, str(f["file"]))
         ]
         users = (
             f" {', '.join(risky)} touch risk paths: only the user accepts those, by "
@@ -1036,9 +1107,9 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
             else ""
         )
         return (
-            f"Nothing reaches main with open review findings ({ids}). Fix them, or "
-            "commit why one stands as a trailer, `Accepts: <id> <reason>`, then run "
-            f"the principles-reviewer to check them.{users}"
+            f"Nothing reaches main with open review findings ({named}). Fix them, "
+            "or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, "
+            f"then run the principles-reviewer to check them.{users}"
         )
     if last is not None and last[0] == head:
         return None

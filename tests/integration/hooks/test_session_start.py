@@ -79,6 +79,15 @@ def test_malformed_principles_warns(project: Project) -> None:
     assert "git checkout" in text
 
 
+def test_principles_that_arent_utf_8_warn(project: Project) -> None:
+    sha = commit(project)
+    install_shim(project)
+    (project.root / "docs/alpha/principles.toml").write_bytes(b'name = "\xff"\n')
+    text = context(start(project).stdout)
+    assert "docs/alpha/principles.toml is not valid TOML" in text
+    assert baseline(project) == sha
+
+
 def test_multiple_warnings_are_combined(project: Project) -> None:
     install_shim(project)
     project.write("docs/alpha/principles.toml", "not = [valid")

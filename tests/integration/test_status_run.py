@@ -22,14 +22,18 @@ def build_in_a_worktree(tmp_path: Path) -> tuple[Path, Path]:
     git(repo, "worktree", "add", "-q", str(tree), "-b", "feat/parser")
     plan = tree / PLAN
     plan.parent.mkdir(parents=True)
-    plan.write_text("# Parser: plan\n\n## Task 1: Tokens\n\n## Task 2: Errors\n")
+    plan.write_text(
+        "# Parser: plan\n\n## Task 1 (token-kinds): Tokens\n\n"
+        "## Task 2 (parse-errors): Errors\n"
+    )
     (tree / ".gitignore").write_text(".claude/alpha/notes/\n")  # as alpha writes it
     git(tree, "add", "-A")
     git(tree, "commit", "-q", "-m", "docs: Plan the parser")
     notes = tree / ".claude/alpha/notes"
     (notes / "2026-12-09-parser").mkdir(parents=True)
     (notes / "2026-12-09-parser/progress.md").write_text(
-        f"# Ledger: {PLAN}\nTask 1: complete (commits a..b, tests: pytest → ok)\n"
+        f"# Ledger: {PLAN}\nTask 1 (token-kinds): complete (commits a..b, tests: "
+        "pytest → ok)\n"
     )
     (notes / "heartbeat").write_text("orchestrator: a1b2c3d4\n")
     return repo, tree
@@ -63,7 +67,7 @@ def test_R40_status_build_finds_the_build_in_its_worktree(
         assert lines[0] == "Build: 2026-12-09-parser"
         assert f"Worktree: {tree.resolve()} (branch feat/parser)" in lines
         assert "Tasks: 1 of 2 complete" in lines
-        assert "Current: Task 2: Errors" in lines
+        assert "Current: Task 2 (parse-errors): Errors" in lines
         assert "Orchestrator: a1b2c3d4" in lines
         scratch = lines.index(f"Scratch: {git_dir}/alpha/tmp/2026-12-09-parser/")
         assert re.match(r"Disk: \d+\.\d GiB free", lines[scratch + 1]), lines
@@ -76,6 +80,16 @@ def test_R40_status_build_finds_the_build_in_its_worktree(
             line.startswith("Last commit: ") and "docs: Plan the parser" in line
             for line in lines
         )
+
+
+def test_R36_status_counts_named_tasks(tmp_path: Path, git_env: None):
+    repo, tree = build_in_a_worktree(tmp_path)
+    with (tree / PLAN).open("a") as plan:
+        plan.write("\n## Rework 1\n\n## Task R1 (retry-503): Retry on 503\n")
+    lines = run_cli("status", str(repo), "--build").stdout.splitlines()
+    assert "Tasks: 1 of 2 complete" in lines
+    assert "Rework: 0 of 1 complete" in lines
+    assert "Current: Task 2 (parse-errors): Errors" in lines
 
 
 def test_R40_a_build_quiet_for_an_hour_is_stopped(
@@ -106,18 +120,26 @@ def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
     head = git(tree, "rev-parse", "--short", "HEAD")
     for complete, current in (
         (
-            f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n",
-            "Current: Task 2: Errors, under a minute since Task 1 completed",
+            f"Task 1 (token-kinds): complete (commits {head}..{head}, tests: pytest → "
+            "ok)\n",
+            "Current: Task 2 (parse-errors): Errors, "
+            "under a minute since Task 1 (token-kinds) completed",
         ),
         (
-            f"2026-12-13T10:22Z Task 1: complete (commits {head}..{head}, "
-            "tests: pytest → ok)\n",
-            "Current: Task 2: Errors, under a minute since Task 1 completed",
+            "2026-12-13T10:22Z Task 1 (token-kinds): complete "
+            f"(commits {head}..{head}, tests: pytest → ok)\n",
+            "Current: Task 2 (parse-errors): Errors, "
+            "under a minute since Task 1 (token-kinds) completed",
         ),
-        ("", "Current: Task 1: Tokens, under a minute since the plan was committed"),
         (
-            "Task 1: complete (commits deadbee..deadbee, tests: pytest → ok)\n",
-            "Current: Task 2: Errors",
+            "",
+            "Current: Task 1 (token-kinds): Tokens, "
+            "under a minute since the plan was committed",
+        ),
+        (
+            "Task 1 (token-kinds): complete (commits deadbee..deadbee, tests: pytest "
+            "→ ok)\n",
+            "Current: Task 2 (parse-errors): Errors",
         ),
     ):
         ledger.write_text(f"# Ledger: {PLAN}\n{complete}")
@@ -126,16 +148,17 @@ def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         assert current in out.stdout.splitlines(), out.stdout
 
     with (tree / PLAN).open("a") as plan:
-        plan.write("\n## Task 3: CLI\n")
+        plan.write("\n## Task 3 (app-cli): CLI\n")
     git(tree, "commit", "-q", "-am", "docs: Plan the CLI")
     head = git(tree, "rev-parse", "--short", "HEAD")
     ledger.write_text(
         f"# Ledger: {PLAN}\n"
-        f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n"
-        "Task 2: complete (commits deadbee..deadbee, tests: pytest → ok)\n"
+        f"Task 1 (token-kinds): complete (commits {head}..{head}, tests: pytest → ok)\n"
+        "Task 2 (parse-errors): complete (commits deadbee..deadbee, tests: pytest → "
+        "ok)\n"
     )
     out = run_cli("status", str(repo), "--build")
-    assert "Current: Task 3: CLI" in out.stdout.splitlines(), out.stdout
+    assert "Current: Task 3 (app-cli): CLI" in out.stdout.splitlines(), out.stdout
 
 
 def test_R40_no_build_is_an_error_that_says_where_it_looked(
@@ -382,7 +405,10 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     notes = tree / ".claude/alpha/notes"
     (notes / "2026-12-09-parser").rename(notes / "2026-12-13-parser")
     ledger = notes / "2026-12-13-parser/progress.md"
-    ledger.write_text("# Ledger: p\nTask 3: Ruling 1 [build low]: a — b — c\n")
+    ledger.write_text(
+        "# Ledger: docs/p/plan.md\nTask 3 (pin-outputs): Ruling 1 (old-flag) [build "
+        "low]: a — b — c\n"
+    )
     heartbeat = notes / "heartbeat"
     heartbeat.write_text("orchestrator: abc")
     age([heartbeat], 3600)
@@ -390,17 +416,22 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     out = record(
         repo,
         "parser",
-        "Task 3: Ruling [build low]: one parse error — the spec doesn't name two "
+        "Task 3 (pin-outputs): Ruling (one-error) [build low]: one parse error — the "
+        "spec doesn't name two "
         "— a rename\n",
     )
     assert out.returncode == 0, out.stderr
     stored = re.compile(
-        r"^\d{4}-\d\d-\d\dT\d\d:\d\dZ Task 3: Ruling 2 \[build low\]: one parse "
+        r"^\d{4}-\d\d-\d\dT\d\d:\d\dZ Task 3 \(pin-outputs\): Ruling 2 \(one-error\) "
+        r"\[build low\]: one parse "
         r"error — the spec doesn't name two — a rename$"
     )
     assert stored.match(out.stdout.rstrip("\n")), out.stdout
     lines = ledger.read_text().splitlines()
-    assert lines[:2] == ["# Ledger: p", "Task 3: Ruling 1 [build low]: a — b — c"]
+    assert lines[:2] == [
+        "# Ledger: docs/p/plan.md",
+        "Task 3 (pin-outputs): Ruling 1 (old-flag) [build low]: a — b — c",
+    ]
     assert len(lines) == 3 and stored.match(lines[2]), lines
     assert lines[2] == out.stdout.rstrip("\n")
     assert heartbeat.read_text() == "orchestrator: abc"
@@ -420,7 +451,10 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
         assert ledger.read_text() == before
     how = f"alpha build record {repo} parser <<'EOF'"
     assert how in record(repo, "parser", "").stderr
-    assert "Task <N>: Ruling [<scope> <class>]" in record(repo, "parser", "Did").stderr
+    assert (
+        "Task <N> (<name>): Ruling (<name>) [<scope> <class>]"
+        in record(repo, "parser", "Did").stderr
+    )
 
     out = record(repo, "lexer", "Build: resumed\n")
     assert out.returncode == 1
@@ -429,14 +463,16 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
 
     other = notes / "2026-12-12-json-parser/progress.md"
     other.parent.mkdir()
-    other.write_text("# Ledger: q")  # no final newline, as an editor may leave it
+    other.write_text(
+        "# Ledger: docs/q/plan.md"
+    )  # no final newline, as an editor may leave it
     out = record(repo, "parser", "Build: resumed\n")
     assert out.returncode == 1 and "full folder name of the run" in out.stderr
     assert ledger.read_text() == before
     heartbeat.unlink()
     out = record(repo, "2026-12-12-json-parser", "Build: resumed\n")
     assert out.returncode == 0, out.stderr
-    assert other.read_text() == f"# Ledger: q\n{out.stdout}"
+    assert other.read_text() == f"# Ledger: docs/q/plan.md\n{out.stdout}"
     assert out.stdout.endswith("Z Build: resumed\n")
     assert not heartbeat.exists()
 
@@ -446,10 +482,14 @@ def test_F15_a_principle_ruling_waits_for_the_user(tmp_path: Path, git_env: None
     reached the user; as `principle` it waits like a `product` one."""
     repo, _ = build_in_a_worktree(tmp_path)
     ruling = "FNV hash, not blake3 — plan says no hashing crate — rehash every run file"
-    out = record(repo, "parser", f"Task 2: Ruling [principle medium]: {ruling}\n")
+    out = record(
+        repo,
+        "parser",
+        f"Task 2 (parse-errors): Ruling (fnv-hash) [principle medium]: {ruling}\n",
+    )
     assert out.returncode == 0, out.stderr
     assert out.stdout.rstrip("\n").endswith(
-        f"Z Task 2: Ruling 1 [principle medium]: {ruling}"
+        f"Z Task 2 (parse-errors): Ruling 1 (fnv-hash) [principle medium]: {ruling}"
     ), out.stdout
 
     def user_rulings() -> list[str]:
@@ -461,12 +501,105 @@ def test_F15_a_principle_ruling_waits_for_the_user(tmp_path: Path, git_env: None
         start = lines.index("Rulings for the user: 1") + 1
         return lines[start : start + 1]
 
-    assert user_rulings() == [f"  Task 2: Ruling 1 [principle medium]: {ruling}"]
+    assert user_rulings() == [
+        f"  Task 2 (parse-errors): Ruling 1 (fnv-hash) [principle medium]: {ruling}"
+    ]
     out = record(
         repo,
         "parser",
-        "Q1: Task 2: principle: may deterministic-output allow FNV here? — "
-        "provisional: blake3 — affects: Task 2 — covers: Task 2 ruling 1\n",
+        "Q1 (allow-fnv): Task 2 (parse-errors): principle: may deterministic-output "
+        "allow FNV here? — provisional: blake3 — affects: Task 2 (parse-errors) — "
+        "covers: Task 2 (parse-errors) ruling 1 (fnv-hash)\n",
     )
     assert out.returncode == 0, out.stderr
     assert user_rulings() == []
+
+
+def test_R36_rulings_and_questions_have_names(tmp_path: Path, git_env: None):
+    repo, tree = build_in_a_worktree(tmp_path)
+    with (tree / PLAN).open("a") as plan:
+        plan.write("\n## Task 3 (pin-outputs): Pin outputs\n")
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    before = ledger.read_text()
+    ruling_form = (
+        "a ruling needs its name: Task 3 (pin-outputs): "
+        "Ruling (<two-or-three-words>) [build low]: …"
+    )
+    question = "confirmation: FNV? — provisional: FNV — affects: Task 3 (pin-outputs)"
+    question_form = (
+        "a question needs its name: Q2 (<two-or-three-words>): Task 3 (pin-outputs): …"
+    )
+    task_form = "a task needs its name: Task 3 (pin-outputs): …"
+    for line, form in (
+        ("Task 3 (pin-outputs): Ruling [build low]: a — b — c", ruling_form),
+        ("Task 3: Ruling [build low]: a — b — c", ruling_form),
+        ("Task 3 (pin-outputs): Ruling (fnv) [build low]: a — b — c", ruling_form),
+        (f"Q2: Task 3: {question}", question_form),
+        (f"Q2 (Fnv Hash): Task 3 (pin-outputs): {question}", question_form),
+        ("Task 3 (pin-files): Ruling (fnv-hash) [build low]: a — b — c", task_form),
+        ("Task 3 (pin-files): blocked — no fixture", task_form),
+    ):
+        out = record(repo, "parser", line + "\n")
+        assert out.returncode == 1 and out.stdout == "", (line, out.stdout)
+        assert form in out.stderr, out.stderr
+        assert ledger.read_text() == before
+
+    ruling = "[product low]: FNV, not blake3 — F2 names none — a rehash"
+    for line, stored in (
+        (
+            f"Task 3 (pin-outputs): Ruling (fnv-hash) {ruling}",
+            f"Task 3 (pin-outputs): Ruling 1 (fnv-hash) {ruling}",
+        ),
+        (
+            f"Q2 (allow-fnv): Task 3 (pin-outputs): {question}",
+            f"Q2 (allow-fnv): Task 3 (pin-outputs): {question}",
+        ),
+        ("Task 3 (pin-outputs): blocked — no fixture",) * 2,
+    ):
+        out = record(repo, "parser", line + "\n")
+        assert out.returncode == 0, out.stderr
+        assert out.stdout.endswith(f"Z {stored}\n"), out.stdout
+    lines = run_cli("status", str(repo), "--build").stdout.splitlines()
+    assert f"  Task 3 (pin-outputs): Ruling 1 (fnv-hash) {ruling}" in lines
+    assert f"  Q2 (allow-fnv): Task 3 (pin-outputs): {question}" in lines
+    assert "  Task 3 (pin-outputs): no fixture" in lines
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        f"# Ledger {PLAN}",
+        f"# Ledger: `{PLAN}`",
+        f"# Ledger: {PLAN.removesuffix('/plan.md')}",
+        f"# Ledger: {PLAN} (approved)",
+        f"# ledger: {PLAN}",
+        "# Ledger: ",
+        "",
+    ],
+)
+def test_R40_a_ledger_must_name_its_plan(tmp_path: Path, git_env: None, first: str):
+    """With no plan to read, every task number and name would be stored."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    ledger.write_text(f"{first}\n")
+    out = record(repo, "parser", "Build: resumed\n")
+    assert out.returncode == 1 and out.stdout == "", out.stdout
+    assert f"the first line of {ledger.resolve()}" in out.stderr
+    assert "# Ledger: <plan path>" in out.stderr
+    assert ledger.read_text() == f"{first}\n"
+
+
+def test_R40_a_task_completes_only_against_a_plan_it_can_read(
+    tmp_path: Path, git_env: None
+):
+    """A conversion rules before its plan.md exists, but completes nothing."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    ledger.write_text("# Ledger: docs/pln.md\n")
+    out = record(repo, "parser", "Task 9 (no-such): complete (commits a..b)\n")
+    assert out.returncode == 1 and out.stdout == "", out.stdout
+    assert f"can't read the plan {tree.resolve()}/docs/pln.md" in out.stderr
+    assert f"the first line of {ledger.resolve()}" in out.stderr
+    ruling = "Task 1 (token-kinds): Ruling (one-plan) [build low]: a — b — c\n"
+    out = record(repo, "parser", ruling)
+    assert out.returncode == 0, out.stderr

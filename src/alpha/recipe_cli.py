@@ -1,6 +1,5 @@
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +22,7 @@ from alpha.recipes import (
 from alpha.records import PROJECT_JSON, read_record
 from alpha.repo_checks import Check
 from alpha.shell import Ran, git, run_command
+from alpha.validate import obj
 
 _TAIL_LINES = 40
 _NOT_FOUND = 127
@@ -101,26 +101,16 @@ def _baseline_problem(
 ) -> str | None:
     """On the clean skeleton, a baseline's command must read as no findings:
     a failure it can't read, or a finding, means the reader is wrong."""
-    print(f"alpha: try: {baseline.command}", file=sys.stderr, flush=True)
     again = f'save it, and run "alpha recipe try {target} {stack}" again.'
-    try:
-        done = subprocess.run(
-            baseline.command,
-            shell=True,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+    ran = _run(baseline.command, root, merge=False)
+    if ran is None:
         return (
             f'"{baseline.command}" took longer than {_TIMEOUT_SECONDS:g}s. Fix the '
             f"recipe's baseline.{step} command, {again}"
         )
-    tail = "\n".join((done.stdout + done.stderr).splitlines()[-_TAIL_LINES:])
+    tail = "\n".join((ran.out + ran.err).splitlines()[-_TAIL_LINES:])
     try:
-        found = findings(baseline, done.stdout, done.stderr, root, root)
+        found = findings(baseline, ran.out, ran.err, root, root)
     except ValueError as e:
         return (
             f'"{baseline.command}" printed output its baseline.{step} reader can\'t '
@@ -134,9 +124,9 @@ def _baseline_problem(
             "The checks pass there, so its pattern matches lines that aren't "
             f"findings (such as a summary). Narrow it, {again}"
         )
-    if done.returncode != 0:
+    if ran.code != 0:
         return (
-            f'"{baseline.command}" failed (exit {done.returncode}) on the clean '
+            f'"{baseline.command}" failed (exit {ran.code}) on the clean '
             f"skeleton, though the {step} check passed. Last lines:\n{tail}\n"
             f"Fix the recipe's baseline.{step} command, {again}"
         )
@@ -242,7 +232,15 @@ def _try_adopted(
         )
     with tempfile.TemporaryDirectory(prefix="alpha-try-") as scratch:
         tree = Path(scratch) / "repo"
-        added = git(target, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+        added = git(
+            target,
+            "worktree",
+            "add",
+            "--detach",
+            "--quiet",
+            str(tree),
+            "HEAD",
+        )
         if added.returncode != 0:
             return (
                 f"git couldn't make a worktree of {target} to prove the recipe on "
@@ -357,6 +355,13 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             "ALPHA_CONFIG_DIR to one, then retry."
         )
     data = check(target, stack)
+    if data.get("adopted"):
+        raise AnswersError(
+            f"recipes.{stack}: an adopted recipe runs one repo's own tools and has "
+            "no templates to save for new projects. Keep it in this project; for "
+            "new ones, draft a recipe for the stack with the stack-recipe skill, "
+            'without "adopted".'
+        )
     if read_proofs(target).get(stack) != recipe_hash(data):
         raise AnswersError(
             f'recipes.{stack}: not proven since it last changed. Run "alpha recipe '
@@ -369,20 +374,16 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             f"recipes.{stack}: you already saved a {stack} recipe in {folder}. Keep "
             f"using it, or remove {saved} and {folder / stack} to save this one."
         )
-    if stack in RecipeBook().kit_stacks():
-        raise AnswersError(
-            f"recipes.{stack}: the kit already has a {stack} recipe. Keep using it, "
-            "or change the kit's recipe by hand."
-        )
     answers = read_record(target, PROJECT_JSON) or {}
-    slug = str(answers.get("identity", {}).get("slug") or target.name)
+    slug = str(obj(answers.get("identity", {}), "identity").get("slug") or target.name)
+    shown = "".join(c if c.isprintable() else "?" for c in slug)
     templates: dict[str, str] = dict(data["templates"])
     fields = {k: v for k, v in data.items() if k not in ("templates", "proven")}
     toml = {"stack": stack, "proven": False, **fields}
     toml["files"] = {rel: _template_name(rel) for rel in templates}
     try:
         text = (
-            f"# Drafted in the {slug} interview and proven there; less proven than "
+            f"# Drafted in the {shown} interview and proven there; less proven than "
             "the kit's own.\n" + toml_write.dumps(toml)
         )
     except TypeError as e:
@@ -397,7 +398,7 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(template)
         saved.write_text(text)
-    except OSError:
+    except BaseException:
         shutil.rmtree(folder / stack, ignore_errors=True)
         saved.unlink(missing_ok=True)
         raise

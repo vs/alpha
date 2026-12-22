@@ -83,15 +83,22 @@ change was made.
 |---|---|
 | After every edit | The file is formatted and linted. |
 | When Claude stops | No secret was added. Changed code has tests, or a written reason why it needs none. The docs that cover changed code were updated with it. Each new dependency has a written reason. No database migration was changed after the fact. Each changed component passes its type and structure checks. The docs still match the code: each Exceptions row in `CONTRIBUTING.md` has its file and the opt-out it excuses, each opt-out in the code has a row, and each claim of what enforces a rule, each docs map entry and each `docs/` path a file cites names something that exists; no word a glossary term avoids is used, each requirement id cited names a requirement the specification has, and each requirement has a test naming it (the `consistency` check). |
+| When Claude asks you something or stops | Each requirement, ruling, question, task and finding it names by its id carries its name, such as `R9 (render-base)`. |
 | Every commit, by anyone | The commit message follows the project's convention. Git's `commit-msg` hook checks it. |
-| Before main (a push to main, or merging a pull request) | Each changed component runs its full test suite. The principles reviewer reads what changed since its last review, the project rules its principles cite by ID (`(G6, G7)`), and the `shortcut:` notes the change adds. A change over 1,500 diff lines is reviewed in parts, one reviewer each, and counts as reviewed once every part's report is recorded. |
-| In CI | Every component's checks. Secrets, vulnerabilities, typos, Markdown, links, pinned actions, agent config and the consistency of the docs with the code. How much of the changed lines the tests cover. |
+| Before main (a push to main, or merging a pull request) | Each changed component runs its full test suite. The principles reviewer reads what changed since its last review, the project rules its principles cite by ID (`(G6, G7)`), the `shortcut:` notes the change adds, the functions whose complexity findings it adds or removes, the opt-outs and Exceptions rows it adds, the new public names no glossary term lists as its code, and the blocks of code it copies. A change over 1,500 diff lines is reviewed in parts, one reviewer each, and counts as reviewed once every part's report is recorded. |
+| In CI | Every component's checks. Secrets, vulnerabilities, typos, Markdown, links, pinned actions, agent config and the consistency of the docs with the code. How much of the changed lines the tests cover. A pull request adds no copied block of code, and Python code has no unused function or code that never runs. |
 
 The reviewer saves its result as a git note on the code it reviewed. The note
 stays in your local clone. When Claude can show that a finding is wrong, it can
 accept the finding with an `Accepts:` line. A finding on a risky path needs
 you instead: you reply `accept F-…`. The hooks block the usual ways of
 switching them off. The only way is `/alpha:hooks-off`.
+
+Each project also gets a consistency reviewer. It reads the whole specification
+and glossary for passages that contradict each other. Claude runs it in a
+full-track build and in `/audit`, when either document changed since its last
+run, or when you ask for it. A finding counts only with a quote from both places
+and a second reviewer's yes, and it never blocks a merge.
 
 ## Set up a project
 
@@ -130,6 +137,11 @@ run `/alpha:update <area>`. Claude shows you a few options with their
 trade-offs, and you pick one. It then writes that part of the spec and
 switches its principles on.
 
+When the project already has code or docs, run `/alpha:model`. Claude drafts the
+requirements, the component map and the glossary from them, and shows the file
+and line each item comes from. It saves only what you confirm. An adoption offers
+the same draft.
+
 For code that must not fail, run `/alpha:update test this exhaustively`. It
 adds a principle based on [how SQLite is tested](https://www.sqlite.org/testing.html).
 CI then fails any pull request that leaves a changed line or branch untested.
@@ -161,8 +173,8 @@ projects.
 
 `/alpha:hooks-off` switches alpha's hooks off and deletes nothing.
 `/alpha:install` switches them back on. `/alpha:purge` removes alpha in one
-commit, and the project still builds and tests afterwards. Claude runs these
-two only when you ask.
+commit: the project still builds and tests afterwards, and the task folders in
+`docs/alpha/` stay. Claude runs these two only when you ask.
 
 ## Develop
 

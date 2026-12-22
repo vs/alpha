@@ -7,7 +7,7 @@ import pytest
 import review
 import stop_checks
 
-from .conftest import Project
+from .conftest import PRINCIPLES, Project
 
 NO_VERIFY = "--no-verify skips the project's commit checks."
 HOOKS_CONFIG = "Changing core.hooksPath switches off the project's commit checks."
@@ -176,10 +176,16 @@ def with_remote(project: Project, tmp_path: Path) -> None:
     project.git("fetch", "-q", "origin")
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("color.ui", "auto"), ("color.ui", "always"), ("column.ui", "always")],
+)
 def test_amend_blocked_when_on_the_remote_main(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, key: str, value: str
 ) -> None:
     with_remote(project, tmp_path)
+    project.git("update-ref", "refs/remotes/origin/other", "HEAD")
+    project.git("config", key, value)
     result = bash(project, "git commit --amend --no-edit")
     assert result.returncode == 2
     assert "HEAD is already on origin/main;" in result.stderr
@@ -340,14 +346,16 @@ def test_globs_are_matched_against_the_files_they_name(project: Project) -> None
     assert proc.stderr.startswith("api/keys/a.txt is protected (")
 
 
-def reviewer(project: Project, command: str) -> subprocess.CompletedProcess[str]:
+def reviewer(
+    project: Project, command: str, agent: str = "principles-reviewer"
+) -> subprocess.CompletedProcess[str]:
     return project.run_hook(
         "guard_bash.py",
         {
             "tool_name": "Bash",
             "tool_input": {"command": command},
             "agent_id": "a1",
-            "agent_type": "principles-reviewer",
+            "agent_type": agent,
         },
     )
 
@@ -383,6 +391,58 @@ def test_the_reviewer_may_not_change_anything(project: Project, command: str) ->
     proc = reviewer(project, command)
     assert proc.returncode == 2, command
     assert "principles-reviewer only reads" in proc.stderr
+
+
+def test_R30_the_consistency_reviewer_only_reads(project: Project) -> None:
+    agent = "consistency-reviewer"
+    for command in (
+        "git rev-parse 'HEAD^{tree}'",
+        "git show 'HEAD:docs/our guide.md'",
+        "cat .claude/alpha/state/consistency.json",
+    ):
+        proc = reviewer(project, command, agent)
+        assert proc.returncode == 0, (command, proc.stderr)
+    for command in ("echo ok > notes.md", "git commit -qm 'fix: X'"):
+        proc = reviewer(project, command, agent)
+        assert proc.returncode == 2, command
+        assert "The consistency-reviewer only reads: it may run git diff" in proc.stderr
+
+
+@pytest.mark.parametrize("agent", [None, "principles-reviewer", "x"])
+@pytest.mark.parametrize("script", ["review_record", "consistency_record"])
+def test_R26_only_claude_code_runs_a_record_hook(
+    project: Project, script: str, agent: str | None
+) -> None:
+    path = f".claude/alpha/hooks/{script}.py"
+
+    def run(command: str) -> subprocess.CompletedProcess[str]:
+        if agent:
+            return reviewer(project, command, agent)
+        return bash(project, command)
+
+    for command in (
+        f"echo '{{}}' | python3 {path}",
+        f"python3 {path} < /tmp/x.json",
+        f"cd .claude/alpha/hooks && python3.12 -u -W ignore ./{script}.py",
+        f"PYTHONPATH=.claude/alpha/hooks python3 -m {script}",
+        f"/usr/bin/env python3 {project.root}/{path}",
+        f'uv run python "$CLAUDE_PROJECT_DIR"/{path}',
+        f"timeout 5 uv run {path}",
+        f"./{path}",
+    ):
+        proc = run(command)
+        assert proc.returncode == 2, command
+        assert "only Claude Code runs it" in proc.stderr
+    for command in (
+        f"cat {path}",
+        f"git log --oneline -- {path}",
+        f"grep -n python3 {path}",
+        f"python3 -m py_compile {path}",
+        f"uv run pytest tests/test_{script}.py",
+        f"uv run ruff check {path}",
+    ):
+        proc = run(command)
+        assert proc.returncode == 0, (command, proc.stderr)
 
 
 def test_empty_quoted_argument_does_not_split_the_command(project: Project) -> None:
@@ -546,6 +606,7 @@ def test_open_findings_block_the_push(project: Project) -> None:
     commit_change(project)
     finding = {
         "id": "F-abc123",
+        "name": "unused-import",
         "principle": "p",
         "file": "f",
         "line": 1,
@@ -560,7 +621,7 @@ def test_open_findings_block_the_push(project: Project) -> None:
     )
     proc = bash(project, "git push")
     assert proc.returncode == 2
-    assert "F-abc123" in proc.stderr
+    assert "F-abc123 (unused-import)" in proc.stderr
 
 
 def test_other_git_commands_ignore_review_debt(project: Project) -> None:
@@ -670,6 +731,73 @@ def test_R17_the_guard_holds_without_the_principles_file(project: Project) -> No
     (project.root / "docs" / "alpha" / "principles.toml").unlink()
     (project.root / ".claude" / "alpha" / "hooks").mkdir(parents=True, exist_ok=True)
     proc = bash(project, "rm .claude/settings.json")
+    assert proc.returncode == 2 and WIRING in proc.stderr
+
+
+RESTORE = f"git checkout HEAD -- {PRINCIPLES}"
+
+
+def test_R17_the_guards_hold_with_an_invalid_principles_file(
+    unreadable: Project,
+) -> None:
+    for command, needle in (
+        ("rm .claude/settings.json", WIRING),
+        ("echo x > .claude/alpha/hooks/stop_checks.py", WIRING),
+        (f"rm {PRINCIPLES}", WIRING),
+        (f"git checkout HEAD~1 -- {PRINCIPLES}", WIRING),
+        ("git checkout HEAD -- .claude/settings.json", WIRING),
+        (f"git checkout HEAD -- {PRINCIPLES} .claude/settings.json", WIRING),
+        (f"git restore --source=HEAD --source=old {PRINCIPLES}", WIRING),
+        (f"git restore --source=old HEAD {PRINCIPLES}", WIRING),
+        (f"git restore -s old --source=HEAD {PRINCIPLES}", WIRING),
+        ("git commit --no-verify -m x", NO_VERIFY),
+        ("git config core.hooksPath /dev/null", HOOKS_CONFIG),
+    ):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 2 and needle in proc.stderr, (command, proc.stderr)
+    for command in ("ls", "git commit -m x", "echo x > api/src/app.py"):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 0 and proc.stderr == "", (command, proc.stderr)
+
+
+def test_R22_no_readable_principles_file_blocks_the_merge(unreadable: Project) -> None:
+    unreadable.git("switch", "-q", "-c", "topic")
+    for command in ("git push origin HEAD:main", "gh pr merge"):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 2, (command, proc.stderr)
+        assert f"alpha can't read {PRINCIPLES}" in proc.stderr
+        assert RESTORE in proc.stderr
+        assert "merge main in" in proc.stderr
+    proc = bash(unreadable, "git push origin topic")
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        RESTORE,
+        f"git checkout -- {PRINCIPLES}",
+        f"git restore {PRINCIPLES}",
+        f"git restore --source=HEAD {PRINCIPLES}",
+        f"git restore --staged --worktree --source HEAD {PRINCIPLES}",
+    ],
+)
+@pytest.mark.parametrize(
+    "unreadable", ["missing", "conflict", "no-permission"], indirect=True
+)
+def test_R17_a_principles_file_that_cant_be_read_is_restored(
+    unreadable: Project, command: str
+) -> None:
+    proc = bash(unreadable, command)
+    assert proc.returncode == 0, proc.stderr
+    unreadable.git(*command.split()[1:])
+    assert unreadable.principles()["schema"] == 1
+
+
+def test_R17_a_readable_principles_file_is_never_taken_from_a_revision(
+    project: Project,
+) -> None:
+    proc = bash(project, RESTORE)
     assert proc.returncode == 2 and WIRING in proc.stderr
 
 

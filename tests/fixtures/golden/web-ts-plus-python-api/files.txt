@@ -80,6 +80,16 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/bash_files.py"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -122,6 +132,15 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
             "timeout": 1200
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "StopFailure": [
@@ -160,6 +179,15 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/review_record.py"
+          }
+        ]
+      },
+      {
+        "matcher": "consistency-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/consistency_record.py"
           }
         ]
       }
@@ -474,7 +502,7 @@ Hide short trust signals inside ordinary images so they survive re-sharing.
 
 - **python:uv-for-dependencies**: Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`.
 - **python:typed-boundaries**: Parse external input (JSON, files, environment, requests) into dataclasses or typed models at the boundary; don't pass `dict[str, Any]` inward.
-- **python:import-contracts**: Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command.
+- **python:import-contracts**: Once a component has more than one package, list its packages and their calls with `/alpha:update architecture`; alpha renders them into import contracts, which its `structure` check runs.
 
 ### typescript (web)
 
@@ -601,6 +629,8 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
 | consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
 | migrations | Committed migrations are not edited | pull request |
+| duplication | A pull request adds no copy of a block of code (jscpd) | pull request |
+| dead-code | No unused Python function, no code that never runs (vulture) | pull request |
 | review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -624,7 +654,7 @@ Conventional commits: `type(scope): description`.
 
 Put each level's tests under `tests/<level>/` in the component.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
 
 ## Documentation
 
@@ -813,7 +843,9 @@ extend-exclude = [".claude"]
 [tool.ruff.lint]
 # BLE: no catch-all except. ERA: no commented-out code. PGH, RUF100: no blanket
 # or stale opt-outs. PLC0415: imports at the top. TRY002: raise specific types.
-select = ["E", "F", "I", "UP", "B", "BLE", "ERA", "PGH", "RUF100", "PLC0415", "TRY002"]
+# C901, PLR0913, PLR0915: a function's complexity, arguments and statements, at
+# ruff's limits (10, 5, 50).
+select = ["E", "F", "I", "UP", "B", "BLE", "ERA", "PGH", "RUF100", "PLC0415", "TRY002", "C901", "PLR0913", "PLR0915"]
 
 ==> api/tests/test_setup.py <==
 import tomllib
@@ -976,6 +1008,11 @@ format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
 run = ""
 
+[components.complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = "^(?P<file>.+?):(?P<line>\\d+):\\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)"
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
+
 [[components.rules]]
 id = "python:uv-for-dependencies"
 rule = "Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`."
@@ -986,7 +1023,7 @@ rule = "Parse external input (JSON, files, environment, requests) into dataclass
 
 [[components.rules]]
 id = "python:import-contracts"
-rule = "Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command."
+rule = "Once a component has more than one package, list its packages and their calls with `/alpha:update architecture`; alpha renders them into import contracts, which its `structure` check runs."
 
 [[components]]
 name = "web"
@@ -1010,6 +1047,11 @@ format = "pnpm biome format --write ."
 format_file = "pnpm biome format --write {file}"
 lint_file = "pnpm biome lint --error-on-warnings {file}"
 run = ""
+
+[components.complexity]
+command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --files-max-size=<hash> --reporter=github --config-path={folder} {files}"
+pattern = "^::(?:error|warning|notice) title=(?:lint/complexity/(?P<rule>\\w+)|parse),file=(?P<file>.+?),line=(?P<line>\\d+),"
+config = ["biome.json", "biome.jsonc", ".gitignore"]
 
 [[components.rules]]
 id = "typescript:top-level-imports"
@@ -1210,7 +1252,7 @@ statement = "No commented-out code, no speculative options."
 rationale = "Unused code still has to be read and maintained, and version control already remembers what was removed."
 applies = ["always"]
 core = true
-checked_by = ["reviewer", "hook:stop_checks"]
+checked_by = ["reviewer", "hook:stop_checks", "ci:dead-code"]
 active = true
 components = ["api", "web"]
 override = ""
@@ -1588,7 +1630,7 @@ statement = "Near-copies that must change together are merged into one. A functi
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
 core = true
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 active = true
 components = ["api", "web"]
 override = ""
@@ -1684,6 +1726,18 @@ globs = []
 stop = false
 
 [[repo_checks]]
+id = "duplication"
+command = "mise run check:duplication"
+globs = []
+stop = false
+
+[[repo_checks]]
+id = "dead-code"
+command = "mise run check:dead-code"
+globs = []
+stop = false
+
+[[repo_checks]]
 id = "review-dates"
 command = "mise run check:review-dates"
 globs = []
@@ -1702,10 +1756,10 @@ Journalists and fact-checkers who publish photos and need provenance to travel w
 
 ## Requirements
 
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| R1 | A user can embed a signed trust payload into an image. | Given a PNG and a payload, when the user embeds it, then the returned image decodes back to the same payload. |
-| R2 | A user can verify an image from the browser. | Given an embedded image, when the user opens it in the web app, then the app shows the payload and whether it is intact. |
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| R1 (embed-payload) | A user can embed a signed trust payload into an image. | Given a PNG and a payload, when the user embeds it, then the returned image decodes back to the same payload. | planned |
+| R2 (verify-image) | A user can verify an image from the browser. | Given an embedded image, when the user opens it in the web app, then the app shows the payload and whether it is intact. | planned |
 
 ## Responsibilities
 
@@ -1818,6 +1872,8 @@ typos = "1.53.0"
 rumdl = "0.4.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.66.1"
+"github:kucherenko/jscpd" = "5.4.4"
+"pipx:vulture" = "2.16"
 uv = "0.13.13"
 "pipx:diff-cover" = "11.0.1"
 
@@ -1853,6 +1909,12 @@ run = "python3 .claude/alpha/checks/consistency.py"
 [tasks."check:migrations"]
 run = "python3 .claude/alpha/checks/diff_checks.py immutable-migrations"
 
+[tasks."check:duplication"]
+run = "python3 .claude/alpha/checks/diff_checks.py duplication"
+
+[tasks."check:dead-code"]
+run = "python3 .claude/alpha/checks/dead_code.py"
+
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
 
@@ -1869,7 +1931,7 @@ run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnin
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:migrations", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:migrations", "check:duplication", "check:dead-code", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"
@@ -1956,6 +2018,11 @@ module.exports = {
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": "error",
+        "useMaxParams": "error",
+        "noExcessiveLinesPerFunction": "error"
+      },
       "suspicious": { "noExplicitAny": "error", "noTsIgnore": "error" },
       "style": { "noNonNullAssertion": "error", "useThrowOnlyError": "error" }
     }

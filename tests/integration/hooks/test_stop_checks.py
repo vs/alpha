@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import json
 import os
 import re
@@ -14,14 +15,21 @@ import pytest
 import review
 import stop_checks
 import waiver
+from helpers import track_latin1_name
 
-from .conftest import HOOKS, STUB, Project
+from .conftest import HOOKS, PRINCIPLES, STUB, Project
 
 FAIL = "python3 -c \"import sys; print('boom'); sys.exit(1)\""
 PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
 AWS_KEY = "AKIA" + "A" * 16
 PASSWORD = "hunter2" * 2
 MIGRATION = "api/migrations/versions/0001_init.sql"
+RESTORE = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side. "
+    "If HEAD has none, write it back from the last commit that had it (git log -- "
+    f"{PRINCIPLES}). "
+)
 
 
 EVERY_STEP = tuple(stop_checks.COMMAND_PRINCIPLES)
@@ -76,6 +84,384 @@ def test_secret_in_added_line_of_tracked_file(project: Project) -> None:
     text = reason(run(project))
     assert "a.txt:2" in text
     assert "hunter2" not in text
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "false"),
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.dstPrefix", "new/"),
+        ("diff.external", "true"),
+        ("diff.masked.textconv", "sed s/AKIA/x/"),
+        ("diff.interHunkContext", "9"),
+        ("color.ui", "always"),
+        ("core.quotePath", "true"),
+        ("diff.renames", "false"),
+    ],
+)
+def test_R20_a_secret_is_found_under_any_diff_prefix(
+    project: Project, key: str, value: str
+) -> None:
+    project.write(".gitattributes", "*.txt diff=masked\n")
+    project.write("a.txt", "one\ntwo\n")
+    commit_all(project)
+    project.git("config", key, value)
+    project.write("a.txt", f"ONE\ntwo\n{AWS_KEY}\n")
+    assert "1. a.txt:3: looks like a secret" in reason(run(project))
+
+
+NAMES = ["a b.txt", "\u00e9.txt", "a\tb.txt", 'a "b".txt']
+
+
+@pytest.mark.parametrize("prefix", ["diff.noprefix", "diff.mnemonicPrefix", None])
+@pytest.mark.parametrize("name", NAMES)
+def test_R20_a_secret_is_found_in_a_file_of_any_name(
+    project: Project, name: str, prefix: str | None
+) -> None:
+    project.write(name, "one\n")
+    commit_all(project)
+    if prefix is not None:
+        project.git("config", prefix, "true")
+    project.write(name, f"one\n{AWS_KEY}\n")
+    project.write(f"new {name}", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert f"{name}:2: looks like a secret" in text
+    assert f"new {name}:1: looks like a secret" in text
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.renames", "1")],
+)
+def test_R20_a_secret_added_to_a_renamed_file_is_found(
+    project: Project, key: str, value: str
+) -> None:
+    kept = "".join(f"line {n}\n" for n in range(20))
+    project.write("old.txt", kept)
+    commit_all(project)
+    project.git("config", key, value)
+    project.git("mv", "old.txt", "new.txt")
+    project.write("new.txt", f"{kept}{AWS_KEY}\n")
+    assert "1. new.txt:21: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_copied_to_a_new_file_is_found(project: Project) -> None:
+    """Git's copy detection would show the copy without the lines it repeats."""
+    project.git("config", "diff.renames", "copies")
+    known = f"{AWS_KEY}\n" + "".join(f"line {n}\n" for n in range(20))
+    project.write("known.txt", known)
+    commit_all(project)
+    project.write("known.txt", f"{known}more\n")
+    project.write("copy.txt", known)
+    project.git("add", "copy.txt")
+    assert "1. copy.txt:1: looks like a secret" in reason(run(project))
+
+
+@pytest.mark.parametrize("separator", ["\r", "\f", "\u2028", "\v", "\x85"])
+def test_R20_a_secret_after_a_character_python_splits_at_is_found(
+    project: Project, separator: str
+) -> None:
+    (project.root / "a.txt").write_bytes(b"one\n")
+    commit_all(project)
+    text = f"one\na{separator}{AWS_KEY}\nwindows\r\n{AWS_KEY}\n"
+    (project.root / "a.txt").write_bytes(text.encode())
+    found = reason(run(project))
+    assert "a.txt:2: looks like a secret" in found
+    assert "a.txt:4: looks like a secret" in found
+
+
+def test_R20_an_added_line_that_looks_like_a_header_is_content(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    project.write("b.txt", "one\n")
+    commit_all(project)
+    project.write("a.txt", 'one\na\f+b\n++ "x\n')
+    project.write("b.txt", f"one\n{AWS_KEY}\n")
+    assert "b.txt:2: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_is_found_in_a_file_git_shows_no_diff_of(
+    project: Project,
+) -> None:
+    """A real binary file isn't read, changed or deleted, and neither it nor a
+    file nobody may read hides the others."""
+    project.write(".gitattributes", "*.lock -diff\n")
+    for name in ("a.lock", "a.bin", "closed.txt"):
+        project.write(name, "one\n")
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n")
+    for name in ("old.bin", "new.bin"):
+        (project.root / name).write_bytes(b"\0\xff\n")
+    commit_all(project)
+    project.write("a.lock", f"one\n{AWS_KEY}\n")
+    (project.root / "old.bin").unlink()
+    (project.root / "new.bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    project.write("a.bin", f"one\n{AWS_KEY}\n")
+    project.write("closed.txt", "two\n").chmod(0)
+    text = reason(run(project))
+    assert "1. a.bin:2: looks like a secret" in text
+    assert "2. a.lock:2: looks like a secret" in text
+    assert "3. " not in text
+
+
+def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = [project.root / f"{n}-{'x' * 100}.png" for n in range(10)]
+    for image in images:
+        image.write_bytes(b"\0one")
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    for image in images:
+        image.write_bytes(b"\0two")
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.git("add", "a.txt")
+    project.git("config", "diff.mnemonicPrefix", "true")
+    start: Any = subprocess.run
+
+    def limited(args: list[str], **options: Any) -> Any:
+        if sum(map(len, args)) > 1000:
+            raise OSError(errno.E2BIG, os.strerror(errno.E2BIG))
+        return start(args, **options)
+
+    monkeypatch.setattr(subprocess, "run", limited)
+    found, unread = stop_checks.secret_problems(project.root, {}, ["a.txt"], None)
+    assert [p.split(": ")[0] for p in found] == ["a.txt:2"]
+    assert unread == []
+
+    project.write("closed.txt", "one\n")
+    project.git("add", "closed.txt")
+    project.write("closed.txt", "two\n").chmod(0)
+    changed = ["a.txt", "closed.txt"]
+    found, unread = stop_checks.secret_problems(project.root, {}, changed, None)
+    assert found == []
+    assert len(unread) == 1 and "for secrets: a.txt, closed.txt." in unread[0]
+    quiet = {"principles": [{"id": "no-secrets", "active": False}]}
+    nothing = stop_checks.secret_problems(project.root, quiet, changed, None)
+    assert nothing == ([], [])
+
+
+def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
+    """It names the files nobody read and gives up as for any other check; a
+    new file is still read, and a secret in it still blocks every time."""
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    blob = project.git("rev-parse", "HEAD:a.txt").stdout.strip()
+    (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.write("new.txt", "one\n")
+    edited_by(project, "a1", "a.txt")
+    text = reason(subagent_stop(project, "a1"))
+    assert "for secrets: a.txt. Run git diff HEAD" in text
+    for _ in range(3):
+        text = reason(run(project))
+        assert "for secrets: a.txt. Run git diff HEAD" in text
+    assert "decision" not in json.loads(run(project).stdout)
+    project.write("new.txt", f"{AWS_KEY}\n")
+    assert "1. new.txt:1: looks like a secret" in reason(run(project))
+
+
+@pytest.mark.parametrize("known_base", [True, False])
+def test_R20_stop_says_when_git_cant_list_the_changes(
+    project: Project, known_base: bool
+) -> None:
+    """A session or subagent that changed files is told which ones nothing
+    checked, and gives up as for any other check; one that changed none isn't
+    asked."""
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    if known_base:
+        _common.write_baseline(project.root, head, "s1")
+    project.write("a.txt", f"{AWS_KEY}\n")
+    edited_by(project, "a1", "a.txt")
+    (project.root / ".git/index").write_bytes(b"damaged")
+    idle = session_stop(project, "s2")
+    assert (idle.returncode, idle.stdout) == (0, "")
+    assert subagent_stop(project, "a2").stdout == ""
+
+    assert "nothing checked what you changed. Run git " in reason(run(project))
+    edited = reason(subagent_stop(project, "a1"))
+    assert "nothing checked these files: a.txt." in edited
+    assert "You edited a.txt." in edited
+    project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert "nothing checked what you changed." in reason(subagent_stop(project, "abc"))
+    (project.root / _common.HEARTBEAT).unlink()
+    _common.record_files(_common.session_files_path(project.root, "s1"), ["a.txt"])
+    command = f"git diff --name-only {head}" if known_base else "git status"
+    for _ in range(3):
+        stop = session_stop(project, "s1")
+        assert f"these files: a.txt. Run {command} to see" in reason(stop)
+    stop = session_stop(project, "s1")
+    assert "decision" not in json.loads(stop.stdout)
+
+
+def test_R20_only_files_changed_since_the_last_pass_went_unchecked(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    record = _common.session_files_path(project.root, "s1")
+    _common.record_files(record, ["a.txt"])
+    assert session_stop(project, "s1").stdout == ""
+    (project.root / ".git/index").write_bytes(b"damaged")
+    assert session_stop(project, "s1").stdout == ""
+    _common.record_files(record, ["b.txt"])
+    assert "these files: b.txt. Run" in reason(session_stop(project, "s1"))
+
+
+def test_R20_stop_says_when_git_is_gone(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    listed = stop_checks.changed_since(project.root, head, {})
+    assert listed == ([], f"git diff --name-only {head}")
+
+
+def test_R20_stop_says_both_when_git_and_the_principles_fail(
+    unreadable: Project,
+) -> None:
+    _common.record_files(_common.session_files_path(unreadable.root, "s1"), ["a.txt"])
+    (unreadable.root / ".git/index").write_bytes(b"damaged")
+    text = reason(session_stop(unreadable, "s1"))
+    assert "nothing checked these files: a.txt." in text
+    assert f"alpha can't read {PRINCIPLES}" in text
+
+
+def test_R20_nothing_counts_as_tested_when_git_cant_list_the_changes(
+    project: Project,
+) -> None:
+    commit_all(project)
+    (project.root / ".git/index").write_bytes(b"damaged")
+    problem = stop_checks.untested_problem(project.root, project.principles())
+    assert problem is not None and "git can't list what changed" in problem
+    done = project.run_tests()
+    assert done.returncode == 1 and "git can't list what changed" in done.stderr
+
+
+def test_R20_stop_blocks_while_the_principles_cant_be_read(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(unreadable))
+    assert "1. notes.txt:1: looks like a secret" in text
+    unreadable.write("notes.txt", "clean\n")
+    for _ in range(3):
+        text = reason(run(unreadable))
+        assert f"alpha can't read {PRINCIPLES}" in text
+        assert RESTORE in text
+    given_up = run(unreadable)
+    assert "decision" not in json.loads(given_up.stdout)
+    assert "decision" not in json.loads(run(unreadable).stdout)
+    unreadable.git("checkout", "HEAD", "--", PRINCIPLES)
+    assert "can't read" not in run(unreadable).stdout
+
+
+def test_R20_a_session_that_changed_nothing_stops_without_the_principles(
+    unreadable: Project,
+) -> None:
+    proc = session_stop(unreadable, "s1")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize("unreadable", ["conflict"], indirect=True)
+def test_R20_a_subagent_answers_for_the_principles_only_when_it_broke_them(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", "x\n")
+    edited_by(unreadable, "a1", "notes.txt")
+    assert subagent_stop(unreadable, "a1").stdout == ""
+    edited_by(unreadable, "a1", PRINCIPLES)
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "a1"))
+    commit_all(unreadable)
+    unreadable.write("notes.txt", "y\n")
+    unreadable.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "abc"))
+
+
+def test_R20_a_principle_switched_off_stays_off_beside_a_wrong_setting(
+    project: Project,
+) -> None:
+    project.drop_principle("no-secrets")
+    data = project.principles()
+    project.write_principles({**data, "not_code": "examples"})
+    project.write("node_modules/.package-lock.json", "{}\n")
+    project.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert "not_code isn't a list of strings" in text
+    assert "looks like a secret" not in text
+    assert "untracked dependency folder node_modules" in text
+
+
+@pytest.mark.parametrize("script", ["stop_checks.py", "post_edit.py", "bash_files.py"])
+def test_a_repository_without_alpha_is_left_alone(tmp_path: Path, script: str) -> None:
+    project = Project(tmp_path)
+    project.git("init", "-q")
+    path = project.write("notes.txt", f"{AWS_KEY}\n")
+    proc = project.run_hook(
+        script,
+        {
+            "hook_event_name": "Stop" if script == "stop_checks.py" else "PreToolUse",
+            "session_id": "s1",
+            "tool_name": "Write" if script == "post_edit.py" else "Bash",
+            "tool_input": {"file_path": str(path), "command": "true"},
+            "tool_use_id": "t1",
+        },
+    )
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_the_tests_command_fails_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    proc = unreadable.run_tests()
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert f"alpha can't read {PRINCIPLES}" in proc.stderr
+    assert RESTORE in proc.stderr
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_R20_stop_names_a_new_file_git_cant_name(
+    project: Project, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    """Its name isn't UTF-8, so Stop can't open it to look for secrets."""
+    if committed:
+        commit_all(project)
+    odd = "caf\ufffd.env"
+    listed: tuple[list[str], list[str]] = ([odd], [])
+
+    def untracked(root: Path, principles: dict[str, Any]) -> Any:
+        return listed
+
+    monkeypatch.setattr(stop_checks, "untracked", untracked)
+    found = stop_checks.secret_problems(project.root, project.principles(), [odd], None)
+    assert found[0] == [] and len(found[1]) == 1
+    assert odd in found[1][0] and "aren't UTF-8" in found[1][0]
+    assert "Rename" in found[1][0]
+
+
+def test_R22_a_test_pass_covers_a_file_whose_name_isnt_utf8(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate's remembered pass hashes the file itself, not a name no file
+    has, whose content could change unseen."""
+    commit_all(project)
+    track_latin1_name(project.root, "a.py")
+    asked: list[str] = []
+    real = stop_checks.files_hash
+
+    def files_hash(root: Path, files: list[str]) -> str:
+        asked.extend(files)
+        return real(root, files)
+
+    monkeypatch.setattr(stop_checks, "files_hash", files_hash)
+    assert stop_checks.tree_hash(project.root, {"path": "."}, {})
+    assert b"caf\xe9-a.py" in [os.fsencode(rel) for rel in asked]
 
 
 def test_secret_without_any_commit(project: Project) -> None:
@@ -868,6 +1254,14 @@ def test_subagent_implementing_tests_the_session_wrote_is_not_blocked(
     edited_by(project, "a1", "api/src/x.py")
     proc = subagent_stop(project, "a1")
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+
+
+def test_R20_a_failing_check_blocks_whatever_bytes_it_prints(project: Project) -> None:
+    project.set_commands("api", typecheck="printf 'caf\\351\\n'; exit 1")
+    commit_all(project)
+    project.write("api/src/x.py", "y = 2\n")
+    project.write("api/tests/test_x.py", "y = 2\n")
+    assert "caf\ufffd" in reason(run(project))
 
 
 def test_subagent_stop_leaves_component_commands_to_the_main_stop(
@@ -1702,6 +2096,16 @@ def test_R20_a_remembered_result_is_void_after_its_files_or_command_change(
             check["command"] = check["command"].replace("run", "run --quiet")
         project.write_principles(data)
     assert runs() == 3
+
+
+def test_R20_a_component_folder_named_like_a_pattern_is_hashed(
+    project: Project,
+) -> None:
+    project.write(":api/a.py", "x = 1\n")
+    commit_all(project)
+    before = stop_checks.tree_hash(project.root, {"path": ":api"}, {})
+    project.write(":api/a.py", "x = 2\n")
+    assert stop_checks.tree_hash(project.root, {"path": ":api"}, {}) != before
 
 
 def test_R20_an_old_stop_cache_is_not_read(project: Project) -> None:

@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from helpers import git
 
 from alpha.baseline import Baseline
 from alpha.recipes import RecipeBook
@@ -59,7 +60,7 @@ def _kit(tool: str) -> Baseline:
 # notice lines.
 EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     "ruff": {
-        "pkg/bad.py": {"I001": 1, "F401": 2},
+        "pkg/bad.py": {"I001": 1, "F401": 2, "C901": 1},
         "pkg/syn.py": {"invalid-syntax": 2},
         "tests/test_bad.py": {"B011": 1},
     },
@@ -80,6 +81,7 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
             "lint/correctness/noUnusedFunctionParameters": 1,
             "lint/suspicious/noExplicitAny": 1,
             "lint/suspicious/noDebugger": 1,
+            "lint/complexity/noExcessiveCognitiveComplexity": 1,
         }
     },
     "tsc": {"src/bad.ts": {"TS2322": 1}, "tsconfig.json": {"TS5023": 1}},
@@ -94,6 +96,10 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     "consistency": {
         "CONTRIBUTING.md": {"exception-path": 1},
         ".betterleaksignore": {"dead-citation": 1},
+    },
+    "vulture": {
+        "api/dead.py": {"unused-function": 2, "unreachable-code": 1},
+        "api/tests/test_dead.py": {"unused-function": 1},
     },
     "jactionlint": {
         ".github/workflows/ci.yml": {
@@ -114,6 +120,12 @@ def test_kit_patterns_read_recorded_output(tool: str):
     output = (OUTPUT / name).read_text()
     found = ratchet.parse(baseline.to_data(), output, "", ROOT, ROOT)
     assert ratchet.count(found) == EXPECTED[tool]
+
+
+def test_R3_a_kind_of_dead_code_a_kit_update_adds_joins():
+    grown = [("app.py", "unused-class", 2, 0), ("app.py", "unused-function", 2, 1)]
+    before = {"app.py": {"unused-function": 1}}
+    assert ratchet.held_growth("dead-code", grown, True, before) == grown[1:]
 
 
 def test_paths_normalize_to_root():
@@ -232,6 +244,15 @@ def test_unparsed_failure_fails_closed(tmp_path: Path):
     assert "can't be judged" in done.stderr and "tool crashed" in done.stderr
 
 
+def test_output_that_isnt_utf8_is_read(tmp_path: Path):
+    entry = {**_entry(""), "command": "printf 'a.py:1: E1 caf\\351\\n'; exit 1"}
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {})
+    done = _run(root, "lint:api")
+    assert done.returncode == 1
+    assert "a.py:1: E1 caf\ufffd" in done.stderr
+
+
 def test_unreadable_json_fails_closed(tmp_path: Path):
     entry = _entry("not json", exit_code=0)
     del entry["pattern"]
@@ -270,6 +291,47 @@ def test_capture_writes_counts(tmp_path: Path):
     assert path.read_text().index('"api/a.py"') < path.read_text().index('"api/b.py"')
 
 
+HINT = (
+    "This change updates alpha. If that turned on C9, alpha baseline capture "
+    "<project> --check lint:api takes these findings without a row. First fix the "
+    "findings of any rule it didn't turn on."
+)
+
+
+@pytest.mark.parametrize(
+    ("check", "found", "version", "hinted"),
+    [
+        ("lint:api", "b.py:1: C9 x\n", "1.1.0", True),
+        ("lint:api", "b.py:1: C9 x\n", "1.0.0", False),  # no update under way
+        ("lint:api", "b.py:1: C9 x\nb.py:2: E1 y\n", "1.1.0", False),  # E1 grew too
+        ("test:api", "b.py:1: C9 x\n", "1.1.0", False),
+    ],
+)
+def test_a_new_finding_names_capture_only_where_it_would_be_taken(
+    tmp_path: Path,
+    git_env: None,
+    check: str,
+    found: str,
+    version: str,
+    hinted: bool,
+):
+    root = _project(tmp_path, [{**_entry("a.py:1: E1 x\n" + found), "id": check}])
+    path = _set_baseline(root, {"api/a.py": {"E1": 1}})
+    path.rename(path.with_name(check.replace(":", ".") + ".json"))
+    record = root / ".claude/alpha/installed.json"
+    record.write_text('{"kit_version": "1.0.0"}')
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Start")
+    git(root, "switch", "-q", "-c", "feature")
+    record.write_text(json.dumps({"kit_version": version}))
+    git(root, "commit", "-q", "-a", "-m", "chore: Update", "--allow-empty")
+    done = _run(root, check)
+    assert done.returncode == 1
+    assert (HINT in done.stderr) == hinted
+    assert ("without a row" in done.stderr) == hinted
+
+
 def test_missing_baseline_names_capture(tmp_path: Path):
     root = _project(tmp_path, [_entry("a.py:1: E1 x\n")])
     done = _run(root, "lint:api")
@@ -306,8 +368,7 @@ def test_coverage_runs_the_coverage_command(tmp_path: Path):
 
 
 def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
-    entry = _entry("", command="no-such-linter --check")
-    entry["command"] = "no-such-linter --check"
+    entry = _entry("", command='LINT_OPTIONS="-q -x" no-such-linter --check')
     root = _project(tmp_path, [entry])
     data = tomllib.loads((root / "docs/alpha/principles.toml").read_text())
     data["components"] = [
@@ -317,5 +378,5 @@ def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
     _set_baseline(root, {})
     done = _run(root, "lint:api")
     assert done.returncode == 2
-    assert "isn't installed (exit 127)" in done.stderr
+    assert "couldn't run: no-such-linter isn't installed (exit 127)" in done.stderr
     assert "Run the component's setup first: uv sync" in done.stderr

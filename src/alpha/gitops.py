@@ -10,11 +10,18 @@ from typing import Any, cast
 
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
-from alpha.records import ADOPTION_JSON, INSTALLED_JSON, PROJECT_JSON, read_record
+from alpha.merge import markers_left
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+)
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
-from alpha.shell import git, git_output
+from alpha.shell import git, git_output, literal
 from alpha.status import HOOKS_PATH, UPDATE_BRANCH
 
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
@@ -42,8 +49,8 @@ def update_waiting(target: Path, then: str) -> str:
     return (
         "An update is waiting for alpha commit, which commits its files and "
         "records the render the next update merges against; it records the "
-        "render even when the files are already committed. Merge any proposals "
-        f"in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
+        "render even when the files are already committed. Merge or delete any "
+        f"proposals in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
         f"'<why>'), then {then}."
     )
 
@@ -89,8 +96,8 @@ def update_branch_plan(
     if pending:
         raise GenerateError(
             f"An update is applied and waits for its commit ({UPDATE_STATE}): "
-            "finish it on the branch it was applied on (merge its proposals, then "
-            f"commit it as /alpha:update's step 8 says), {again}"
+            "finish it on the branch it was applied on (merge or delete its proposals, "
+            f"then commit it as /alpha:update's step 8 says), {again}"
         )
     if current is None:
         raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
@@ -177,19 +184,24 @@ def commit_group(path: str, component_of: Mapping[str, str]) -> str:
 
 
 def status_paths(
-    target: Path, *paths: str, command: str, untracked: str = "all"
+    target: Path,
+    *paths: str,
+    command: str,
+    untracked: str = "all",
+    ignored: bool = False,
 ) -> list[str]:
     """The paths `git status` lists, limited to `paths` when given, with
     untracked files shown as `untracked` says (normal: folders, all: every
-    file)."""
+    file), and the ones git ignores when `ignored`."""
     done = git(
         target,
         "status",
         "--porcelain",
         "-z",
         f"-u{untracked}",
+        *(["--ignored"] if ignored else []),
         "--",
-        *paths,
+        *map(literal, paths),
     )
     if done.returncode != 0:
         raise GenerateError(
@@ -269,16 +281,15 @@ def _commit_groups(
         present = [p for p in paths if (target / p).exists() or _tracked(target, p)]
         if not present:
             continue
-        _check(target, "add", "-A", "--", *present, command=command)
-        staged = git(target, "diff", "--cached", "--quiet", "--", *present)
+        only = [literal(p) for p in present]
+        _check(target, "add", "-A", "--", *only, command=command)
+        staged = git(target, "diff", "--cached", "--quiet", "--", *only)
         if staged.returncode == 0:
             continue
         if staged.returncode != 1:
-            _check(
-                target, "diff", "--cached", "--quiet", "--", *present, command=command
-            )
+            _check(target, "diff", "--cached", "--quiet", "--", *only, command=command)
         full = message + ("\n\n" + "\n".join(trailers) if trailers else "")
-        _check(target, "commit", "-q", "-m", full, "--", *present, command=command)
+        _check(target, "commit", "-q", "-m", full, "--", *only, command=command)
         hashes.append(_check(target, "rev-parse", "HEAD", command=command))
     return hashes
 
@@ -374,6 +385,49 @@ def _remove_proposal(target: Path, path: str) -> None:
         parent = parent.parent
 
 
+def _unedited(target: Path, conflicts: Mapping[str, str]) -> list[str]:
+    """The files still as they were when alpha left the proposals beside them."""
+    return [
+        path
+        for path, recorded in sorted(conflicts.items())
+        if (target / path).is_file()
+        and digest((target / path).read_bytes()) == recorded
+    ]
+
+
+def _refuse_unmerged(
+    target: Path, unmerged: list[str], marked: Mapping[str, str]
+) -> None:
+    """Refuse to record alpha's change to a file alpha wrote as taken while it
+    isn't merged; a file the repo had before alpha never stops a commit."""
+    if not unmerged and not marked:
+        return
+    installed = read_installed(target)
+    theirs = installed.preexisting if installed else ()
+    waiting = [
+        f"  {p} (proposal: {PROPOSALS}/{p})\n" for p in unmerged if p not in theirs
+    ]
+    half_merged = [
+        f"  {p} (conflict markers left: {found})\n"
+        for p, found in marked.items()
+        if p not in theirs
+    ]
+    if not waiting and not half_merged:
+        return
+    markers = (
+        " and leave no conflict marker line (indent one your text shows as an example)"
+        if half_merged
+        else ""
+    )
+    raise GenerateError(
+        "Nothing was committed: alpha's change isn't merged into these files "
+        f"yet:\n{''.join(waiting + half_merged)}Edit each file to take in alpha's "
+        f"change{markers}. To decline the change for good (alpha won't offer it "
+        "again), keep your version of the file and delete its proposal. Then rerun "
+        f'"alpha commit {target}".'
+    )
+
+
 def commit(
     target: Path,
     principles: dict[str, Any],
@@ -390,6 +444,7 @@ def commit(
         state: dict[str, Any] = json.loads(state_file.read_text(encoding="utf-8"))
         by_group: dict[str, str] = state["groups"]
         new_components: list[str] = state["new_components"]
+        left_workspace: list[str] = state.get("left_workspace", [])
         conflicts: dict[str, str] = state["conflicts"]
         render_tree: str = state["render_tree"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -407,6 +462,16 @@ def commit(
         raise GenerateError(
             "an update's commit needs --body '<why>': say why the change was made"
         )
+    unedited = _unedited(target, conflicts)
+    unmerged = [path for path in unedited if (target / PROPOSALS / path).is_file()]
+    marked = {
+        path: ", ".join(found)
+        for path in sorted(conflicts)
+        if path not in unedited
+        and (target / path).is_file()
+        and (found := markers_left((target / path).read_bytes()))
+    }
+    _refuse_unmerged(target, unmerged, marked)
     _check_identity(target, "commit")
 
     def paths_of(group: str) -> list[str]:
@@ -438,10 +503,19 @@ def commit(
     workspaces: dict[str, list[str]] = {}
     for c in principles["components"]:
         own = paths_of(f"build:{c['name']}")
-        # When the update changed a workspace's root files, the setup command
-        # rewrote its lockfile, which is outside the members' folders.
-        if set(own) & set(c.get("workspace", [])):
-            own += [lock for lock in c["lockfiles"] if lock not in own]
+        # The setup command rewrote a workspace's lockfile, which is outside
+        # the members' folders, when the update changed its root files or added
+        # or renamed a member; it wrote one for a component that left.
+        workspace = c.get("workspace", [])
+        rewritten = set(own) & set(workspace) or (
+            workspace and c["name"] in new_components
+        )
+        left = c["name"] in left_workspace
+        own += [
+            lock
+            for lock in c["lockfiles"]
+            if lock not in own and (rewritten or (left and _new(target, lock)))
+        ]
         if c["name"] in new_components and c["path"] == ".":
             groups.append((_build_subject(c, scopes), [*own, *c["lockfiles"]]))
             if state.get("kind") != "new":
@@ -468,11 +542,12 @@ def commit(
     ]
     if not in_groups:
         assert body is not None  # refused above when missing
+        changed = {p: group for p, group in by_group.items() if p not in unedited}
         # One commit: a group alone may not build, such as a workspace's root
         # Cargo.toml listing a new member before that member's files.
         message = (
             f"{_update_subject(new_components)}\n\n"
-            f"{_update_body(body, by_group, principles)}"
+            f"{_update_body(body, changed, principles)}"
         )
         staged = list(
             dict.fromkeys([*by_group, *(p for _, paths in groups for p in paths)])
@@ -480,25 +555,34 @@ def commit(
         groups = [(message, staged)]
     hashes = _commit_groups(target, [g for g in groups if g[1]], trailers, "commit")
 
-    for path, recorded in sorted(conflicts.items()):
-        file = target / path
-        now = digest(file.read_bytes()) if file.is_file() else None
-        unmerged = now is not None and recorded == now
-        if unmerged:
+    for path in sorted(conflicts):
+        if path in unmerged:
             notes.append(
                 f"{path}: alpha's change wasn't merged in (proposal: "
                 f"{PROPOSALS}/{path})."
             )
         else:
             _remove_proposal(target, path)
+    notes += [
+        f"{path}: conflict markers left: {found}. Finish the merge and commit it."
+        for path, found in marked.items()
+    ]
     record(target, render_tree)
     state_file.unlink()
     return hashes, notes
 
 
+def _new(target: Path, path: str) -> bool:
+    """Whether `path` is a file git neither tracks nor ignores."""
+    found = git(
+        target, "ls-files", "--others", "--exclude-standard", "--", literal(path)
+    )
+    return bool(found.stdout.strip())
+
+
 def _tracked(target: Path, path: str) -> bool:
     """Whether git tracks `path` (a file alpha deleted is staged by it)."""
-    return bool(git(target, "ls-files", "--", path).stdout.strip())
+    return bool(git(target, "ls-files", "--", literal(path)).stdout.strip())
 
 
 def digest(data: bytes) -> str:

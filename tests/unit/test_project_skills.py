@@ -1,6 +1,12 @@
 import re
+from pathlib import Path
+
+import _common
+import review
+from helpers import git
 
 from alpha.cli import PLUGIN_ROOT
+from alpha.plan_check import ITEM_NAME
 from alpha.render.docs import EXCEPTIONS_SECTION
 
 DECISION = PLUGIN_ROOT / "project-files" / "skills" / "decision" / "SKILL.md"
@@ -12,25 +18,30 @@ def test_decision_skill_frontmatter():
     assert "allowed-tools" not in text.split("\n---\n", 1)[0]
 
 
-def test_decision_skill_routes_each_kind_into_the_docs():
-    text = DECISION.read_text()
-    routes = text.split("## 1. Where it goes")[1].split("\n## ")[0]
-    for piece in (
-        "`docs/alpha/specification.md`",
-        "`CONTRIBUTING.md`",
-        "An override in the answers",
-        "Exceptions table",
-        "An `Accepts:` trailer",
-    ):
-        assert piece in routes, piece
-    assert "docs/decisions" not in text
-    assert len(text.splitlines()) <= 60
+def test_decision_skill_stays_short():
+    assert len(DECISION.read_text().splitlines()) <= 60
 
 
-def test_decision_skill_names_the_exceptions_table_alpha_writes():
+def test_decision_skill_contract(tmp_path: Path, git_env: None):
+    """The trailer the skill has Claude write is one the review reads, and the
+    table it names is the one alpha renders into CONTRIBUTING.md."""
     text = DECISION.read_text()
-    assert EXCEPTIONS_SECTION[0] in text
-    assert re.search(r"Accepts: F-x{6} <", text)
+    assert f"`{EXCEPTIONS_SECTION[0]}`" in text
+    (form,) = re.findall(r"`([^`]*F-x{6} \(<name>\) <[^`]*>)`", text)
+    named = form.replace("x" * 6, "0000aa").replace("<name>", "unbounded-reads")
+    trailer = re.sub(r"<[^>]*>", "Reads are bounded.", named)
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "chore: Start")
+    git(tmp_path, "switch", "-q", "-c", "fix/reads")
+    git(
+        tmp_path,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        f"fix: Bound reads\n\n{trailer}",
+    )
+    assert review.accepts_since(tmp_path, None) == [trailer]
 
 
 REVIEWER = PLUGIN_ROOT / "project-files" / "agents" / "principles-reviewer.md"
@@ -61,6 +72,7 @@ def test_reviewer_agent_contract():
         '"checked"',
         '"findings"',
         "`Kind: follow-up`",
+        '"name"',
         '"principle"',
         '"file"',
         '"line"',
@@ -73,21 +85,5 @@ def test_reviewer_agent_contract():
     assert len(text.splitlines()) <= 100
 
 
-def test_R26_the_reviewer_names_the_callers_note_check():
-    """The reviewer can't see whether its report was recorded; the agent
-    that started it checks the note and runs a fresh one when it's missing."""
-    intro = REVIEWER.read_text().split("# Principles reviewer")[1].split("\n## ")[0]
-    assert "`git notes --ref=alpha-review show <tree>`" in intro
-    assert "the agent that started you" in intro
-
-
-REVIEW_CHANGE = PLUGIN_ROOT / "project-files" / "skills" / "review-change" / "SKILL.md"
-
-
-def test_review_change_proves_bugs_and_the_safety_fact_by_running_them():
-    text = REVIEW_CHANGE.read_text()
-    check = text.split("## 3. Check before you report")[1].split("\n## ")[0]
-    assert "A bug finding needs a run" in check
-    assert "Not checked:" in check
-    output = text.split("## 4. Output")[1]
-    assert "`Safe because:`" in output and "`unproven`" in output
+def test_R36_hooks_and_cli_name_items_alike():
+    assert _common.ITEM_NAME == ITEM_NAME

@@ -1,0 +1,6 @@
+# The uv workspace of this repository's Python components: one uv.lock and one
+# .venv, both here. To import a sibling component, run `uv add ../<its folder>`
+# in the folder of the one that imports it. Because of the shared .venv, a
+# component's tests can import what only a sibling declares here, but not in CI.
+[tool.uv.workspace]
+members = [$members]

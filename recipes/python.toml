@@ -15,6 +15,10 @@ test_globs = ["tests/**/*.py", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
 exclude_globs = ["**/.*/**", "**/__pycache__/**", "**/build/**", "**/dist/**"]
 allow = ["Bash(uv run:*)", "Bash(uv sync:*)", "Bash(uv add:*)"]
 
+# import-linter's version, written here and nowhere else.
+[vars]
+import_linter = "import-linter==2.18"
+
 # The files whose folder `alpha adopt survey` lists as a candidate component.
 [detect]
 markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]
@@ -29,6 +33,14 @@ typecheck = "uv run pyright"
 structure = "uv run deptry ."
 format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
+
+# How the review brief measures the functions of changed files. The files in
+# `config` are copied beside a file's older text, so both are measured by the
+# same settings.
+[complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = '^(?P<file>.+?):(?P<line>\d+):\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)'
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
 
 # How each check's findings read, for an adopted project's baselines.
 # Matched against output recorded from the pinned tools; see
@@ -67,10 +79,53 @@ command = "uv run ruff check --output-format concise --extend-exclude .claude"
 [adopt.baseline.structure]
 command = "uv run deptry . --extend-exclude .claude"
 
+# alpha renders no import contracts into an adopted repo.
+[[adopt.rules]]
+id = "import-contracts"
+rule = "Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command."
+
 [files]
 "pyproject.toml" = "pyproject.toml.tmpl"
 "tests/test_setup.py" = "test_setup.py.tmpl"
 ".python-version" = "python-version.tmpl"
+
+# In a monorepo, Python components that call each other form one uv workspace
+# at the repository root: one uv.lock, .venv and Python version. Each is built
+# as a package, so its siblings can import it.
+[workspace]
+only_with_calls = true
+member_ignores = ["__pycache__/", ".pytest_cache/", "coverage.xml", ".coverage"]
+
+# `mise run check` runs the members' checks at the same time in the .venv they
+# share: a plain `uv sync` would remove what only a sibling needs, under its
+# running tests.
+[workspace.commands]
+setup = "uv sync --inexact"
+
+[workspace.why]
+uv_build = "Builds the component as a package its siblings can import"
+
+[workspace.files]
+"pyproject.toml" = "workspace/pyproject.toml.tmpl"
+".python-version" = "python-version.tmpl"
+
+[workspace.member_files]
+"pyproject.toml" = "workspace/member.pyproject.toml.tmpl"
+"tests/test_setup.py" = "test_setup.py.tmpl"
+"src/$module/__init__.py" = "workspace/empty.tmpl"
+"src/$module/py.typed" = "workspace/empty.tmpl"
+
+# A component the architecture doesn't let import every sibling checks that
+# first: deptry fails on the same import while it's undeclared, and says neither
+# that the call isn't listed nor what to do. uv runs import-linter from its
+# cache, so an update needs no new dev dependency in a component; setup fills
+# that cache, so the check runs offline.
+[component_edges]
+setup = "uv run --with ${import_linter} lint-imports --version"
+check = "PYTHONPATH=src uv run --with ${import_linter} lint-imports --no-logo importlinter.toml"
+
+[component_edges.why]
+import-linter = "Imports between components or packages that the architecture doesn't list"
 
 [why]
 pytest = "Test runner"
@@ -98,4 +153,4 @@ rule = "Parse external input (JSON, files, environment, requests) into dataclass
 
 [[rules]]
 id = "import-contracts"
-rule = "Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command."
+rule = "Once a component has more than one package, list its packages and their calls with `/alpha:update architecture`; alpha renders them into import contracts, which its `structure` check runs."

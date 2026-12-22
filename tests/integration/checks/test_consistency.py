@@ -1,11 +1,18 @@
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
+import consistency as checks
 import pytest
+from helpers import SCENARIOS, generated_repo, track_latin1_name
+
+from alpha.answers import load_answers
+from alpha.render import area_docs
 
 REPO = Path(__file__).parents[3]
 SCRIPT = REPO / "project-files" / "checks" / "consistency.py"
@@ -880,6 +887,67 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
     assert "`module`" in line and "`component`" in line
 
 
+def rendered_glossary(tmp_path: Path, *terms: dict[str, object]) -> str:
+    """The glossary alpha writes from answers holding `terms`."""
+    data = json.loads((REPO / "tests/fixtures/answers_valid.json").read_text())
+    data["architecture"]["glossary"] = terms
+    path = tmp_path / "answers.json"
+    path.write_text(json.dumps(data))
+    text = area_docs.glossary(load_answers(path), {"principles": []})
+    assert text is not None
+    return text
+
+
+def test_R29_a_projects_avoided_word_is_a_finding(
+    tmp_path: Path, git_env: None
+) -> None:
+    glossary = rendered_glossary(
+        tmp_path,
+        {
+            "term": "input|output",
+            "meaning": "What moves.",
+            "avoid": ["module", "don't-care", "in|out"],
+            "code": ["build"],
+        },
+        {"term": "план", "meaning": "A plan.", "avoid": ["схема"]},
+    )
+    files = {
+        "docs/alpha/glossary.md": glossary,
+        "docs/guide.md": "Each input|output is a план.\nTwo modules.\n"
+        "A don't-care.\nAn in|out.\nОдна схема.\nA pattern.\n",
+        "tools/build.py": "def build():\n    pass\n",
+    }
+    done = consistency(project(tmp_path / "theirs", files, [], cargo=None))
+    found = [line.split(": `")[0] for line in findings(done.stdout)]
+    assert found == [
+        f"docs/guide.md:{n}: consistency/avoided-term" for n in (2, 3, 4, 5)
+    ]
+    assert "`in|out`" in done.stdout and "write `input|output` instead" in done.stdout
+
+
+@pytest.mark.parametrize("scenario", sorted(p.stem for p in SCENARIOS.glob("*.json")))
+def test_R29_the_guides_avoided_words_are_in_no_doc_alpha_writes(
+    tmp_path: Path, git_env: None, scenario: str
+) -> None:
+    guide = (REPO / "skills/install/areas/architecture.md").read_text()
+    [line] = [
+        x
+        for x in guide.splitlines()
+        if x.startswith("- `architecture.glossary[].avoid`")
+    ]
+    words = json.loads(line.split("such as `")[1].split("`")[0])
+    assert len(words) == 2
+
+    def name(data: dict[str, Any]) -> None:
+        term = {"term": "member", "meaning": "Who pays.", "avoid": words}
+        data["architecture"]["glossary"] = [term]
+
+    root = generated_repo(tmp_path / "theirs", scenario, name)
+    assert "| member | Who pays. |" in (root / "docs/alpha/glossary.md").read_text()
+    found = [x for x in findings(consistency(root).stdout) if "/avoided-term:" in x]
+    assert found == []
+
+
 def test_R29_a_glossary_claim_must_hold(tmp_path: Path, git_env: None) -> None:
     files = {
         "docs/specification.md": glossary(
@@ -1007,7 +1075,7 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     [numbered] = on_line(done.stdout, "tools/x.py:1", "dead-id")
     assert "`R1.4`" in numbered and "R<n> (<name>)" in numbered
     [test] = on_line(done.stdout, "tests/test_x.py:1", "dead-id")
-    assert "`R9`" in test
+    assert "`R9`" in test and "requirement you dropped, " in test
 
 
 def test_R29_an_untested_requirement_is_a_finding(
@@ -1015,7 +1083,7 @@ def test_R29_an_untested_requirement_is_a_finding(
 ) -> None:
     untested = {
         "docs/specification.md": requirements(
-            FRESH_CLONE.format("`integration/test_update.py`")
+            FRESH_CLONE.format("`test_x.py`, `tests/test_y.py::test_R3_y`")
         ),
         "tools/helper.py": "def test_R3_x():\n    pass\n",
     }
@@ -1028,9 +1096,19 @@ def test_R29_an_untested_requirement_is_a_finding(
         f"docs/specification.md:{REQUIREMENT_ROW}: consistency/untested-requirement:"
     )
     assert "R3 (fresh-clone-update)" in finding and "`test_R3_" in finding
-    assert "planned: stage" in finding and "Checked by: review" in finding
+    assert "`planned`" in finding and "Checked by: review" in finding
+    assert "the row by hand where that leaves it" in finding
 
-    tested = {**untested, "tests/test_x.py": "def test_R3_x():\n    pass\n"}
+    half = {
+        **untested,
+        "tests/test_x.py": "def test_R3_x():\n    pass\n",
+        "tests/test_y.py": "def test_y():\n    pass\n",
+    }
+    done = consistency(project(tmp_path / "half", half, [], None, principles))
+    [finding] = findings(done.stdout)
+    assert "in `tests/test_y.py`, which its Test cell names" in finding
+
+    tested = {**half, "tests/test_y.py": "def test_R3_y():\n    pass\n"}
     done = consistency(project(tmp_path / "tested", tested, [], None, principles))
     assert findings(done.stdout) == []
 
@@ -1046,6 +1124,297 @@ def test_R29_an_untested_requirement_is_a_finding(
     piped = {**untested, "docs/specification.md": requirements(escaped)}
     done = consistency(project(tmp_path / "piped", piped, [], None, principles))
     assert findings(done.stdout) == []
+
+
+WEB_AND_CORE = """
+[[components]]
+name = "web"
+path = "web"
+stack = "typescript"
+source_globs = ["web/src/**/*.tsx"]
+test_globs = ["web/**/*.test.ts", "web/**/*.test.tsx"]
+
+[[components]]
+name = "core"
+path = "core"
+stack = "rust"
+source_globs = ["core/src/**/*.rs"]
+test_globs = ["core/tests/**/*.rs"]
+"""
+
+
+def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
+    """Which of the requirements R1 to R<count> no test in `files` names."""
+    rows = [
+        f"| R{n} (some-rule) | It. | Given it. | a unit test |"
+        for n in range(1, count + 1)
+    ]
+    files = {"docs/specification.md": requirements(*rows), **files}
+    done = consistency(project(root, files, [], None, WEB_AND_CORE))
+    assert done.stderr == ""
+    lines = id_findings(done.stdout, "untested-requirement")
+    return {int(line.split(":")[1]) - REQUIREMENT_ROW + 1 for line in lines}
+
+
+def test_R29_a_planned_requirement_needs_no_test(tmp_path: Path, git_env: None) -> None:
+    """Only the words count, not a file named for them; a requirement found in
+    a project's own doc is held alike."""
+    rows = requirements(
+        "| R1 (share-links) | A user shares. | Given a link. | planned |",
+        "| R2 (plan-trips) | A user plans. | Given a trip. | `tests/test_planned.py` |",
+        "| R3 (sort-trips) | A user sorts. | Given trips. | `planned` |",
+        "| R4 (drop-trips) | A user drops. | Given trips. | `tests/x.py` planned |",
+    )
+    files = {"docs/our needs.md": rows, "CLAUDE.md": "Serves R7 (gone-need).\n"}
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path, files, [], None, principles))
+    assert id_findings(done.stdout, "dead-id") == ["CLAUDE.md:1"]
+    assert id_findings(done.stdout, "untested-requirement") == [
+        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cell", "missing"),
+    [
+        ("`x_links.py`", True),
+        ("`links.py`", False),
+        ("`pytest tests/gone.py`", False),
+        ("`tests/gone`", False),
+    ],
+)
+def test_R29_a_test_cell_names_files_by_their_path(
+    tmp_path: Path, git_env: None, cell: str, missing: bool
+) -> None:
+    """A command or a folder in a code span is no file, and the end of a file's
+    name isn't its path."""
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format(cell)),
+        "tests/links.py": "def test_R3_links():\n    pass\n",
+        "tests/other_x_links.py": "def test_R3_other():\n    pass\n",
+    }
+    done = consistency(project(tmp_path, files, [], None, PRINCIPLES + KIT))
+    assert bool(findings(done.stdout)) == missing
+
+
+@pytest.mark.parametrize(
+    ("path", "cell"),
+    [
+        ("tests/links_test.go", "tests/links_test.go"),
+        ("tests/cmd/help.toml", "tests/cmd/help.toml"),
+        ("tests/cmd/help.md", "tests/cmd/help.md"),
+        ("tests/pages/help.mdx", "tests/pages/help.mdx"),
+        ("ios/App Tests/LinkTests.swift", "ios/App Tests/LinkTests.swift"),
+        ("ios/App Tests/LinkTests.swift", "App Tests/LinkTests.swift"),
+    ],
+)
+def test_R29_a_test_file_in_another_language_is_taken_at_its_word(
+    tmp_path: Path, git_env: None, path: str, cell: str
+) -> None:
+    """The check reads test names in Python, Rust and TypeScript only."""
+    gone = {"docs/specification.md": requirements(FRESH_CLONE.format(f"`{cell}`"))}
+    there = {**gone, path: "Links.\n"}
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path / "gone", gone, [], None, principles))
+    assert len(id_findings(done.stdout, "untested-requirement")) == 1
+    done = consistency(project(tmp_path / "there", there, [], None, principles))
+    assert findings(done.stdout) == []
+
+
+def test_R29_a_spaced_path_must_hold_a_test_where_the_check_reads_them(
+    tmp_path: Path, git_env: None
+) -> None:
+    path = "tests/App Tests/test_links.py"
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format(f"`{path}`")),
+        "tests/test_other.py": "def test_R3_other():\n    pass\n",
+        path: "def test_links():\n    pass\n",
+    }
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path / "unnamed", files, [], None, principles))
+    [finding] = findings(done.stdout)
+    assert f"in `{path}`, which its Test cell names" in finding
+    files[path] = "def test_R3_links():\n    pass\n"
+    done = consistency(project(tmp_path / "named", files, [], None, principles))
+    assert findings(done.stdout) == []
+
+
+def test_R29_a_rust_test_names_its_requirement(tmp_path: Path, git_env: None) -> None:
+    """A function counts when a test attribute is on it, also in a source
+    file's own `mod tests`."""
+    tests = """\
+#[test]
+fn test_r1_totals() {}
+
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "a ] b")]
+// Slow.
+pub async fn test_r2_totals() {}
+
+#[rstest]
+#[case(vec![1, 2], Total { sum: 3 })]
+fn test_r3_totals(#[case] parts: Vec<u8>, #[case] total: Total) {}
+
+fn test_r4_helper() {}
+
+#[test]
+fn totals() { test_r5_helper(); }
+fn test_r5_helper() {}
+
+// #[test] fn test_r6_totals() {}
+const CODE: &str = r#"#[test] fn test_r6_totals() {}"#;
+
+#[test]
+fn test_r70_totals() {}
+
+#[cfg(test)]
+fn test_r8_helper() {}
+
+/* Off. /* Slow. */ #[test] fn test_r8_totals() {} */
+#[quickcheck]
+fn test_r12_totals(n: u8) -> bool { n >= 0 }
+
+#[test]
+fn test_R13_totals() {}
+
+#[test]
+fn r9_totals() {}
+"""
+    source = """\
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_r10_totals() {}
+    fn test_r11_helper() {}
+}
+"""
+    files = {"core/tests/totals.rs": tests, "core/src/lib.rs": source}
+    assert untested(tmp_path, 13, files) == {4, 5, 6, 7, 8, 9, 11}
+
+
+def test_R29_a_typescript_title_names_its_requirement(
+    tmp_path: Path, git_env: None
+) -> None:
+    counted = r"""
+it("R1 adds the totals", () => {});
+test('R2 doesn\'t round', () => {});
+describe(`R3 totals`, () => {
+  it.only(
+    // Slow.
+    "R4 adds",
+    () => {},
+  );
+});
+it.each([
+  [1, "a ) b", (x: number) => x],
+  [2, `${`c (`}`, /[(/'"`]/],
+])("R5 adds %i", (n) => {});
+test.each<{ sum: number; of: () => void }>`
+  sum  | of
+  ${1} | ${`one (`}
+`("R6 adds $sum", ({ sum }) => {});
+it.each`
+  a    | b
+  ${1} | ${{ a: { b: { c: 1 } } }}
+  ${`x ${`y ${`z`}`}`} | ${2}
+`("R12 adds", () => {});
+const r = a/b; it("R13 adds", () => {}); const q = c/d;
+fit("R14 adds", () => {}); xtest("R15 adds", () => {}); suite("R16 adds", () => {});
+test.describe.serial("R7 totals", () => {});
+describe.skipIf(isWindows()).each(rows)('R8 "totals"', () => {});
+expect(path).toMatch(/\/\/|["'`]/); it("R9 is on the same line", () => {});
+test.concurrent.for([1])("R10 adds", () => {});
+const half = total / 2; it("R11 adds", () => {}); const one = half / 2;
+"""
+    ignored = r"""
+// it("R17 adds", () => {});
+/* it("R17 adds", () => {}); */
+const code = 'it("R18 adds", () => {})';
+const more = `
+  it("R18 adds", () => {});
+  ${`it("R18 adds")`}
+`;
+it("R190 adds", () => {});
+it("R19: adds", () => {});
+it("adds R19 too", () => {});
+it.todo("R20 adds");
+const found = /x/.test("R21 adds") || commit("R21 adds") || limit("R21 adds");
+const others = itemsOf("R21 adds") || testId("R21 adds") || $it("R21 adds");
+it("adds", () => { log("R22 adds"); });
+test("adds", () => { test.step("R22 adds"); test.info().attach("R22 shot"); });
+"""
+    page = """
+it("R23 shows the page", () => {
+  render(<p title="it's">Don't // `go` <b>it's</b></p>);
+  render(<p>Hold it "up</p>);
+});
+test("R24 shows the rest", () => { render(<br />); });
+const a = <p>a <br /> b</p>; it("R25 shows", () => {}); const b = <p>a <br /> b</p>;
+"""
+    files = {
+        "web/src/a.test.ts": counted,
+        "web/b.test.ts": ignored,
+        "web/src/page.test.tsx": page,
+        "web/src/page.tsx": 'it("R17 is no test file", () => {});\n',
+    }
+    assert untested(tmp_path, 25, files) == set(range(17, 23))
+
+
+def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("`a.rs`")),
+        "core/tests/totals.rs": "#[test]\nfn test_r9_x() {}\nfn test_r8_x() {}\n",
+        "web/a.test.ts": '\nit(\n  "R9 adds",\n  () => {},\n);\n',
+    }
+    done = consistency(project(tmp_path, files, [], None, WEB_AND_CORE))
+    assert id_findings(done.stdout, "dead-id") == [
+        "core/tests/totals.rs:2",
+        "web/a.test.ts:3",
+    ]
+    [finding] = on_line(
+        done.stdout, f"docs/specification.md:{REQUIREMENT_ROW}", "untested-requirement"
+    )
+    assert "`test_R3_" in finding and "`test_r3_" in finding and "`R3 " in finding
+
+
+def test_R29_names_after_nested_templates_are_defined() -> None:
+    text = r"""const page = html`<ul>${items.map((i) => {
+  return html`<li><a href=https://example.com>${i.on ? html`
+    <b>on</b>` : ""}</a></li>`; })}</ul>`;
+function footer() {}
+const more = html`<p></p>`;
+"""
+    names = [(1, "page"), (4, "footer"), (5, "more")]
+    assert checks.defined_names("a.ts", text) == names
+
+
+@pytest.mark.parametrize("text", ["/* " * 20000, 'r##"x" ' * 20000])
+def test_R29_a_rust_file_with_an_open_literal_is_read_within_a_second(
+    text: str,
+) -> None:
+    start = time.monotonic()
+    assert checks.defined_names("a.rs", f"fn f() {{}}\n{text}") == [(1, "f")]
+    assert time.monotonic() - start < 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '  it("R1 adds", () => { expect(add(1, (2))).toBe(`3 ${x}`); });\n' * 5000,
+        "it.each([(\n" * 5000,
+        "it.each<\n" * 5000,
+        "`${ `\n" * 5000,
+        "`${{ `${{ " * 5000,
+        "x = y / '\n" * 5000,
+        " /[" * 20000,
+    ],
+)
+def test_R29_a_long_test_file_is_read_within_a_second(text: str) -> None:
+    start = time.monotonic()
+    checks.named_tests("a.test.tsx", text)
+    assert time.monotonic() - start < 1
 
 
 def test_R29_no_named_requirements_no_id_findings(
@@ -1119,3 +1488,17 @@ def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
         if any(f": consistency/{rule}:" in line for rule in GLOSSARY_RULES)
     ]
     assert found == [], "\n".join(found)
+
+
+def test_R29_output_that_isnt_utf8_is_read(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path / "repo", {}, [])
+    track_latin1_name(root, "old.md")
+    assert consistency(root).returncode == 0
+    stub = tmp_path / "clippy-driver"
+    stub.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    done = consistency(root)
+    assert "`clippy-driver -W help` failed (caf\ufffd)" in done.stdout

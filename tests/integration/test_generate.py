@@ -775,6 +775,18 @@ def test_cli_commit_with_trailers(
     assert body.endswith("\n\nA: b\nC: d")
 
 
+def test_the_commit_reads_a_git_filter_that_isnt_utf8(
+    tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
+):
+    generate_scenario(tmp_path, "python-ml-single")
+    git(tmp_path, "config", "filter.loud.clean", "printf 'caf\\351\\n' >&2; cat")
+    (tmp_path / ".git/info").mkdir(exist_ok=True)
+    (tmp_path / ".git/info/attributes").write_text("*.md filter=loud\n")
+    out = run_cli("commit", str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+
 def test_R11_an_install_commit_refuses_a_body(
     tmp_path: Path, generate_scenario: GenerateScenario, git_env: None
 ):
@@ -847,7 +859,7 @@ def test_cli_bootstrap_explains_missing_principles_key(
     assert_explained(
         out,
         'docs/alpha/principles.toml: components[0] ("ml").commands.setup is missing',
-        "git checkout docs/alpha/principles.toml",
+        "git checkout HEAD -- docs/alpha/principles.toml",
     )
 
 
@@ -969,7 +981,7 @@ def test_bootstrap_rejects_malformed_principles_with_component_and_fix(
     assert done.returncode == 1
     path = tmp_path / "docs/alpha/principles.toml"
     assert done.stderr.startswith(f"{path}: {problem}"), done.stderr
-    assert "git checkout docs/alpha/principles.toml" in done.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stderr
     assert "Traceback" not in done.stderr
 
 

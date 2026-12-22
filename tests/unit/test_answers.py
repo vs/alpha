@@ -225,6 +225,24 @@ def test_R49_a_component_s_run_command_is_one_line(tmp_path: Path):
         assert "one line" in message and 'leave "run" out' in message
 
 
+@pytest.mark.parametrize("path", ["libs/a[kit]", "a*b", "a?b", "a\\b"])
+def test_a_component_folder_has_no_glob_characters(tmp_path: Path, path: str):
+    """alpha writes the folder into globs. A [slug] folder inside a component,
+    or in a not-code glob, stays as it is."""
+    d = valid()
+    folder = d["components"][0]["path"]
+    d["not_code"] = [f"{folder}/pages/[slug]/fixtures"]
+    assert check(tmp_path, d).not_code == (f"{folder}/pages/[slug]/fixtures",)
+    d["components"][0]["path"] = path
+    with pytest.raises(AnswersError) as e:
+        check(tmp_path, d)
+    message = str(e.value)
+    assert message.startswith("components[0].path: ")
+    assert repr(path) in message and "Rename the folder" in message
+    d["components"][0]["path"] = "libs/a (v1.0) {x}"
+    assert check(tmp_path, d).components[0].path == "libs/a (v1.0) {x}"
+
+
 def test_nested_paths(tmp_path: Path):
     d = valid()
     d["components"][1]["path"] = "api/web"
@@ -275,7 +293,7 @@ def test_a_drafted_recipe_makes_its_stack_usable(tmp_path: Path):
     [
         ("Rust", "isn't a valid stack name"),
         ("c++", "isn't a valid stack name"),
-        ("python", "the kit already has"),
+        ("python", "the kit or your own recipes already have"),
     ],
 )
 def test_drafted_recipe_names(tmp_path: Path, name: str, problem: str):
@@ -380,6 +398,78 @@ def test_missing_field_names_path(tmp_path: Path):
         check(tmp_path, d)
 
 
+@pytest.mark.parametrize(
+    "name", [None, "share", "a-user-shares-links", "Share-links", "share links", 3]
+)
+def test_R36_a_product_requirement_needs_a_name(tmp_path: Path, name: object):
+    d = valid()
+    item = d["requirements"]["items"][1]
+    if name is None:
+        del item["name"]
+    else:
+        item["name"] = name
+    with pytest.raises(AnswersError) as refused:
+        check(tmp_path, d)
+    message = str(refused.value)
+    assert message.startswith("requirements.items[1].name: R2 has no name of two or")
+    assert "R2 (share-links)" in message and "/alpha:update requirements" in message
+
+
+@pytest.mark.parametrize(
+    ("id_", "problem"),
+    [
+        ("R0", r"'R0' isn't a requirement id\. Write R and a number"),
+        ("R1.2", r"'R1\.2' isn't a requirement id"),
+        ("F2", r"'F2' isn't a requirement id"),
+        ("R1", r"R1 is also requirements\.items\[0\]'s id\. .* number of its own"),
+    ],
+)
+def test_R36_a_product_requirement_needs_an_id_of_its_own(
+    tmp_path: Path, id_: str, problem: str
+):
+    d = valid()
+    d["requirements"]["items"][1]["id"] = id_
+    with pytest.raises(AnswersError, match=rf"requirements\.items\[1\]\.id: {problem}"):
+        check(tmp_path, d)
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "tests/unit/test_links.py",
+        "web/src/links.test.ts, api/tests/test_links.py",
+        "ios/App Tests/LinkTests.swift",
+        "Checked by: review",
+    ],
+)
+def test_R36_a_product_requirement_may_name_its_test_files(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    named = check(tmp_path, d).requirements
+    assert named is not None and [r.test for r in named.items] == ["", test]
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "",
+        "planned",
+        "`tests/test_links.py`",
+        "tests/test_links.py::test_R2_share",
+        "/tests/test_links.py",
+        "tests/test_links.py,",
+        "a test of the links",
+        "tests/test_*.py",
+        "tests/a|b_test.py",
+    ],
+)
+def test_R36_a_requirements_test_is_files_or_a_review(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    with pytest.raises(AnswersError, match=r"items\[1\]\.test: .*leave \"test\" out"):
+        check(tmp_path, d)
+
+
 def test_cli_answers_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert cli.main(["answers", "check", str(FIXTURE)]) == 0
     assert capsys.readouterr().out.strip() == "ok"
@@ -404,6 +494,33 @@ def test_license_file_must_be_relative_to_project_root(
         AnswersError,
         match=r"identity\.license_file: .* is outside the project\. Copy the license",
     ):
+        check(tmp_path, d)
+
+
+def test_a_named_file_must_not_link_out_of_the_project(tmp_path: Path):
+    """git keeps the link, not the text, so a clone couldn't read it."""
+    root = tmp_path / "project"
+    (tmp_path / "theirs.md").write_text("Theirs.\n")
+    root.mkdir()
+    (root / "ours.md").symlink_to(tmp_path / "theirs.md")
+    licence, linked = valid(), valid()
+    licence["identity"]["license_file"] = "ours.md"
+    linked["documentation"]["existing"] = {"requirements": "ours.md"}
+    for d in (licence, linked):
+        with pytest.raises(AnswersError, match=r"ours\.md'? .*outside the project"):
+            check(root, d)
+    (root / "ours.md").unlink()
+    (root / "kept.md").write_text("Ours.\n")
+    (root / "ours.md").symlink_to("kept.md")
+    for d in (licence, linked):
+        check(root, d)
+
+
+def test_a_license_file_must_be_utf8_text(tmp_path: Path):
+    d = valid()
+    d["identity"]["license_file"] = "LICENSE"
+    (tmp_path / "LICENSE").write_bytes(b"\xa9 Ours.\n")
+    with pytest.raises(AnswersError, match=r"license_file: .*isn't UTF-8 text.*iconv"):
         check(tmp_path, d)
 
 

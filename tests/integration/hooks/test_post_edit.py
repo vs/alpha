@@ -3,6 +3,7 @@ import subprocess
 from typing import Any
 
 import post_edit
+from helpers import complex_function, kit_ruff
 
 from .conftest import Project
 
@@ -44,6 +45,14 @@ def test_R19_an_edit_is_formatted_and_linted(project: Project) -> None:
     assert proc.returncode == 0
     assert (project.root / "api" / "fmt.marker").read_text() == "src/app.py|"
     assert (project.root / "api" / "lint.marker").read_text() == "src/app.py|"
+
+
+def test_R19_complexity_blocks_new_code(project: Project) -> None:
+    project.write("api/src/app.py", complex_function("tangled"))
+    project.set_commands("api", lint_file=kit_ruff(project.root / "api") + " {file}")
+    proc = run(project, "api/src/app.py")
+    assert proc.returncode == 2, proc.stderr
+    assert "C901 `tangled` is too complex (12 > 10)" in proc.stderr
 
 
 def test_file_is_shell_quoted(project: Project) -> None:
@@ -185,3 +194,18 @@ def test_R35_a_not_code_file_is_left_alone(project: Project) -> None:
     assert not (project.root / "api" / "fmt.marker").exists()
     assert run(project, "api/src/app.py").returncode == 2
     assert (project.root / "api" / "fmt.marker").read_text() == "src/app.py|"
+
+
+def test_R20_an_edit_is_recorded_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    path = unreadable.write("api/src/a.py", "x = 1\n")
+    payload = {
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(path)},
+        "session_id": "s1",
+    }
+    proc = unreadable.run_hook("post_edit.py", payload)
+    assert proc.returncode == 0, proc.stderr
+    record = unreadable.root / ".claude/alpha/state/session-files-s1"
+    assert json.loads(record.read_text())["files"] == ["api/src/a.py"]

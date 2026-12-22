@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 from collections.abc import Callable
 from datetime import date
@@ -8,10 +9,11 @@ from typing import Any
 import pytest
 from helpers import TODAY, clone_component, single_component
 
-from alpha.answers import Answers, AnswersError, load_answers
+from alpha.answers import RENDERED_DOCS, Answers, AnswersError, Step, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import INSTALLED_JSON, Installed, write_installed
 from alpha.render.docs import render_docs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
@@ -152,12 +154,31 @@ def test_apache_and_proprietary_and_custom_license(tmp_path: Path):
     assert rendered["LICENSE"] == "Do what thou wilt.\n"
 
 
-def test_specification_requirements_table(tmp_path: Path):
-    md = render(load(tmp_path))["docs/alpha/specification.md"]
-    assert "| ID | Requirement | Acceptance check |" in md
-    assert "| R1 | A user can embed a signed trust payload into an image. |" in md
-    assert "returned image decodes back to the same payload" in md
-    assert "Journalists and fact-checkers" in md
+def test_R6_the_requirements_table_names_tests(tmp_path: Path):
+    def tested(data: dict[str, Any]) -> None:
+        first, second = data["requirements"]["items"]
+        first["test"] = "api/tests/test_a.py, ios/App Tests/A.swift"
+        second["test"] = "Checked by: review"
+
+    planned = render(load(tmp_path))["docs/alpha/specification.md"]
+    head = "| ID | Requirement | Acceptance check | Test |\n|---|---|---|---|\n"
+    assert f"{head}| R1 (embed-payload) | A user can embed a signed trust" in planned
+    assert planned.count("same payload. | planned |") == 1
+    assert "| R2 (verify-image) | A user can verify" in planned
+    assert "Journalists and fact-checkers" in planned
+    named = render(load(tmp_path, tested))["docs/alpha/specification.md"]
+    assert "same payload. | `api/tests/test_a.py`, `ios/App Tests/A.swift` |" in named
+    assert "it is intact. | Checked by: review |" in named
+
+
+def test_R6_contributing_says_how_a_test_names_its_requirement(tmp_path: Path):
+    testing = render(load(tmp_path))["CONTRIBUTING.md"].split("## Testing\n")[1]
+    for form in (
+        "`test_R1_<words>`",
+        "`test_r1_<words>`",
+        "starts with `R1` and a space",
+    ):
+        assert form in testing.split("\n## ")[0]
 
 
 def test_contributing_lists_the_components_and_tools(tmp_path: Path):
@@ -536,7 +557,7 @@ def _cells(row: str) -> int:
 
 
 def test_pipes_and_line_breaks_in_answers_stay_inside_table_cells(tmp_path: Path):
-    odd = "a | b\nc"
+    odd = "a | b\nc\u2028d\x85e\x0bf\x0cg"
 
     def mutate(data: dict[str, Any]) -> None:
         data["requirements"]["items"][0]["text"] = odd
@@ -579,10 +600,9 @@ def test_claude_md_lists_each_stacks_rules_once(tmp_path: Path):
         "environment, requests) into dataclasses or typed models at the "
         "boundary; don't pass `dict[str, Any]` inward.",
         "- **python:import-contracts**: Once a component has more than one "
-        "package, add import-linter contracts for the layers "
-        "the architecture in `docs/alpha/specification.md` names, and add "
-        "`lint-imports` to its "
-        "`structure` command.",
+        "package, list its packages and their calls with "
+        "`/alpha:update architecture`; alpha renders them into import contracts, "
+        "which its `structure` check runs.",
         "",
         "### typescript (web)",
         "",
@@ -710,12 +730,93 @@ def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
     assert principles["dependency_log"] == "docs/deps.md"
 
 
+def test_R6_a_link_to_a_doc_with_a_space_in_its_name_works(tmp_path: Path):
+    doc = "docs/our own.md"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / doc).write_text("# Theirs\n")
+
+    def existing(data: dict[str, Any]) -> None:
+        keys = ("requirements", "glossary", "dependencies", "ui")
+        data["documentation"]["existing"] = dict.fromkeys(keys, doc)
+        data["areas"]["ui"] = "open"
+        del data["ui"]
+
+    out = render(load(tmp_path, existing))
+    link = f"[{doc}](<../../{doc}>)"
+    assert out["docs/alpha/specification.md"].count(link) == 2
+    assert link in out["docs/alpha/glossary.md"]
+    assert link in out["docs/alpha/dependencies.md"]
+
+
+@pytest.mark.parametrize("items", ["none", "saved"])
+def test_R6_linked_requirements_render_as_a_link(tmp_path: Path, items: str):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def linked(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        if items == "none":
+            data["requirements"]["items"] = []
+
+    out = render(load(tmp_path, linked))
+    spec = out["docs/alpha/specification.md"]
+    link = "See [docs/specification.md](../../docs/specification.md)."
+    assert f"## Requirements\n\n{link}\n\n## " in spec
+    assert "Acceptance check |" not in spec and "None yet" not in spec
+    assert "Journalists and fact-checkers" in spec  # target users stay
+    assert "each check in docs/specification.md traces" in out["CONTRIBUTING.md"]
+
+
+def test_open_requirements_name_the_projects_own_doc(tmp_path: Path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def still_open(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        data["areas"]["requirements"] = "open"
+        del data["requirements"]
+
+    spec = render(load(tmp_path, still_open))["docs/alpha/specification.md"]
+    assert "## Requirements\n\nNot settled yet" in spec
+    assert "so far in [docs/specification.md](../../docs/specification.md)" in spec
+
+
 def test_an_existing_doc_must_be_there(tmp_path: Path):
     def missing(data: dict[str, Any]) -> None:
         data["documentation"]["existing"] = {"architecture": "docs/nope.md"}
 
     with pytest.raises(AnswersError, match=r"existing\.architecture: docs/nope\.md"):
         load(tmp_path, missing)
+
+
+def test_R6_a_linked_doc_is_the_projects_own(tmp_path: Path):
+    """A file alpha writes would link to itself; one the repo had before alpha
+    is the user's."""
+    a = load(tmp_path)
+    step = Step(
+        "p4-b", "P4", "Step", "Why.", None, (), (), (), "not_started", None, None
+    )
+    written = set(render(dataclasses.replace(a, steps=(step,))))
+    assert written == RENDERED_DOCS
+    for doc in RENDERED_DOCS:
+        path = tmp_path / doc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Ours\n")
+
+        def link(data: dict[str, Any], doc: str = doc) -> None:
+            data["documentation"]["existing"] = {"architecture": doc}
+
+        def record(*preexisting: str) -> None:
+            installed = Installed("3.0.0", TODAY, (), preexisting, ())
+            write_installed(tmp_path, installed)
+
+        (tmp_path / INSTALLED_JSON).unlink(missing_ok=True)
+        load(tmp_path, link)
+        record(doc)
+        load(tmp_path, link)
+        record()
+        with pytest.raises(AnswersError, match=rf"architecture: alpha writes {doc}"):
+            load(tmp_path, link)
 
 
 def test_R6_root_docs_are_generated(tmp_path: Path):
@@ -745,6 +846,7 @@ def test_R35_docs_name_the_not_code_folders(tmp_path: Path):
         line = next(x for x in section.splitlines() if x.startswith("Not code:"))
         assert "`examples/`, `fixtures/`" in line
         assert "principles review" in line and "secrets" in line
+        assert "duplication" in line and "dead-code" in line
 
 
 def test_F16_claude_md_says_to_review_in_parts(tmp_path: Path):

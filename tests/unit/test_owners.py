@@ -44,6 +44,12 @@ def test_R3_a_path_the_repo_had_is_the_users():
     assert (row.owner, row.sync) == ("user", "never")
 
 
+def test_R3_a_file_in_alphas_own_folders_is_never_the_users():
+    hook = ".claude/alpha/hooks/_common.py"
+    row = row_of(hook, (), (hook,))
+    assert (row.owner, row.sync, row.purge) == ("alpha", "replace", "delete")
+
+
 def test_R17_the_guard_protects_alphas_rows():
     rows = [
         r
@@ -53,3 +59,19 @@ def test_R17_the_guard_protects_alphas_rows():
     assert rows
     for row in rows:
         assert protected_glob(row.pattern + "x", {}) is not None, row
+
+
+def test_R31_an_import_contract_merges_and_outlives_alpha():
+    for path in ("core/importlinter.toml", "importlinter.toml"):
+        row = row_of(path, (), ())
+        assert (row.owner, row.sync, row.purge) == ("shared", "merge", "lines")
+    assert row_of("core/my-importlinter.toml", (), ()).purge == "keep"
+    for path in ("packages/ui/.component-edges.cjs", ".component-edges.cjs"):
+        row = row_of(path, (), ())
+        assert (row.owner, row.sync, row.purge) == ("shared", "merge", "rule-comments")
+
+
+def test_R18_purge_deletes_only_what_alpha_rendered_of_its_docs():
+    spec = "docs/alpha/specification.md"
+    assert row_of(spec, (), ()).purge == "rendered"
+    assert row_of(spec, (), (spec,)).purge == "keep"

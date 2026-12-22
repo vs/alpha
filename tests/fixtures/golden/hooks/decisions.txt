@@ -1,19 +1,25 @@
 ==> accept.py finding-accepted <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: the user accepted F-0a1b2c: fail-helpfully app.py."}}
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: the user accepted F-0a1b2c (swallowed-error): fail-helpfully app.py."}}
 stderr:
 
 ==> accept.py near-miss <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: this looks like accepting a review finding, but nothing was accepted. To accept, the user should reply with exactly \"accept F-0a1b2c\", nothing else on the line."}}
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: this looks like accepting a review finding, but nothing was accepted. To accept, the user should reply with exactly \"accept F-0a1b2c (swallowed-error)\", nothing else on the line."}}
+stderr:
+
+==> accept.py no-review <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: nothing was accepted: this branch has no review alpha can read. Tell the user to run the principles-reviewer again, then accept what it finds."}}
 stderr:
 
 ==> accept.py not-open-finding <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: F-0a1b2c isn't an open review finding; nothing was accepted. Open findings: none."}}
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: F-9d8e7f isn't an open review finding; nothing was accepted. Open findings: F-0a1b2c (swallowed-error)."}}
 stderr:
 
 ==> accept.py other-prompt-silent <==
@@ -72,7 +78,7 @@ commit-msg: "Added" is not imperative; write "Add", not "Adds", "Added", "Adding
 exit 1
 stdout:
 stderr:
-docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix the file (it is the single source of truth for alpha's checks), or restore it with "git checkout docs/alpha/principles.toml".
+docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
 
 ==> commit-msg type-unknown <==
 exit 1
@@ -107,7 +113,7 @@ HEAD is already on origin/main; amending rewrites the main branch's history. Mak
 exit 2
 stdout:
 stderr:
-.claude/alpha/baselines/ruff.json is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>.
+.claude/alpha/baselines/ruff.json is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>; findings of a rule an alpha update turned on need no row until the update is merged, but fix every other new finding first.
 
 ==> guard_bash.py blind-force-push <==
 exit 2
@@ -179,13 +185,13 @@ stderr:
 exit 2
 stdout:
 stderr:
-Nothing reaches main with open review findings (F1). Fix them, or commit why one stands as a trailer, `Accepts: <id> <reason>`, then run the principles-reviewer to check them.
+Nothing reaches main with open review findings (F-0a1b2c (unused-import)). Fix them, or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, then run the principles-reviewer to check them.
 
 ==> guard_bash.py open-findings-risk-path <==
 exit 2
 stdout:
 stderr:
-Nothing reaches main with open review findings (F1). Fix them, or commit why one stands as a trailer, `Accepts: <id> <reason>`, then run the principles-reviewer to check them. F1 touch risk paths: only the user accepts those, by replying "accept F1".
+Nothing reaches main with open review findings (F-0a1b2c (unused-import)). Fix them, or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, then run the principles-reviewer to check them. F-0a1b2c (unused-import) touch risk paths: only the user accepts those, by replying "accept F-0a1b2c (unused-import)".
 
 ==> guard_bash.py review-notes-written <==
 exit 2
@@ -268,7 +274,7 @@ stderr:
 exit 2
 stdout:
 stderr:
-.claude/alpha/baselines/ml-lint.txt is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>.
+.claude/alpha/baselines/ml-lint.txt is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>; findings of a rule an alpha update turned on need no row until the update is merged, but fix every other new finding first.
 
 ==> guard_paths.py check-weakened <==
 exit 2
@@ -329,6 +335,30 @@ stdout:
 stderr:
 A subagent may not change Claude Code's settings (<tmp>/.claude/settings.json): permissions, MCP approvals and hooks are the user's, set in their own session. Test an MCP server by driving its binary over stdin and stdout, and report what you need instead.
 
+==> message_names.py message-after-a-block <==
+exit 0
+stdout:
+stderr:
+
+==> message_names.py message-bare-id <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha: your last message names items by id alone, which the user can't place. Send a short follow-up that gives each one's full form, without repeating the message:\n- R9: R9 (render-base)\nLeave out an id that meant something else."}
+stderr:
+
+==> message_names.py question-bare-id <==
+exit 2
+stdout:
+stderr:
+alpha: this question names items by id alone, which the user can't place. Ask it again with each one's full form, at least once:
+- R9: R9 (render-base)
+Put an id that means something else in backticks.
+
+==> message_names.py question-named <==
+exit 0
+stdout:
+stderr:
+
 ==> post_edit.py format-failed <==
 exit 2
 stdout:
@@ -357,61 +387,73 @@ alpha-pin-missing-tool is not installed for component app. Run its setup command
 ==> review_record.py checked-bad-status <==
 exit 0
 stdout:
-{"decision": "block", "reason": "checked[0] needs an id and a status: \"fixed\", \"accepted\" or \"open\". End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "checked[0] needs an id and a status: \"fixed\", \"accepted\" or \"open\". End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py finding-incomplete <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is incomplete. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name, problem, fix, line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-name-malformed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0]'s name 'Swallowed Error' isn't two or three kebab-case words. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py finding-not-object <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py finding-outside-follow-up <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is on other.py:5, which this follow-up review doesn't cover: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] is on other.py:5, which this follow-up review doesn't cover: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-unnamed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py findings-not-list <==
 exit 0
 stdout:
-{"decision": "block", "reason": "\"findings\" must be a list. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "\"findings\" must be a list. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py json-invalid <==
 exit 0
 stdout:
-{"decision": "block", "reason": "The json block isn't valid JSON (Expecting value: line 2 column 1 (char 10)). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "The json block isn't valid JSON (Expecting value: line 2 column 1 (char 10)). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py json-not-object <==
 exit 0
 stdout:
-{"decision": "block", "reason": "The json block must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "The json block must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py no-json-block <==
 exit 0
 stdout:
-{"decision": "block", "reason": "Your report has no json block. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "Your report has no json block. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py part-missing <==
 exit 0
 stdout:
-{"decision": "block", "reason": "This review has 2 parts: add \"part\": <k> to the json, the k of your brief's Part line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "This review has 2 parts: add \"part\": <k> to the json, the k of your brief's Part line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py part-not-handed <==
 exit 0
 stdout:
-{"decision": "block", "reason": "No brief handed out part 3 of <hash>: the briefs handed out parts 1. Name the part your brief's Part line names. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "No brief handed out part 3 of <hash>: the briefs handed out parts 1. Name the part your brief's Part line names. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py report-recorded-silent <==
@@ -422,13 +464,13 @@ stderr:
 ==> review_record.py tree-not-briefed <==
 exit 0
 stdout:
-{"decision": "block", "reason": "<hash> isn't a tree a brief handed out: copy the brief's Tree line, not its Base line (run the brief first if you haven't). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "<hash> isn't a tree a brief handed out: copy the brief's Tree line, not its Base line (run the brief first if you haven't). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py tree-not-briefs <==
 exit 0
 stdout:
-{"decision": "block", "reason": "'HEAD' isn't the tree from the brief. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "'HEAD' isn't the tree from the brief. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> session_start.py check-not-chained <==
@@ -457,7 +499,7 @@ stderr:
 ==> session_start.py principles-not-toml <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix the file (it is the single source of truth for alpha's checks), or restore it with \"git checkout docs/alpha/principles.toml\"."}}
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side."}}
 stderr:
 
 ==> session_start.py project-context <==
@@ -547,7 +589,7 @@ The run's worktree changed leaf_lens/model.py. Fix them; you are this run's main
 exit 0
 stdout:
 stderr:
-docs/alpha/principles.toml is not valid TOML: Unclosed array (at end of document). Fix the file (it is the single source of truth for alpha's checks), or restore it with "git checkout docs/alpha/principles.toml".
+docs/alpha/principles.toml is not valid TOML: Unclosed array (at end of document). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
 
 ==> stop_checks.py repo-check-fails <==
 exit 0

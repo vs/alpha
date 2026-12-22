@@ -83,3 +83,12 @@ def test_R20_what_another_session_records_meanwhile_stays_its_own(
     project.write("shared.md", "y\n")
     bash(project, "PostToolUse")
     assert sorted(recorded(project, "session-files-s1")) == ["mine.txt", "shared.md"]
+
+
+def test_R20_a_shell_command_is_recorded_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    bash(unreadable, "PreToolUse")
+    unreadable.write("new.md", "x\n")
+    bash(unreadable, "PostToolUse")
+    assert recorded(unreadable, "session-files-s1") == ["new.md"]

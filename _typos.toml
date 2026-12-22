@@ -27,6 +27,10 @@ extend-exclude = [
   "CHANGELOG.md",
 ]
 
+[default]
+# Short commit hashes and review finding ids (daa9fd9, F-ba5e56) aren't words.
+extend-ignore-re = ['\b[a-f]*[0-9][0-9a-f]*\b']
+
 [default.extend-words]
 # Deliberate misspellings and fragments in test data and generated text: the
 # tests seed them to prove typos (or the recipe checks) catch them.

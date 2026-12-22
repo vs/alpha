@@ -5,16 +5,26 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
 import review
 import waiver
-from helpers import show_signatures
+from helpers import (
+    JSCPD,
+    complex_function,
+    fake_jscpd,
+    jscpd_option,
+    show_signatures,
+    total_function,
+    track_latin1_name,
+)
 
-from .conftest import HOOKS, Project
+from .conftest import HOOKS, Project, measure_with_ruff, put_first_on_path, section
 
 FINDING = {
+    "name": "swallowed-error",
     "principle": "fail-helpfully",
     "file": "api/src/a.py",
     "line": 1,
@@ -80,6 +90,38 @@ def test_R22_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None
         review.brief(project.root)
 
 
+def test_R28_a_change_that_isnt_utf8_is_briefed(project: Project) -> None:
+    on_a_branch(project)
+    (project.root / "menu.txt").write_bytes(b"caf\xe9\n")
+    commit(project, "api/src/a.py")
+    assert "menu.txt" in review.brief(project.root)
+
+
+@pytest.mark.parametrize("show", [review.brief, review.parts_status])
+def test_R28_a_file_git_cant_name_stops_the_brief(
+    project: Project, monkeypatch: pytest.MonkeyPatch, show: Any
+) -> None:
+    """Its diff can't be asked for, so a review of the rest would open the
+    merge gate on a change nobody was shown. Deleting it is shown."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    # macOS stores no such name, so the file is in the index only.
+    clean: list[str] = []
+
+    def dirty(root: Path) -> list[str]:
+        return clean
+
+    monkeypatch.setattr(review, "dirty", dirty)
+    track_latin1_name(project.root, "b.py")
+    project.git("commit", "-q", "-m", "feat: Add b")
+    with pytest.raises(review.ReviewError, match=r"caf\ufffd-b\.py.*isn't UTF-8"):
+        show(project.root)
+    assert "unreviewed" in str(gate(project))
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    commit(project, "api/src/a.py", "x = 2\n")
+    assert "api/src/a.py" in show(project.root)
+
+
 def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")
@@ -87,7 +129,9 @@ def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None
     other = {**FINDING, "file": "api/src/b.py", "problem": "It reads too much."}
     reviewed(project, [FINDING, other])
     blocked = gate(project)
-    assert blocked is not None and "F-000000, F-000001" in blocked
+    assert blocked is not None and (
+        "F-000000 (swallowed-error), F-000001 (swallowed-error)" in blocked
+    )
     commit(project, "api/src/a.py", "x = 2\n")  # the fix
     project.git(
         "commit",
@@ -100,7 +144,7 @@ def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None
     text = review.brief(project.root)
     assert "Kind: follow-up" in text
     assert "## Findings to check (a follow-up review: " in text
-    assert "- F-000000 fail-helpfully api/src/a.py:1" in text
+    assert "- F-000000 (swallowed-error) fail-helpfully api/src/a.py:1" in text
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/c.py"]
@@ -195,7 +239,7 @@ def test_R24_an_open_checkpoint_finding_carries_into_the_final_review(
     commit(project, "api/src/b.py")
     text = review.brief(project.root)
     assert "Kind: follow-up" in text
-    assert "- F-000000 fail-helpfully api/src/a.py:1" in text
+    assert "- F-000000 (swallowed-error) fail-helpfully api/src/a.py:1" in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/b.py"]
 
@@ -227,7 +271,8 @@ def test_a_risk_path_finding_isnt_accepted_by_the_follow_up_review(
     recorded = review.read_note(project.root, tree)
     assert recorded is not None and recorded["findings"][0]["status"] == "open"
     blocked = gate(project)
-    assert blocked is not None and 'replying "accept F-000000"' in blocked
+    assert blocked is not None
+    assert 'replying "accept F-000000 (swallowed-error)"' in blocked
 
 
 def test_accepts_stop_at_the_reviewed_tree_when_git_shows_signatures(
@@ -285,8 +330,65 @@ def test_R23_a_rewritten_review_is_found_before_an_older_one(
     last = review.last_review(project.root)
     assert last is not None and last[0] == later
     blocked = gate(project)
-    assert blocked is not None and "open review findings (F-000000)" in blocked
+    assert blocked is not None and (
+        "open review findings (F-000000 (swallowed-error))" in blocked
+    )
     assert "Kind: follow-up" in review.brief(project.root)
+
+
+def test_R36_a_review_with_an_unnamed_open_finding_is_run_again(
+    project: Project,
+) -> None:
+    """A 2.x note: its open finding can't be shown by name, so the branch is
+    reviewed afresh; one with nothing open still counts."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    unnamed = {k: v for k, v in FINDING.items() if k != "name"}
+    tree = reviewed(project, [unnamed])
+    assert review.last_review(project.root) is None
+    blocked = gate(project)
+    assert blocked is not None and "Nothing reaches main unreviewed" in blocked
+    assert "1 waiting" in review.parts_status(project.root)
+    assert "Kind: review" in review.brief(project.root)
+    settled = {"id": "F-000000", **unnamed, "status": "fixed"}
+    review.write_note(project.root, tree, {"branch": "feature", "findings": [settled]})
+    assert gate(project) is None
+
+
+def test_R23_an_unreadable_note_hides_no_other(project: Project) -> None:
+    """Notes that aren't JSON, aren't UTF-8 or whose blob is gone count as
+    none, and one with non-ASCII text ahead of the review doesn't shift it."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    tree = reviewed(project, [FINDING])
+    ref = f"--ref={review.NOTES_REF}"
+    for rel, text in (
+        ("one.md", '{"branch": "feature", "why": "é → ü"}'.encode()),
+        ("two.md", b"not json\n"),
+        ("three.md", b'{"branch": "\xff"}'),
+        ("four.md", b"gone"),
+    ):
+        blob = subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=project.root,
+            input=text,
+            capture_output=True,
+            check=True,
+        ).stdout.decode()
+        sha = blob.strip()
+        project.write(rel, rel)
+        on = project.git("hash-object", "-w", rel).stdout.strip()
+        project.git("notes", ref, "add", "-C", sha, on)
+        (project.root / rel).unlink()
+    lost = project.root / ".git/objects" / sha[:2] / sha[2:]
+    lost.unlink()
+    commit(project, "api/src/b.py")
+    for _ in ("missing", "corrupt"):
+        last = review.last_review(project.root)
+        assert last is not None and last[0] == tree
+        [finding] = review.open_findings(last[1])
+        assert finding["name"] == "swallowed-error"
+        lost.write_bytes(b"corrupt")
 
 
 def test_R23_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:
@@ -332,7 +434,18 @@ def test_R23_the_brief_names_deleted_files_without_their_text(
     assert "viewerText" not in diff and "gone_text" not in diff
 
 
-def test_R23_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.ignoreSubmodules", "none"),
+        ("diff.ignoreSubmodules", "all"),
+        ("diff.submodule", "log"),
+    ],
+)
+def test_R23_a_bumped_submodule_is_changed_not_deleted(
+    project: Project, key: str, value: str
+) -> None:
+    project.git("config", key, value)
     (project.root / "third_party/lib").mkdir(parents=True)
     project.write("README.md", "# Base\n")
     project.git("add", "README.md")
@@ -593,21 +706,51 @@ def test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts(
     ]
 
 
-def test_R28_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
-    project.git("config", "diff.noprefix", "true")
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.dstPrefix", "new/"),
+        ("diff.external", "true"),
+        ("diff.interHunkContext", "9"),
+        ("color.ui", "always"),
+    ],
+)
+def test_R28_the_brief_holds_under_any_diff_settings(
+    project: Project, key: str, value: str
+) -> None:
+    commit(project, "mentalvm/src/run.rs", "one\ntwo\nthree\n")
     on_a_branch(project)
-    commit(project, "mentalvm/src/run.rs", "/// shortcut: not cryptographic\n")
+    project.git("config", key, value)
+    changed = "ONE\ntwo\n/// shortcut: not cryptographic\n"
+    commit(project, "mentalvm/src/run.rs", changed)
     text = review.brief(project.root)
     shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
     assert shortcuts.splitlines() == [
-        "- mentalvm/src/run.rs:1: shortcut: not cryptographic"
+        "- mentalvm/src/run.rs:3: shortcut: not cryptographic"
     ]
-    assert "diff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs" in text
+    assert "\ndiff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs\n" in text
+    assert "\n+/// shortcut: not cryptographic\n" in text
 
 
-def test_R28_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
+def test_R28_a_shortcut_in_a_file_whose_name_git_quotes_is_named(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, 'src/a\t"b".rs', "/// shortcut: not cryptographic\n")
+    text = review.brief(project.root)
+    assert '- src/a\t"b".rs:1: shortcut: not cryptographic' in text
+
+
+@pytest.mark.parametrize("setting", [None, "color.ui=always"])
+def test_R28_a_cited_rule_is_found_at_gits_line(
+    project: Project, setting: str | None
+) -> None:
     """Python's splitlines also breaks at U+2028 and form feeds, which git
     counts as part of a line."""
+    if setting is not None:
+        project.git("config", *setting.split("="))
     data = project.principles()
     cited = next(
         p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
@@ -628,6 +771,125 @@ def test_R28_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
         ">",
         "> Sort.",
     ]
+
+
+def test_R28_the_brief_lists_complexity_and_names(project: Project) -> None:
+    measure_with_ruff(project)
+    commit(project, "api/src/a.py", complex_function("f"))
+    commit(project, "api/src/b.py", "x = 1\n")
+    on_a_branch(project)
+    split = "def g(): ...\n\n\ndef h(): ...\n\n\ndef f(x: int) -> int:\n    return x\n"
+    commit(project, "api/src/a.py", split)
+    text = review.brief(project.root)
+    assert section(text, "Complexity removed") == [
+        "- api/src/a.py: f (C901); functions the change adds there: g, h"
+    ]
+    assert "## Complexity added" not in text
+    commit(project, "api/src/b.py", complex_function("k"))
+    text = review.brief(project.root)
+    assert section(text, "Complexity added") == ["- api/src/b.py: k (C901)"]
+    assert "not measured" not in text
+    commit(project, "api/src/c.py", "class Gap: ...\n\n\nclass _Gap: ...\n")
+    assert "## New names" not in review.brief(project.root)
+    glossary = "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+    commit(project, "docs/terms.md", f"{glossary}| hole | A lack. | | `Hole`, `g` |\n")
+    text = review.brief(project.root)
+    assert section(text, "New names") == [
+        "- api/src/a.py: h (4)",
+        "- api/src/b.py: k (1)",
+        "- api/src/c.py: Gap (1)",
+    ]
+
+
+def test_R28_the_brief_lists_added_opt_outs(project: Project) -> None:
+    commit(project, "api/src/a.py", "import os  # noqa: F401\n\nx = 1\n")
+    table = "# Contributing\n\n## Exceptions\n\n| Path | Check | Why |\n|---|---|---|\n"
+    old_row = "| `api/src/a.py` | ruff `F401` | Loaded for its effect. |\n"
+    commit(project, "CONTRIBUTING.md", table + old_row)
+    on_a_branch(project)
+    moved = "y = 2  # noqa: E501\nx = 1\n\nimport os  # noqa: F401\n"
+    commit(project, "api/src/a.py", moved)
+    row = "| `api/src/a.py` | ruff `E501` | A long link. |"
+    commit(project, "CONTRIBUTING.md", f"{table}{old_row}{row}\n")
+    text = review.brief(project.root)
+    assert section(text, "Opt-outs added") == [
+        "- api/src/a.py:1: # noqa (E501)",
+        "- CONTRIBUTING.md: a row for `api/src/a.py`: ruff `E501`",
+    ]
+    assert text.split("\n## Diff\n")[0].count("A long link.") == 1
+
+
+def test_R28_the_brief_lists_added_clones(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path_factory.mktemp("clones")
+    # What jscpd finds in the project once orders.py has its copy.
+    does = [f'[ ! -f src/orders.py ] || cp "{JSCPD}/new-clone.json" "$out"']
+    put_first_on_path(monkeypatch, fake_jscpd(folder, does=does))
+    project.set_not_code("examples")
+    project.write("examples/a.py")
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", one)
+    on_a_branch(project)
+    copy = f"{one}\n\n{total_function('order_total')}"
+    commit(project, "src/orders.py", copy)
+    text = review.brief(project.root)
+    assert section(text, "Clones added") == [
+        "- src/orders.py:5: lines 5-18 repeat src/billing.py:1-14"
+    ]
+    assert "## Clones not measured" not in text
+    base = jscpd_option(folder, "--baseline-from-ref")
+    old = project.git("rev-parse", "main^{tree}").stdout.strip()
+    # jscpd takes a commit only, and git no commit without an author.
+    made = project.git("show", "-s", "--format=%an %T", base).stdout.strip()
+    assert made == f"alpha {old}"
+    assert jscpd_option(folder, "--ignore") == "./.claude/**,./examples/**"
+
+    reviewed(project)
+    commit(project, "src/orders.py", copy.replace("return 1", "return 2"))
+    assert "## Clones" not in review.brief(project.root)
+
+
+def test_R28_a_copy_of_a_file_main_brought_in_is_listed(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Since the last review both files are new, and only one is the branch's."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project)
+    project.git("switch", "-q", "main")
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "feature")
+    project.git("merge", "-q", "--no-edit", "main")
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", f"{one}\n\n{total_function('order_total')}")
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, "new-clone.json"))
+    assert section(review.brief(project.root), "Clones added") == [
+        "- src/orders.py:5: lines 5-18 repeat src/billing.py:1-14"
+    ]
+
+
+def test_R28_a_clone_between_two_parts_is_listed_once(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(review, "PART_LINES", 1)  # a part for each file
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, "new-clone.json"))
+    on_a_branch(project)
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", f"{one}\n\n{total_function('order_total')}")
+    briefs = [review.brief(project.root, part) for part in (1, 2)]
+    assert ["## Clones added" in text for text in briefs] == [True, False]
 
 
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
@@ -804,3 +1066,15 @@ def test_R25_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> N
     assert review.parts_status(project.root).endswith("all parts recorded\n")
     passed = push_to_main(project)
     assert passed.returncode == 0, passed.stderr
+
+
+def test_R28_a_visual_named_like_a_pattern_is_judged_by_its_own_diff(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, "web/src/[id]/page.tsx", "export const id = 1;\n")
+    commit(project, "web/src/i/page.tsx", 'export const blue = "#0b5fff";\n')
+    text = review.brief(project.root)
+    changed = text.partition("## Changed visuals (")[2].partition("\n## ")[0]
+    assert "- web/src/i/page.tsx" in changed
+    assert "[id]" not in changed

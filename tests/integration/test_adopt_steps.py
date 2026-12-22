@@ -175,6 +175,12 @@ def test_R29_F9_a_consistency_baseline_gets_a_compliance_step(tmp_path: Path):
     assert found["p5-baseline-consistency"]["principles"] == ["docs-with-code"]
 
 
+def test_R32_a_dead_code_baseline_gets_a_compliance_step(tmp_path: Path):
+    a = _load(tmp_path, gap_answers(tmp_path, baselines=["dead-code"]))
+    found = {s["id"]: s for s in gaps(a, DEFAULTS)}
+    assert found["p5-baseline-dead-code"]["principles"] == ["no-dead-code"]
+
+
 def test_chain_gap(tmp_path: Path):
     data = gap_answers(tmp_path, git_hooks="chain")
     found = gaps(_load(tmp_path, data), DEFAULTS)
@@ -531,11 +537,15 @@ def _husky(root: Path, line: str) -> None:
     git(root, "config", "core.hooksPath", ".husky/_")
 
 
-def test_commit_hook_runs_through_a_hook_manager(tmp_path: Path, git_env: None):
+@pytest.mark.parametrize("before", ["", "printf 'caf\\351\\n'; "])
+def test_commit_hook_runs_through_a_hook_manager(
+    tmp_path: Path, git_env: None, before: str
+):
+    """The manager's own output may not be UTF-8."""
     root = plan_repo(
         tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
     )
-    _husky(root, 'sh .claude/alpha/githooks/commit-msg "$1"')
+    _husky(root, before + 'sh .claude/alpha/githooks/commit-msg "$1"')
     done(root, "p2-lint-ml")
     assert statuses(root) == {"p2-lint-ml": "done"}
 
@@ -547,6 +557,21 @@ def test_commit_hook_missing_from_the_hook_manager(tmp_path: Path, git_env: None
     _husky(root, "exit 0")
     with pytest.raises(AdoptError, match="doesn't run alpha's commit check"):
         done(root, "p2-lint-ml")
+
+
+@pytest.mark.parametrize("hook", ["#!/bin/sh\nsleep 30\n", "#!/no/such/shell\n"])
+def test_a_commit_hook_that_hangs_or_cant_start_leaves_the_step_open(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, hook: str
+):
+    monkeypatch.setattr(adopt, "HOOK_TIMEOUT", 0.1)
+    root = plan_repo(
+        tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
+    )
+    _husky(root, "exit 0")
+    (root / ".husky/_/commit-msg").write_text(hook)
+    with pytest.raises(AdoptError, match="doesn't run alpha's commit check"):
+        done(root, "p2-lint-ml")
+    assert statuses(root) == {"p2-lint-ml": "pending"}
 
 
 def test_survey_hook_files_reach_the_principles(tmp_path: Path, git_env: None):

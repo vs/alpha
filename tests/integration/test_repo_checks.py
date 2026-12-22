@@ -31,6 +31,8 @@ TABLE = [
     "consistency",
     "migrations",
     "squawk",
+    "duplication",
+    "dead-code",
     "review-dates",
     "toolchain",
 ]
@@ -83,6 +85,43 @@ def test_squawk_for_postgres_with_sql_migrations(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
     assert [c.id for c in repo_checks(a, principles, REGISTRY)] == TABLE
     assert principles["data"]["squawk_paths"] == ["api/db/migrations/**"]
+
+
+@pytest.mark.parametrize("name", [p.stem for p in SCENARIOS.glob("*.json")])
+def test_R32_duplication_is_wired(tmp_path: Path, name: str):
+    a, _ = scenario(tmp_path, name)
+    principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
+    checks = {c.id: c for c in repo_checks(a, principles, REGISTRY)}
+    check = checks["duplication"]
+    assert check.command == "python3 .claude/alpha/checks/diff_checks.py duplication"
+    assert check.runs == {"pr"}
+    assert check.tool == "jscpd"
+    by_id = {p["id"]: p for p in principles["principles"]}
+    assert "ci:duplication" in by_id["lean-structure"]["checked_by"]
+
+
+@pytest.mark.parametrize(
+    ("name", "wired"),
+    [
+        ("python-ml-single", True),
+        ("web-ts-plus-python-api", True),
+        ("rust-cli", False),
+    ],
+)
+def test_R32_dead_code_is_wired(tmp_path: Path, name: str, wired: bool):
+    a, _ = scenario(tmp_path, name)
+    principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
+    checks = {c.id: c for c in repo_checks(a, principles, REGISTRY)}
+    by_id = {p["id"]: p for p in principles["principles"]}
+    # A principle names only a check the project has.
+    assert ("dead-code" in checks) is wired
+    assert ("ci:dead-code" in by_id["no-dead-code"]["checked_by"]) is wired
+    if wired:
+        check = checks["dead-code"]
+        assert check.command == "python3 .claude/alpha/checks/dead_code.py"
+        assert check.runs == {"pr"}
+        assert check.tool == "vulture"
+        assert check.reader is not None
 
 
 @pytest.mark.parametrize(
@@ -141,6 +180,7 @@ def test_checks_use_the_registry_commands(tmp_path: Path):
     for check in checks.values():
         if check.tool and check.id not in (
             "squawk",
+            "duplication",
             "links-online",
             "secrets",
             "vulns",
@@ -207,6 +247,8 @@ def test_R33_every_check_record_says_when_it_runs(tmp_path: Path):
         _entry("consistency", ["**"], stop=True),
         _entry("migrations", [], stop=False),
         _entry("squawk", [], stop=False),
+        _entry("duplication", [], stop=False),
+        _entry("dead-code", [], stop=False),
         _entry("review-dates", [], stop=False),
     ]
 

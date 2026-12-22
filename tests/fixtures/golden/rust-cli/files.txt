@@ -79,6 +79,16 @@ paths = ["(?:^|/)Cargo\\.lock$"]
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/bash_files.py"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -121,6 +131,15 @@ paths = ["(?:^|/)Cargo\\.lock$"]
             "timeout": 1200
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "StopFailure": [
@@ -159,6 +178,15 @@ paths = ["(?:^|/)Cargo\\.lock$"]
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/review_record.py"
+          }
+        ]
+      },
+      {
+        "matcher": "consistency-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/consistency_record.py"
           }
         ]
       }
@@ -244,7 +272,7 @@ jobs:
       - name: "lint"
         run: "cargo clippy --all-targets --no-deps -- -D warnings"
       - name: "typecheck"
-        run: "cargo check --all-targets"
+        run: "cargo clippy --all-targets --no-deps -- -D warnings"
       - name: "structure"
         run: "cargo machete"
       - name: "test"
@@ -426,7 +454,7 @@ Code: `**/*.rs`. Tests: `tests/**/*.rs`, `**/tests.rs`. Not checked: `**/.*/**`,
 | lint | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | format | `cargo fmt` |
 | format_check | `cargo fmt --check` |
-| typecheck | `cargo check --all-targets` |
+| typecheck | `cargo clippy --all-targets --no-deps -- -D warnings` |
 | structure | `cargo machete` |
 | run | add when the entry point exists |
 
@@ -486,7 +514,7 @@ Components do not communicate with each other.
 
 ### Tool choices
 
-- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo check --all-targets`, `cargo machete`
+- rust: rustfmt, clippy, cargo-llvm-cov, cargo-machete, cargo-insta. Commands: `cargo fetch --target host-tuple`, `cargo test`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo fmt`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo machete`
 
 ## Checks
 
@@ -510,6 +538,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
 | consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
+| duplication | A pull request adds no copy of a block of code (jscpd) | pull request |
 | review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -532,7 +561,7 @@ Conventional commits: `type(scope): description`.
 
 Put each level's tests under `tests/<level>/` in the component.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
 
 ## Documentation
 
@@ -552,7 +581,7 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 
 | Component | Checks |
 |---|---|
-| cli | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo check --all-targets`, `cargo machete`, `cargo test` |
+| cli | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo machete`, `cargo test` |
 
 ### Artifacts and hosting
 
@@ -810,7 +839,7 @@ exclude_globs = ["**/.*/**", "**/target/**"]
 setup = "cargo fetch --target host-tuple"
 format_check = "cargo fmt --check"
 lint = "cargo clippy --all-targets --no-deps -- -D warnings"
-typecheck = "cargo check --all-targets"
+typecheck = "cargo clippy --all-targets --no-deps -- -D warnings"
 structure = "cargo machete"
 test = "cargo test"
 format = "cargo fmt"
@@ -1388,7 +1417,7 @@ statement = "Near-copies that must change together are merged into one. A functi
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
 core = true
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 active = true
 components = ["cli"]
 override = ""
@@ -1478,6 +1507,12 @@ globs = ["**"]
 stop = true
 
 [[repo_checks]]
+id = "duplication"
+command = "mise run check:duplication"
+globs = []
+stop = false
+
+[[repo_checks]]
 id = "review-dates"
 command = "mise run check:review-dates"
 globs = []
@@ -1496,9 +1531,9 @@ People whose download folders fill up with files named like IMG_2041 (3).JPG.
 
 ## Requirements
 
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| R1 | A user can rename every file in a folder to a date-prefixed, lowercase, hyphenated name. | Given a folder with files named 'IMG 2041 (3).JPG', when the user runs tidy on it, then the file is renamed to '<date>-img-2041-3.jpg' and nothing else changes. |
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| R1 (rename-files) | A user can rename every file in a folder to a date-prefixed, lowercase, hyphenated name. | Given a folder with files named 'IMG 2041 (3).JPG', when the user runs tidy on it, then the file is renamed to '<date>-img-2041-3.jpg' and nothing else changes. | planned |
 
 ## Responsibilities
 
@@ -1568,6 +1603,7 @@ typos = "1.53.0"
 rumdl = "0.4.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.66.1"
+"github:kucherenko/jscpd" = "5.4.4"
 uv = "0.13.13"
 "pipx:diff-cover" = "11.0.1"
 
@@ -1600,6 +1636,9 @@ run = "agnix --strict"
 [tasks."check:consistency"]
 run = "python3 .claude/alpha/checks/consistency.py"
 
+[tasks."check:duplication"]
+run = "python3 .claude/alpha/checks/diff_checks.py duplication"
+
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
 
@@ -1608,11 +1647,11 @@ run = "mise outdated --no-global --bump --json | python3 -c \"import json,sys; d
 
 [tasks."check:component:cli"]
 dir = "."
-run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo check --all-targets", "cargo machete", "cargo test"]
+run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo clippy --all-targets --no-deps -- -D warnings", "cargo machete", "cargo test"]
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:duplication", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

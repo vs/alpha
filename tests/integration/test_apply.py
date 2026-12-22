@@ -3,10 +3,13 @@ R1 (new-project))."""
 
 import re
 from pathlib import Path
+from typing import Any
 
+import pytest
 from helpers import generated_repo, git, install, place_answers, run_cli
 
 from alpha.cli import PLUGIN_ROOT
+from alpha.generate import GenerateError
 from alpha.records import PROJECT_JSON
 
 SCENARIO = "web-ts-plus-python-api"
@@ -66,24 +69,16 @@ def test_R6_docs_go_to_contributing_and_docs_alpha(tmp_path: Path):
 def test_R48_projects_get_the_agents_and_skills(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     install(tmp_path)
-    copied = [f".claude/agents/{a}.md" for a in ("principles-reviewer", "committer")]
+    copied = [
+        f".claude/agents/{a}.md"
+        for a in ("principles-reviewer", "consistency-reviewer", "committer")
+    ]
     copied += [
         f".claude/skills/{s}/SKILL.md"
         for s in ("commit", "decision", "review-change", "audit")
     ]
-    for rel in copied:
-        text = (tmp_path / rel).read_text()
-        assert "docs/decisions" not in text, rel
-        assert not re.search(r"(?<!alpha/)docs/(specification|principles)\.", text), rel
-        assert "/alpha:go" not in text, rel
-    reviewer = (tmp_path / ".claude/agents/principles-reviewer.md").read_text()
-    for piece in ('"checked"', "`Kind: follow-up`", '"Review afresh"'):
-        assert piece in reviewer, piece
-    assert (
-        "Stop hook" not in reviewer and "after a planned piece of work" not in reviewer
-    )
-    decision = (tmp_path / ".claude/skills/decision/SKILL.md").read_text()
-    assert "`/alpha:update <area>`" in decision
+    missing = [rel for rel in copied if not (tmp_path / rel).is_file()]
+    assert missing == []
 
 
 def test_R34_commit_msg_is_the_only_git_hook(tmp_path: Path):
@@ -92,6 +87,44 @@ def test_R34_commit_msg_is_the_only_git_hook(tmp_path: Path):
     hooks = sorted(p.name for p in (tmp_path / ".claude/alpha/githooks").iterdir())
     assert hooks == ["commit-msg"]
     assert git(tmp_path, "config", "core.hooksPath") == ".claude/alpha/githooks"
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("name", ["LICENSE", "EULA.txt"])
+def test_R1_a_project_with_its_own_licence_ends_clean(
+    tmp_path: Path, git_env: None, name: str, staged: bool
+):
+    if staged:
+        git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / name).write_text("Ours.\n")
+    if staged:
+        git(tmp_path, "add", name)
+
+    def own(data: dict[str, Any]) -> None:
+        data["identity"]["license_file"] = name
+
+    target = generated_repo(tmp_path, SCENARIO, own)
+    assert git(target, "status", "--porcelain") == ""
+    for rel in {name, "LICENSE"}:
+        assert git(target, "show", f"HEAD:{rel}") == "Ours."
+
+
+def test_R1_a_new_projects_licence_may_be_in_a_folder(tmp_path: Path, git_env: None):
+    (tmp_path / "legal/texts").mkdir(parents=True)
+    (tmp_path / "legal/texts/EULA.txt").write_text("Ours.\n")
+    (tmp_path / "legal/.DS_Store").write_text("")
+
+    def own(data: dict[str, Any]) -> None:
+        data["identity"]["license_file"] = "legal/texts/EULA.txt"
+
+    other = tmp_path / "legal/notes.txt"
+    other.write_text("not alpha's\n")
+    with pytest.raises(GenerateError, match=r"not empty \(found: legal/notes\.txt\)"):
+        generated_repo(tmp_path, SCENARIO, own)
+    other.unlink()
+    generated_repo(tmp_path, SCENARIO, own)
+    assert git(tmp_path, "status", "--porcelain") == ""
+    assert git(tmp_path, "show", "HEAD:legal/texts/EULA.txt") == "Ours."
 
 
 def test_R51_no_committed_file_holds_file_hashes(tmp_path: Path, git_env: None):

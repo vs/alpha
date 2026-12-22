@@ -30,13 +30,11 @@ def main() -> None:
     if not isinstance(file_path, str) or not file_path:
         sys.exit(0)
     root = _common.project_root(inp, file_path)
-    principles = _common.load_principles(root)
-    if principles is None:
-        sys.exit(0)
     rel = _common.rel_to_root(root, file_path)
-    if rel is None:
+    if rel is None or _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
     _common.record_edit(root, inp, [rel])
+    principles, _ = _common.guard_principles(root)
     comp = _common.component_for(rel, principles)
     if comp is None or _common.not_code(rel, principles):
         sys.exit(0)

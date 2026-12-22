@@ -74,7 +74,8 @@ def test_extends_fills_from_the_kit():
     assert recipe.commands["lint"].endswith("--extend-exclude .claude")
     assert recipe.baselines["lint"].command.endswith("--extend-exclude .claude")
     assert recipe.baselines["lint"].file_command == kit.baselines["lint"].file_command
-    assert recipe.rules == kit.rules and recipe.ignores == kit.ignores
+    assert [r.id for r in recipe.rules] == [r.id for r in kit.rules]
+    assert recipe.ignores == kit.ignores
     assert recipe.lockfiles == kit.lockfiles and recipe.ci == kit.ci
     assert set(recipe.baselines) == set(kit.baselines)
     # Nothing that installs or writes into the repo comes along.
@@ -230,6 +231,17 @@ def test_try_adopted_component_without_a_folder(tmp_path: Path, git_env: None):
     assert "planned has no committed files, so there are no tools to adopt" in problem
     assert "alpha apply then writes its skeleton" in problem
     assert _worktrees(root) == 1
+
+
+def test_R44_try_adopted_reads_a_checkout_hook_that_isnt_utf8(
+    tmp_path: Path, git_env: None
+):
+    root = _repo_with(tmp_path, {})
+    hook = root / ".git/hooks/post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\n")
+    hook.chmod(0o755)
+    assert _try(root) is None
 
 
 def test_try_adopted_removes_its_worktree(

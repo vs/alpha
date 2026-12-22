@@ -20,6 +20,7 @@ from alpha.recipes import (
     adopted_data,
     component_checks,
     load_recipe,
+    module_name,
     recipe_from_data,
     recipe_hash,
     render_component,
@@ -27,6 +28,8 @@ from alpha.recipes import (
     render_workspace,
 )
 from alpha.registry import BUNDLED, load_registry
+
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _component(stack: str, kind: str, name: str, path: str) -> Component:
@@ -119,6 +122,16 @@ def test_rust_tools_match_between_bootstrap_and_ci():
 
 def test_R47_rust_setup_fetches_only_the_hosts_crates():
     assert load_recipe("rust").commands["setup"] == "cargo fetch --target host-tuple"
+
+
+def test_R19_rust_lints_at_stop():
+    rust = load_recipe("rust")
+    assert rust.commands["lint_file"] == ""
+    assert rust.commands["typecheck"] == rust.commands["lint"]
+    comp = {"name": "cli", "path": "cli", "commands": rust.commands}
+    checks = {c.id: c for c in component_checks(comp, rust)}
+    assert checks["typecheck"].command == rust.commands["lint"]
+    assert "stop" in checks["typecheck"].runs
 
 
 def test_R47_a_dependency_tool_needs_a_why_line():
@@ -625,6 +638,84 @@ def test_drafted_recipe_carries_its_baseline():
     assert recipe_hash(changed) != recipe_hash(raw)
 
 
+def test_R28_kit_recipes_measure_complexity():
+    """Each pattern reads its tool's recorded output; a file the tool can't
+    parse has no rule."""
+    recorded = {
+        "python": (
+            "ruff.txt",
+            {("pkg/bad.py", "5", "C901"), ("pkg/syn.py", "1", None)},
+        ),
+        "typescript": (
+            "biome.txt",
+            {("/ROOT/src/bad.ts", "6", "noExcessiveCognitiveComplexity")},
+        ),
+    }
+    for stack, (output, expected) in recorded.items():
+        reader = load_recipe(stack).complexity
+        assert reader is not None
+        text = (FIXTURES / "baseline-output" / output).read_text()
+        read = re.finditer(reader.pattern, text, re.MULTILINE)
+        found = {(m["file"], m["line"], m["rule"]) for m in read}
+        assert found >= expected
+        assert {rule for *_, rule in found} == {rule for *_, rule in expected}
+    assert load_recipe("rust").complexity is None
+
+
+# Biome 2.6.11's line for a rule the project's biome.json doesn't set.
+NOTICE = (
+    "::notice title=lint/complexity/noExcessiveCognitiveComplexity,"
+    "file=/ROOT/src/bad.ts,line=7,endLine=7,col=9,endColumn=16::Excessive "
+    "complexity of 17 detected (max: 15)."
+)
+
+
+def test_R28_a_rule_biomes_config_leaves_out_is_read():
+    reader = load_recipe("typescript").complexity
+    assert reader is not None
+    found = re.match(reader.pattern, NOTICE)
+    assert found is not None
+    assert found.groupdict() == {
+        "rule": "noExcessiveCognitiveComplexity",
+        "file": "/ROOT/src/bad.ts",
+        "line": "7",
+    }
+
+
+COMPLEXITY = {
+    "command": "measure {files}",
+    "pattern": r"^(?P<file>[^:]+):(?P<line>\d+): (?P<rule>\w+)",
+    "config": ["measure.toml"],
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "where"),
+    [
+        ({"command": "measure"}, r"complexity\.command: .*\{files\}"),
+        ({"pattern": "^(?P<file>.+)"}, r"complexity\.pattern: .*\(\?P<line>"),
+        ({"config": ["conf/x.toml"]}, r"complexity\.config\[0\]: .*conf/x\.toml"),
+        ({"stdin": "x"}, r"complexity: unknown key stdin"),
+    ],
+)
+def test_R28_a_malformed_complexity_table_names_the_field(
+    changes: dict[str, Any], where: str
+):
+    table = {**COMPLEXITY, **changes}
+    with pytest.raises(RecipeError, match=where):
+        recipe_from_data("sh", drafted(complexity=table), "recipe", None)
+
+
+def test_R28_an_adopted_recipe_measures_with_the_lint_tool_it_keeps():
+    kit = RecipeBook().data("python")
+    entry: dict[str, Any] = {"adopted": True, "extends": "python"}
+    assert adopted_data(entry, kit)["complexity"] == kit["complexity"]
+    other = {**entry, "commands": {"lint": "flake8"}}
+    assert "complexity" not in adopted_data(other, kit)
+    own = {**other, "complexity": COMPLEXITY}
+    assert adopted_data(own, kit)["complexity"] == COMPLEXITY
+
+
 def test_kit_recipes_detect():
     book = RecipeBook()
     assert {"pyproject.toml", "setup.py", "requirements.txt"} <= set(
@@ -687,8 +778,122 @@ def test_rust_workspace_member_files():
     assert members == ["crates/core", "cli"]
 
 
+def test_R31_python_member_template_matches_the_single_one():
+    """The member's pyproject.toml is a copy, so a setting changed in one is
+    changed in both; only a member is built, for its siblings to import."""
+    recipe = load_recipe("python")
+    assert recipe.workspace is not None
+    single = recipe.templates["pyproject.toml"]
+    member = recipe.workspace.member_templates["pyproject.toml"]
+    build = tomllib.loads(member)["build-system"]
+    table = (
+        f'[build-system]\nrequires = ["{build["requires"][0]}"]\n'
+        'build-backend = "uv_build"\n'
+    )
+    assert single == member.replace(table, "[tool.uv]\npackage = false\n")
+    uv = load_registry(Source(PLUGIN_ROOT, True)).tool("uv").pin
+    assert uv is not None
+    major, minor, patch = map(int, uv.version.split("."))
+    # The backend's version is uv's: a new minor of the pinned uv moves both.
+    low, high = build["requires"][0].removeprefix("uv_build>=").split(",<")
+    assert high == f"{major}.{minor + 1}"
+    assert low.startswith(f"{major}.{minor}.") and int(low.split(".")[2]) <= patch
+
+
+@pytest.mark.parametrize(
+    ("slug", "name", "module"),
+    [
+        ("leaf-lens", "core", "leaf_lens_core"),
+        ("leaf--lens", "core--io", "leaf_lens_core_io"),
+        ("leaf-", "core", "leaf_core"),
+        ("tidy", "class", "tidy_class"),
+        ("tidy", "2d", "tidy_2d"),
+        ("tidy", "json", "tidy_json"),
+    ],
+)
+def test_R31_module_name_is_the_one_uv_builds(slug: str, name: str, module: str):
+    assert module_name(slug, name) == module
+    files = render_component(
+        py_component(name), slug, load_recipe("python"), member=True
+    )
+    assert f"api/src/{module}/__init__.py" in files
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "problem"),
+    [
+        ("only_with_calls", "yes", "only_with_calls: must be true or false"),
+        ("commands", {"set-up": "uv sync"}, "commands: unknown key set-up"),
+        ("commands", {"setup": "a\nb"}, "commands.setup: 'a\\nb' has a line break"),
+        ("commands", {"setup": " "}, "commands.setup: is empty"),
+    ],
+)
+def test_R31_a_malformed_workspace_is_refused(field: str, value: object, problem: str):
+    data = copy.deepcopy(RecipeBook().data("python"))
+    data["workspace"][field] = value
+    with pytest.raises(RecipeError) as e:
+        recipe_from_data("python", data, "python", PLUGIN_ROOT / "recipes")
+    assert str(e.value).startswith(f"python.workspace.{problem}")
+
+
+@pytest.mark.parametrize(
+    ("table", "problem"),
+    [
+        ("lint-imports", ": must be a table"),
+        ({"why": {}}, ".check: is missing"),
+        ({"check": " ", "why": {}}, ".check: is missing"),
+        ({"check": "a\nb"}, ".check: 'a\\nb' has a line break"),
+        ({"check": "a", "setup": "a\nb"}, ".setup: 'a\\nb' has a line break"),
+        ({"check": "a", "setup": 1}, ": must map text to text"),
+        ({"check": "a", "whys": {}}, ": unknown key whys"),
+        ({"check": "a", "why": {"a": "b\nc"}}, ".why.a: 'b\\nc' has"),
+    ],
+)
+def test_R31_a_malformed_component_edges_table_is_refused(table: object, problem: str):
+    data = copy.deepcopy(RecipeBook().data("python"))
+    data["component_edges"] = table
+    with pytest.raises(RecipeError) as e:
+        recipe_from_data("python", data, "python", PLUGIN_ROOT / "recipes")
+    assert str(e.value).startswith(f"python.component_edges{problem}")
+
+
+def test_R31_only_a_kit_recipe_has_component_edges():
+    """alpha doesn't write the tool configs of an adopted or drafted recipe."""
+    raw = shell_recipe()
+    raw["component_edges"] = {"check": "make edges", "why": {}}
+    with pytest.raises(RecipeError, match="only a kit recipe has import contracts"):
+        recipe_from_data("shellish", raw, "recipes.shellish", None, generated=True)
+    adopted = adopted_data(
+        {"adopted": True, "extends": "python"}, RecipeBook().data("python")
+    )
+    assert "component_edges" not in adopted
+
+
+def test_an_adopted_recipe_has_the_kit_s_rules_for_adopted_repos():
+    """alpha renders no import contracts there, so nobody is sent to the
+    architecture for them; a kit component is."""
+    kit = RecipeBook().data("python")
+    rules = {r["id"]: r["rule"] for r in kit["rules"]}
+    adopted = adopted_data({"adopted": True, "extends": "python"}, kit)
+    changed = {r["id"]: r["rule"] for r in adopted["rules"]}
+    assert "/alpha:update architecture" in rules["import-contracts"]
+    assert "add import-linter contracts" in changed["import-contracts"]
+    assert list(changed) == list(rules)
+    assert {**changed, "import-contracts": rules["import-contracts"]} == rules
+
+
 def test_adopted_recipe_inherits_the_kit_s_vars():
     kit = RecipeBook().data("rust")
     merged = adopted_data({"adopted": True, "extends": "rust"}, kit)
     recipe = recipe_from_data("api-rust", merged, "recipes.api-rust", None)
     assert "${coverage_toolchain}" not in json.dumps(recipe.ci.steps)
+
+
+def test_an_adopted_recipe_s_vars_add_to_the_kit_s():
+    kit = RecipeBook().data("rust")
+    entry = {"adopted": True, "extends": "rust", "vars": {"mine": "1"}}
+    merged = adopted_data(entry, kit)
+    assert merged["vars"] == {**kit["vars"], "mine": "1"}
+    entry["vars"] = {"coverage_toolchain": "nightly-2027-01-10"}
+    recipe = recipe_from_data("api-rust", adopted_data(entry, kit), "r", None)
+    assert "nightly-2027-01-10" in json.dumps(recipe.ci.steps)

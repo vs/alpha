@@ -82,7 +82,14 @@ def classify(
 
 
 _MARKERS = (f"<<<<<<< {_YOURS}", f"||||||| {_BEFORE}", "=======", f">>>>>>> {_ALPHA}")
+_NAMED_MARKERS = [m for m in _MARKERS if m != "======="]  # which underlines a heading
 _LIST_LINE = re.compile(r"\s*$|\s*(\"[^\"]*\"|'[^']*'),\s*$|\s*([-*+]|\d+\.)\s|\s*\|")
+
+
+def markers_left(data: bytes) -> list[str]:
+    """The marker lines of merge3's conflicts that a file still holds."""
+    lines = set(data.splitlines())
+    return [marker for marker in _NAMED_MARKERS if marker.encode() in lines]
 
 
 def _resolve_insertions(text: str) -> tuple[str, bool]:

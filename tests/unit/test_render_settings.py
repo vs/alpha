@@ -76,6 +76,10 @@ def test_R33_settings_wire_each_hook():
         {"matcher": "Bash", "hooks": [cmd("guard_bash.py")]},
         {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("guard_paths.py")]},
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
+        {
+            "matcher": "AskUserQuestion",
+            "hooks": [{**cmd("message_names.py"), "timeout": 10}],
+        },
     ]
     assert entries("PostToolUse") == [
         {
@@ -87,12 +91,16 @@ def test_R33_settings_wire_each_hook():
     assert entries("PostToolUseFailure") == [
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]}
     ]
-    assert entries("Stop") == [{"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]}]
+    assert entries("Stop") == [
+        {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
+        {"hooks": [{**cmd("message_names.py"), "timeout": 10}]},
+    ]
     assert entries("StopFailure") == [{"hooks": [cmd("stop_failure.py")]}]
     assert entries("SubagentStart") == [{"hooks": [cmd("subagent_start.py")]}]
     assert entries("SubagentStop") == [
         {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
         {"matcher": "principles-reviewer", "hooks": [cmd("review_record.py")]},
+        {"matcher": "consistency-reviewer", "hooks": [cmd("consistency_record.py")]},
     ]
     assert entries("UserPromptSubmit") == [
         {"hooks": [{**cmd("accept.py"), "timeout": 10}]}
@@ -115,7 +123,7 @@ def test_every_hook_command_names_an_existing_script():
         for entry in group
         for h in entry["hooks"]
     ]
-    assert len(commands) == 13
+    assert len(commands) == 16
     for command in commands:
         match = re.search(r"/([a-z_]+\.py)$", command)
         assert match, command

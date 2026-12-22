@@ -6,7 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, prove, shell_recipe, single_component
+from helpers import (
+    SCENARIOS,
+    clone_component,
+    prove,
+    shell_recipe,
+    single_component,
+)
 
 from alpha.answers import Answers, AnswersError, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -220,6 +226,40 @@ def test_facts():
     facts = compute_facts(A, D)
     assert facts["has_ui"] and facts["communicating_components"]
     assert facts["budgets_set"] and not facts["ml"]
+
+
+@pytest.mark.parametrize(
+    ("web_calls", "contract", "open_area", "expected"),
+    [
+        ([], "none", False, False),
+        ([], "openapi", False, True),
+        (["api"], "openapi", False, True),
+        ([], "none", True, True),
+    ],
+)
+def test_R31_same_stack_calls_leave_the_contracts_principle_off(
+    tmp_path: Path,
+    web_calls: list[str],
+    contract: str,
+    open_area: bool,
+    expected: bool,
+):
+    def mutate(data: dict[str, Any]) -> None:
+        clone_component(data, "api", "core", "core")
+        calls = {"api": ["core"], "web": web_calls}
+        for entry in data["architecture"]["components"]:
+            entry["calls"] = calls.get(entry["name"], [])
+        paths = [] if contract == "none" else ["api/openapi.yaml"]
+        data["architecture"]["contracts"] = {"format": contract, "paths": paths}
+        for entry in data["testing"]["components"]:
+            entry["levels"] = ["unit"]
+        if open_area:
+            open_areas("architecture")(data)
+
+    a = variant(tmp_path, mutate)
+    assert compute_facts(a, D)["communicating_components"] is expected
+    active = principle(build_principles(D, a, "0.1.0"), "contracts")["active"]
+    assert active is (expected and not open_area)
 
 
 def test_each_override_says_its_change_scope_and_reason(tmp_path: Path):

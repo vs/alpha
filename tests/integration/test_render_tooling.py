@@ -6,21 +6,39 @@ import string
 import subprocess
 import sys
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from helpers import SCENARIOS, TODAY, place_rust_monorepo
+from helpers import (
+    SCENARIOS,
+    TODAY,
+    add_packages,
+    clone_component,
+    place_answers,
+    place_python_monorepo,
+    place_rust_monorepo,
+    place_typescript_monorepo,
+    set_calls,
+)
 
 from alpha.answers import Answers, load_answers
 from alpha.apply import locked_versions
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.generate import GenerateError, render_project
-from alpha.recipes import component_checks
+from alpha.recipes import (
+    ComponentEdges,
+    Recipe,
+    RecipeBook,
+    component_checks,
+    load_recipe,
+)
 from alpha.registry import load_registry
 from alpha.render.ci import WORKFLOW
+from alpha.render.component_edges import UNLISTED, unlisted_calls
 from alpha.render.tooling import render_tooling
 from alpha.repo_checks import repo_checks
 
@@ -105,7 +123,7 @@ def test_mise_pins_registry_versions(tmp_path: Path):
         diff_coverage=[],
     )
     tools = tomllib.loads(with_pins["mise.toml"])["tools"]
-    assert tools == {**expected, INSTA: "1.49.0"}
+    assert tools == {**expected, "uv": gate["uv"], INSTA: "1.49.0"}
     typos = REGISTRY.tool("typos").pin
     assert typos is not None
     assert data["tools"]["typos"] == typos.version
@@ -234,7 +252,22 @@ def test_R33_diff_coverage_runs_from_mise(tmp_path: Path):
     data = tomllib.loads(off["mise.toml"])
     assert not [t for t in data["tasks"] if t.startswith("coverage:")]
     assert "pipx:diff-cover" not in data["tools"]
-    assert "uv" not in data["tools"]
+
+
+@pytest.mark.parametrize(
+    ("name", "pinned"), [("python-ml-single", True), ("rust-cli", False)]
+)
+def test_R33_mise_can_install_vulture_without_diff_coverage(
+    tmp_path: Path, name: str, pinned: bool
+):
+    a = answers(tmp_path, name)
+    assert a.testing is not None
+    a = replace(a, testing=replace(a.testing, diff_coverage=0, exhaustive=False))
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    tools = tomllib.loads(out["mise.toml"])["tools"]
+    assert "pipx:diff-cover" not in tools
+    assert ("pipx:vulture" in tools) is pinned
+    assert ("uv" in tools) is pinned
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):
@@ -480,3 +513,513 @@ def test_ci_wording_with_ci(tmp_path: Path):
     assert "(CI runs the same checks)" in out["CLAUDE.md"]
     assert "what CI runs on a pull request" in out["mise.toml"]
     assert "CI fails when checks change tracked files." in out["CLAUDE.md"]
+
+
+CONTRACT = (
+    "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo "
+    "importlinter.toml && uv run deptry ."
+)
+CONTRACT_SETUP = (
+    "uv sync --inexact && uv run --with import-linter==2.18 lint-imports --version"
+)
+
+
+def python_monorepo(
+    tmp_path: Path, calls: dict[str, list[str]], **changes: Any
+) -> dict[str, str]:
+    """The rendered files of the Python components `api`, `core` and `tools`
+    with these calls and top-level answers."""
+    path = place_python_monorepo(tmp_path)
+    data = json.loads(path.read_text())
+    clone_component(data, "core", "tools", "libs/tools")
+    set_calls(data, calls)
+    data.update(changes)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    return dict(render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts)
+
+
+def structure_checks(out: dict[str, str]) -> dict[str, set[str]]:
+    """Each component's structure command, wherever the project keeps it."""
+    principles = tomllib.loads(out["docs/alpha/principles.toml"])
+    tasks = tomllib.loads(out["mise.toml"])["tasks"]
+    jobs = yaml.safe_load(out[WORKFLOW])["jobs"]
+    return {
+        c["name"]: {
+            c["commands"]["structure"],
+            *(r for r in tasks[f"check:component:{c['name']}"]["run"] if "deptry" in r),
+            *(
+                s["run"]
+                for s in jobs[c["name"]]["steps"]
+                if "deptry" in s.get("run", "")
+            ),
+        }
+        for c in principles["components"]
+    }
+
+
+def test_R31_component_calls_become_contracts(tmp_path: Path):
+    out = python_monorepo(tmp_path, {"api": ["core", "tools"]})
+    assert tomllib.loads(out["core/importlinter.toml"]) == {
+        "root_packages": ["leaf_lens_core"],
+        "include_external_packages": True,
+        "contracts": [
+            {
+                "name": "core (src/leaf_lens_core/) calls only what the "
+                "architecture lists",
+                "type": "forbidden",
+                "source_modules": ["leaf_lens_core"],
+                "forbidden_modules": ["leaf_lens_api", "leaf_lens_tools"],
+                "allow_indirect_imports": True,
+                "broken_contract_guidance": "The architecture doesn't list this "
+                "call: remove the import, or add the call with /alpha:update "
+                "architecture (it refuses a cycle).",
+            }
+        ],
+    }
+    tools = tomllib.loads(out["libs/tools/importlinter.toml"])["contracts"][0]
+    assert tools["forbidden_modules"] == ["leaf_lens_api", "leaf_lens_core"]
+    # api may import every sibling.
+    assert "api/importlinter.toml" not in out
+    assert structure_checks(out) == {
+        "api": {"uv run deptry ."},
+        "core": {CONTRACT},
+        "tools": {CONTRACT},
+    }
+    log = out["docs/alpha/dependencies.md"].splitlines()
+    assert [r.split(" | ")[1] for r in log if r.startswith("| import-linter |")] == [
+        "core",
+        "tools",
+    ]
+    assert [r.split(" | ")[1] for r in log if r.startswith("| uv_build |")] == [
+        "api",
+        "core",
+        "tools",
+    ]
+    choices = next(
+        line
+        for line in out["CONTRIBUTING.md"].splitlines()
+        if line.startswith("- python: ")
+    )
+    assert "deptry, uv_build, import-linter. Commands:" in choices
+    # api runs the plain commands, core and tools those of a contract.
+    for command in ("uv sync --inexact", CONTRACT_SETUP, "uv run deptry .", CONTRACT):
+        assert choices.count(f"`{command}`") == 1
+    comment = out["core/importlinter.toml"].split("\n\n")[0]
+    assert "importlib" in comment and "__import__" in comment
+
+
+@pytest.mark.parametrize(
+    ("calls", "changes"),
+    [
+        ({}, {}),
+        # Separate services: none is a package another could import.
+        ({"api": ["core"]}, {"workspace": False}),
+    ],
+)
+def test_R31_no_listed_call_no_contract(
+    tmp_path: Path, calls: dict[str, list[str]], changes: dict[str, Any]
+):
+    out = python_monorepo(tmp_path, calls, **changes)
+    assert not [path for path in out if path.endswith("importlinter.toml")]
+    assert set().union(*structure_checks(out).values()) == {"uv run deptry ."}
+    log = out["docs/alpha/dependencies.md"]
+    assert "import-linter" not in log and "uv_build" not in log
+
+
+def test_R31_a_baselined_structure_check_keeps_its_contract(tmp_path: Path):
+    """The ratchet reads deptry's findings alone, so it stands in for deptry
+    and not for the contract before it."""
+    baselines = {"baselines": ["structure:core"]}
+    out = python_monorepo(tmp_path, {"api": ["core"]}, adoption=baselines)
+    ratchet = "python3 ../.claude/alpha/checks/ratchet.py structure:core"
+    core = tomllib.loads(out["docs/alpha/principles.toml"])["components"][1]
+    assert core["commands"]["structure"] == CONTRACT.replace("uv run deptry .", ratchet)
+
+
+@pytest.mark.parametrize(
+    ("calls", "workspace", "rust_edges", "unlisted"),
+    [
+        (
+            {"cli": ["core"], "api": ["worker"]},
+            True,
+            True,
+            {"core": ("cli",), "worker": ("api",)},
+        ),
+        # A stack with no listed call, and one whose recipe has no contracts.
+        ({"api": ["worker"]}, True, True, {"worker": ("api",)}),
+        (
+            {"cli": ["core"], "api": ["worker"]},
+            True,
+            False,
+            {"worker": ("api",)},
+        ),
+        # Separate crates still depend on each other by path.
+        ({"cli": ["core"], "api": ["worker"]}, False, True, {"core": ("cli",)}),
+    ],
+)
+def test_R31_each_stack_has_its_own_contracts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: dict[str, list[str]],
+    workspace: bool,
+    rust_edges: bool,
+    unlisted: dict[str, tuple[str, ...]],
+):
+    path = place_rust_monorepo(tmp_path, workspace)
+    data = json.loads(path.read_text())
+    clone_component(data, "api", "worker", "worker")
+    set_calls(data, calls)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    edges = ComponentEdges(setup="", check="crate-edges", why={})
+    rust = replace(load_recipe("rust"), component_edges=edges if rust_edges else None)
+    get = RecipeBook.get
+
+    def patched(book: RecipeBook, stack: str) -> Recipe:
+        return rust if stack == rust.stack else get(book, stack)
+
+    monkeypatch.setattr(RecipeBook, "get", patched)
+    assert unlisted_calls(a, D) == unlisted
+    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    commands = {c["name"]: c["commands"] for c in rendered.principles["components"]}
+    assert commands["core"]["structure"] == (
+        "crate-edges && cargo machete" if "core" in unlisted else "cargo machete"
+    )
+    assert commands["core"]["setup"] == commands["cli"]["setup"]
+    # A recipe whose check reads no contract file gets none.
+    files = [path for path in rendered.texts if path.endswith("importlinter.toml")]
+    assert files == [f"{c}/importlinter.toml" for c in unlisted if c == "worker"]
+
+
+EDGES_CHECK = (
+    "pnpm depcruise --config .component-edges.cjs --output-type err-long . && "
+    "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
+)
+# As Biome formats it, or the component's format check fails.
+UI_CONTRACT = r"""/** @type {import("dependency-cruiser").IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: "ui-calls-web",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web/",
+      },
+    },
+    {
+      name: "ui-calls-web-admin",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web\\-admin/",
+      },
+    },
+  ],
+  options: {
+    // A sibling's own imports are its own check's.
+    doNotFollow: { path: "^\\.\\./" },
+    // Only of this component: an import of a sibling's dist/ counts.
+    exclude: {
+      path: [
+        "^(?!\\.\\./)(|.*/)(\\.[^/]+|node_modules|dist|build|coverage)/",
+        "^(?!\\.\\./).*\\.config\\.m?ts$",
+      ],
+    },
+    parser: "swc",
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.json" },
+    // Finds a linked sibling's file as tsc does, its build output or not.
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["types", "import", "require", "node", "default"],
+      mainFields: ["types", "main"],
+    },
+  },
+};
+""".replace("UNLISTED", UNLISTED)
+
+
+def typescript_monorepo(
+    tmp_path: Path, calls: dict[str, list[str]], **changes: Any
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The rendered files of place_typescript_monorepo's components and a
+    second Python one, `worker`, with these calls and top-level answers, and
+    each component's commands."""
+    path = place_typescript_monorepo(tmp_path, {})
+    data = json.loads(path.read_text())
+    clone_component(data, "api", "worker", "worker")
+    set_calls(data, calls)
+    data.update(changes)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
+
+
+def contracts(out: dict[str, str]) -> set[str]:
+    names = (".component-edges.cjs", "importlinter.toml")
+    return {path for path in out if path.endswith(names)}
+
+
+def test_R31_typescript_calls_become_path_rules(tmp_path: Path):
+    out, commands = typescript_monorepo(tmp_path, {"web": ["ui", "web-admin"]})
+    # web may import every sibling of its stack.
+    assert contracts(out) == {
+        "packages/ui/.component-edges.cjs",
+        "apps/web-admin/.component-edges.cjs",
+    }
+    header, _, contract = out["packages/ui/.component-edges.cjs"].partition("/**")
+    assert "/**" + contract == UI_CONTRACT
+    assert all(line.startswith("// ") for line in header.splitlines())
+    assert "vi.importActual" in header and "createRequire" in header
+    admin = out["apps/web-admin/.component-edges.cjs"]
+    assert re.findall(r'(?:name|path): ("\S+calls\S+"|"\^\S+/"),', admin) == [
+        '"web-admin-calls-ui"',
+        r'"^\\.\\./\\.\\./packages/ui/"',
+        '"web-admin-calls-web"',
+        r'"^\\.\\./web/"',
+    ]
+    template = PLUGIN_ROOT / "recipes/typescript/dependency-cruiser.cjs.tmpl"
+    assert out["packages/ui/.dependency-cruiser.cjs"] == template.read_text()
+    assert commands["ui"]["structure"] == EDGES_CHECK
+    assert commands["ui"]["setup"] == "pnpm install"
+    assert commands["web"]["structure"] == EDGES_CHECK.partition(" && ")[2]
+    for file in ("mise.toml", WORKFLOW):
+        assert out[file].count(EDGES_CHECK) == 2
+
+
+def test_R31_a_typescript_rule_escapes_a_siblings_path(tmp_path: Path):
+    path = place_typescript_monorepo(tmp_path, {"web": ["ui"]})
+    data = json.loads(path.read_text())
+    data["components"][1]["path"] = "libs/c++ {kit} (v1.0)/" + "x" * 40
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    # Biome keeps a short key and its value on one line at any width.
+    assert (
+        r'        path: "^\\.\\./\\.\\./libs/c\\+\\+\\ \\{kit\\}\\ \\(v1\\.0\\)/'
+        + "x" * 40
+        + '/",\n'
+    ) in out["packages/ui/.component-edges.cjs"]
+
+
+@pytest.mark.parametrize(
+    ("calls", "changes", "files"),
+    [
+        # The only calls are between stacks, or in the other one.
+        ({"web": ["api"]}, {}, set[str]()),
+        ({"api": ["worker"]}, {}, {"worker/importlinter.toml"}),
+        (
+            {"web": ["ui", "web-admin"], "api": ["worker"]},
+            {},
+            {
+                "packages/ui/.component-edges.cjs",
+                "apps/web-admin/.component-edges.cjs",
+                "worker/importlinter.toml",
+            },
+        ),
+        # Separate TypeScript services can still import each other by path.
+        (
+            {"web": ["ui", "web-admin"], "api": ["worker"]},
+            {"workspace": False},
+            {
+                "packages/ui/.component-edges.cjs",
+                "apps/web-admin/.component-edges.cjs",
+            },
+        ),
+    ],
+)
+def test_R31_typescript_contracts_need_a_typescript_call(
+    tmp_path: Path,
+    calls: dict[str, list[str]],
+    changes: dict[str, Any],
+    files: set[str],
+):
+    out, commands = typescript_monorepo(tmp_path, calls, **changes)
+    assert contracts(out) == files
+    assert {name for name, c in commands.items() if "edges" in c["structure"]} == {
+        Path(file).parent.name for file in files if file.endswith(".cjs")
+    }
+    for file in files:
+        # No component of the other stack is named in a contract.
+        others = r"\bapi\b|worker" if file.endswith(".cjs") else r"\bweb|\bui\b"
+        assert not re.search(others, out[file])
+
+
+def test_R31_a_baselined_typescript_component_keeps_its_contract(tmp_path: Path):
+    checks = ["lint:ui", "typecheck:ui", "test:ui"]
+    _, commands = typescript_monorepo(
+        tmp_path, {"web": ["ui"]}, adoption={"baselines": checks}
+    )
+    assert commands["ui"]["structure"] == EDGES_CHECK
+    ratchet = "python3 ../../.claude/alpha/checks/ratchet.py "
+    assert [commands["ui"][c.partition(":")[0]] for c in checks] == [
+        ratchet + check for check in checks
+    ]
+
+
+def packaged(
+    tmp_path: Path,
+    answers: Path,
+    component: str,
+    calls: dict[str, list[str]],
+    **changes: Any,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The rendered files of these answers with the component's packages, and
+    each component's commands."""
+    data = json.loads(answers.read_text())
+    data.update(changes)
+    add_packages(tmp_path, data, component, calls)
+    answers.write_text(json.dumps(data))
+    a = load_answers(answers)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
+
+
+def forbidden(contract: str) -> dict[tuple[str, ...], list[str]]:
+    return {
+        tuple(c["source_modules"]): c["forbidden_modules"]
+        for c in tomllib.loads(contract)["contracts"]
+    }
+
+
+def test_R31_package_calls_become_contracts(tmp_path: Path):
+    place = place_python_monorepo(tmp_path)
+    module = "src/leaf_lens_core/"
+    calls = {
+        f"{module}billing": [f"{module}utils"],
+        f"{module}orders": [],
+        f"{module}utils": [f"{module}orders"],
+    }
+    out, _ = packaged(tmp_path, place, "core", calls)
+    core = out["core/importlinter.toml"]
+    assert tomllib.loads(core)["root_packages"] == ["leaf_lens_core"]
+    assert forbidden(core) == {
+        ("leaf_lens_core",): ["leaf_lens_api"],
+        ("leaf_lens_core.billing",): ["leaf_lens_core.orders"],
+        ("leaf_lens_core.orders",): ["leaf_lens_core.billing", "leaf_lens_core.utils"],
+        ("leaf_lens_core.utils",): ["leaf_lens_core.billing"],
+    }
+    billing = tomllib.loads(core)["contracts"][1]
+    assert billing == {
+        "name": "src/leaf_lens_core/billing calls only what the architecture lists",
+        "type": "forbidden",
+        "source_modules": ["leaf_lens_core.billing"],
+        "forbidden_modules": ["leaf_lens_core.orders"],
+        "allow_indirect_imports": True,
+        "broken_contract_guidance": UNLISTED,
+    }
+    comment = core.split("\n\n")[0]
+    assert "main.py" in comment and "does not exist" in comment
+    assert "correct the architecture's list" in " ".join(comment.split("\n# "))
+    assert "/alpha:" not in comment
+    # api may import its only sibling and has no packages.
+    assert "api/importlinter.toml" not in out
+
+
+@pytest.mark.parametrize(
+    ("calls", "roots", "contract"),
+    [
+        (
+            {"billing": ["utils"], "orders": [], "utils": ["orders"]},
+            ["billing", "orders", "utils"],
+            {
+                ("billing",): ["orders"],
+                ("orders",): ["billing", "utils"],
+                ("utils",): ["billing"],
+            },
+        ),
+        # src/ is no package: each folder in it is a top one.
+        (
+            {"src/billing/deep": [], "src/orders": ["src/billing/deep"]},
+            ["billing", "orders"],
+            {("billing.deep",): ["orders"]},
+        ),
+    ],
+)
+def test_R31_a_single_python_component_checks_its_packages(
+    tmp_path: Path,
+    calls: dict[str, list[str]],
+    roots: list[str],
+    contract: dict[tuple[str, ...], list[str]],
+):
+    path = place_answers(tmp_path, "python-ml-single")
+    out, commands = packaged(tmp_path, path, "ml", calls)
+    assert tomllib.loads(out["importlinter.toml"])["root_packages"] == roots
+    assert forbidden(out["importlinter.toml"]) == contract
+    assert commands["ml"]["structure"] == CONTRACT
+    assert commands["ml"]["setup"] == CONTRACT_SETUP.replace(" --inexact", "")
+    assert structure_checks(out) == {"ml": {CONTRACT}}
+    assert "| import-linter | ml |" in out["docs/alpha/dependencies.md"]
+    assert CONTRACT in out["CONTRIBUTING.md"]
+
+
+def test_R31_separate_services_still_check_their_packages(tmp_path: Path):
+    path = place_python_monorepo(tmp_path)
+    calls = {"billing": [], "orders": ["billing"]}
+    out, commands = packaged(tmp_path, path, "core", calls, workspace=False)
+    assert forbidden(out["core/importlinter.toml"]) == {("billing",): ["orders"]}
+    assert contracts(out) == {"core/importlinter.toml"}
+    assert commands["api"]["structure"] == "uv run deptry ."
+
+
+def test_R31_typescript_packages_become_path_rules(tmp_path: Path):
+    path = place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    calls = {"src/order": ["src/c++"], "src/orders": [], "src/c++": ["src/orders"]}
+    out, commands = packaged(tmp_path, path, "ui", calls)
+    contract = out["packages/ui/.component-edges.cjs"]
+    rules = contract.partition("forbidden: [\n")[2].partition("\n  ],")[0]
+    assert rules.count("severity") == 5  # two siblings, three packages
+    assert (
+        r"""    {
+      name: "src/order-calls-unlisted",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {
+        path: "^src/order/",
+      },
+      to: {
+        path: "^(src/orders)/",
+      },
+    },
+""".replace("UNLISTED", UNLISTED)
+        in rules
+    )
+    assert re.findall(r'        path: "(\^\S*src\S+)",', rules) == [
+        "^src/order/",
+        "^(src/orders)/",
+        "^src/orders/",
+        r"^(src/order|src/c\\+\\+)/",
+        r"^src/c\\+\\+/",
+        "^(src/order)/",
+    ]
+    header = contract.partition("/**")[0]
+    assert "src/index.ts" in header and "this component, its tests included" in header
+    assert "own dist/" in header and "folder is gone" not in header
+    assert 'const folders = ["src/order", "src/orders", "src/c++"];\nfor (' in contract
+    # Purge can't clean a comment that names alpha's command.
+    assert "/alpha:" not in header
+    assert commands["ui"]["structure"] == EDGES_CHECK
+
+    # Packages alone, with no sibling to forbid.
+    data = json.loads(path.read_text())
+    set_calls(data, {})
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    path.write_text(json.dumps(data))
+    calls["src/order"] += ["src/orders"]  # every other one, so it needs no rule
+    out, commands = packaged(tmp_path, path, "ui", calls)
+    assert contracts(out) == {"packages/ui/.component-edges.cjs"}
+    alone = out["packages/ui/.component-edges.cjs"]
+    assert "folders" not in out["packages/ui/.dependency-cruiser.cjs"]
+    assert "ui-calls-web" not in alone and alone.count("severity") == 2
+    assert "tests included" not in alone.partition("/**")[0]
+    assert commands["ui"]["structure"] == EDGES_CHECK

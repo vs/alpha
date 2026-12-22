@@ -1,12 +1,12 @@
 """alpha plan check: a plan's paths, task references and commit subjects
-(spec, R42 (plan-check))."""
+(spec, R36 (item-names) and R42 (plan-check))."""
 
 from pathlib import Path
 
 import pytest
 from helpers import place_commit_hook
 
-from alpha.plan_check import check_plan, plan_tasks, subject_problems
+from alpha.plan_check import check_plan, plan_tasks, subject_problems, task_names
 
 TREE = {"src/app.py", "tests/test_app.py", "README.md", "docs/guide.md"}
 
@@ -20,7 +20,7 @@ Task 2 builds on Task 1's `Parser`.
 
 - After Task 2: the parser and its errors are in
 
-## Task 1: Parser
+## Task 1 (text-parser): Parser
 
 `fix(alpha): Do the thing`
 
@@ -28,7 +28,7 @@ Task 2 builds on Task 1's `Parser`.
   change `src/app.py` (wire it in, as `docs/guide.md` says).
 - Interfaces: produces `Parser`, `parse(text: str) -> Tree`.
 
-## Task 2: Errors
+## Task 2 (parse-errors): Errors
 
 `fix(alpha): Do the thing`
 
@@ -37,7 +37,7 @@ Task 2 builds on Task 1's `Parser`.
   - test `tests/test_app.py`.
 - Interfaces: consumes `Parser` (Task 1); produces `ParseError`.
 
-## Task 3: CLI
+## Task 3 (app-cli): CLI
 
 `fix(alpha): Do the thing`
 
@@ -63,6 +63,117 @@ def subjects(plan: str, root: Path) -> list[str]:
 def test_R42_a_sound_plan_has_no_problems(root: Path):
     assert problems(PLAN) == []
     assert subjects(PLAN, root) == []
+
+
+@pytest.mark.parametrize("task", ["3", "R1"])
+def test_R36_a_task_needs_a_name(task: str):
+    write = f"write ## Task {task} (<two-or-three-words>): Pin outputs"
+    assert problems(f"# Pins: plan\n\n## Task {task}: Pin outputs\n") == [
+        f"Task {task} has no name: {write}"
+    ]
+    for name in ("pin-outputs", "pin-all-outputs", "sha-256"):
+        plan = f"# Pins: plan\n\n## Task {task} ({name}): Pin outputs\n"
+        assert problems(plan) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Task 3 (pin): B",
+        "## Task 3 (Pin-Outputs): B",
+        "## Task 3 (pin outputs): B",
+        "## Task 3 (pin-all-the-outputs): B",
+        "## Task 3 (): B",
+        "## Task 3 (pin-outputs) B",
+        "## Task 3 (pin-outputs):B",
+        "## Task 3 (pin-outputs) : B",
+        "## Task 3(pin-outputs): B",
+        "## Task 3  (pin-outputs): B",
+        "## Task 3 (pin-outputs)",
+        "## Task 3 (pin-outputs):",
+        "## Task 3 [pin-outputs]: B",
+        "## Task 3 B",
+        "## Task 3 - B",
+        "## Task 3:B",
+        "## Task 3",
+        "## task 3 (pin-outputs): B",
+        "##  Task 3 (pin-outputs): B",
+    ],
+)
+def test_R36_a_malformed_task_heading_is_reported_and_its_task_checked(heading: str):
+    plan = f"# Pins: plan\n\n{heading}\n\n- Files: change `src/gone.py`.\n"
+    assert problems(plan) == [
+        f"Task 3's heading `{heading}` isn't of its form: write "
+        "## Task 3 (<name>): <title>, the name two or three kebab-case words",
+        "Task 3 changes `src/gone.py`, which doesn't exist and no earlier task "
+        "creates; fix the path, or list it under create.",
+    ]
+
+
+def test_R36_a_lowercase_rework_heading_is_reported_as_its_task():
+    heading = "## task r1 (pin-outputs): B"
+    assert problems(f"# Pins: plan\n\n{heading}\n") == [
+        f"Task R1's heading `{heading}` isn't of its form: write "
+        "## Task R1 (<name>): <title>, the name two or three kebab-case words"
+    ]
+
+
+def test_R36_a_reference_with_another_tasks_name_is_a_problem():
+    assert task_names(PLAN) == {
+        "1": "text-parser",
+        "2": "parse-errors",
+        "3": "app-cli",
+    }
+
+    def wrong(where: str, number: int, name: str, right: str) -> str:
+        return (
+            f"{where} names Task {number} ({name}), but Task {number} is "
+            f"({right}); fix the number or the name."
+        )
+
+    listed = PLAN.replace(
+        "(Tasks 1 and 2)", "(Tasks 1 (text-parser) and 2 (text-parser))"
+    )
+    assert problems(listed) == [wrong("Task 3", 2, "text-parser", "parse-errors")]
+    first = listed.replace("1 (text-parser) and 2 (text-parser)", "1 (app-cli) and 2")
+    assert problems(first) == [wrong("Task 3", 1, "app-cli", "text-parser")]
+    possessive = PLAN.replace("on Task 1's", "on Task 1 (app-cli)'s")
+    assert problems(possessive) == [
+        wrong("The plan's introduction", 1, "app-cli", "text-parser")
+    ]
+    checkpoint = PLAN.replace("After Task 2:", "After Task 2 (app-cli):")
+    assert problems(checkpoint) == [wrong("Checkpoints", 2, "app-cli", "parse-errors")]
+
+
+def test_R36_a_reference_may_carry_the_tasks_name():
+    """A name's digits are no task id, and a named reference is checked as a
+    bare one is."""
+    named = (
+        PLAN.replace("Task 1's `Parser`", "Task 1 (text-parser)'s `Parser`")
+        .replace("After Task 2:", "After Task 2 (parse-errors):")
+        .replace("(Task 1);", "(Task 1 (text-parser));")
+        .replace("(Tasks 1 and 2)", "(Tasks 1 (text-parser) and 2 (parse-errors))")
+    )
+    assert problems(named) == []
+    assert problems(named.replace("text-parser", "utf-8-parser")) == []
+    assert problems(named.replace("Task 1 (text-parser)'s", "Task 1 (done)'s")) == []
+    assert problems(named.replace("and 2 (parse-errors))", "and 9 (page-fetch))")) == [
+        "Task 3 names Task 9, which the plan doesn't have.",
+        "Task 3 consumes `ParseError` from Task 1, which doesn't produce it; "
+        "name the task that produces it.",
+    ]
+    possessive = named.replace(
+        "`Parser` (Task 1 (text-parser))", "Task 1 (text-parser)'s `Lexer`"
+    )
+    assert problems(possessive) == [
+        "Task 2 consumes `Lexer` from Task 1, which doesn't produce it; name the "
+        "task that produces it."
+    ]
+    last = named.replace("After Task 2 (parse-errors)", "After Task 3 (app-cli)")
+    assert problems(last) == [
+        "The checkpoint after Task 3 follows the last task, which the final "
+        "review covers; move or drop it."
+    ]
 
 
 def test_R42_a_changed_path_must_exist_or_be_created_first():
@@ -123,16 +234,16 @@ def test_R42_a_consumed_name_must_come_from_the_named_task():
 def test_R42_a_consumed_name_must_be_produced_by_the_named_task():
     plan = """# App: plan
 
-## Task 1: Bar
+## Task 1 (bar-type): Bar
 
 - Interfaces: produces `Bar`.
 - Steps: build `Bar` on the `Foo` shape.
 
-## Task 2: Foo
+## Task 2 (foo-type): Foo
 
 - Interfaces: produces `Foo`.
 
-## Task 3: Use
+## Task 3 (foo-use): Use
 
 - Interfaces: consumes `Foo` (Task 1).
 """
@@ -146,15 +257,15 @@ def test_R42_a_consumed_name_must_be_produced_by_the_named_task():
 def test_R42_the_producing_part_ends_where_consumes_starts():
     plan = """# App: plan
 
-## Task 1: Foo
+## Task 1 (foo-type): Foo
 
 - Interfaces: produces `Foo`.
 
-## Task 2: Bar
+## Task 2 (bar-type): Bar
 
 - Interfaces: produces `Bar`; consumes `Foo` (Task 1).
 
-## Task 3: Use
+## Task 3 (foo-use): Use
 
 - Interfaces: consumes `Foo` (Task 2).
 """
@@ -174,15 +285,15 @@ def test_R42_the_producing_part_ends_where_consumes_starts():
 def test_R42_every_producing_clause_counts():
     plan = """# App: plan
 
-## Task 1: X
+## Task 1 (x-type): X
 
 - Interfaces: produces `X`.
 
-## Task 2: A and B
+## Task 2 (a-and-b): A and B
 
 - Interfaces: produces `A`; consumes `X` (Task 1); defines `B`.
 
-## Task 3: Use
+## Task 3 (foo-use): Use
 
 - Interfaces: consumes `B` (Task 2).
 """
@@ -203,7 +314,7 @@ def test_R42_checkpoints_follow_a_task_that_isnt_the_last():
 
 def test_R42_rework_tasks_count_as_tasks():
     rework = PLAN + (
-        "\n## Rework 1\n\n## Task R1: Retry\n\n"
+        "\n## Rework 1\n\n## Task R1 (parse-retry): Retry\n\n"
         "- Files: change `src/parser.py`.\n"
         "- Interfaces: consumes `ParseError` (Task 2).\n"
     )
@@ -237,8 +348,8 @@ def test_R42_a_qualified_name_matches_its_parts():
 def test_R42_a_subject_the_hook_rejects_is_a_problem(root: Path):
     long = "feat(alpha): Add " + "x" * 47
     plan = PLAN.replace(
-        "## Task 2: Errors\n\n`fix(alpha): Do the thing`",
-        f"## Task 2: Errors\n\n`{long}`",
+        "## Task 2 (parse-errors): Errors\n\n`fix(alpha): Do the thing`",
+        f"## Task 2 (parse-errors): Errors\n\n`{long}`",
     )
     [problem] = subjects(plan, root)
     assert problem.startswith('Task 2: commit subject "feat(alpha):')
@@ -251,7 +362,8 @@ def test_R42_a_subject_the_hook_rejects_is_a_problem(root: Path):
 
 def test_R42_a_task_without_a_subject_is_a_problem(root: Path):
     plan = PLAN.replace(
-        "## Task 3: CLI\n\n`fix(alpha): Do the thing`\n", "## Task 3: CLI\n"
+        "## Task 3 (app-cli): CLI\n\n`fix(alpha): Do the thing`\n",
+        "## Task 3 (app-cli): CLI\n",
     )
     assert subjects(plan, root) == ["Task 3 has no commit subject line"]
 
@@ -264,7 +376,8 @@ def test_R42_a_missing_hook_is_a_problem(tmp_path: Path):
 
 def test_R42_a_rework_task_subject_is_checked(root: Path):
     rework = PLAN + (
-        "\n## Rework 1\n\n## Task R1: Retry\n\n`fix(alpha): Retried the parse`\n\n"
+        "\n## Rework 1\n\n## Task R1 (parse-retry): Retry\n\n"
+        "`fix(alpha): Retried the parse`\n\n"
         "- Files: change `src/parser.py`.\n"
     )
     [problem] = subjects(rework, root)

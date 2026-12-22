@@ -40,9 +40,21 @@ def existing_doc(a: Answers, key: str) -> str | None:
     return a.documentation.existing.get(key) if a.documentation else None
 
 
+def linked_doc(a: Answers, area: str) -> str | None:
+    """The repo's own doc that alpha's docs link to in place of a settled
+    area's answers."""
+    return existing_doc(a, area) if a.areas[area] == "done" else None
+
+
+def link(path: str) -> str:
+    """A link from a doc in docs/alpha/ to the repo's own doc at `path`.
+    Markdown reads a target with a space only in angle brackets."""
+    target = f"../../{path}"
+    return f"[{path}](<{target}>)" if " " in path else f"[{path}]({target})"
+
+
 def see(path: str) -> str:
-    """A link from a doc in docs/alpha/ to the repo's own doc at `path`."""
-    return f"See [{path}](../../{path})."
+    return f"See {link(path)}."
 
 
 def could_apply(area: str, a: Answers) -> bool:
@@ -66,7 +78,7 @@ def not_settled(area: str) -> str:
 def architecture_section(a: Answers) -> list[str]:
     if a.architecture is None:
         return ["## Responsibilities and contracts", "", not_settled("architecture")]
-    return _responsibilities(a.architecture)
+    return _responsibilities(a.architecture, separate=a.workspace is False)
 
 
 def errors_section(a: Answers) -> list[str]:
@@ -87,7 +99,7 @@ def errors_section(a: Answers) -> list[str]:
     return lines
 
 
-def _responsibilities(architecture: Architecture) -> list[str]:
+def _responsibilities(architecture: Architecture, separate: bool) -> list[str]:
     lines = [
         "## Responsibilities",
         "",
@@ -98,10 +110,37 @@ def _responsibilities(architecture: Architecture) -> list[str]:
         row(c.name, c.responsibility, ", ".join(c.calls) or "-")
         for c in architecture.components
     ]
+    packages = [
+        row(c.name, f"`{p.name}`", ", ".join(f"`{call}`" for call in p.calls) or "-")
+        for c in architecture.components
+        for p in c.packages
+    ]
+    if packages:
+        lines += [
+            "",
+            "### Packages",
+            "",
+            "Inside a component, these packages import each other only as listed.",
+            "",
+            "| Component | Package | Calls |",
+            "|---|---|---|",
+            *packages,
+        ]
     lines += ["", "## Contracts", ""]
     contracts = architecture.contracts
     if contracts.format == "none":
-        lines.append("No contracts: components don't call each other.")
+        if not any(c.calls for c in architecture.components):
+            why = "components don't call each other."
+        elif separate:
+            why = (
+                "components of one stack call each other without one, and no call "
+                "crosses stacks."
+            )
+        else:
+            why = (
+                "components of one stack import each other, and no call crosses stacks."
+            )
+        lines.append(f"No contracts: {why}")
     else:
         lines.append(
             f"Interfaces between components are defined once, as {contracts.format}, "
@@ -116,7 +155,7 @@ def glossary(a: Answers, principles: dict[str, Any]) -> str | None:
         return None
     theirs = existing_doc(a, "glossary")
     if theirs is not None:
-        return f"# Glossary\n\nThis project keeps its glossary in {see(theirs)[4:]}\n"
+        return f"# Glossary\n\nThis project keeps its glossary in {link(theirs)}.\n"
     terms = sorted(a.architecture.glossary, key=lambda t: t.term.casefold())
     if not terms and not _active(principles, "one-vocabulary"):
         return None
@@ -126,7 +165,22 @@ def glossary(a: Answers, principles: dict[str, Any]) -> str | None:
         "Use these names in code, docs and UI alike.",
         "",
     ]
-    if terms:
+    if any(t.avoid or t.code for t in terms):
+        lines[2] += (
+            " The consistency check reports a word under Avoid used anywhere else, "
+            "and a name under Code the project doesn't have."
+        )
+        lines += ["| Term | Meaning | Avoid | Code |", "|---|---|---|---|"]
+        lines += [
+            row(
+                t.term,
+                t.meaning,
+                ", ".join(t.avoid),
+                ", ".join(f"`{name}`" for name in t.code),
+            )
+            for t in terms
+        ]
+    elif terms:
         lines += ["| Term | Meaning |", "|---|---|"]
         lines += [row(t.term, t.meaning) for t in terms]
     else:
@@ -160,15 +214,17 @@ _EXHAUSTIVE_TESTING = [
 
 def testing_section(a: Answers, principles: dict[str, Any]) -> list[str]:
     assert a.testing is not None
+    spec = linked_doc(a, "requirements") or "docs/alpha/specification.md"
     lines = ["## Testing", "", "| Component | Levels |", "|---|---|"]
     lines += [row(c.name, ", ".join(c.levels)) for c in a.testing.components]
     lines += [
         "",
         "Put each level's tests under `tests/<level>/` in the component.",
         "",
-        "A test that covers an acceptance check names its requirement id (e.g. "
-        "`R1`) in its name, so each check in docs/alpha/specification.md traces to a "
-        "test.",
+        "A test that covers an acceptance check is named for its requirement: "
+        "`test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that "
+        "starts with `R1` and a space in TypeScript, so each check in "
+        f"{spec} traces to a test.",
         "",
     ]
     if _active(principles, "exhaustive-testing"):
