@@ -53,11 +53,11 @@ def repo(tmp_path: Path, git_env: None) -> Path:
 
 
 def fake_vulture(tmp_path: Path, does: Sequence[str]) -> str:
-    """A folder whose `vulture` logs its arguments, then does what the shell
-    lines `does` say."""
+    """A folder whose `vulture` logs PYTHONWARNINGS and its arguments, then
+    does what the shell lines `does` say."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    log = f'printf "%s\\n" "$@" > "{tmp_path / "vulture.log"}"'
+    log = f'printf "%s\\n" "$PYTHONWARNINGS" "$@" > "{tmp_path / "vulture.log"}"'
     exe = bindir / "vulture"
     exe.write_text("\n".join(["#!/bin/sh", log, *does, ""]))
     exe.chmod(0o755)
@@ -151,6 +151,38 @@ def test_R32_globs_that_match_no_python_file_fail(repo: Path, tmp_path: Path):
     assert "source_globs" in done.stdout and "/alpha:update" in done.stdout
 
 
+def test_R32_a_component_whose_globs_match_nothing_fails_beside_another(
+    repo: Path, tmp_path: Path
+):
+    path = repo / "docs" / "alpha" / "principles.toml"
+    jobs = """
+[[components]]
+name = "jobs"
+path = "jobs"
+source_globs = ["jobs/src/**/*.py"]
+test_globs = ["jobs/tests/**/*.py"]
+exclude_globs = []
+"""
+    path.write_text(PRINCIPLES + jobs)
+    write(repo, "jobs/run.py")
+    done = run(repo, fake_vulture(tmp_path, []))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "jobs" in done.stdout and "jobs/run.py" in done.stdout
+    assert "source_globs" in done.stdout and "/alpha:update" in done.stdout
+
+
+def test_R32_vulture_runs_with_the_checks_own_settings(repo: Path, tmp_path: Path):
+    assert run(repo, fake_vulture(tmp_path, [])).returncode == 0
+    logged = (tmp_path / "vulture.log").read_text().splitlines()
+    warnings, *args = logged[: logged.index("--")]
+    assert warnings == "ignore"
+    assert dict(zip(args[::2], args[1::2], strict=True)) == {
+        "--config": os.devnull,  # not the project's pyproject.toml
+        "--ignore-decorators": "@*",
+        "--ignore-names": "pytest_*,main,__*__",
+    }
+
+
 @pytest.mark.parametrize(
     ("does", "says"),
     [
@@ -167,6 +199,9 @@ def test_R32_globs_that_match_no_python_file_fail(repo: Path, tmp_path: Path):
         (["echo 'def old  # unused function'", "exit 3"], "def old"),
         (["echo \"app/b.py:1: unused gizmo 'x' (60% confidence)\"", "exit 3"], "gizmo"),
         (["exit 3"], "named no finding"),
+        (["exit 1"], "it exited 1"),
+        (["kill -9 $$"], "it exited -9"),
+        (["printf 'caf\\351\\n'", "exit 3"], "caf\ufffd"),  # latin-1, so not UTF-8
     ],
 )
 def test_R32_a_failing_vulture_is_neither_a_pass_nor_a_finding(

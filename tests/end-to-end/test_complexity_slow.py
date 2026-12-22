@@ -90,7 +90,7 @@ def test_R32_a_generated_project_fails_on_a_clone(
     assert "examples/" not in output and "docs/" not in output, output
 
 
-# Framework code nothing calls by name, with a string that makes Python warn.
+# Code nothing calls by name, with a string that makes Python warn.
 ROUTE = """\
 import re
 
@@ -103,7 +103,17 @@ DIGITS = re.compile("\\d")
 @app.get("/")
 def read_root(verbose: bool) -> bool:
     return DIGITS.match("1") is not None
+
+
+def __getattr__(name: str) -> str:
+    return name
+
+
+def main() -> None:
+    print(app)
 """
+# A project's own settings, which would hide the unused function.
+VULTURE = '\n[tool.vulture]\nmin_confidence = 80\nexclude = ["totals.py"]\n'
 
 
 @pytest.mark.slow
@@ -118,7 +128,10 @@ def test_R32_a_generated_project_fails_on_an_unused_function(
             ["mise", "run", "check:dead-code"], cwd=repo, capture_output=True, text=True
         )
 
-    commit_code(repo, "feat: Serve", {"server.py": ROUTE})
+    hook = "def pytest_configure() -> None:\n    print(1)\n"
+    settings = (repo / "pyproject.toml").read_text() + VULTURE
+    files = {"server.py": ROUTE, "tests/conftest.py": hook, "pyproject.toml": settings}
+    commit_code(repo, "feat: Serve", files)
     passed = check()
     assert passed.returncode == 0, passed.stdout + passed.stderr
 

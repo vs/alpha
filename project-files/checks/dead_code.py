@@ -4,8 +4,9 @@ Usage, from the project root: dead_code.py
 vulture reads the Python files git lists in the components, tests included, so
 code only a test uses counts as used. It also reports names a framework reads
 (fields, enum members, handler arguments, `class Meta`), so only the two kinds
-that hold in framework code count, and a decorated function is taken as used.
-A migration's functions are called by its tool. Stdlib only.
+that hold in framework code count, and a decorated function, `main` (what a
+script entry point calls) and `__x__` names are taken as used. A migration's
+functions are called by its tool. Stdlib only.
 """
 
 import os
@@ -21,7 +22,14 @@ import consistency
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 import _common
 
-COMMAND = ["vulture", "--ignore-decorators", "@*", "--ignore-names", "pytest_*", "--"]
+COMMAND = [
+    "vulture",
+    # No config file: a project's [tool.vulture] could hide findings.
+    *("--config", os.devnull),
+    *("--ignore-decorators", "@*"),
+    *("--ignore-names", "pytest_*,main,__*__"),
+    "--",
+]
 TOOL_TIMEOUT = 300
 NO_DEAD_CODE, DEAD_CODE = 0, 3  # vulture's exit codes when it read every file
 FINDING = re.compile(
@@ -39,8 +47,8 @@ class CheckError(Exception):
 
 def python_files(root: Path, principles: dict[str, Any]) -> list[str]:
     """The components' Python files, without alpha's own and the not-code folders."""
-    code: list[str] = []
-    unmatched: list[str] = []
+    code: dict[str, list[str]] = {}
+    unmatched: dict[str, list[str]] = {}
     for rel in consistency.tracked_files(root):
         comp = _common.component_for(rel, principles)
         if (
@@ -53,15 +61,16 @@ def python_files(root: Path, principles: dict[str, Any]) -> list[str]:
         ):
             continue
         is_code = _common.is_source(rel, comp) or _common.is_test(rel, comp)
-        (code if is_code else unmatched).append(rel)
-    if unmatched and not code:
-        raise CheckError(
-            f"alpha: the components' source_globs and test_globs match none of their "
-            f"{len(unmatched)} Python files ({unmatched[0]} is one), so nothing was "
-            "checked for dead code.\n"
-            "  Fix the recipe's globs with /alpha:update, then run the check again."
-        )
-    return code
+        (code if is_code else unmatched).setdefault(comp["name"], []).append(rel)
+    for name, files in unmatched.items():
+        if name not in code:
+            raise CheckError(
+                f"alpha: the source_globs and test_globs of {name} match none of its "
+                f"{len(files)} Python files ({files[0]} is one), so it can't be "
+                "checked for dead code.\n"
+                "  Fix the recipe's globs with /alpha:update, then run the check again."
+            )
+    return [rel for files in code.values() for rel in files]
 
 
 def vulture(files: list[str]) -> list[str]:
@@ -78,6 +87,7 @@ def vulture(files: list[str]) -> list[str]:
             [*COMMAND, *files],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=TOOL_TIMEOUT,
             # Python's warnings on the code would hide the errors on stderr.
             env={**os.environ, "PYTHONWARNINGS": "ignore"},
@@ -135,7 +145,7 @@ def check(root: Path) -> int:
         return 0
     print("\n".join(found))
     print(
-        "  If code only looks dead (a script entry point, a name in a string), add "
+        "  If code only looks dead (a name only a string or a config file holds), add "
         f"a row to the Exceptions table in {_common.CONTRIBUTING} naming the file "
         "and `V103` (a function) or `V201` (unreachable code), and why, then put "
         "`# noqa: V103` or `# noqa: V201` on its line."
