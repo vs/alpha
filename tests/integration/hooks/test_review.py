@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import _common
 import pytest
 import review
 import waiver
@@ -117,8 +116,7 @@ def test_R28_a_file_git_cant_name_stops_the_brief(
     project.git("commit", "-q", "-m", "feat: Add b")
     with pytest.raises(review.ReviewError, match=r"caf\ufffd-b\.py.*isn't UTF-8"):
         show(project.root)
-    principles = _common.load_principles(project.root)
-    assert principles and "unreviewed" in str(review.gate(project.root, principles))
+    assert "unreviewed" in str(gate(project))
     project.git("update-ref", "refs/remotes/origin/main", "HEAD")
     commit(project, "api/src/a.py", "x = 2\n")
     assert "api/src/a.py" in show(project.root)

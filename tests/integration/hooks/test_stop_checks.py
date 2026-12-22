@@ -439,9 +439,7 @@ def test_R20_stop_names_a_new_file_git_cant_name(
         return listed
 
     monkeypatch.setattr(stop_checks, "untracked", untracked)
-    principles = _common.load_principles(project.root)
-    assert principles is not None
-    found = stop_checks.secret_problems(project.root, principles, [odd], None)
+    found = stop_checks.secret_problems(project.root, project.principles(), [odd], None)
     assert found[0] == [] and len(found[1]) == 1
     assert odd in found[1][0] and "aren't UTF-8" in found[1][0]
     assert "Rename" in found[1][0]
