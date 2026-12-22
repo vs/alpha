@@ -146,6 +146,7 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | `alpha commit` takes in the licence file the answers name, uncommitted edits included; one that isn't UTF-8 is refused, and so is a doc alpha writes as the project's own linked doc | a clone fails its checks without the file; the user on 2026-12-22 (Q50 (own-licence-file)): "Keep as built (Recommended)" | User |
 | Purge keeps every file in `docs/alpha/` alpha didn't write, lists the links to what it deleted, and refuses while `.claude/alpha/` holds a file of the user's that git doesn't have | 2.x deleted them; the user on 2026-12-22 (Q51 (purge-keeps-yours)): "Keep as built (Recommended)" | User |
 | A Rust or TypeScript test whose title starts with the id of a requirement the specification doesn't have is a finding | it usually points at a removed requirement; the user on 2026-12-22 (Q52 (title-dead-ids)): "Keep as built (Recommended)" | User |
+| C74 (package-rule)'s new text goes only to Python components on alpha's own recipe; an adopted repo keeps the old text | alpha refuses `packages` for an adopted component, so the new text would name a list it can't have; the user on 2026-12-22 (Q53 (adopted-package-rule)): "yes" | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope
