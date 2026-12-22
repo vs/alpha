@@ -1197,17 +1197,45 @@ def test_R29_a_test_cell_names_files_by_their_path(
     assert bool(findings(done.stdout)) == missing
 
 
+@pytest.mark.parametrize(
+    ("path", "cell"),
+    [
+        ("tests/links_test.go", "tests/links_test.go"),
+        ("tests/cmd/help.toml", "tests/cmd/help.toml"),
+        ("tests/cmd/help.md", "tests/cmd/help.md"),
+        ("tests/pages/help.mdx", "tests/pages/help.mdx"),
+        ("ios/App Tests/LinkTests.swift", "ios/App Tests/LinkTests.swift"),
+        ("ios/App Tests/LinkTests.swift", "App Tests/LinkTests.swift"),
+    ],
+)
 def test_R29_a_test_file_in_another_language_is_taken_at_its_word(
-    tmp_path: Path, git_env: None
+    tmp_path: Path, git_env: None, path: str, cell: str
 ) -> None:
     """The check reads test names in Python, Rust and TypeScript only."""
-    go = KIT.replace("**/*.py", "**/*.go")
-    spec = requirements(FRESH_CLONE.format("`tests/links_test.go`"))
-    gone = {"docs/specification.md": spec}
-    there = {**gone, "tests/links_test.go": "package tests\n"}
-    done = consistency(project(tmp_path / "gone", gone, [], None, PRINCIPLES + go))
+    gone = {"docs/specification.md": requirements(FRESH_CLONE.format(f"`{cell}`"))}
+    there = {**gone, path: "Links.\n"}
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path / "gone", gone, [], None, principles))
     assert len(id_findings(done.stdout, "untested-requirement")) == 1
-    done = consistency(project(tmp_path / "there", there, [], None, PRINCIPLES + go))
+    done = consistency(project(tmp_path / "there", there, [], None, principles))
+    assert findings(done.stdout) == []
+
+
+def test_R29_a_spaced_path_must_hold_a_test_where_the_check_reads_them(
+    tmp_path: Path, git_env: None
+) -> None:
+    path = "tests/App Tests/test_links.py"
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format(f"`{path}`")),
+        "tests/test_other.py": "def test_R3_other():\n    pass\n",
+        path: "def test_links():\n    pass\n",
+    }
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path / "unnamed", files, [], None, principles))
+    [finding] = findings(done.stdout)
+    assert f"in `{path}`, which its Test cell names" in finding
+    files[path] = "def test_R3_links():\n    pass\n"
+    done = consistency(project(tmp_path / "named", files, [], None, principles))
     assert findings(done.stdout) == []
 
 

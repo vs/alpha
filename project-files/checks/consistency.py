@@ -131,6 +131,7 @@ LEXERS = {
     ),
 }
 READABLE = (*MARKDOWN, ".py", *LEXERS)
+TEST_LANGUAGES = (".py", *(suffix for suffix, (_, code) in LEXERS.items() if code))
 
 
 class Finding(NamedTuple):
@@ -869,7 +870,7 @@ def named_tests(path: str, text: str) -> list[tuple[int, int]]:
     if suffix == ".py":
         named = ((n, TEST_OF.match(name)) for n, name in defined_names(path, text))
         return [(n, int(m[1])) for n, m in named if m]
-    if suffix not in LEXERS or suffix == ".toml":
+    if suffix not in TEST_LANGUAGES:
         return []
     code = _masked(LEXERS[suffix][0], text)
     rust = suffix == ".rs"
@@ -1003,27 +1004,34 @@ def vocabulary(project: Project) -> list[Finding]:
     return findings
 
 
+def _names(path: str, files: Iterable[str]) -> bool:
+    """Whether the path is one of the files', which may leave out its first
+    folders, as below a `tests/` its doc names."""
+    return any(f"/{file}".endswith(f"/{path}") for file in files)
+
+
 def _untested(
     project: Project, found: dict[int, Requirement], tested: dict[int, set[str]]
 ) -> list[Finding]:
     """`untested-requirement` at each row no test is named for, unless its Test
     cell says so. Where the cell names test files, each must hold one; a tracked
-    file in a language `named_tests` doesn't read is taken at its word. A path
-    may leave out its first folders, as below a `tests/` its doc names."""
-    unread = [p for p in project.tracked if not p.endswith(READABLE)]
+    file `named_tests` reads no tests in is taken at its word. Code with a space
+    is a command unless a tracked file has that path."""
+    unread = [p for p in project.tracked if not p.endswith(TEST_LANGUAGES)]
     findings: list[Finding] = []
     for r in found.values():
         if NOT_TESTED_YET.fullmatch(r.test_cell):
             continue
         spans = (m[2].partition("::")[0] for m in CODE_SPAN.finditer(r.test_cell))
-        named = [path for path in spans if Path(path).suffix and " " not in path]
+        named = [
+            path
+            for path in spans
+            if Path(path).suffix and (" " not in path or _names(path, project.tracked))
+        ]
         missing = [
             path
             for path in named
-            if not any(
-                f"/{p}".endswith(f"/{path}")
-                for p in itertools.chain(tested[r.number], unread)
-            )
+            if not _names(path, itertools.chain(tested[r.number], unread))
         ]
         if not missing and (named or tested[r.number]):
             continue

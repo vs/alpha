@@ -157,7 +157,7 @@ def test_apache_and_proprietary_and_custom_license(tmp_path: Path):
 def test_R6_the_requirements_table_names_tests(tmp_path: Path):
     def tested(data: dict[str, Any]) -> None:
         first, second = data["requirements"]["items"]
-        first["test"] = "api/tests/test_a.py, web/src/a.test.ts"
+        first["test"] = "api/tests/test_a.py, ios/App Tests/A.swift"
         second["test"] = "Checked by: review"
 
     planned = render(load(tmp_path))["docs/alpha/specification.md"]
@@ -167,7 +167,7 @@ def test_R6_the_requirements_table_names_tests(tmp_path: Path):
     assert "| R2 (verify-image) | A user can verify" in planned
     assert "Journalists and fact-checkers" in planned
     named = render(load(tmp_path, tested))["docs/alpha/specification.md"]
-    assert "same payload. | `api/tests/test_a.py`, `web/src/a.test.ts` |" in named
+    assert "same payload. | `api/tests/test_a.py`, `ios/App Tests/A.swift` |" in named
     assert "it is intact. | Checked by: review |" in named
 
 

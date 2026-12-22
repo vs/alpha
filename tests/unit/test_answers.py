@@ -438,6 +438,7 @@ def test_R36_a_product_requirement_needs_an_id_of_its_own(
     [
         "tests/unit/test_links.py",
         "web/src/links.test.ts, api/tests/test_links.py",
+        "ios/App Tests/LinkTests.swift",
         "Checked by: review",
     ],
 )
