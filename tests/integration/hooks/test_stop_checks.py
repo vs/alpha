@@ -223,8 +223,34 @@ def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
         return start(args, **options)
 
     monkeypatch.setattr(subprocess, "run", limited)
-    found = stop_checks.secret_problems(project.root, {}, ["a.txt"], None)
+    found, unread = stop_checks.secret_problems(project.root, {}, ["a.txt"], None)
     assert [p.split(": ")[0] for p in found] == ["a.txt:2"]
+    assert unread == []
+
+    project.write("closed.txt", "one\n")
+    project.git("add", "closed.txt")
+    project.write("closed.txt", "two\n").chmod(0)
+    changed = ["a.txt", "closed.txt"]
+    found, unread = stop_checks.secret_problems(project.root, {}, changed, None)
+    assert found == []
+    assert len(unread) == 1 and "for secrets: a.txt." in unread[0]
+
+
+def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
+    """It names the files nobody read and gives up as for any other check; a
+    new file is still read, and a secret in it still blocks every time."""
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    blob = project.git("rev-parse", "HEAD:a.txt").stdout.strip()
+    (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.write("new.txt", "one\n")
+    for _ in range(3):
+        text = reason(run(project))
+        assert "for secrets: a.txt. Run git diff HEAD" in text
+    assert "decision" not in json.loads(run(project).stdout)
+    project.write("new.txt", f"{AWS_KEY}\n")
+    assert "1. new.txt:1: looks like a secret" in reason(run(project))
 
 
 def test_R20_stop_blocks_while_the_principles_cant_be_read(

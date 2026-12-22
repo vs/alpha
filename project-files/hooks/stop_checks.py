@@ -230,12 +230,14 @@ def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
 
 def added_lines(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
-) -> list[tuple[str, int, str]]:
+) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """The lines added to the changed files, and the files among them whose
+    lines git couldn't show."""
     if head_sha(root) is None:
         found: list[tuple[str, int, str]] = []
         for rel in changed:
             found.extend(whole_file_lines(root, rel))
-        return found
+        return found, []
     # --text: .gitattributes can mark a text file as one git shows no diff of.
     since = base or "HEAD"
     options = ("-U0", "--find-renames", "--diff-filter=d", since)
@@ -245,10 +247,16 @@ def added_lines(
     if diff is None:  # more binary files than one command line can name
         diff = git_lines(root, *_common.PATCH, *options)
     found = parse_added(diff or [])
-    for rel in untracked(root, principles)[0]:
+    new = untracked(root, principles)[0]
+    for rel in new:
         found.extend(whole_file_lines(root, rel))
     wanted = set(changed)
-    return [line for line in found if line[0] in wanted]
+    unread = (
+        [rel for rel in changed if rel not in new and not is_binary(root / rel)]
+        if diff is None
+        else []
+    )
+    return [line for line in found if line[0] in wanted], unread
 
 
 def component_name(rel: str, principles: dict[str, Any]) -> str | None:
@@ -258,14 +266,19 @@ def component_name(rel: str, principles: dict[str, Any]) -> str | None:
 
 def secret_problems(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
+    """The secrets in the changed files' added lines, and a problem naming the
+    files whose added lines git couldn't show."""
+
+    def applies(rel: str) -> bool:
+        name = component_name(rel, principles)
+        return _common.principle_applies(principles, "no-secrets", name)
+
     problems: list[str] = []
     seen: set[tuple[str, int]] = set()
-    for rel, number, text in added_lines(root, principles, changed, base):
-        if (rel, number) in seen:
-            continue
-        name = component_name(rel, principles)
-        if not _common.principle_applies(principles, "no-secrets", name):
+    lines, unread = added_lines(root, principles, changed, base)
+    for rel, number, text in lines:
+        if (rel, number) in seen or not applies(rel):
             continue
         if any(p.search(text) for p in SECRET_PATTERNS):
             seen.add((rel, number))
@@ -273,7 +286,14 @@ def secret_problems(
                 f"{rel}:{number}: looks like a secret; move it to the environment "
                 "and reference it by name."
             )
-    return problems
+    unread = [rel for rel in unread if applies(rel)]
+    if not unread:
+        return problems, []
+    return problems, [
+        "git can't show what changed, so nothing checked these files for secrets: "
+        f"{', '.join(unread)}. Run git diff {base or 'HEAD'} to see git's error "
+        "(often a file nobody may read), fix it, then stop again."
+    ]
 
 
 def slot_problem(command: str) -> str:
@@ -991,8 +1011,9 @@ def stop_problems(
     checks of a change."""
     if not changed:
         return [], []
-    secrets = secret_problems(root, principles, changed, base)
+    secrets, unread = secret_problems(root, principles, changed, base)
     others = [
+        *unread,
         *find_problems(root, principles, changed, base, session),
         *(folder_problem(f) for f in untracked(root, principles)[1]),
     ]
@@ -1017,7 +1038,7 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
     if orchestrator:
         secrets, others = stop_problems(root, principles, changed, base, session)
     elif mine:
-        secrets = secret_problems(root, principles, mine, base)
+        secrets, unread = secret_problems(root, principles, mine, base)
         found = find_problems(
             root,
             principles,
@@ -1026,7 +1047,7 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
             session,
             run_commands=False,
         )
-        others = [p for p in found if any(f in p for f in mine)]
+        others = unread + [p for p in found if any(f in p for f in mine)]
         others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
     else:
         secrets, others = [], []

@@ -23,6 +23,7 @@ import consistency
 import review
 
 SPECS = ("docs/specification.md", "docs/alpha/specification.md")
+_LINKED = re.compile(r"\[([^\n]+)\]\(\.\./\.\./\1\)")
 _LETTER_ID = r"[A-Z]\d+"
 _NUMBERED = rf"Task R?\d+|F-[0-9a-f]{{6}}|{_LETTER_ID}"
 _START = r"(?<![\w./#-])"
@@ -66,9 +67,12 @@ def _ids(text: str) -> list[str]:
 
 
 def _sources(root: Path) -> Iterator[Path]:
-    """The files that number items: the specifications, and the newest build's
-    ledger and task folder."""
+    """The files that number items: the specifications with the requirements
+    doc alpha's links to, and the newest build's ledger and task folder."""
     yield from (root / spec for spec in SPECS)
+    spec = _read(root / SPECS[-1])
+    section = spec.partition("\n## Requirements\n")[2].partition("\n## ")[0]
+    yield from (root / doc for doc in _LINKED.findall(section))
     ledger = _common.newest_ledger(root)
     if ledger is None:
         return
