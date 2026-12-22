@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 from collections.abc import Callable
 from datetime import date
@@ -8,7 +9,7 @@ from typing import Any
 import pytest
 from helpers import TODAY, clone_component, single_component
 
-from alpha.answers import RENDERED_DOCS, Answers, AnswersError, load_answers
+from alpha.answers import RENDERED_DOCS, Answers, AnswersError, Step, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
@@ -773,8 +774,12 @@ def test_an_existing_doc_must_be_there(tmp_path: Path):
 def test_R6_a_linked_doc_is_the_projects_own(tmp_path: Path):
     """A file alpha writes would link to itself; one the repo had before alpha
     is the user's."""
-    written = set(render(load(tmp_path)))
-    assert written <= RENDERED_DOCS
+    a = load(tmp_path)
+    step = Step(
+        "p4-b", "P4", "Step", "Why.", None, (), (), (), "not_started", None, None
+    )
+    written = set(render(dataclasses.replace(a, steps=(step,))))
+    assert written == RENDERED_DOCS
     for doc in RENDERED_DOCS:
         path = tmp_path / doc
         path.parent.mkdir(parents=True, exist_ok=True)

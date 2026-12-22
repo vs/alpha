@@ -80,18 +80,20 @@ def alpha_files(copies: Collection[str], rendered: Collection[str]) -> set[str]:
 
 def row_of(path: str, alphas: Collection[str], preexisting: Collection[str]) -> Row:
     """The row `path` falls under. `alphas`: alpha's own files wherever they
-    are (`alpha_files`). A path in `preexisting` is the user's: a sync never
-    writes it but merges entries or lines into it, and purge cleans it but
-    never deletes it. Otherwise the longest pattern that matches wins, and a
-    path none matches is a shared file that merges."""
+    are (`alpha_files`). A path in `preexisting` is the user's, unless it is in
+    a folder of alpha's own, where an alpha removed by hand left it: a sync
+    never writes the user's but merges entries or lines into it, and purge
+    cleans it but never deletes it. Otherwise the longest pattern that matches
+    wins, and a path none matches is a shared file that merges."""
+    row = max(
+        (r for r in ROWS if _matches(r.pattern, path)),
+        key=lambda r: len(r.pattern),
+        default=Row(path, "shared", "merge", "keep"),
+    )
+    if row.owner == "alpha":
+        return row
     if path in alphas:
         row = Row(path, "alpha", "replace", "delete")
-    else:
-        row = max(
-            (r for r in ROWS if _matches(r.pattern, path)),
-            key=lambda r: len(r.pattern),
-            default=Row(path, "shared", "merge", "keep"),
-        )
     if path not in preexisting:
         return row
     return Row(

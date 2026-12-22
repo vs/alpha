@@ -44,6 +44,12 @@ def test_R3_a_path_the_repo_had_is_the_users():
     assert (row.owner, row.sync) == ("user", "never")
 
 
+def test_R3_a_file_in_alphas_own_folders_is_never_the_users():
+    hook = ".claude/alpha/hooks/_common.py"
+    row = row_of(hook, (), (hook,))
+    assert (row.owner, row.sync, row.purge) == ("alpha", "replace", "delete")
+
+
 def test_R17_the_guard_protects_alphas_rows():
     rows = [
         r

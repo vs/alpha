@@ -576,6 +576,47 @@ def test_R18_a_purge_git_cant_commit_prints_the_commit(
     assert "Reviewed-by: Dana" in git(project, "log", "-1", "--format=%b")
 
 
+@pytest.mark.parametrize("recorded", [True, False])
+def test_R3_hooks_left_from_an_older_alpha_are_replaced(
+    tmp_path: Path, git_env: None, recorded: bool
+) -> None:
+    """A folder whose alpha was removed by hand, its hooks left behind: they
+    are alpha's, not the user's. `recorded`: a project whose install took them
+    for the user's, brought right by its next update."""
+    old = {
+        ".claude/alpha/hooks/_common.py": "# too old\n",
+        ".claude/alpha/hooks/retired.py": "# gone since\n",
+        ".claude/alpha/githooks/commit-msg": "#!/bin/sh\nexit 1\n",
+    }
+    repo = existing_repo(tmp_path / "repo", EXISTING if recorded else EXISTING | old)
+    adoption_answers(repo)
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
+    commit(repo, load_project_principles(repo), [])
+    if recorded:
+        path = repo / ".claude/alpha/installed.json"
+        data = json.loads(path.read_text())
+        data["preexisting"] += sorted(old)
+        path.write_text(json.dumps(data))
+        for rel, text in old.items():
+            (repo / rel).write_text(text)
+        git(repo, "config", "--unset", "core.hooksPath")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "chore: Keep the old hooks")
+        git(repo, "config", "core.hooksPath", ".claude/alpha/githooks")
+        install(repo)
+        commit(repo, load_project_principles(repo), [], "Replace the old hooks.")
+    for rel, src in copied_files(PLUGIN_ROOT).items():
+        if rel.startswith(".claude/alpha/"):
+            assert (repo / rel).read_text() == src.read_text(), rel
+    assert not (repo / ".claude/alpha/hooks/retired.py").exists()
+    assert git(repo, "status", "--porcelain") == ""
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 0, done.stderr
+    assert git(repo, "ls-files", ".claude/alpha") == ""
+    assert git(repo, "status", "--porcelain") == ""
+
+
 def test_R18_an_uncommitted_file_in_alphas_folder_stops_purge(project: Path) -> None:
     """Purge deletes the folder whole, and git has no copy of this one; alpha's
     own working data there doesn't stop it, ignored by git or not."""
