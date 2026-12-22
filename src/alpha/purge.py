@@ -65,6 +65,9 @@ RATCHET = re.compile(
     r"python3 (?:\.\./)*\.claude/alpha/checks/ratchet\.py ([\w:.-]+)"
     r"( --coverage| --file \{file\})?"
 )
+CRATE_EDGES = re.compile(
+    r"python3 (?:\.\./)*\.claude/alpha/checks/crate_edges\.py [\w -]+ && "
+)
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6}) ")
 
@@ -249,6 +252,13 @@ def unwrapped_secret_scan(text: str) -> str:
     )
 
 
+def without_crate_edges(text: str) -> str:
+    """The structure commands without alpha's crate check before them, and a
+    list of commands naming once those that are now the same."""
+    kept, dropped = CRATE_EDGES.subn("", text)
+    return re.sub(r"(`[^`\n]+`)(?:, \1)+", r"\1", kept) if dropped else text
+
+
 def unratcheted(text: str, plain: Mapping[str, str], where: str) -> str:
     """Each command that ran through alpha's ratchet, back to the plain one."""
     problems: list[str] = []
@@ -391,7 +401,7 @@ def leftovers(rel: str, text: str, removed: Removed) -> list[str]:
 class Purge:
     deletions: tuple[str, ...]  # tracked paths
     edits: Mapping[str, str]
-    gone_checks: tuple[str, ...]  # mise tasks removed, as check ids
+    gone_checks: tuple[str, ...]  # mise tasks removed, as check ids, and crate checks
     plain_checks: tuple[str, ...]  # checks that ran through the ratchet
     subject: str
 
@@ -486,6 +496,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     cleaned, checks = _cleaned(target, rows, removed, plain, principles)
     deletions += [rel for rel, text in cleaned.items() if text is None]
     edits = {rel: text for rel, text in cleaned.items() if text is not None}
+    checks += tuple(
+        f"{c['name']}'s calls to other crates"
+        for c in principles["components"]
+        if CRATE_EDGES.match(c["commands"].get("structure", ""))
+    )
     chain = _chain_edit(target)
     if chain is not None:
         edits[chain[0]] = chain[1]
@@ -535,6 +550,7 @@ def _cleaned(
             cleaner = "keep"
         if cleaner in ("delete", "keep") or (text := read_text(target / rel)) is None:
             continue
+        text = without_crate_edges(text)
         match cleaner:
             case "mise":
                 out[rel], gone = _purged_mise(rel, text, removed, plain)

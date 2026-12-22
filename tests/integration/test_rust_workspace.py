@@ -5,8 +5,9 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
-from helpers import TODAY, git, install, place_answers, place_rust_monorepo
+from helpers import TODAY, git, install, place_answers, place_rust_monorepo, set_calls
 
 from alpha import apply
 from alpha.apply import describe
@@ -174,6 +175,35 @@ def test_skeleton_commits_a_workspace_with_its_members(tmp_path: Path, git_env: 
         changed
     )
     assert not [f for f in changed if f.startswith("api/")]
+
+
+@pytest.mark.parametrize("workspace", [None, False])
+def test_R31_rust_calls_reach_the_structure_check(
+    tmp_path: Path, workspace: bool | None
+):
+    """Separate crates depend on each other by path as members do."""
+    answers = place_rust_monorepo(tmp_path, workspace)
+    data = json.loads(answers.read_text())
+    data["components"][1]["path"] = "crates/core"
+    set_calls(data, {"cli": ["core"]})
+    answers.write_text(json.dumps(data))
+    install(tmp_path)
+    components = by_name(load_project_principles(tmp_path))
+    check = "python3 ../../.claude/alpha/checks/crate_edges.py core cli"
+    core = f"{check} && cargo machete"
+    assert components["core"]["commands"]["structure"] == core
+    assert components["cli"]["commands"]["structure"] == "cargo machete"
+    assert jobs(tmp_path)["core"]["structure"]["run"] == core
+    tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
+    assert core in tasks["check:component:core"]["run"]
+    choices = (tmp_path / "CONTRIBUTING.md").read_text()
+    assert f"`{core}`" in choices and "${" not in choices
+
+
+def test_R31_rust_components_without_calls_run_no_crate_check(tmp_path: Path):
+    components = by_name(generated(tmp_path))
+    for member in ("cli", "core"):
+        assert components[member]["commands"]["structure"] == "cargo machete"
 
 
 def test_R31_crates_leaving_the_workspace_say_what_to_do(tmp_path: Path, git_env: None):

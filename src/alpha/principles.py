@@ -419,7 +419,7 @@ def build_principles(
         edges = book.get(c["stack"]).component_edges
         if c["name"] in unlisted and edges is not None:
             # After the ratchet, which reads the recipe's own findings only.
-            c["commands"] = edges.added_to(c["commands"])
+            c["commands"] = edges.added_to(c["commands"], c, unlisted[c["name"]])
     return out
 
 

@@ -93,6 +93,11 @@ member_ignores = ["coverage.xml"]
 id = "cargo-for-dependencies"
 rule = "Declare each dependency once, in `[workspace.dependencies]` of the root Cargo.toml, and name it in a member with `foo.workspace = true`; add and remove them with cargo commands where cargo supports it, never by copying versions into a member."
 
+# A component the architecture doesn't let depend on every sibling checks that
+# too: cargo-machete reports only a dependency the code doesn't use.
+[component_edges]
+check = "python3 ${checks}/crate_edges.py ${name} ${unlisted}"
+
 [why]
 rustfmt = "Formatting (a toolchain component)"
 clippy = "Linting, with the pedantic group (a toolchain component)"

@@ -50,11 +50,12 @@ stderr:
 
 ==> 02 $ alpha apply <tmp>/legacy --dry-run (exit 0) <==
 stdout:
-alpha apply (adoption): 48 files to change
+alpha apply (adoption): 49 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
   new       .claude/alpha/checks/consistency.py
+  new       .claude/alpha/checks/crate_edges.py
   new       .claude/alpha/checks/dead_code.py
   new       .claude/alpha/checks/diff_checks.py
   new       .claude/alpha/checks/palette.py
@@ -1574,11 +1575,12 @@ stderr:
 
 ==> 03 $ alpha apply <tmp>/legacy (exit 0) <==
 stdout:
-alpha apply (adoption): 48 files to change
+alpha apply (adoption): 49 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
   new       .claude/alpha/checks/consistency.py
+  new       .claude/alpha/checks/crate_edges.py
   new       .claude/alpha/checks/dead_code.py
   new       .claude/alpha/checks/diff_checks.py
   new       .claude/alpha/checks/palette.py

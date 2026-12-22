@@ -17,6 +17,7 @@ from helpers import (
     place_python_monorepo,
     place_rust_monorepo,
     place_typescript_monorepo,
+    set_calls,
 )
 
 from alpha import apply
@@ -701,7 +702,10 @@ def test_exhaustive_gate_catches_a_half_tested_rust_branch(
 def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     """Two Rust components in one Cargo workspace beside a Python one, with
     exhaustive testing, on real tools."""
-    place_rust_monorepo(tmp_path, exhaustive=True)
+    answers = place_rust_monorepo(tmp_path, exhaustive=True)
+    data = json.loads(answers.read_text())
+    set_calls(data, {"cli": ["core"]})
+    answers.write_text(json.dumps(data))
     install(tmp_path)
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
     bootstrap(tmp_path, principles)  # every component's commands, from setup on
@@ -799,8 +803,16 @@ def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     assert _sh("cargo add itoa@1", core).returncode == 0
     assert "itoa" in fails("core", "structure")
     passes("cli", "structure")
-    for f, data in saved.items():
-        f.write_bytes(data)
+    # R31 (component-edges): cli may call core, not core cli, which cargo takes
+    # under dev-dependencies.
+    (core / "Cargo.toml").write_bytes(saved[core / "Cargo.toml"])
+    assert _sh("cargo add --dev --path ../cli", core).returncode == 0
+    output = fails("core", "structure")
+    assert "structure/unlisted-call: core depends on cli ([dev-dependencies]" in output
+    assert "tidy-cli" in mise_run(tmp_path, "check:component:core").stdout
+    passes("cli", "structure")
+    for f, content in saved.items():
+        f.write_bytes(content)
     assert git(tmp_path, "status", "--porcelain") == ""
 
 

@@ -16,8 +16,9 @@ from alpha.records import INSTALLED_JSON
 from alpha.shell import Ran, git, run_command
 
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
-# Where projects keep the ratchet and the baselines.
-RATCHET_SCRIPT = ".claude/alpha/checks/ratchet.py"
+# Where projects keep the checks, the ratchet among them, and the baselines.
+CHECKS_DIR = ".claude/alpha/checks"
+RATCHET_SCRIPT = f"{CHECKS_DIR}/ratchet.py"
 BASELINE_DIR = ".claude/alpha/baselines"
 BASELINE_GLOB = f"{BASELINE_DIR}/**"
 _KEYS = frozenset({"command", "pattern", "json", "file_command"})

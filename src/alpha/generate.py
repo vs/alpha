@@ -161,7 +161,7 @@ def render_project(
             logged=logged,
             registry=registry,
             locked=locked,
-            contracted=unlisted,
+            unlisted=unlisted,
         )
     )
     versions: dict[str, list[str]] = {}

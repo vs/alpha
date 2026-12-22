@@ -1,4 +1,4 @@
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -617,9 +617,9 @@ def _specification(a: Answers) -> str:
 
 
 def _toolchains(
-    a: Answers, principles: dict[str, Any], contracted: Collection[str]
+    a: Answers, principles: dict[str, Any], unlisted: Mapping[str, Sequence[str]]
 ) -> dict[str, _Toolchain]:
-    """By component; `contracted` are those with an import contract."""
+    """By component; `unlisted` holds the siblings each may not import."""
     out: dict[str, _Toolchain] = {}
     for c in principles["components"]:
         recipe = a.book().get(c["stack"])
@@ -627,9 +627,9 @@ def _toolchains(
         if c.get("workspace") and recipe.workspace is not None:
             why.update(recipe.workspace.why)
             commands.update(recipe.workspace.commands)
-        if c["name"] in contracted and recipe.component_edges is not None:
+        if c["name"] in unlisted and recipe.component_edges is not None:
             why.update(recipe.component_edges.why)
-            commands = recipe.component_edges.added_to(commands)
+            commands = recipe.component_edges.added_to(commands, c, unlisted[c["name"]])
         out[c["name"]] = _Toolchain(why, commands)
     return out
 
@@ -760,10 +760,10 @@ def render_docs(
     logged: Mapping[tuple[str, str], date] | None = None,
     registry: Registry | None = None,
     locked: Mapping[str, Mapping[str, str]] | None = None,
-    contracted: Collection[str] = (),
+    unlisted: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, str]:
     checks = repo_checks(a, principles, registry or default_registry())
-    toolchains = _toolchains(a, principles, contracted)
+    toolchains = _toolchains(a, principles, unlisted or {})
     out = {
         "README.md": _readme(a, principles),
         "LICENSE": _license(a, year, root),

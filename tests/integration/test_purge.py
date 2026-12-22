@@ -19,9 +19,11 @@ from helpers import (
     git,
     install,
     place_python_monorepo,
+    place_rust_monorepo,
     place_typescript_monorepo,
     repo_with_a_retired_copy,
     run_cli,
+    set_calls,
 )
 
 from alpha.cli import PLUGIN_ROOT
@@ -383,6 +385,33 @@ def test_R31_purge_keeps_a_typescript_contract(tmp_path: Path, git_env: None) ->
     assert '      comment: "Our own.",\n' in path.read_text()
     mise = (tmp_path / "mise.toml").read_text()
     assert "pnpm depcruise --config .component-edges.cjs" in mise
+
+
+def test_R31_purge_takes_the_crate_check_out(tmp_path: Path, git_env: None) -> None:
+    """The check is alpha's own script: it goes, the recipe's command beside it
+    stays, and purge says which components it leaves unchecked."""
+    answers = place_rust_monorepo(tmp_path)
+    data = json.loads(answers.read_text())
+    set_calls(data, {"cli": ["core"]})
+    answers.write_text(json.dumps(data))
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    kept = ("CLAUDE.md", "CONTRIBUTING.md", "mise.toml", ".github/workflows/ci.yml")
+    for file in kept:
+        assert "crate_edges.py core cli && cargo" in (tmp_path / file).read_text()
+    done = run_cli("purge", str(tmp_path))
+    assert done.returncode == 0, done.stderr
+    assert "are gone: " in done.stdout
+    assert ", core's calls to other crates." in done.stdout
+    for file in kept:
+        assert "crate_edges" not in (tmp_path / file).read_text()
+    tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
+    assert "cargo machete" in tasks["check:component:core"]["run"]
+    assert "| structure | `cargo machete` |" in (tmp_path / "CLAUDE.md").read_text()
+    # Each command is named once, now that core's is cli's.
+    contributing = (tmp_path / "CONTRIBUTING.md").read_text().splitlines()
+    choices = next(line for line in contributing if line.startswith("- rust: "))
+    assert choices.count("`cargo machete`") == 1
 
 
 def test_purge_takes_the_chained_call_out_of_the_hook_managers_file(

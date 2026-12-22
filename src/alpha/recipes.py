@@ -6,12 +6,13 @@ import json
 import os
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from posixpath import relpath
 from typing import TYPE_CHECKING, Any, cast
 
-from alpha.baseline import Baseline, baseline_from_data, checked_pattern
+from alpha.baseline import CHECKS_DIR, Baseline, baseline_from_data, checked_pattern
 from alpha.defaults import USER_RECIPES, DefaultsError, locate_source
 from alpha.repo_checks import Check, Runs
 from alpha.validate import AnswersError, unmatchable
@@ -71,14 +72,25 @@ class ComponentEdges:
     """The import contracts of a component that may not import every sibling
     of its stack: `check` runs before the recipe's structure command, `setup`
     after its setup command ("" when the check needs nothing more), and `why`
-    names the tools only they run, each with its reason."""
+    names the tools only they run, each with its reason. `check` gets the
+    component as `${name}`, those siblings as `${unlisted}` and the folder of
+    alpha's checks as `${checks}`."""
 
     setup: str
     check: str
     why: dict[str, str]
 
-    def added_to(self, commands: Mapping[str, str]) -> dict[str, str]:
-        structure = [self.check, commands.get("structure", "")]
+    def added_to(
+        self, commands: Mapping[str, str], c: Mapping[str, Any], unlisted: Sequence[str]
+    ) -> dict[str, str]:
+        """The commands of component `c`, which may not import `unlisted`."""
+        values = {
+            "name": c["name"],
+            "unlisted": " ".join(unlisted),
+            "checks": relpath(CHECKS_DIR, c["path"]),
+        }
+        check = _VAR.sub(lambda m: values.get(m[1], m[0]), self.check)
+        structure = [check, commands.get("structure", "")]
         return {
             **commands,
             "setup": " && ".join(filter(None, [commands["setup"], self.setup])),
@@ -242,8 +254,9 @@ _TEMPLATE_VALUE = re.compile(
 )
 _VAR = re.compile(r"\$\{([a-z][a-z0-9_]*)\}")
 _VAR_NAME = re.compile(r"[a-z][a-z0-9_]*")
-# `${dir}` is the component's folder in a CI step; the rest fill templates.
-_RESERVED_VARS = frozenset({"dir", *_TEMPLATE_NAMES.split("|")})
+# `${dir}` is the component's folder in a CI step, `${checks}` and `${unlisted}`
+# are ComponentEdges'; the rest fill templates.
+_RESERVED_VARS = frozenset({"dir", "checks", "unlisted", *_TEMPLATE_NAMES.split("|")})
 
 
 def matches(path: str, globs: list[str]) -> bool:
