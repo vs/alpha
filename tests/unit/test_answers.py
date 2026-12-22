@@ -225,6 +225,24 @@ def test_R49_a_component_s_run_command_is_one_line(tmp_path: Path):
         assert "one line" in message and 'leave "run" out' in message
 
 
+@pytest.mark.parametrize("path", ["libs/a[kit]", "a*b", "a?b", "a\\b"])
+def test_a_component_folder_has_no_glob_characters(tmp_path: Path, path: str):
+    """alpha writes the folder into globs. A [slug] folder inside a component,
+    or in a not-code glob, stays as it is."""
+    d = valid()
+    folder = d["components"][0]["path"]
+    d["not_code"] = [f"{folder}/pages/[slug]/fixtures"]
+    assert check(tmp_path, d).not_code == (f"{folder}/pages/[slug]/fixtures",)
+    d["components"][0]["path"] = path
+    with pytest.raises(AnswersError) as e:
+        check(tmp_path, d)
+    message = str(e.value)
+    assert message.startswith("components[0].path: ")
+    assert repr(path) in message and "Rename the folder" in message
+    d["components"][0]["path"] = "libs/a (v1.0) {x}"
+    assert check(tmp_path, d).components[0].path == "libs/a (v1.0) {x}"
+
+
 def test_nested_paths(tmp_path: Path):
     d = valid()
     d["components"][1]["path"] = "api/web"

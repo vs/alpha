@@ -277,6 +277,8 @@ def root_component_principles(tmp_path: Path) -> dict[str, Any]:
         ("web/src/index.ts", "source"),
         ("web/tests/setup.test.ts", "test"),
         ("web/app/page.test.tsx", "test"),
+        ("web/app/[slug]/page.tsx", "source"),
+        ("web/app/[...all]/page.test.tsx", "test"),
         ("web/node_modules/zod/index.ts", None),
         ("web/dist/index.ts", None),
         ("web/vitest.config.ts", None),

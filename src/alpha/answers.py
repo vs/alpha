@@ -568,6 +568,15 @@ def _component(raw: object, i: int, stacks: set[str], drafted: set[str]) -> Comp
             'Use a folder like "api" or "apps/api": no leading "/" or "./", '
             'no trailing "/", no ".." or "//"',
         )
+    if set(path) & set("*?[\\"):
+        raise fail(
+            f"{where}.path",
+            f"{path!r} has a character (one of * ? [ \\) that means something else "
+            "in the glob patterns alpha writes this folder into, so git and the "
+            "checks would miss its files",
+            "Rename the folder without it (git mv, committed), then write the new "
+            "path here",
+        )
     stack = string(d, "stack", where)
     if stack not in stacks:
         kit = ", ".join(sorted(stacks - drafted))

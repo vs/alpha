@@ -46,7 +46,7 @@ Round 2 (needs the component list):
 Round 3 (needs the layout):
 
 - **Workspace** - only when a `monorepo` has a Rust component, or two Python components that talk to each other: say in one line that its Rust components form one Cargo workspace at the root (one lockfile, toolchain and build folder, dependencies pinned once), or that its Python components will form one uv workspace (one lockfile, `.venv/` and Python version, each component a package its siblings import as `<slug>_<name>` from `src/`) once the architecture area lists a call between them, and recommend it. Save `"workspace": false` only when the user wants separate crates or projects, through the grilling skill's override protocol (key `components.workspace`).
-- **Path per component** - with `single`, the path is `"."` (don't ask). With `monorepo`, recommend the component's name as its folder; folders must not be nested in each other.
+- **Path per component** - with `single`, the path is `"."` (don't ask). With `monorepo`, recommend the component's name as its folder; folders must not be nested in each other, and none has `*`, `?`, `[` or a backslash in its path.
 - **Traits per component** - ask all six for each component in one question, recommending answers from its kind and what the user said. Explain each in one sentence:
   - *Has a UI* - the visual-system and accessibility principles apply once the ui and accessibility areas are settled with `/alpha:update`. (The design language is separate: any project may define one, with or without a UI.)
   - *Deployed* - turns on config from the environment; observability (structured logs) applies once that area is settled.
