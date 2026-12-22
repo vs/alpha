@@ -340,7 +340,7 @@ def _recipe(args: argparse.Namespace) -> int:
         return 3
     except answers.AnswersError as e:
         print(e, file=sys.stderr)
-        return 3 if args.recipe_command == "save" else 1
+        return 3 if e.where == PROJECT_JSON else 1
     except OSError as e:
         print(
             f"Could not write {e.filename or 'a file'}: {e.strerror or e}. Check "

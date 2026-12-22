@@ -216,6 +216,53 @@ def test_save_refuses_an_unproven_recipe(tmp_path: Path):
         save_recipe(target, "shell", src)
 
 
+def test_R44_saving_a_recipe_without_templates_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ALPHA_CONFIG_DIR", str(config))
+    adopted = {"adopted": True, "extends": "python"}
+    target = proven_project(tmp_path / "p", adopted)
+    assert cli.main(["recipe", "save", str(target), "shell"]) == 1
+    err = capsys.readouterr().err
+    assert "runs one repo's own tools and has no templates to save" in err
+    assert not config.exists()
+
+
+@pytest.mark.parametrize(
+    ("answers", "stack", "code", "says"),
+    [
+        ({"recipes": {"shell": shell_recipe()}}, "rust", 1, "no drafted recipe"),
+        ({"recipes": {"shell": shell_recipe()}}, "shell", 1, "not proven"),
+        ({"recipes": {"shell": {}}}, "shell", 1, "is missing"),
+        (None, "shell", 3, "can't be read as the interview answers"),
+    ],
+)
+def test_R44_a_refused_save_exits_1_and_unreadable_answers_3(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    answers: dict[str, Any] | None,
+    stack: str,
+    code: int,
+    says: str,
+):
+    path = tmp_path / ".claude/alpha/project.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{" if answers is None else json.dumps(answers))
+    assert cli.main(["recipe", "save", str(tmp_path), stack]) == code
+    assert says in capsys.readouterr().err
+
+
+def test_R44_saving_names_an_identity_it_cant_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    target = proven_project(tmp_path, shell_recipe())
+    path = target / ".claude/alpha/project.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "identity": None}))
+    assert cli.main(["recipe", "save", str(target), "shell"]) == 1
+    assert "identity: must be an object" in capsys.readouterr().err
+
+
 def test_save_refuses_a_recipe_you_already_saved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

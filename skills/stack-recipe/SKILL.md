@@ -81,4 +81,4 @@ For an adoption, the recipe runs the tools the repo already uses, on its real co
 
 ## Done
 
-The recipe is done when `recipe try` prints `ok`. Go back to the components area, which can now finish. After the project is generated, `/alpha:install` asks whether to save the recipe for future projects.
+The recipe is done when `recipe try` prints `ok`. Go back to the components area, which can now finish. After the project is generated, `/alpha:install` asks whether to save the recipe for future projects; an adopted one stays in its repo.

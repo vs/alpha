@@ -23,6 +23,7 @@ from alpha.recipes import (
 from alpha.records import PROJECT_JSON, read_record
 from alpha.repo_checks import Check
 from alpha.shell import Ran, git, run_command
+from alpha.validate import obj
 
 _TAIL_LINES = 40
 _NOT_FOUND = 127
@@ -357,6 +358,13 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             "ALPHA_CONFIG_DIR to one, then retry."
         )
     data = check(target, stack)
+    if data.get("adopted"):
+        raise AnswersError(
+            f"recipes.{stack}: an adopted recipe runs one repo's own tools and has "
+            "no templates to save for new projects. Keep it in this project; for "
+            "new ones, draft a recipe for the stack with the stack-recipe skill, "
+            'without "adopted".'
+        )
     if read_proofs(target).get(stack) != recipe_hash(data):
         raise AnswersError(
             f'recipes.{stack}: not proven since it last changed. Run "alpha recipe '
@@ -375,7 +383,7 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             "or change the kit's recipe by hand."
         )
     answers = read_record(target, PROJECT_JSON) or {}
-    slug = str(answers.get("identity", {}).get("slug") or target.name)
+    slug = str(obj(answers.get("identity", {}), "identity").get("slug") or target.name)
     templates: dict[str, str] = dict(data["templates"])
     fields = {k: v for k, v in data.items() if k not in ("templates", "proven")}
     toml = {"stack": stack, "proven": False, **fields}

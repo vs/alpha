@@ -38,7 +38,7 @@ In order:
 2. `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" apply <target>` writes the skeleton (and runs `git init` on a plain folder).
 3. Tell the user the next step installs each component's toolchain and runs its tests, then installs the repository checks' tools with mise and runs them, and can take a few minutes. Then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" bootstrap <target>`.
 4. Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits, in that order. If there are none, pass no `--trailer`. Never invent co-author lines.
-5. For each recipe drafted in this interview (the `recipes` in project.json), ask: "Save the <stack> recipe for your future projects?" On yes, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`. Exit 0: tell the user it's saved with their own recipes (the path it prints). Exit 3: show the message and follow its fix.
+5. For each recipe drafted in this interview (the `recipes` in project.json), ask: "Save the <stack> recipe for your future projects?" On yes, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`. Exit 0: tell the user it's saved with their own recipes (the path it prints). Any other exit: show the message and follow its fix.
 
 ## 6. Final report
 
