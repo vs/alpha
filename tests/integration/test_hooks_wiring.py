@@ -150,8 +150,13 @@ def test_hooks_on_merges_into_settings_changed_since(project: Path) -> None:
     assert status(project).name == "installed"
 
 
-def test_R15_a_chained_call_is_found_with_git_colors_on(chained: Path) -> None:
-    git(chained, "config", "color.ui", "always")
+@pytest.mark.parametrize(
+    ("key", "value"), [("color.ui", "always"), ("submodule.recurse", "true")]
+)
+def test_R15_a_chained_call_is_found_under_any_git_settings(
+    chained: Path, key: str, value: str
+) -> None:
+    git(chained, "config", key, value)
     hook = chained / ".husky/commit-msg"
     launcher = chained / ".husky/_/commit-msg"
     launcher.parent.mkdir()

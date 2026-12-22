@@ -60,6 +60,7 @@ def hook_files(target: Path) -> list[HookFile]:
         target,
         "grep",
         "--no-color",
+        "--no-recurse-submodules",
         "--untracked",
         "-l",
         "-F",
