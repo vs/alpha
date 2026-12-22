@@ -170,6 +170,8 @@ _TS_FUNCTION = re.compile(
 )
 _TS_KEYWORDS = "if|for|while|switch|catch|with|return|function|await|new|super|typeof"
 _TS_MODIFIERS = "public|private|protected|static|async|override|readonly|get|set"
+# What ends a method's parameters: only a return type stands before its body.
+_TS_BODY = r"\)(?::[^\n]*)?[ \t]*\{"
 # A method, or a property whose value is a function, which consistency's names
 # leave out. A method's parameters end on its line, unless the line passes a
 # function to a call (`it("x", () => {`), or at the `) {` that closes it.
@@ -177,7 +179,7 @@ _TS_MEMBER = re.compile(
     rf"[ \t]+(?:(?:{_TS_MODIFIERS})[ \t]+)*\*?(?!(?:{_TS_KEYWORDS})\b)"
     r"(?P<name>#?[A-Za-z_$][\w$]*)(?:"
     r"(?:<[^\n]*?>)?(?:(?P<open>\($)"
-    r"|\((?![^\n]*(?:=>[ \t]*\{|\bfunction\b))[^\n]*\)[^\n]*\{)"
+    rf"|\((?![^\n]*(?:=>[ \t]*\{{|\bfunction\b))[^\n]*{_TS_BODY})"
     rf"|[ \t]*[:=][ \t]*{_TS_VALUE}"
     r")"
 )
@@ -213,7 +215,7 @@ def _ts_members(lines: list[str]) -> dict[int, str]:
     closed = {
         opener
         for line, opener in _openers(lines).items()
-        if lines[line - 1].lstrip().startswith(")") and "{" in lines[line - 1]
+        if re.match(_TS_BODY, lines[line - 1].lstrip())
     }
     return {n: m["name"] for n, m in found.items() if not m["open"] or n in closed}
 

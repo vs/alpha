@@ -400,6 +400,56 @@ const api = {
     assert found == ["many", "api.load", "api.save"]
 
 
+METHODS = """\
+class Store {
+  shape(): { a: number } {
+  }
+  generic<T>(x: T): Promise<Map<string, T>> {
+  }
+  union(x: number): string | null {
+  }
+  predicate(x: unknown): x is Store {
+  }
+  fallback(x = load(1)) {
+  }
+  later(
+    x: number,
+  ): { a: number } {
+  }
+}
+"""
+CALLS = """\
+function load(x: number) {
+  if (x) {
+  } else if (ready(x)) {
+  }
+  while (
+    x
+  ) {
+  }
+  expect(load(1)).toEqual({
+    a: 1,
+  });
+  send(x ? load(1) : {
+    a: 1,
+  });
+  fetch(
+    url,
+  ).then((x) => {
+  });
+}
+"""
+
+
+def test_R28_only_a_return_type_stands_before_a_methods_body() -> None:
+    def functions(text: str) -> list[str]:
+        return [n.qualified for n in complexity.names("a.ts", text) if n.function]
+
+    methods = ["shape", "generic", "union", "predicate", "fallback", "later"]
+    assert functions(METHODS) == [f"Store.{name}" for name in methods]
+    assert functions(CALLS) == ["load"]
+
+
 @pytest.mark.parametrize(
     "text",
     [
