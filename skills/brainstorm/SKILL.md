@@ -73,7 +73,7 @@ Spec shape:
 
 Date: YYYY-MM-DD
 Status: draft | approved by the user on YYYY-MM-DD
-Serves: R<n> in <docs/alpha/specification.md, or the doc its Requirements section links to>, or none yet
+Serves: R<n> (<name>) in <docs/alpha/specification.md, or the doc its Requirements section links to>, or none yet
 Research: research.md · Plan: plan.md
 
 ## Why

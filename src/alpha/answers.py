@@ -22,6 +22,7 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
+from alpha.plan_check import ITEM_NAME
 from alpha.recipes import (
     BASELINABLE,
     COMPONENT_STEPS,
@@ -146,11 +147,16 @@ _TOP_KEYS = frozenset(
 )
 
 
+CHECKED_BY_REVIEW = "Checked by: review"
+
+
 @dataclass(frozen=True)
 class Requirement:
     id: str
+    name: str
     text: str
     acceptance: str
+    test: str  # its test files or CHECKED_BY_REVIEW; "" when it has no test yet
 
 
 @dataclass(frozen=True)
@@ -539,6 +545,27 @@ def _identity(raw: object, base: Path) -> Identity:
     )
 
 
+def _test_cell(d: Mapping[str, Any], where: str) -> str:
+    if "test" not in d:
+        return ""
+    test = d["test"]
+    listed = test.split(",") if isinstance(test, str) else [""]
+    files = [f.strip() for f in listed]
+    if test != CHECKED_BY_REVIEW and not all(
+        PurePosixPath(f).suffix and not unmatchable(f) and not re.search("[`:*]", f)
+        for f in files
+    ):
+        raise fail(
+            f"{where}.test",
+            f"{test!r} names no test file",
+            "Write each test file's path from the project root, with a comma "
+            'between two ("tests/unit/test_links.py"), or '
+            f'"{CHECKED_BY_REVIEW}" for what no program can test; while there is '
+            'no test, leave "test" out and the table shows it as planned',
+        )
+    return cast(str, test)
+
+
 def _requirements(raw: object) -> ProductRequirements:
     where = "requirements"
     d = obj(raw, where)
@@ -546,11 +573,35 @@ def _requirements(raw: object) -> ProductRequirements:
     for i, r in enumerate(as_list(get(d, "items", where), f"{where}.items")):
         rw = f"{where}.items[{i}]"
         ro = obj(r, rw)
+        rid = string(ro, "id", rw)
+        if not re.fullmatch("R[1-9][0-9]*", rid):
+            raise fail(
+                f"{rw}.id",
+                f"{rid!r} isn't a requirement id",
+                "Write R and a number, such as R1",
+            )
+        first = next((k for k, item in enumerate(items) if item.id == rid), None)
+        if first is not None:
+            raise fail(
+                f"{rw}.id",
+                f"{rid} is also {where}.items[{first}]'s id",
+                "Give this requirement a number of its own, the next one free",
+            )
+        name = ro.get("name")
+        if not isinstance(name, str) or not re.fullmatch(ITEM_NAME, name):
+            raise fail(
+                f"{rw}.name",
+                f"{rid} has no name of two or three lowercase words joined by hyphens",
+                f"Name each requirement as in {rid} (share-links): "
+                "/alpha:update requirements names the saved ones with the user",
+            )
         items.append(
             Requirement(
-                string(ro, "id", rw),
+                rid,
+                name,
                 string(ro, "text", rw),
                 string(ro, "acceptance", rw),
+                _test_cell(ro, rw),
             )
         )
     return ProductRequirements(

@@ -6,6 +6,7 @@ from string import Template
 from typing import Any
 
 from alpha.answers import (
+    CHECKED_BY_REVIEW,
     DESIGN_LANGUAGE_DOC,
     Answers,
     Component,
@@ -536,6 +537,12 @@ def _contributing(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _test_shown(test: str) -> str:
+    if test in ("", CHECKED_BY_REVIEW):
+        return test or "planned"
+    return ", ".join(f"`{path.strip()}`" for path in test.split(","))
+
+
 def _specification(a: Answers) -> str:
     """What the product does, in one file; full-track tasks add their own specs
     in docs/alpha/<features|bug-fixes|refactorings|perf>/."""
@@ -559,8 +566,14 @@ def _specification(a: Answers) -> str:
     if theirs:
         lines.append(area_docs.see(theirs))
     elif req and req.items:
-        lines += ["| ID | Requirement | Acceptance check |", "|---|---|---|"]
-        lines += [row(r.id, r.text, r.acceptance) for r in req.items]
+        lines += [
+            "| ID | Requirement | Acceptance check | Test |",
+            "|---|---|---|---|",
+        ]
+        lines += [
+            row(f"{r.id} ({r.name})", r.text, r.acceptance, _test_shown(r.test))
+            for r in req.items
+        ]
     elif req:
         lines.append(
             "None yet: `/alpha:update requirements` adds them, with their "

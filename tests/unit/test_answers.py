@@ -398,6 +398,75 @@ def test_missing_field_names_path(tmp_path: Path):
         check(tmp_path, d)
 
 
+@pytest.mark.parametrize(
+    "name", [None, "share", "a-user-shares-links", "Share-links", "share links", 3]
+)
+def test_R36_a_product_requirement_needs_a_name(tmp_path: Path, name: object):
+    d = valid()
+    item = d["requirements"]["items"][1]
+    if name is None:
+        del item["name"]
+    else:
+        item["name"] = name
+    with pytest.raises(AnswersError) as refused:
+        check(tmp_path, d)
+    message = str(refused.value)
+    assert message.startswith("requirements.items[1].name: R2 has no name of two or")
+    assert "R2 (share-links)" in message and "/alpha:update requirements" in message
+
+
+@pytest.mark.parametrize(
+    ("id_", "problem"),
+    [
+        ("R0", r"'R0' isn't a requirement id\. Write R and a number"),
+        ("R1.2", r"'R1\.2' isn't a requirement id"),
+        ("F2", r"'F2' isn't a requirement id"),
+        ("R1", r"R1 is also requirements\.items\[0\]'s id\. .* number of its own"),
+    ],
+)
+def test_R36_a_product_requirement_needs_an_id_of_its_own(
+    tmp_path: Path, id_: str, problem: str
+):
+    d = valid()
+    d["requirements"]["items"][1]["id"] = id_
+    with pytest.raises(AnswersError, match=rf"requirements\.items\[1\]\.id: {problem}"):
+        check(tmp_path, d)
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "tests/unit/test_links.py",
+        "web/src/links.test.ts, api/tests/test_links.py",
+        "Checked by: review",
+    ],
+)
+def test_R36_a_product_requirement_may_name_its_test_files(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    named = check(tmp_path, d).requirements
+    assert named is not None and [r.test for r in named.items] == ["", test]
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "",
+        "planned",
+        "`tests/test_links.py`",
+        "tests/test_links.py::test_R2_share",
+        "/tests/test_links.py",
+        "tests/test_links.py,",
+        "a test of the links",
+    ],
+)
+def test_R36_a_requirements_test_is_files_or_a_review(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    with pytest.raises(AnswersError, match=r"items\[1\]\.test: .*leave \"test\" out"):
+        check(tmp_path, d)
+
+
 def test_cli_answers_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert cli.main(["answers", "check", str(FIXTURE)]) == 0
     assert capsys.readouterr().out.strip() == "ok"

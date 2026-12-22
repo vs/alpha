@@ -326,11 +326,13 @@
     "items": [
       {
         "id": "R1",
+        "name": "embed-payload",
         "text": "A user can embed a signed trust payload into an image.",
         "acceptance": "Given a PNG and a payload, when the user embeds it, then the returned image decodes back to the same payload."
       },
       {
         "id": "R2",
+        "name": "verify-image",
         "text": "A user can verify an image from the browser.",
         "acceptance": "Given an embedded image, when the user opens it in the web app, then the app shows the payload and whether it is intact."
       }

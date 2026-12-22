@@ -154,12 +154,31 @@ def test_apache_and_proprietary_and_custom_license(tmp_path: Path):
     assert rendered["LICENSE"] == "Do what thou wilt.\n"
 
 
-def test_specification_requirements_table(tmp_path: Path):
-    md = render(load(tmp_path))["docs/alpha/specification.md"]
-    assert "| ID | Requirement | Acceptance check |" in md
-    assert "| R1 | A user can embed a signed trust payload into an image. |" in md
-    assert "returned image decodes back to the same payload" in md
-    assert "Journalists and fact-checkers" in md
+def test_R6_the_requirements_table_names_tests(tmp_path: Path):
+    def tested(data: dict[str, Any]) -> None:
+        first, second = data["requirements"]["items"]
+        first["test"] = "api/tests/test_a.py, web/src/a.test.ts"
+        second["test"] = "Checked by: review"
+
+    planned = render(load(tmp_path))["docs/alpha/specification.md"]
+    head = "| ID | Requirement | Acceptance check | Test |\n|---|---|---|---|\n"
+    assert f"{head}| R1 (embed-payload) | A user can embed a signed trust" in planned
+    assert planned.count("same payload. | planned |") == 1
+    assert "| R2 (verify-image) | A user can verify" in planned
+    assert "Journalists and fact-checkers" in planned
+    named = render(load(tmp_path, tested))["docs/alpha/specification.md"]
+    assert "same payload. | `api/tests/test_a.py`, `web/src/a.test.ts` |" in named
+    assert "it is intact. | Checked by: review |" in named
+
+
+def test_R6_contributing_says_how_a_test_names_its_requirement(tmp_path: Path):
+    testing = render(load(tmp_path))["CONTRIBUTING.md"].split("## Testing\n")[1]
+    for form in (
+        "`test_R1_<words>`",
+        "`test_r1_<words>`",
+        "starts with `R1` and a space",
+    ):
+        assert form in testing.split("\n## ")[0]
 
 
 def test_contributing_lists_the_components_and_tools(tmp_path: Path):

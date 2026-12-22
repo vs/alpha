@@ -1017,7 +1017,7 @@ def test_R29_an_untested_requirement_is_a_finding(
 ) -> None:
     untested = {
         "docs/specification.md": requirements(
-            FRESH_CLONE.format("`integration/test_update.py`")
+            FRESH_CLONE.format("`test_x.py`, `tests/test_y.py::test_R3_y`")
         ),
         "tools/helper.py": "def test_R3_x():\n    pass\n",
     }
@@ -1030,9 +1030,14 @@ def test_R29_an_untested_requirement_is_a_finding(
         f"docs/specification.md:{REQUIREMENT_ROW}: consistency/untested-requirement:"
     )
     assert "R3 (fresh-clone-update)" in finding and "`test_R3_" in finding
-    assert "planned: stage" in finding and "Checked by: review" in finding
+    assert "`planned`" in finding and "Checked by: review" in finding
 
-    tested = {**untested, "tests/test_x.py": "def test_R3_x():\n    pass\n"}
+    half = {**untested, "tests/test_x.py": "def test_R3_x():\n    pass\n"}
+    done = consistency(project(tmp_path / "half", half, [], None, principles))
+    [finding] = findings(done.stdout)
+    assert "in `tests/test_y.py`, which its Test cell names" in finding
+
+    tested = {**half, "tests/test_y.py": "def test_R3_y():\n    pass\n"}
     done = consistency(project(tmp_path / "tested", tested, [], None, principles))
     assert findings(done.stdout) == []
 
@@ -1070,7 +1075,7 @@ test_globs = ["core/tests/**/*.rs"]
 def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
     """Which of the requirements R1 to R<count> no test in `files` names."""
     rows = [
-        f"| R{n} (some-rule) | It. | Given it. | `a.test.ts` |"
+        f"| R{n} (some-rule) | It. | Given it. | a unit test |"
         for n in range(1, count + 1)
     ]
     files = {"docs/specification.md": requirements(*rows), **files}
@@ -1078,6 +1083,39 @@ def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
     assert done.stderr == ""
     lines = id_findings(done.stdout, "untested-requirement")
     return {int(line.split(":")[1]) - REQUIREMENT_ROW + 1 for line in lines}
+
+
+def test_R29_a_planned_requirement_needs_no_test(tmp_path: Path, git_env: None) -> None:
+    """Only the words count, not a file named for them; a requirement found in
+    a project's own doc is held alike."""
+    rows = requirements(
+        "| R1 (share-links) | A user shares. | Given a link. | planned |",
+        "| R2 (plan-trips) | A user plans. | Given a trip. | `tests/test_planned.py` |",
+    )
+    files = {"docs/our needs.md": rows, "CLAUDE.md": "Serves R7 (gone-need).\n"}
+    principles = PRINCIPLES + KIT
+    done = consistency(project(tmp_path, files, [], None, principles))
+    assert [line.split(": ")[:2] for line in findings(done.stdout)] == [
+        ["CLAUDE.md:1", "consistency/dead-id"],
+        [
+            f"docs/our needs.md:{REQUIREMENT_ROW + 1}",
+            "consistency/untested-requirement",
+        ],
+    ]
+
+
+def test_R29_a_test_file_in_another_language_is_taken_at_its_word(
+    tmp_path: Path, git_env: None
+) -> None:
+    """The check reads test names in Python, Rust and TypeScript only."""
+    go = KIT.replace("**/*.py", "**/*.go")
+    spec = requirements(FRESH_CLONE.format("`tests/links_test.go`"))
+    gone = {"docs/specification.md": spec}
+    there = {**gone, "tests/links_test.go": "package tests\n"}
+    done = consistency(project(tmp_path / "gone", gone, [], None, PRINCIPLES + go))
+    assert len(id_findings(done.stdout, "untested-requirement")) == 1
+    done = consistency(project(tmp_path / "there", there, [], None, PRINCIPLES + go))
+    assert findings(done.stdout) == []
 
 
 def test_R29_a_rust_test_names_its_requirement(tmp_path: Path, git_env: None) -> None:

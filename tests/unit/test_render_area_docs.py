@@ -184,7 +184,7 @@ def test_contributing_testing_section(tmp_path: Path):
     testing = section(text, "Testing")
     assert "| api | unit, integration, contract |" in testing
     assert "`tests/<level>/`" in testing
-    assert "names its requirement id (e.g. `R1`)" in testing
+    assert "is named for its requirement: `test_R1_<words>`" in testing
     order = [text.index(f"## {t}") for t in ("Testing", "Documentation", "Branching")]
     assert order == sorted(order)
     assert "Exhaustive testing" not in text

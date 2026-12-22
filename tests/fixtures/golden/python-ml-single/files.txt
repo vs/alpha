@@ -544,7 +544,7 @@ Conventional commits: `type(scope): description`.
 
 Put each level's tests under `tests/<level>/` in the component.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
 
 ## Documentation
 
@@ -1501,9 +1501,9 @@ Hobby gardeners who want a quick second opinion before treating a plant.
 
 ## Requirements
 
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| R1 | A user can classify a leaf photo into a known disease or healthy. | Given a labelled validation set, when the model classifies it, then top-1 accuracy is at least 85%. |
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| R1 (classify-photos) | A user can classify a leaf photo into a known disease or healthy. | Given a labelled validation set, when the model classifies it, then top-1 accuracy is at least 85%. | planned |
 
 ## Responsibilities
 

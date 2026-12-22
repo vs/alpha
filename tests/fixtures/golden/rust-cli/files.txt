@@ -552,7 +552,7 @@ Conventional commits: `type(scope): description`.
 
 Put each level's tests under `tests/<level>/` in the component.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
 
 ## Documentation
 
@@ -1522,9 +1522,9 @@ People whose download folders fill up with files named like IMG_2041 (3).JPG.
 
 ## Requirements
 
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| R1 | A user can rename every file in a folder to a date-prefixed, lowercase, hyphenated name. | Given a folder with files named 'IMG 2041 (3).JPG', when the user runs tidy on it, then the file is renamed to '<date>-img-2041-3.jpg' and nothing else changes. |
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| R1 (rename-files) | A user can rename every file in a folder to a date-prefixed, lowercase, hyphenated name. | Given a folder with files named 'IMG 2041 (3).JPG', when the user runs tidy on it, then the file is renamed to '<date>-img-2041-3.jpg' and nothing else changes. | planned |
 
 ## Responsibilities
 

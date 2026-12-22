@@ -206,8 +206,10 @@ def testing_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         "",
         "Put each level's tests under `tests/<level>/` in the component.",
         "",
-        "A test that covers an acceptance check names its requirement id (e.g. "
-        f"`R1`) in its name, so each check in {spec} traces to a test.",
+        "A test that covers an acceptance check is named for its requirement: "
+        "`test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that "
+        "starts with `R1` and a space in TypeScript, so each check in "
+        f"{spec} traces to a test.",
         "",
     ]
     if _active(principles, "exhaustive-testing"):

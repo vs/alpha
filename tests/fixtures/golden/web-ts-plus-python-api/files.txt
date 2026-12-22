@@ -645,7 +645,7 @@ Conventional commits: `type(scope): description`.
 
 Put each level's tests under `tests/<level>/` in the component.
 
-A test that covers an acceptance check names its requirement id (e.g. `R1`) in its name, so each check in docs/alpha/specification.md traces to a test.
+A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
 
 ## Documentation
 
@@ -1747,10 +1747,10 @@ Journalists and fact-checkers who publish photos and need provenance to travel w
 
 ## Requirements
 
-| ID | Requirement | Acceptance check |
-|---|---|---|
-| R1 | A user can embed a signed trust payload into an image. | Given a PNG and a payload, when the user embeds it, then the returned image decodes back to the same payload. |
-| R2 | A user can verify an image from the browser. | Given an embedded image, when the user opens it in the web app, then the app shows the payload and whether it is intact. |
+| ID | Requirement | Acceptance check | Test |
+|---|---|---|---|
+| R1 (embed-payload) | A user can embed a signed trust payload into an image. | Given a PNG and a payload, when the user embeds it, then the returned image decodes back to the same payload. | planned |
+| R2 (verify-image) | A user can verify an image from the browser. | Given an embedded image, when the user opens it in the web app, then the app shows the payload and whether it is intact. | planned |
 
 ## Responsibilities
 

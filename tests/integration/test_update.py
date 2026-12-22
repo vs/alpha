@@ -296,6 +296,36 @@ def test_R6_an_update_waits_for_the_linked_docs_commit(tmp_path: Path, git_env: 
     assert git(target, "status", "--porcelain") == 'M "docs/our needs.md"'
 
 
+def test_R6_a_test_filled_in_beside_its_code_needs_no_update(
+    tmp_path: Path, git_env: None
+):
+    """The feature playbook saves the test in the answers and writes the same
+    cell in the table, in the commit of the test itself."""
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    data["requirements"]["items"][0]["test"] = "api/tests/test_embed.py"
+    save(target, data)
+    spec = target / "docs/alpha/specification.md"
+    filled = "same payload. | `api/tests/test_embed.py` |"
+    spec.write_text(spec.read_text().replace("same payload. | planned |", filled))
+    commit(target, "feat(api): Embed the payload")
+    assert "docs/alpha/specification.md" not in kinds(plan(target))
+
+
+def test_R36_an_update_says_how_to_name_older_requirements(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    del data["requirements"]["items"][0]["name"]
+    save(target, data)
+    with pytest.raises(GenerateError) as refused:
+        plan(target)
+    message = str(refused.value)
+    assert message.startswith("Revisit the requirements area: ")
+    assert "/alpha:update requirements" in message
+
+
 @pytest.mark.parametrize("named", ["licence", "doc"])
 def test_R1_an_update_refuses_an_ignored_file_the_answers_name(
     tmp_path: Path, git_env: None, named: str

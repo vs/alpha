@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -69,7 +70,7 @@ TS_CALL = re.compile(
     r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
 )
 TS_TITLE = re.compile(r"\s*\"")
-NOT_TESTED_YET = ("planned: stage", "Checked by: review")
+NOT_TESTED_YET = re.compile(r"\s*planned\s*|.*(?:planned: stage|Checked by: review).*")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PROSE_WORD = re.compile(r"[a-z0-9]+")
@@ -999,20 +1000,61 @@ def vocabulary(project: Project) -> list[Finding]:
     return findings
 
 
+def _untested(
+    project: Project, found: dict[int, Requirement], tested: dict[int, set[str]]
+) -> list[Finding]:
+    """`untested-requirement` at each row no test is named for, unless its Test
+    cell says so. Where the cell names test files, each must hold one; a tracked
+    file in a language `named_tests` doesn't read is taken at its word. A path
+    may leave out its first folders, as below a `tests/` its doc names."""
+    unread = [p for p in project.tracked if not p.endswith(READABLE)]
+    findings: list[Finding] = []
+    for r in found.values():
+        if NOT_TESTED_YET.fullmatch(CODE_SPAN.sub("", r.test_cell)):
+            continue
+        spans = (m[2].partition("::")[0] for m in CODE_SPAN.finditer(r.test_cell))
+        named = [path for path in spans if Path(path).suffix and " " not in path]
+        missing = [
+            path
+            for path in named
+            if not any(
+                f"/{p}".endswith(f"/{path}")
+                for p in itertools.chain(tested[r.number], unread)
+            )
+        ]
+        if not missing and (named or tested[r.number]):
+            continue
+        files = ", ".join(f"`{path}`" for path in missing)
+        which = f" in {files}, which its Test cell names" if missing else ""
+        findings.append(
+            Finding(
+                r.file,
+                r.line,
+                "untested-requirement",
+                f"R{r.number} ({r.name}) has no test{which}: name one for it "
+                f"(`test_R{r.number}_<words>` in Python, `test_r{r.number}_<words>` "
+                f"in Rust, a TypeScript title that starts with `R{r.number} `), or "
+                "correct its Test cell: the test files' paths, `planned` until there "
+                "is a test, or `Checked by: review`. The cells of "
+                "docs/alpha/specification.md come from alpha's answers: "
+                "`/alpha:update requirements` changes both.",
+            )
+        )
+    return findings
+
+
 def requirement_ids(project: Project) -> list[Finding]:
     """Without named requirements, nothing. With them, `dead-id` for each
     requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or one a
     test is named for) that names no requirement, or whose `(<name>)` after it
-    isn't that requirement's name, and `untested-requirement` at each row whose
-    Test cell holds neither `planned: stage` nor `Checked by: review` and that
-    no test is named for: one in a test file or, in Rust, also in the `mod
-    tests` of a source file."""
+    isn't that requirement's name, and `_untested`'s findings. A test counts in
+    a test file or, in Rust, also in the `mod tests` of a source file."""
     found = requirements(project)
     if not found:
         return []
     where = ", ".join(sorted({r.file for r in found.values()}))
     components = project.principles.get("components", [])
-    tested: set[int] = set()
+    tested: dict[int, set[str]] = {number: set() for number in found}
     findings: list[Finding] = []
     for rel in project.tracked:
         if not project.scanned(rel) or is_record(rel) or not rel.endswith(READABLE):
@@ -1029,7 +1071,8 @@ def requirement_ids(project: Project) -> list[Finding]:
         named = named_tests(rel, text)
         cited += [(n, f"R{number}", None) for n, number in named]
         if in_tests:
-            tested.update(number for _, number in named)
+            for _, number in named:
+                tested.setdefault(number, set()).add(rel)
         for n, cited_id, name in dict.fromkeys(cited):
             number = cited_id.partition(" ")[0][1:]
             meant = found.get(int(number)) if number.isdigit() else None
@@ -1055,20 +1098,7 @@ def requirement_ids(project: Project) -> list[Finding]:
             else:
                 continue
             findings.append(Finding(rel, n, "dead-id", problem + "."))
-    return findings + [
-        Finding(
-            r.file,
-            r.line,
-            "untested-requirement",
-            f"R{r.number} ({r.name}) has no test: name one for it "
-            f"(`test_R{r.number}_<words>` in Python, `test_r{r.number}_<words>` in "
-            f"Rust, a TypeScript title that starts with `R{r.number} `), or mark its "
-            "Test cell `planned: stage <n>` or `Checked by: review`.",
-        )
-        for r in found.values()
-        if r.number not in tested
-        and not any(mark in r.test_cell for mark in NOT_TESTED_YET)
-    ]
+    return findings + _untested(project, found, tested)
 
 
 def scan(root: Path) -> tuple[list[Finding], list[str]]:
