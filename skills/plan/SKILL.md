@@ -42,7 +42,7 @@ Run section 1 of `${CLAUDE_PLUGIN_ROOT}/skills/do/SKILL.md`, and keep its sectio
 ## 2. Write the plan
 
 1. Map the files first: which are created or changed and what each is responsible for. Keep the structure the codebase has; files that change together live together. A task that adds an enum variant, a code, a kind or a role searches for every list, exhaustive match, snapshot and test that counts its siblings, and names each file in its Files.
-2. Cut the tasks. A task is the smallest unit with its own test cycle that a reviewer could reject while approving its neighbor, and it ends in one commit that passes the checks (`clean-history`). Fold setup, config and the docs that move with its paths (CONTRIBUTING.md, Documentation) into the task that needs them (`docs-with-code`).
+2. Cut the tasks. Each has a number and a name of two or three kebab-case words, as in `## Task 3 (pin-outputs): Pin outputs`. A task is the smallest unit with its own test cycle that a reviewer could reject while approving its neighbor, and it ends in one commit that passes the checks (`clean-history`). Fold setup, config and the docs that move with its paths (CONTRIBUTING.md, Documentation) into the task that needs them (`docs-with-code`).
    - Bug fix: one task, the test and the fix in one `fix` commit (the Bug fix playbook), unless the spec says otherwise.
    - Refactoring: the subtraction commit first (`subtract-first`), then small reshapes that each keep the pin green.
    - Perf: one task per hypothesis, cheapest first in the playbook's order, each with its keep rule: kept only when the number moves past the noise with the tests green, else reverted in full.
@@ -85,7 +85,7 @@ Spec: specification.md · Research: research.md
 
 <or instead:> None.
 
-## Task <N>: <name>
+## Task <N> (<name>): <title>
 
 `<type>(<scope>): <commit subject>`
 
@@ -111,7 +111,7 @@ Read the spec again with fresh eyes and check the plan against it; fix what you 
 5. **Review Focus.** Each line has its test in the owning task; an empty section means you looked and found none.
 6. **Checkpoints.** The count rule holds (none in a plan of 6 tasks or fewer, else at least one, about one per 4-6 tasks), each checkpoint has its reason, and none follows the last task.
 7. **Proportion.** A plan several times longer than its spec has written the code instead: replace bodies with signatures and assertions.
-8. **Paths and references.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" plan check <folder>` and fix every problem it prints until it prints `ok:`: a `change` or `test` path that doesn't exist and no earlier task creates, a `create` path that exists, a `Task <N>` that isn't in the plan (left after a reorder), a task consuming from a later task or from one that doesn't produce what it consumes, a checkpoint after a missing or the last task, a task without its subject line or whose subject the project's commit-msg hook refuses.
+8. **Paths and references.** Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" plan check <folder>` and fix every problem it prints until it prints `ok:`: a task without its name, a `change` or `test` path that doesn't exist and no earlier task creates, a `create` path that exists, a `Task <N>` that isn't in the plan (left after a reorder), a task consuming from a later task or from one that doesn't produce what it consumes, a checkpoint after a missing or the last task, a task without its subject line or whose subject the project's commit-msg hook refuses.
 9. **Outside facts.** Every fact about an outside tool says `verified: <source>`, `missing: <probe and its output>` or `unverified`, and each unverified one has its spike step.
 10. **Risky algorithms.** Each enumeration or search under a cap, invariant held by construction and walk whose cost grows with its input has its spike step, on the worst input with a time limit, in the task that first builds it.
 11. **Run needs.** Every `missing` tool is replaced in its step or listed as an `install` line, every new dependency is listed as a `dependency` line, and each line has its `instead:`.

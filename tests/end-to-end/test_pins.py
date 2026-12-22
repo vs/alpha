@@ -178,13 +178,13 @@ def test_F4_generated_files_match_their_pins(
 
 PLAN = """# Pin: plan
 
-## Task 1: Add a note
+## Task 1 (add-note): Add a note
 
 `docs: Add a note`
 
 - Files: create `NOTE.md`.
 
-## Task 2: Extend the note
+## Task 2 (extend-note): Extend the note
 
 `docs: Extend the note`
 

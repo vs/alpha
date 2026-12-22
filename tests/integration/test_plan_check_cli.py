@@ -7,7 +7,7 @@ from helpers import existing_repo, place_commit_hook, run_cli
 
 PLAN = """# App: plan
 
-## Task 1: Parser
+## Task 1 (text-parser): Parser
 
 `feat(app): Parse the input`
 

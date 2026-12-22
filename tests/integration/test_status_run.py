@@ -22,7 +22,10 @@ def build_in_a_worktree(tmp_path: Path) -> tuple[Path, Path]:
     git(repo, "worktree", "add", "-q", str(tree), "-b", "feat/parser")
     plan = tree / PLAN
     plan.parent.mkdir(parents=True)
-    plan.write_text("# Parser: plan\n\n## Task 1: Tokens\n\n## Task 2: Errors\n")
+    plan.write_text(
+        "# Parser: plan\n\n## Task 1 (token-kinds): Tokens\n\n"
+        "## Task 2 (parse-errors): Errors\n"
+    )
     (tree / ".gitignore").write_text(".claude/alpha/notes/\n")  # as alpha writes it
     git(tree, "add", "-A")
     git(tree, "commit", "-q", "-m", "docs: Plan the parser")
@@ -63,7 +66,7 @@ def test_R40_status_build_finds_the_build_in_its_worktree(
         assert lines[0] == "Build: 2026-12-09-parser"
         assert f"Worktree: {tree.resolve()} (branch feat/parser)" in lines
         assert "Tasks: 1 of 2 complete" in lines
-        assert "Current: Task 2: Errors" in lines
+        assert "Current: Task 2 (parse-errors): Errors" in lines
         assert "Orchestrator: a1b2c3d4" in lines
         scratch = lines.index(f"Scratch: {git_dir}/alpha/tmp/2026-12-09-parser/")
         assert re.match(r"Disk: \d+\.\d GiB free", lines[scratch + 1]), lines
@@ -76,6 +79,16 @@ def test_R40_status_build_finds_the_build_in_its_worktree(
             line.startswith("Last commit: ") and "docs: Plan the parser" in line
             for line in lines
         )
+
+
+def test_R36_status_counts_named_tasks(tmp_path: Path, git_env: None):
+    repo, tree = build_in_a_worktree(tmp_path)
+    with (tree / PLAN).open("a") as plan:
+        plan.write("\n## Rework 1\n\n## Task R1 (retry-503): Retry on 503\n")
+    lines = run_cli("status", str(repo), "--build").stdout.splitlines()
+    assert "Tasks: 1 of 2 complete" in lines
+    assert "Rework: 0 of 1 complete" in lines
+    assert "Current: Task 2 (parse-errors): Errors" in lines
 
 
 def test_R40_a_build_quiet_for_an_hour_is_stopped(
@@ -107,17 +120,23 @@ def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
     for complete, current in (
         (
             f"Task 1: complete (commits {head}..{head}, tests: pytest → ok)\n",
-            "Current: Task 2: Errors, under a minute since Task 1 completed",
+            "Current: Task 2 (parse-errors): Errors, "
+            "under a minute since Task 1 completed",
         ),
         (
             f"2026-12-13T10:22Z Task 1: complete (commits {head}..{head}, "
             "tests: pytest → ok)\n",
-            "Current: Task 2: Errors, under a minute since Task 1 completed",
+            "Current: Task 2 (parse-errors): Errors, "
+            "under a minute since Task 1 completed",
         ),
-        ("", "Current: Task 1: Tokens, under a minute since the plan was committed"),
+        (
+            "",
+            "Current: Task 1 (token-kinds): Tokens, "
+            "under a minute since the plan was committed",
+        ),
         (
             "Task 1: complete (commits deadbee..deadbee, tests: pytest → ok)\n",
-            "Current: Task 2: Errors",
+            "Current: Task 2 (parse-errors): Errors",
         ),
     ):
         ledger.write_text(f"# Ledger: {PLAN}\n{complete}")
@@ -126,7 +145,7 @@ def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         assert current in out.stdout.splitlines(), out.stdout
 
     with (tree / PLAN).open("a") as plan:
-        plan.write("\n## Task 3: CLI\n")
+        plan.write("\n## Task 3 (app-cli): CLI\n")
     git(tree, "commit", "-q", "-am", "docs: Plan the CLI")
     head = git(tree, "rev-parse", "--short", "HEAD")
     ledger.write_text(
@@ -135,7 +154,7 @@ def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
         "Task 2: complete (commits deadbee..deadbee, tests: pytest → ok)\n"
     )
     out = run_cli("status", str(repo), "--build")
-    assert "Current: Task 3: CLI" in out.stdout.splitlines(), out.stdout
+    assert "Current: Task 3 (app-cli): CLI" in out.stdout.splitlines(), out.stdout
 
 
 def test_R40_no_build_is_an_error_that_says_where_it_looked(

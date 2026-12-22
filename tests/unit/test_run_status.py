@@ -31,17 +31,17 @@ Build: interrupted — Task 4 step 2
 
 PLAN = """# Parser: plan
 
-## Task 1: Tokens
+## Task 1 (token-kinds): Tokens
 
-## Task 2: Errors
+## Task 2 (parse-errors): Errors
 
-## Task 3: Fetch
+## Task 3 (page-fetch): Fetch
 
-## Task 4: CLI
+## Task 4 (app-cli): CLI
 
 ## Rework 1
 
-## Task R1: Retry on 503
+## Task R1 (retry-503): Retry on 503
 """
 
 NOW = 1_800_000_000.0
@@ -116,11 +116,11 @@ def test_R40_stamped_lines_read_as_unstamped():
 
 def test_R40_plan_tasks_include_rework_tasks():
     assert plan_tasks(PLAN) == [
-        ("1", "Tokens"),
-        ("2", "Errors"),
-        ("3", "Fetch"),
-        ("4", "CLI"),
-        ("R1", "Retry on 503"),
+        ("1", "token-kinds", "Tokens"),
+        ("2", "parse-errors", "Errors"),
+        ("3", "page-fetch", "Fetch"),
+        ("4", "app-cli", "CLI"),
+        ("R1", "retry-503", "Retry on 503"),
     ]
 
 
@@ -133,7 +133,7 @@ def test_R40_a_run_with_recent_activity_is_live():
         "Plan: docs/alpha/features/2026-12-09-parser/plan.md",
         "Tasks: 2 of 4 complete, 1 blocked",
         "Rework: 0 of 1 complete",
-        "Current: Task 4: CLI",
+        "Current: Task 4 (app-cli): CLI",
         "Last commit: c3c3c3c feat(parser): Add errors (14 min ago)",
         "Heartbeat: 2 min ago",
         "Orchestrator: a1b2c3d4",
@@ -150,11 +150,11 @@ def test_R40_a_run_with_recent_activity_is_live():
 def test_R40_status_names_the_running_agents_and_the_tasks_age():
     """A reviewer 20 minutes in and a task nearly two hours old: the status
     tells a slow run from a stuck one."""
-    seven = "".join(f"## Task {k}: Step {k}\n" for k in range(1, 7))
+    seven = "".join(f"## Task {k} (step-{k}): Step {k}\n" for k in range(1, 7))
     busy = replace(
         RUN,
         ledger=read_ledger("".join(f"Task {k}: complete\n" for k in range(1, 7))),
-        tasks=plan_tasks(seven + "## Task 7: CLI\n"),
+        tasks=plan_tasks(seven + "## Task 7 (app-cli): CLI\n"),
         running=[
             ("alpha:task-reviewer", NOW - 20 * 60),
             ("alpha:implementer", NOW - 95 * 60),
@@ -163,7 +163,7 @@ def test_R40_status_names_the_running_agents_and_the_tasks_age():
         scratch=Path("/g/alpha/tmp/s"),
     )
     lines = describe(busy, NOW).splitlines()
-    assert "Current: Task 7: CLI, 1 h 52 min since Task 6 completed" in lines
+    assert "Current: Task 7 (app-cli): CLI, 1 h 52 min since Task 6 completed" in lines
     assert "Scratch: /g/alpha/tmp/s/" in lines
     orchestrator = lines.index("Orchestrator: a1b2c3d4")
     assert lines[orchestrator + 1 : orchestrator + 3] == [
@@ -173,12 +173,15 @@ def test_R40_status_names_the_running_agents_and_the_tasks_age():
     planned = replace(busy, running=[], task_start=("the plan was committed", NOW))
     lines = describe(planned, NOW).splitlines()
     assert "Running: none" in lines
-    assert "Current: Task 7: CLI, under a minute since the plan was committed" in lines
+    assert (
+        "Current: Task 7 (app-cli): CLI, under a minute since the plan was committed"
+        in lines
+    )
     done = replace(planned, tasks=plan_tasks(seven))
     lines = describe(done, NOW).splitlines()
     assert "Current: none, every task is complete or blocked" in lines
     lines = describe(replace(RUN, scratch=None), NOW).splitlines()
-    assert "Current: Task 4: CLI" in lines
+    assert "Current: Task 4 (app-cli): CLI" in lines
     assert "Scratch: unknown" in lines
 
 
@@ -238,7 +241,7 @@ def test_R40_a_run_needs_stop_is_interrupted_though_fresh():
         RUN, ledger=stopped, heartbeat=None, orchestrator=None, activity=NOW - 60
     )
     lines = describe(fresh, NOW).splitlines()
-    assert "Current: Task 1: Tokens" in lines
+    assert "Current: Task 1 (token-kinds): Tokens" in lines
     assert "State: interrupted at run needs" in lines
 
 
@@ -254,7 +257,7 @@ def test_R40_a_finished_run_has_no_current_task():
 
 
 THIRTEEN = "# Big: plan\n\n" + "".join(
-    f"## Task {k}: Step {k}\n\n" for k in range(1, 14)
+    f"## Task {k} (step-{k}): Step {k}\n\n" for k in range(1, 14)
 )
 
 
@@ -272,13 +275,13 @@ def test_R40_answered_or_complete_supersedes_blocked():
     run = replace(RUN, ledger=read_ledger(resumed), tasks=plan_tasks(THIRTEEN))
     lines = describe(run, NOW).splitlines()
     assert "Tasks: 5 of 13 complete" in lines
-    assert "Current: Task 6: Step 6" in lines
+    assert "Current: Task 6 (step-6): Step 6" in lines
     assert not any(line.startswith("Blocked:") for line in lines), lines
 
     reblocked = resumed + "Task 6: blocked — the snapshot differs\n"
     lines = describe(replace(run, ledger=read_ledger(reblocked)), NOW).splitlines()
     assert "Tasks: 5 of 13 complete, 1 blocked" in lines
-    assert "Current: Task 7: Step 7" in lines
+    assert "Current: Task 7 (step-7): Step 7" in lines
     assert lines[-2:] == ["Blocked: 1", "  Task 6: the snapshot differs"]
 
     unblocked = read_ledger(
@@ -289,7 +292,7 @@ def test_R40_answered_or_complete_supersedes_blocked():
 
 
 def test_R40_rework_tasks_counted_apart():
-    plan = THIRTEEN + "## Rework 1\n\n## Task R1: Fix the label\n"
+    plan = THIRTEEN + "## Rework 1\n\n## Task R1 (label-fix): Fix the label\n"
     ledger = read_ledger(
         "# Ledger: docs/alpha/features/2026-12-11-big/plan.md\n"
         + "".join(f"Task {k}: complete (commits a..b)\n" for k in range(1, 14))
@@ -299,7 +302,7 @@ def test_R40_rework_tasks_counted_apart():
     tasks = lines.index("Tasks: 13 of 13 complete")
     assert lines[tasks + 1 : tasks + 3] == [
         "Rework: 0 of 1 complete",
-        "Current: Task R1: Fix the label",
+        "Current: Task R1 (label-fix): Fix the label",
     ]
     plain = describe(replace(run, tasks=plan_tasks(THIRTEEN)), NOW).splitlines()
     assert not any(line.startswith("Rework:") for line in plain), plain
@@ -480,8 +483,12 @@ def test_R40_build_record_refuses_a_line_of_no_known_form():
         assert form in str(refused.value), str(refused.value)
 
 
-def test_R40_an_unreadable_plan_still_reports_the_rest():
-    lines = describe(replace(RUN, tasks=None, last_commit=None), NOW).splitlines()
-    assert "Tasks: unknown, the plan can't be read" in lines
+@pytest.mark.parametrize("tasks", [None, plan_tasks("## Task 1: Tokens\n")])
+def test_R40_a_plan_with_no_tasks_to_read_still_reports_the_rest(
+    tasks: list[tuple[str, str, str]] | None,
+):
+    """A plan whose headings lack names must not read as a finished build."""
+    lines = describe(replace(RUN, tasks=tasks, last_commit=None), NOW).splitlines()
+    assert "Tasks: unknown, the plan can't be read or names no task" in lines
     assert "Last commit: none" in lines
     assert "Current: unknown" in lines

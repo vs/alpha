@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from alpha.plan_check import TASK_HEADING
 from alpha.shell import git, git_output
 
 NOTES = ".claude/alpha/notes"
@@ -21,7 +22,6 @@ AGENTS = f"{NOTES}/agents"
 STOPPED_AFTER = 20 * 60
 DISK_FLOOR = 10 * 2**30
 
-_TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
 _STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
 _COMPLETE = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): complete\b", re.M)
 _COMPLETE_HEAD = re.compile(
@@ -115,7 +115,8 @@ class Run:
     worktree: Path
     branch: str
     ledger: Ledger
-    tasks: list[tuple[str, str]] | None  # None: the plan can't be read
+    # each one's number, name and title; None: the plan can't be read
+    tasks: list[tuple[str, str, str]] | None
     last_commit: Commit | None
     heartbeat: float | None
     orchestrator: str | None
@@ -206,8 +207,9 @@ def check_line(line: str, ledger_text: str) -> str:
     )
 
 
-def plan_tasks(text: str) -> list[tuple[str, str]]:
-    return [(n, name.strip()) for n, name in _TASK.findall(text)]
+def plan_tasks(text: str) -> list[tuple[str, str, str]]:
+    """Each named task's number, name and title, in plan order."""
+    return [(n, name, title.strip()) for n, name, title in TASK_HEADING.findall(text)]
 
 
 def _age(seconds: float) -> str:
@@ -251,23 +253,26 @@ def describe(run: Run, now: float) -> str:
         _disk(run),
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
-    if run.tasks is None:
-        lines += ["Tasks: unknown, the plan can't be read", "Current: unknown"]
+    if not run.tasks:
+        lines += [
+            "Tasks: unknown, the plan can't be read or names no task",
+            "Current: unknown",
+        ]
     else:
         planned = [t for t in run.tasks if not t[0].startswith("R")]
         rework = [t for t in run.tasks if t[0].startswith("R")]
-        done = sum(n in ledger.complete for n, _ in planned)
-        blocked = sum(n in ledger.blocked for n, _ in planned)
+        done = sum(n in ledger.complete for n, *_ in planned)
+        blocked = sum(n in ledger.blocked for n, *_ in planned)
         lines.append(
             f"Tasks: {done} of {len(planned)} complete"
             + (f", {blocked} blocked" if blocked else "")
         )
         if rework:
-            redone = sum(n in ledger.complete for n, _ in rework)
+            redone = sum(n in ledger.complete for n, *_ in rework)
             lines.append(f"Rework: {redone} of {len(rework)} complete")
         left = [
-            (n, name)
-            for n, name in planned + rework
+            f"Task {n} ({name}): {title}"
+            for n, name, title in planned + rework
             if n not in ledger.complete and n not in ledger.blocked
         ]
         since = (
@@ -276,7 +281,7 @@ def describe(run: Run, now: float) -> str:
             else ""
         )
         lines.append(
-            f"Current: Task {left[0][0]}: {left[0][1]}{since}"
+            f"Current: {left[0]}{since}"
             if left
             else "Current: none, every task is complete or blocked"
         )
