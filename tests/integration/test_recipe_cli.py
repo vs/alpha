@@ -4,7 +4,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, install, prove, shell_recipe, single_component
+from helpers import (
+    SCENARIOS,
+    adoption_answers,
+    install,
+    prove,
+    shell_recipe,
+    single_component,
+)
 from test_defaults import make_source
 
 from alpha import cli, toml_write
@@ -12,7 +19,13 @@ from alpha.answers import AnswersError, load_answers
 from alpha.defaults import DefaultsError, Source
 from alpha.generate import GenerateError, project_book
 from alpha.recipe_cli import save_recipe
-from alpha.recipes import RecipeBook, RecipeError, recipe_hash, record_proof
+from alpha.recipes import (
+    RECIPES_DIR,
+    RecipeBook,
+    RecipeError,
+    recipe_hash,
+    record_proof,
+)
 
 
 def project(tmp_path: Path, recipe: dict[str, Any] | None = None) -> Path:
@@ -143,6 +156,119 @@ def test_a_recipe_edited_after_try_is_refused(tmp_path: Path):
     record_proof(tmp_path, "shell", recipe)
     with pytest.raises(GenerateError, match=r"not proven since it last changed"):
         install(tmp_path)
+
+
+def kit_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The recipes folder of a kit whose Python and Rust recipes a test edits."""
+    source = make_source(tmp_path / "kit")
+    recipes = source.path / "recipes"
+    recipes.mkdir()
+    for stack in ("python", "rust"):
+        (recipes / f"{stack}.toml").write_text(
+            (RECIPES_DIR / f"{stack}.toml").read_text()
+        )
+    monkeypatch.setenv("ALPHA_SOURCE", str(source.path))
+    return recipes
+
+
+def edit_recipe(path: Path, old: str, new: str) -> None:
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+def adopting_repo(tmp_path: Path) -> Path:
+    """A repo whose adopted recipe, extending the kit's Python one, is proven."""
+    target = tmp_path / "p"
+    adoption_answers(target)
+    (target / "LICENSE").write_text("MIT License\n")
+    return target
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('typecheck = "uv run pyright"', 'typecheck = "uv run pyright --stats"'),
+        ("deptry . --extend-exclude .claude", "deptry src --extend-exclude .claude"),
+        ("--output-format concise", "--output-format pylint"),
+        ('UV_LOCKED = "1"', 'UV_FROZEN = "1"'),
+    ],
+    ids=["command", "adopt-command", "baseline-reader", "ci"],
+)
+def test_R44_a_kit_recipe_edit_voids_the_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    old: str,
+    new: str,
+):
+    recipes = kit_checkout(tmp_path, monkeypatch)
+    target = adopting_repo(tmp_path)
+    check = ["answers", "check", str(target / ".claude/alpha/project.json")]
+    assert cli.main(check) == 0
+    edit_recipe(recipes / "python.toml", old, new)
+    assert cli.main(check) == 1
+    err = capsys.readouterr().err
+    assert "recipes.ml-python: not proven since it last changed, or the kit's" in err
+    assert 'Run "alpha recipe try <target> ml-python"' in err
+    prove(target)
+    assert cli.main(check) == 0
+
+
+@pytest.mark.parametrize(
+    ("stack", "old", "new"),
+    [
+        ("python", "[commands]", "# Reviewed again.\n[commands]"),
+        ("python", "import-linter==2.18", "import-linter==2.19"),
+        ("python", "[files]", '[files]\n"extra.toml" = "extra.toml.tmpl"'),
+        ("python", "uv add --dev", "uv add --quiet --dev"),
+        ("rust", "cargo clippy", "cargo clippy --quiet"),
+    ],
+    ids=["comment", "unused-var", "template", "bootstrap", "another-stack"],
+)
+def test_R44_a_kit_edit_the_recipe_doesnt_take_keeps_the_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str, old: str, new: str
+):
+    recipes = kit_checkout(tmp_path, monkeypatch)
+    target = adopting_repo(tmp_path)
+    edit_recipe(recipes / f"{stack}.toml", old, new)
+    assert (
+        cli.main(["answers", "check", str(target / ".claude/alpha/project.json")]) == 0
+    )
+
+
+def test_R44_a_step_the_recipe_replaces_keeps_the_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The kit's own command for it isn't what the project runs."""
+    recipes = kit_checkout(tmp_path, monkeypatch)
+    entry = {
+        "adopted": True,
+        "extends": "python",
+        "commands": {"typecheck": "uv run mypy ."},
+    }
+    before = recipe_hash(entry)
+    edit_recipe(recipes / "python.toml", "uv run pyright", "uv run pyright --stats")
+    assert recipe_hash(entry) == before
+
+
+def test_R44_a_dated_toolchain_the_recipe_takes_voids_the_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The kit writes it once, in `vars`, and the CI steps an adopted recipe
+    takes install it."""
+    recipes = kit_checkout(tmp_path, monkeypatch)
+    entry = {"adopted": True, "extends": "rust"}
+    before = recipe_hash(entry)
+    edit_recipe(recipes / "rust.toml", "nightly-2026-11-10", "nightly-2026-12-10")
+    assert recipe_hash(entry) != before
+
+
+def test_R44_a_proof_doesnt_depend_on_key_order():
+    recipe = shell_recipe()
+    turned = dict(reversed(recipe.items()))
+    turned["commands"] = dict(reversed(recipe["commands"].items()))
+    assert recipe_hash(turned) == recipe_hash(recipe)
 
 
 def proven_project(tmp_path: Path, recipe: dict[str, Any]) -> Path:

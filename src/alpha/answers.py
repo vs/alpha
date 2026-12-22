@@ -26,7 +26,7 @@ from alpha.recipes import (
     COMPONENT_STEPS,
     Recipe,
     RecipeBook,
-    adopted_data,
+    merged_recipe,
     module_name,
     read_proofs,
     recipe_from_data,
@@ -438,14 +438,15 @@ def drafted_recipes(
                     f"{base!r} isn't a kit recipe",
                     f"Use one of: {', '.join(sorted(kit))}, or leave extends out",
                 )
-            resolved = adopted_data(fields, RecipeBook().data(base))
+            resolved = merged_recipe(fields)
         drafted[stack] = recipe_from_data(
             stack, resolved, where, None, generated=generated
         )
         if require_proven and (proofs or {}).get(stack) != recipe_hash(fields):
+            kit_too = f", or the kit's {base} recipe did" if base else ""
             raise fail(
                 where,
-                "not proven since it last changed (or not in this clone yet)",
+                f"not proven since it last changed{kit_too} (or not in this clone yet)",
                 f'Run "alpha recipe try <target> {stack}" until it prints ok, or '
                 "remove it from recipes if no component uses it",
             )

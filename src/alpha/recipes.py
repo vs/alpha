@@ -1094,12 +1094,23 @@ def render_workspace(
     }
 
 
-def recipe_hash(data: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(dict(data), sort_keys=True).encode()).hexdigest()
+def merged_recipe(entry: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A drafted or adopted recipe with what it takes from the kit recipe it
+    extends."""
+    base = entry.get("extends")
+    return entry if base is None else adopted_data(entry, RecipeBook().data(base))
 
 
-# A drafted recipe's proof: the hash of the recipe `alpha recipe try` proved,
-# kept in the project's gitignored state, never in a committed file.
+def recipe_hash(entry: Mapping[str, Any]) -> str:
+    """Changes with anything the project takes from the recipe or from the kit
+    recipe it extends; one of `vars` counts only where a value names it."""
+    filled = _expanded(merged_recipe(entry), "recipe")
+    data = {k: v for k, v in filled.items() if k != "vars"}
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+# A recipe's proof: its hash when `alpha recipe try` proved it, kept in the
+# project's gitignored state, never in a committed file.
 PROOFS = ".claude/alpha/state/proofs.json"
 
 
