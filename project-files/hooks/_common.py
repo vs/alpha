@@ -1023,7 +1023,8 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Baselines shrink by themselves: running the check tightens "
             "the file when findings are fixed, and you commit it. To keep a new "
             "finding, add a row to CONTRIBUTING.md's Exceptions table naming the "
-            "check and why, then run alpha baseline capture <project> --check <id>."
+            "check and why, then run alpha baseline capture <project> --check <id>; "
+            "a rule an alpha update turned on needs no row until the update is merged."
         )
     protected = principles.get("protected", {})
     if glob in [str(g) for g in protected.get("extra", [])]:

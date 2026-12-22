@@ -241,6 +241,20 @@ def held_growth(
     return [entry for entry in grown if entry[1] in held | {NONE}]
 
 
+def _capture_hint(
+    check: str, grown: list[tuple[str, str, int, int]], before: Counts
+) -> list[str]:
+    """How the findings of rules an update may have turned on are captured."""
+    held = held_growth(check, grown, True, before)
+    rules = sorted({entry[1] for entry in grown if entry not in held})
+    if not rules:
+        return []
+    return [
+        f"If an alpha update turned on {', '.join(rules)} and isn't merged yet, alpha "
+        f"baseline capture <project> --check {check} takes the findings without a row."
+    ]
+
+
 def tightened(now: Counts, before: Counts, only_file: str | None = None) -> Counts:
     """The baseline lowered to `now`, never raised; only `only_file` when given."""
     out: Counts = {}
@@ -476,6 +490,7 @@ def main() -> None:
             f"files, `{check}` and why, then run alpha baseline capture <project> "
             f"--check {check}."
         )
+        lines += _capture_hint(check, grown, before)
         _fail(1, "\n".join(lines))
     if not shrunk:
         return

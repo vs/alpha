@@ -271,6 +271,21 @@ def test_capture_writes_counts(tmp_path: Path):
     assert path.read_text().index('"api/a.py"') < path.read_text().index('"api/b.py"')
 
 
+@pytest.mark.parametrize(
+    ("check", "held", "hinted"),
+    [("lint:api", "E2", True), ("lint:api", "E1", False), ("test:api", "E2", False)],
+)
+def test_a_new_finding_names_capture_for_a_rule_an_update_turns_on(
+    tmp_path: Path, check: str, held: str, hinted: bool
+):
+    root = _project(tmp_path, [{**_entry("a.py:1: E1 x\n"), "id": check}])
+    path = _set_baseline(root, {"api/b.py": {held: 1}})
+    path.rename(path.with_name(check.replace(":", ".") + ".json"))
+    done = _run(root, check)
+    assert done.returncode == 1
+    assert ("If an alpha update turned on E1" in done.stderr) == hinted
+
+
 def test_missing_baseline_names_capture(tmp_path: Path):
     root = _project(tmp_path, [_entry("a.py:1: E1 x\n")])
     done = _run(root, "lint:api")
