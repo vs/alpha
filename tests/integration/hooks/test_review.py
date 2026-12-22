@@ -713,9 +713,9 @@ def test_R28_the_brief_lists_complexity_and_names(project: Project) -> None:
     commit(project, "docs/terms.md", f"{glossary}| hole | A lack. | | `Hole`, `g` |\n")
     text = review.brief(project.root)
     assert section(text, "New names") == [
-        "- api/src/a.py:4: h",
-        "- api/src/b.py:1: k",
-        "- api/src/c.py:1: Gap",
+        "- api/src/a.py: h (4)",
+        "- api/src/b.py: k (1)",
+        "- api/src/c.py: Gap (1)",
     ]
 
 

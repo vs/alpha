@@ -531,3 +531,24 @@ def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) ->
         f"- web/src/b.ts: Old.run {rule}; functions the change adds there: Old.half, "
         "Half"
     ]
+
+
+def test_R28_older_files_longer_than_a_command_line_are_read(
+    project: Project, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Together the paths pass macOS's 1 MB for a command, and Linux's 128 KB."""
+    project.write("a.py", "x = 1\n")
+    blob = project.git("hash-object", "-w", "a.py").stdout.strip()
+    paths = [f"{'long' * 50}_{i}.py" for i in range(5500)]
+    listing = "".join(f"100644 {blob}\t{path}\n" for path in paths)
+    subprocess.run(
+        ["git", "update-index", "--index-info"],
+        cwd=project.root,
+        input=listing,
+        text=True,
+        check=True,
+    )
+    tree = project.git("write-tree").stdout.strip()
+    older = tmp_path_factory.mktemp("older") / "tree"
+    complexity.check_out(project.root, tree, paths, older)
+    assert (older / paths[-1]).read_text() == "x = 1\n"

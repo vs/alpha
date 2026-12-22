@@ -61,9 +61,20 @@ def listed(
             {"api/src/a.py": NOQA + "y = 2\n" * 9},
             {"api/src/a.py": None, "api/src/b.py": NOQA + "y = 2\n" * 9},
         ),
+        (
+            {"api/src/a.py": "x = 1  # noqa: E501, C901\ny = 2  # noqa: E501, C901\n"},
+            {"api/src/a.py": "x = 1  # noqa: E501\ny = 2  # noqa: C901, E501\n"},
+        ),
         ({}, {"README.md": f"Write `{NOQA}`.\n", "notes.txt": NOQA}),
     ],
-    ids=["moved in a file", "reason", "moved to a file", "file renamed", "not code"],
+    ids=[
+        "moved in a file",
+        "reason",
+        "moved to a file",
+        "file renamed",
+        "narrowed",
+        "not code",
+    ],
 )
 def test_R28_an_opt_out_that_was_there_isnt_added(
     project: Project,
@@ -86,7 +97,7 @@ def test_R28_opt_outs_added_name_their_line_and_rules(project: Project) -> None:
     assert section(text, "Opt-outs added") == [
         "- api/src/a.py:1: # noqa (E501)",
         "- api/src/a.py:3: # noqa",
-        "- api/src/b.py:1: # noqa (E501, F401)",
+        "- api/src/b.py:1: # noqa (F401)",
         "- api/tests/test_a.py:1: # type: ignore (attr-defined)",
     ]
 
@@ -107,6 +118,51 @@ def test_R28_one_moved_opt_out_excuses_one(project: Project) -> None:
         "- api/src/c.py:1: # noqa (E501)",
         "- api/src/c.py:2: # noqa (F401)",
     ]
+
+
+def test_R28_an_opt_out_below_the_old_one_is_the_added_one(project: Project) -> None:
+    text = listed(
+        project,
+        {"api/src/a.py": NOQA},
+        {"api/src/a.py": f"{NOQA}y = 2  # noqa: E501\n"},
+    )
+    assert section(text, "Opt-outs added") == ["- api/src/a.py:2: # noqa (E501)"]
+
+
+def test_R28_a_copied_opt_out_is_added(project: Project) -> None:
+    text = listed(
+        project,
+        {"api/src/a.py": f"{NOQA}y = 2\n"},
+        {"api/src/a.py": f"{NOQA}y = 3\n", "api/src/b.py": NOQA},
+    )
+    assert section(text, "Opt-outs added") == ["- api/src/b.py:1: # noqa (E501)"]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "marker", "named"),
+    [
+        ("vm/src/{}.rs", "#[allow(dead_code)]\nfn {}() {{}}\n", "#[allow] (dead_code)"),
+        ("web/src/{}.ts", "// @ts-expect-error\n{}();\n", "@ts-expect-error"),
+    ],
+)
+def test_R28_a_marker_on_its_own_line_moves_with_the_next(
+    project: Project, suffix: str, marker: str, named: str
+) -> None:
+    add_rust(project)
+    a, b, c = (suffix.format(name) for name in "abc")
+    text = listed(
+        project,
+        {a: marker.format("old") + marker.format("moved")},
+        {a: "\n", b: marker.format("brand_new"), c: marker.format("moved")},
+    )
+    assert section(text, "Opt-outs added") == [f"- {b}:1: {named}"]
+
+
+def test_R28_opt_outs_in_a_components_not_code_folder_are_left_out(
+    project: Project,
+) -> None:
+    project.set_not_code("api/src/examples")
+    assert listed(project, {}, {"api/src/examples/a.py": NOQA}).strip() == ""
 
 
 def test_R28_an_opt_out_leaving_a_not_code_folder_is_added(project: Project) -> None:
@@ -147,7 +203,7 @@ def test_R28_a_part_lists_its_own_files_only(project: Project) -> None:
         },
         ["api/src/b.py"],
     )
-    assert section(text, "New names") == ["- api/src/b.py:2: Hole"]
+    assert section(text, "New names") == ["- api/src/b.py: Hole (2)"]
     assert "## Opt-outs added" not in text
 
 
@@ -163,10 +219,7 @@ def test_R28_new_python_names_are_the_modules_public_ones(project: Project) -> N
         },
     )
     assert section(text, "New names") == [
-        "- api/src/a.py:1: renamed",
-        "- api/src/a.py:2: shown",
-        "- api/src/a.py:3: LIMIT",
-        "- api/src/a.py:7: fetch",
+        "- api/src/a.py: renamed (1), shown (2), LIMIT (3), fetch (7)"
     ]
 
 
@@ -192,15 +245,30 @@ export type { Props };
 """
     text = listed(project, {}, {"web/src/a.tsx": source})
     assert section(text, "New names") == [
-        "- web/src/a.tsx:3: run",
-        "- web/src/a.tsx:4: Shape",
-        "- web/src/a.tsx:5: Color",
-        "- web/src/a.tsx:6: Size",
-        "- web/src/a.tsx:8: Button",
-        "- web/src/a.tsx:9: variants",
-        "- web/src/a.tsx:10: Props",
-        "- web/src/a.tsx:11: Panel",
+        "- web/src/a.tsx: run (3), Shape (4), Color (5), Size (6), Button (8), "
+        "styles (9), Props (10), Panel (11)"
     ]
+
+
+@pytest.mark.parametrize(
+    ("export", "names"),
+    [
+        ("export default Local;", "Local"),
+        ("export default memo(forwardRef(Local), same);", "Local"),
+        ("export { Local as default };", "Local"),
+        ("export { type Local as Public, same };", "Public (1), same (2)"),
+        ("export { Local as Kept };", ""),
+        ("export default Local.same;", ""),
+        ("export default { Local, same };", ""),
+    ],
+)
+def test_R28_an_export_apart_lists_the_public_name(
+    project: Project, export: str, names: str
+) -> None:
+    source = f"class Local {{}}\nconst same = 1;\n{export}\n"
+    text = listed(project, {}, {"web/src/a.ts": source})
+    shown = names if not names or "(" in names else f"{names} (1)"
+    assert text.strip() == (f"## New names\n\n- web/src/a.ts: {shown}" if shown else "")
 
 
 def test_R28_new_rust_names_are_the_pub_ones(project: Project) -> None:
@@ -210,10 +278,7 @@ def test_R28_new_rust_names_are_the_pub_ones(project: Project) -> None:
         "impl Gap {\n    pub fn size(&self) {}\n}\n"
     )
     text = listed(project, {}, {"vm/src/run.rs": source})
-    assert section(text, "New names") == [
-        "- vm/src/run.rs:1: Gap",
-        "- vm/src/run.rs:3: fill",
-    ]
+    assert section(text, "New names") == ["- vm/src/run.rs: Gap (1), fill (3)"]
 
 
 @pytest.mark.parametrize(
@@ -232,6 +297,11 @@ def test_R28_without_code_names_in_a_glossary_none_are_new(
         "api/src/a.py": "class Gap: ...\n",
     }
     assert listed(project, {}, after).strip() == ""
+
+
+def test_R28_without_one_vocabulary_no_names_are_listed(project: Project) -> None:
+    project.drop_principle("one-vocabulary")
+    assert listed(project, {}, {"api/src/a.py": "class Gap: ...\n"}).strip() == ""
 
 
 @pytest.mark.parametrize("now", [True, False], ids=["now", "before"])

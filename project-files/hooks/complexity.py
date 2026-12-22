@@ -99,10 +99,12 @@ def changed_since(root: Path, base: str) -> list[Change]:
 def check_out(root: Path, base: str, paths: list[str], to: Path) -> None:
     """Write the files as they were at `base` under `to`."""
     index = shlex.quote(str(to.with_name("index")))
-    listed = " ".join(map(shlex.quote, paths))
+    listed = to.with_name("paths")  # a command line has a length limit
+    listed.write_bytes("\0".join(paths).encode())
     code, output = _run(
         f"export GIT_INDEX_FILE={index}; git read-tree {base} && "
-        f"git checkout-index --prefix={shlex.quote(f'{to}/')} -- {listed}",
+        f"git checkout-index --prefix={shlex.quote(f'{to}/')} -z --stdin "
+        f"< {shlex.quote(str(listed))}",
         root,
         "git checkout-index",
     )

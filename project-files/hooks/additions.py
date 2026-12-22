@@ -30,11 +30,12 @@ class Compared(NamedTuple):
 
 
 class Marked(NamedTuple):
-    """An opt-out, by its marker and rules, on a line of code."""
+    """One rule an opt-out names, "" for one naming none, and the code it is on:
+    its line, with the next one when the marker stands alone."""
 
     path: str
     line: int
-    kind: tuple[str, tuple[str, ...]]
+    kind: tuple[str, str]
     code: str
 
 
@@ -80,10 +81,14 @@ def _compared(
 
 def _marked(path: str | None, text: str) -> list[Marked]:
     lines = text.split("\n")
-    return [
-        Marked(path or "", o.line, (o.marker, o.rules), lines[o.line - 1].strip())
-        for o in _common.opt_outs(text)
-    ]
+    found: list[Marked] = []
+    for o in _common.opt_outs(text):
+        code = lines[o.line - 1].strip()
+        if code.startswith(("#", "/", "{/*")):
+            code = "\n".join(line.strip() for line in lines[o.line - 1 : o.line + 1])
+        for rule in o.rules or ("",):
+            found.append(Marked(path or "", o.line, (o.marker, rule), code))
+    return found
 
 
 def _extra(these: list[Marked], others: list[Marked]) -> list[Marked]:
@@ -103,7 +108,7 @@ def added_opt_outs(compared: list[Compared], files: list[str]) -> list[str]:
     """The opt-outs the change adds to `files`, and the paths and checks its new
     Exceptions rows name. One that left another file is found by its line."""
     added: list[Marked] = []
-    gone: Counter[tuple[tuple[str, tuple[str, ...]], str]] = Counter()
+    gone: Counter[tuple[tuple[str, str], str]] = Counter()
     rows: list[str] = []
     for change, before, after in compared:
         if change.new == _common.CONTRIBUTING:
@@ -119,49 +124,56 @@ def added_opt_outs(compared: list[Compared], files: list[str]) -> list[str]:
         if gone[o.kind, o.code] > 0:
             gone[o.kind, o.code] -= 1
         elif o.path in files:
-            marker, rules = o.kind
-            named = f" ({', '.join(rules)})" if rules else ""
+            marker, rule = o.kind
+            named = f" ({rule})" if rule else ""
             found.append(f"{o.path}:{o.line}: {marker}{named}")
     return [*found, *(rows if _common.CONTRIBUTING in files else [])]
 
 
-_EXPORTED = re.compile(r"^(?:export|pub)\b")
-# What TypeScript exports apart from its definition.
-_EXPORT_LIST = re.compile(
-    r"^export[ \t]+(?:default\b[^\n]*|(?:type[ \t]+)?\{[^}]*\})", re.MULTILINE
+_EXPORTED = re.compile(r"(?:export(?!\s*(?:type\s*)?\{)|pub)\b")
+# What TypeScript exports apart from its definition: a default, perhaps wrapped
+# in calls (`memo(Panel)`), or a list.
+_EXPORT_APART = re.compile(
+    r"^export[ \t]+(?:default[ \t]+(?:[\w$.]+\()*([\w$]+)(?![\w$.(])"
+    r"|(?:type[ \t]+)?\{([^{}]*)\})",
+    re.MULTILINE,
 )
-_WORD = re.compile(r"[\w$]+")
+_EXPORT_ITEM = re.compile(r"([\w$]+)(?:\s+as\s+(?!default\b)([\w$]+))?")
 
 
 def _public_names(path: str, text: str) -> dict[str, int]:
     """The names a file defines for others, each with its line: those that
-    start a line, without a leading `_` in Python, exported in TypeScript,
-    `pub` in Rust."""
+    start a line, without a leading `_` in Python, exported in TypeScript (by
+    the name it is exported as), `pub` in Rust."""
     lines = text.split("\n")
-    listed = set(_WORD.findall(" ".join(_EXPORT_LIST.findall(text))))
+    apart = " ".join(one or many for one, many in _EXPORT_APART.findall(text))
+    exported = {name: public or name for name, public in _EXPORT_ITEM.findall(apart)}
     found: dict[str, int] = {}
     # A line's first name is the one it defines at its start.
     at = dict(reversed(consistency.defined_names(path, text)))
     for line, name in sorted(at.items()):
         if lines[line - 1][:1].isspace():
             continue
-        if (
-            not name.startswith("_")
-            if path.endswith(".py")
-            else _EXPORTED.match(lines[line - 1]) or name in listed
-        ):
-            found.setdefault(name, line)
+        if path.endswith(".py"):
+            public = "" if name.startswith("_") else name
+        elif _EXPORTED.match(lines[line - 1]):
+            public = name
+        else:
+            public = exported.get(name, "")
+        if public:
+            found.setdefault(public, line)
     return found
 
 
 def new_names(
     compared: list[Compared], files: list[str], project: consistency.Project
 ) -> list[str]:
-    """The public names `files`, source files of a component, define that no
-    changed source file did, and that no glossary term lists as its code.
-    Without a term that lists code, none."""
+    """By file, the public names `files`, source files of a component, define
+    that no changed source file did, and that no glossary term lists as its
+    code. None without `one-vocabulary`, which judges them, or without a term
+    that lists code."""
     known = {name for term in consistency.glossary(project) for name in term.code}
-    if not known:
+    if not known or not _common.principle_applies(project.principles, "one-vocabulary"):
         return []
 
     def public(path: str | None, text: str) -> dict[str, int]:
@@ -171,13 +183,13 @@ def new_names(
 
     for change, before, _ in compared:
         known.update(public(change.old, before))
-    return [
-        f"{change.new}:{line}: {name}"
-        for change, _, after in compared
-        if change.new in files
-        for name, line in public(change.new, after).items()
-        if name not in known
-    ]
+    found: list[str] = []
+    for change, _, after in compared:
+        defined = public(change.new, after).items() if change.new in files else ()
+        names = [f"{name} ({line})" for name, line in defined if name not in known]
+        if names:
+            found.append(f"{change.new}: {', '.join(names)}")
+    return found
 
 
 def sections(
