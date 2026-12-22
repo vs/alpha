@@ -951,7 +951,11 @@ def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
     tmp_path: Path, git_env: None
 ):
     """`web` and `web-admin` call `ui`, and `ui` starts to import them."""
-    place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    answers = place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    # Its line in ui's contract is wider than Biome's limit, and Biome judges it.
+    admin = "apps/customer-facing-storefront/administration-web"
+    text = answers.read_text().replace('"apps/web-admin"', f'"{admin}"')
+    answers.write_text(text)
     install(tmp_path)
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
     bootstrap(tmp_path, principles)
@@ -984,7 +988,7 @@ def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
     assert git(tmp_path, "status", "--porcelain") == ""
 
     # The contracts repeat each other, which no pull request adding them can help.
-    edges = [str(path) for path in tmp_path.glob("*/*/.component-edges.cjs")]
+    edges = git(tmp_path, "ls-files", "*/.component-edges.cjs").splitlines()
     assert len(edges) == 3
     git(tmp_path, "rm", "-q", "--cached", *edges)
     git(tmp_path, "commit", "-q", "-m", "chore: Drop the contracts")
@@ -1035,9 +1039,9 @@ def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
 
     for path in bad:
         (ui / path).unlink()
-    (web / "src/label.ts").rename(tmp_path / "apps/web-admin/label.ts")
+    (web / "src/label.ts").rename(tmp_path / admin / "label.ts")
     (ui / "src/button.ts").write_text(
-        'export { label as button } from "../../../apps/web-admin/label.js";\n'
+        f'export {{ label as button }} from "../../../{admin}/label.js";\n'
     )
     done = mise_run(tmp_path, "check:component:ui")
     assert done.returncode != 0

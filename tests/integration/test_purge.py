@@ -349,12 +349,25 @@ def test_R31_purge_keeps_an_import_contract(tmp_path: Path, git_env: None) -> No
 
 
 def test_R31_purge_keeps_a_typescript_contract(tmp_path: Path, git_env: None) -> None:
-    """Only the comments naming alpha's command go, each a whole property, and
-    a rule of the user's own keeps its comment."""
+    """Only the comments naming alpha's command go, each a whole property on
+    one line or two, and a rule of the user's own keeps its comment."""
     place_typescript_monorepo(tmp_path, {"web": ["ui"]})
     install(tmp_path)
     path = tmp_path / "packages/ui/.component-edges.cjs"
-    own = '    { name: "ours", comment: "Our own.", from: {}, to: { path: "^x/" } },\n'
+    own = """\
+    {
+      name: "ours",
+      comment: "Our own.",
+      from: {},
+      to: { path: "^x/" },
+    },
+    {
+      name: "short",
+      comment: "Ask /alpha:update.",
+      from: {},
+      to: { path: "^y/" },
+    },
+"""
     text = path.read_text().replace("  forbidden: [\n", "  forbidden: [\n" + own)
     path.write_text(text)
     commit(tmp_path, load_project_principles(tmp_path), [])
@@ -362,11 +375,12 @@ def test_R31_purge_keeps_a_typescript_contract(tmp_path: Path, git_env: None) ->
     assert done.returncode == 0, done.stderr
     lines = text.splitlines(keepends=True)
     named = [i for i, line in enumerate(lines) if "/alpha:" in line]
-    assert len(named) == 2
-    gone = {i for n in named for i in (n - 1, n)}
+    short, *wrapped = named
+    assert "Ask" in lines[short] and len(wrapped) == 2
+    gone = {short, *(i for n in wrapped for i in (n - 1, n))}
     kept = [line for i, line in enumerate(lines) if i not in gone]
     assert path.read_text() == "".join(kept)
-    assert path.read_text().count("comment:") == 1
+    assert '      comment: "Our own.",\n' in path.read_text()
     mise = (tmp_path / "mise.toml").read_text()
     assert "pnpm depcruise --config .component-edges.cjs" in mise
 

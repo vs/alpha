@@ -18,6 +18,7 @@ from alpha.purge import (
     Uncleanable,
     clean_markdown,
     clean_mise,
+    clean_rule_comments,
     clean_settings,
     clean_toml_arrays,
     clean_workflow,
@@ -203,3 +204,9 @@ def test_the_secrets_pipeline_fails_when_git_does(tmp_path: Path) -> None:
     command = LISTED_FILES + "true --"
     done = subprocess.run(["sh", "-c", command], cwd=tmp_path, capture_output=True)
     assert done.returncode != 0
+
+
+def test_R31_a_rule_comment_goes_from_a_file_with_windows_line_ends() -> None:
+    text = '{\n  comment:\n    "Run /alpha:update.",\n  from: {},\n}\n'
+    cleaned = clean_rule_comments(text.replace("\n", "\r\n"), REMOVED)
+    assert cleaned == "{\r\n  from: {},\r\n}\r\n"

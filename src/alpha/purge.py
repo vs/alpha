@@ -186,7 +186,7 @@ def clean_lines(text: str, removed: Removed) -> str:
     return "".join(kept)
 
 
-_RULE_COMMENT = re.compile(r'^[ \t]*comment:\s*"[^"\n]*",\n', re.MULTILINE)
+_RULE_COMMENT = re.compile(r'^[ \t]*comment:\s*"[^"\n]*",\r?\n', re.MULTILINE)
 
 
 def clean_rule_comments(text: str, removed: Removed) -> str:

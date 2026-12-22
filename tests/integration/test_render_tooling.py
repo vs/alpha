@@ -775,6 +775,7 @@ def test_R31_typescript_calls_become_path_rules(tmp_path: Path):
     header, _, contract = out["packages/ui/.component-edges.cjs"].partition("/**")
     assert "/**" + contract == UI_CONTRACT
     assert all(line.startswith("// ") for line in header.splitlines())
+    assert "vi.importActual" in header and "createRequire" in header
     admin = out["apps/web-admin/.component-edges.cjs"]
     assert re.findall(r'(?:name|path): ("\S+calls\S+"|"\^\S+/"),', admin) == [
         '"web-admin-calls-ui"',
@@ -791,16 +792,16 @@ def test_R31_typescript_calls_become_path_rules(tmp_path: Path):
         assert out[file].count(EDGES_CHECK) == 2
 
 
-def test_R31_a_typescript_rule_escapes_and_wraps_a_siblings_path(tmp_path: Path):
+def test_R31_a_typescript_rule_escapes_a_siblings_path(tmp_path: Path):
     path = place_typescript_monorepo(tmp_path, {"web": ["ui"]})
     data = json.loads(path.read_text())
-    data["components"][1]["path"] = "libs/c++ [kit] (v1.0)/" + "x" * 40
+    data["components"][1]["path"] = "libs/c++ {kit} (v1.0)/" + "x" * 40
     path.write_text(json.dumps(data))
     a = load_answers(path)
     out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    # Biome keeps a short key and its value on one line at any width.
     assert (
-        "        path:\n"
-        r'          "^\\.\\./\\.\\./libs/c\\+\\+\\ \\[kit\\]\\ \\(v1\\.0\\)/'
+        r'        path: "^\\.\\./\\.\\./libs/c\\+\\+\\ \\{kit\\}\\ \\(v1\\.0\\)/'
         + "x" * 40
         + '/",\n'
     ) in out["packages/ui/.component-edges.cjs"]
