@@ -541,15 +541,7 @@ def _specification(a: Answers) -> str:
     in docs/alpha/<features|bug-fixes|refactorings|perf>/."""
     ident = _identity(a)
     req = a.requirements
-    linked = (
-        {
-            area: path
-            for area, path in a.documentation.existing.items()
-            if area in a.areas and a.areas[area] == "done"
-        }
-        if a.documentation
-        else {}
-    )
+    theirs = area_docs.linked_doc(a, "requirements")
     lines = [
         f"# {ident.name}: specification",
         "",
@@ -564,7 +556,9 @@ def _specification(a: Answers) -> str:
         "## Requirements",
         "",
     ]
-    if req and req.items:
+    if theirs:
+        lines.append(area_docs.see(theirs))
+    elif req and req.items:
         lines += ["| ID | Requirement | Acceptance check |", "|---|---|---|"]
         lines += [row(r.id, r.text, r.acceptance) for r in req.items]
     elif req:
@@ -610,8 +604,9 @@ def _specification(a: Answers) -> str:
     for area, section in sections:
         if section is None:
             continue
-        if area in linked:
-            section = [section[0], "", area_docs.see(linked[area])]
+        theirs = area_docs.linked_doc(a, area)
+        if theirs:
+            section = [section[0], "", area_docs.see(theirs)]
         lines += ["", *section]
     return "\n".join(lines) + "\n"
 

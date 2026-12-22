@@ -40,6 +40,12 @@ def existing_doc(a: Answers, key: str) -> str | None:
     return a.documentation.existing.get(key) if a.documentation else None
 
 
+def linked_doc(a: Answers, area: str) -> str | None:
+    """The repo's own doc that alpha's docs link to in place of a settled
+    area's answers."""
+    return existing_doc(a, area) if a.areas[area] == "done" else None
+
+
 def see(path: str) -> str:
     """A link from a doc in docs/alpha/ to the repo's own doc at `path`."""
     return f"See [{path}](../../{path})."
@@ -187,6 +193,7 @@ _EXHAUSTIVE_TESTING = [
 
 def testing_section(a: Answers, principles: dict[str, Any]) -> list[str]:
     assert a.testing is not None
+    spec = linked_doc(a, "requirements") or "docs/alpha/specification.md"
     lines = ["## Testing", "", "| Component | Levels |", "|---|---|"]
     lines += [row(c.name, ", ".join(c.levels)) for c in a.testing.components]
     lines += [
@@ -194,8 +201,7 @@ def testing_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         "Put each level's tests under `tests/<level>/` in the component.",
         "",
         "A test that covers an acceptance check names its requirement id (e.g. "
-        "`R1`) in its name, so each check in docs/alpha/specification.md traces to a "
-        "test.",
+        f"`R1`) in its name, so each check in {spec} traces to a test.",
         "",
     ]
     if _active(principles, "exhaustive-testing"):

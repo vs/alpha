@@ -21,6 +21,8 @@ Say who the product is for and what it must do, each requirement with an accepta
 
 Run these with the `alpha:grilling` skill (invoke it with the Skill tool and follow it), as a design tree in rounds. Facts first: read the value proposition, the README and any docs the project already has (an existing repo's docs often state the users and requirements); never ask what they answer.
 
+When the project already keeps its requirements in a doc of its own, recommend linking it instead of copying them: `docs/alpha/specification.md` then holds a link where the table would be. Settle only the target users and the jargon question, and save `items` as `[]`. Once linked, a requirement is added or changed in that doc, with the user's yes.
+
 Round 1:
 
 - **Target users** - draft from the value proposition and what the user said, and ask them to correct it.
@@ -42,7 +44,7 @@ Each top-level key you send replaces that key in project.json; the others stay a
 
 1. Read `<target>/.claude/alpha/project.json`.
 2. When you start asking, save `areas` with `requirements` set to `"in_progress"`.
-3. When the user confirms the area, save the `requirements` object `{"target_users", "items": [{"id", "text", "acceptance"}], "domain_jargon"}`, every requirement already saved kept. Keep the exact field names.
+3. When the user confirms the area, save the `requirements` object `{"target_users", "items": [{"id", "text", "acceptance"}], "domain_jargon"}`, every requirement already saved kept. Keep the exact field names. For a project's own requirements doc, `items` is `[]`, and the same call saves the whole `documentation` object with `existing.requirements` set to the doc's path from the project root. The file has to exist: when it moves, save its new path.
 4. In the same call, save `areas` with `requirements` set to `"done"`.
 
 ## Check

@@ -710,6 +710,39 @@ def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
     assert principles["dependency_log"] == "docs/deps.md"
 
 
+@pytest.mark.parametrize("items", ["none", "saved"])
+def test_R6_linked_requirements_render_as_a_link(tmp_path: Path, items: str):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def linked(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        if items == "none":
+            data["requirements"]["items"] = []
+
+    out = render(load(tmp_path, linked))
+    spec = out["docs/alpha/specification.md"]
+    link = "See [docs/specification.md](../../docs/specification.md)."
+    assert f"## Requirements\n\n{link}\n\n## " in spec
+    assert "Acceptance check |" not in spec and "None yet" not in spec
+    assert "Journalists and fact-checkers" in spec  # target users stay
+    assert "each check in docs/specification.md traces" in out["CONTRIBUTING.md"]
+
+
+def test_open_requirements_name_the_projects_own_doc(tmp_path: Path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def still_open(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        data["areas"]["requirements"] = "open"
+        del data["requirements"]
+
+    spec = render(load(tmp_path, still_open))["docs/alpha/specification.md"]
+    assert "## Requirements\n\nNot settled yet" in spec
+    assert "so far in [docs/specification.md](../../docs/specification.md)" in spec
+
+
 def test_an_existing_doc_must_be_there(tmp_path: Path):
     def missing(data: dict[str, Any]) -> None:
         data["documentation"]["existing"] = {"architecture": "docs/nope.md"}
