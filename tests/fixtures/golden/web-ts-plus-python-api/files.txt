@@ -80,6 +80,16 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/bash_files.py"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -120,6 +130,15 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/stop_checks.py",
             "timeout": 1200
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
           }
         ]
       }

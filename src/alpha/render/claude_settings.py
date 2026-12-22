@@ -24,7 +24,7 @@ _DENY = [
 _EDIT_TOOLS = "Edit|Write|MultiEdit"
 _RECORDED_EDIT_TOOLS = f"{_EDIT_TOOLS}|NotebookEdit"
 _STOP_TIMEOUT_SECONDS = 1200
-_PROMPT_TIMEOUT_SECONDS = 10
+_MESSAGE_TIMEOUT_SECONDS = 10
 
 
 def _hook(script: str, timeout: int | None = None) -> dict[str, Any]:
@@ -64,18 +64,24 @@ def alpha_hooks() -> dict[str, Any]:
             _entry(_hook("guard_bash.py"), "Bash"),
             _entry(_hook("guard_paths.py"), _EDIT_TOOLS),
             _entry(_hook("bash_files.py"), "Bash"),
+            _entry(
+                _hook("message_names.py", _MESSAGE_TIMEOUT_SECONDS), "AskUserQuestion"
+            ),
         ],
         "PostToolUse": [
             _entry(_hook("post_edit.py"), _RECORDED_EDIT_TOOLS),
             _entry(_hook("bash_files.py"), "Bash"),
         ],
         "PostToolUseFailure": [_entry(_hook("bash_files.py"), "Bash")],
-        "Stop": [_entry(_hook("stop_checks.py", _STOP_TIMEOUT_SECONDS))],
+        "Stop": [
+            _entry(_hook("stop_checks.py", _STOP_TIMEOUT_SECONDS)),
+            _entry(_hook("message_names.py", _MESSAGE_TIMEOUT_SECONDS)),
+        ],
         "StopFailure": [_entry(_hook("stop_failure.py"))],
         "SubagentStart": [_entry(_hook("subagent_start.py"))],
         "SubagentStop": [
             _entry(_hook("stop_checks.py", _STOP_TIMEOUT_SECONDS)),
             _entry(_hook("review_record.py"), "principles-reviewer"),
         ],
-        "UserPromptSubmit": [_entry(_hook("accept.py", _PROMPT_TIMEOUT_SECONDS))],
+        "UserPromptSubmit": [_entry(_hook("accept.py", _MESSAGE_TIMEOUT_SECONDS))],
     }

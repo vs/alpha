@@ -335,6 +335,30 @@ stdout:
 stderr:
 A subagent may not change Claude Code's settings (<tmp>/.claude/settings.json): permissions, MCP approvals and hooks are the user's, set in their own session. Test an MCP server by driving its binary over stdin and stdout, and report what you need instead.
 
+==> message_names.py message-after-a-block <==
+exit 0
+stdout:
+stderr:
+
+==> message_names.py message-bare-id <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha: your last message names items by id alone, which the user can't place. Send a short follow-up that gives each one's full form, without repeating the message:\n- R9: R9 (render-base)\nLeave out an id that meant something else."}
+stderr:
+
+==> message_names.py question-bare-id <==
+exit 2
+stdout:
+stderr:
+alpha: this question names items by id alone, which the user can't place. Ask it again with each one's full form, at least once:
+- R9: R9 (render-base)
+Put an id that means something else in backticks.
+
+==> message_names.py question-named <==
+exit 0
+stdout:
+stderr:
+
 ==> post_edit.py format-failed <==
 exit 2
 stdout:

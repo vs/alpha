@@ -79,6 +79,16 @@ paths = ["(?:^|/)Cargo\\.lock$"]
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/bash_files.py"
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -119,6 +129,15 @@ paths = ["(?:^|/)Cargo\\.lock$"]
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/stop_checks.py",
             "timeout": 1200
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
+            "timeout": 10
           }
         ]
       }

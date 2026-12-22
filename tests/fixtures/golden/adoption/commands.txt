@@ -50,7 +50,7 @@ stderr:
 
 ==> 02 $ alpha apply <tmp>/legacy --dry-run (exit 0) <==
 stdout:
-alpha apply (adoption): 45 files to change
+alpha apply (adoption): 46 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -68,6 +68,7 @@ alpha apply (adoption): 45 files to change
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
+  new       .claude/alpha/hooks/message_names.py
   new       .claude/alpha/hooks/post_edit.py
   new       .claude/alpha/hooks/review.py
   new       .claude/alpha/hooks/review_record.py
@@ -112,7 +113,7 @@ alpha apply (adoption): 45 files to change
 +paths = ["(?:^|/)uv\\.lock$"]
 --- a/.claude/settings.json
 +++ b/.claude/settings.json
-@@ -1,3 +1,159 @@
+@@ -1,3 +1,178 @@
  {
 -  "permissions": {"allow": ["Bash(make test:*)"]}
 +  "permissions": {
@@ -176,6 +177,16 @@ alpha apply (adoption): 45 files to change
 +            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/bash_files.py"
 +          }
 +        ]
++      },
++      {
++        "matcher": "AskUserQuestion",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
++            "timeout": 10
++          }
++        ]
 +      }
 +    ],
 +    "PostToolUse": [
@@ -216,6 +227,15 @@ alpha apply (adoption): 45 files to change
 +            "type": "command",
 +            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/stop_checks.py",
 +            "timeout": 1200
++          }
++        ]
++      },
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/message_names.py",
++            "timeout": 10
 +          }
 +        ]
 +      }
@@ -1547,7 +1567,7 @@ stderr:
 
 ==> 03 $ alpha apply <tmp>/legacy (exit 0) <==
 stdout:
-alpha apply (adoption): 45 files to change
+alpha apply (adoption): 46 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -1565,6 +1585,7 @@ alpha apply (adoption): 45 files to change
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
+  new       .claude/alpha/hooks/message_names.py
   new       .claude/alpha/hooks/post_edit.py
   new       .claude/alpha/hooks/review.py
   new       .claude/alpha/hooks/review_record.py
