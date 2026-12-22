@@ -55,27 +55,34 @@ def main() -> None:
     text = text.strip() if isinstance(text, str) else ""
     if text[:6].lower() != "accept" or not _ID.search(text):
         sys.exit(0)
+    is_command = _COMMAND.fullmatch(text) is not None
+    if not is_command and len(_NAME.sub("", text)) > _NEAR_MISS:
+        sys.exit(0)
     last = review.last_review(root)
     open_findings = review.open_findings(last[1] if last else None)
     labels = [review.finding_label(f) for f in open_findings]
     label_of = {str(f["id"]): review.finding_label(f) for f in open_findings}
-    command = _COMMAND.fullmatch(text)
-    if command is None:
-        if len(_NAME.sub("", text)) <= _NEAR_MISS:
-            ids = [_as_kept(i) for i in _ID.findall(text)]
-            say(
-                "alpha: this looks like accepting a review finding, but nothing was "
-                'accepted. To accept, the user should reply with exactly "accept '
-                f'{" ".join(label_of.get(i, i) for i in ids)}", nothing else on the '
-                "line."
-            )
-        sys.exit(0)
-    wanted = [_as_kept(f) for f in re.findall(_FINDING, command.group(1), re.I)]
+    wanted = [_as_kept(f) for f in re.findall(_FINDING, text, re.I)]
     unknown = [w for w in wanted if w not in label_of and w not in labels]
-    if last is None or unknown:
+    if last is None:
         say(
-            f"alpha: {', '.join(unknown or wanted)} isn't an open review finding; "
+            "alpha: nothing was accepted: this branch has no review alpha can read. "
+            "Tell the user to run the principles-reviewer again, then accept what it "
+            "finds."
+        )
+        sys.exit(0)
+    if unknown:
+        say(
+            f"alpha: {', '.join(unknown)} isn't an open review finding; "
             f"nothing was accepted. Open findings: {', '.join(labels) or 'none'}."
+        )
+        sys.exit(0)
+    if not is_command:
+        ids = [_as_kept(i) for i in _ID.findall(text)]
+        say(
+            "alpha: this looks like accepting a review finding, but nothing was "
+            'accepted. To accept, the user should reply with exactly "accept '
+            f'{" ".join(label_of[i] for i in ids)}", nothing else on the line.'
         )
         sys.exit(0)
     tree, note = last

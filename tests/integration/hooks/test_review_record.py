@@ -134,6 +134,42 @@ def test_R36_a_renamed_finding_keeps_its_id(project: Project) -> None:
     ]
 
 
+def test_R24_a_checked_id_is_read_or_sent_back(project: Project) -> None:
+    tree = setup(project)
+    assert record(project, report(tree, [FINDING])).stdout == ""
+    project.write("api/src/x.py", "x = 2\n")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "fix: Change x")
+    fix_tree = review.brief(project.root).splitlines()[0].removeprefix("Tree: ")
+
+    def checked(id_: str) -> str:
+        entry = {"id": id_, "status": "fixed"}
+        body = json.dumps({"tree": fix_tree, "checked": [entry], "findings": []})
+        return record(project, f"```json\n{body}\n```").stdout
+
+    for unlisted in ("F-000000", "rule2-unquoted", finding_id(FINDING) + "0"):
+        out = json.loads(checked(unlisted))
+        assert out["decision"] == "block"
+        assert f"checked[0]'s id {unlisted!r}" in out["reason"]
+        assert note(project, fix_tree) is None
+    assert checked(f"{finding_id(FINDING)}(rule2-unquoted)") == ""
+    recorded = note(project, fix_tree)
+    assert recorded is not None
+    assert [f["status"] for f in recorded["findings"]] == ["fixed"]
+
+
+def test_an_incomplete_finding_is_sent_back_naming_its_fields(
+    project: Project,
+) -> None:
+    tree = setup(project)
+    bad = {**FINDING, "problem": " ", "line": "3"}
+    del bad["name"]
+    out = json.loads(record(project, report(tree, [bad])).stdout)
+    assert out["reason"].startswith(
+        "findings[0] has fields missing or wrong: name, problem, line. "
+    )
+
+
 def test_R36_two_findings_may_share_a_name(project: Project) -> None:
     """Reviewers of two parts can't see each other's names; the ids differ."""
     tree = setup(project)

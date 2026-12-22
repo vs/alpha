@@ -25,6 +25,7 @@ CONTRACT = (
     'brief has a `Part: <k> of <n>` line, add "part": <k>.'
 )
 _BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
+_ID = re.compile(r"F-[0-9a-f]{6}(?![0-9a-f])")
 _TREE = re.compile(r"[0-9a-f]{40}")
 _TEXT_KEYS = ("name", "principle", "file", "problem", "fix")
 # Claude Code may still be appending the reviewer's last entry to its
@@ -115,14 +116,16 @@ def _finding(i: int, item: object, brief: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(item, dict):
         send_back(f"findings[{i}] must be an object.")
     f = cast("dict[str, Any]", item)
-    line = f.get("line")
-    texts_ok = all(isinstance(f.get(k), str) and f[k].strip() for k in _TEXT_KEYS)
-    if not texts_ok or not isinstance(line, int) or isinstance(line, bool):
-        send_back(f"findings[{i}] is incomplete.")
+    wrong = [k for k in _TEXT_KEYS if not isinstance(f.get(k), str) or not f[k].strip()]
+    if type(f.get("line")) is not int:
+        wrong.append("line")
+    if wrong:
+        send_back(f"findings[{i}] has fields missing or wrong: {', '.join(wrong)}.")
     if not re.fullmatch(_common.ITEM_NAME, f["name"]):
         send_back(
             f"findings[{i}]'s name {f['name']!r} isn't two or three kebab-case words."
         )
+    line: int = f["line"]
     fresh = {str(p) for p in brief.get("fresh", [])}
     since = cast("dict[str, list[list[int]]]", brief.get("changed_lines", {}))
     changed = any(a <= line <= b for a, b in since.get(f["file"], []))
@@ -171,6 +174,18 @@ def parse(root: Path, message: str) -> dict[str, Any]:
     findings = [
         _finding(i, item, brief) for i, item in enumerate(cast("list[object]", raw))
     ]
+    return {
+        "tree": tree,
+        "brief": brief,
+        "part": part,
+        "findings": findings,
+        "checked": _checked(report, brief),
+    }
+
+
+def _checked(report: dict[str, Any], brief: dict[str, Any]) -> dict[str, str]:
+    """The status the report gives each finding the brief listed, by id."""
+    listed = {str(f["id"]) for f in brief.get("findings", [])}
     checked: dict[str, str] = {}
     for i, item in enumerate(cast("list[Any]", report.get("checked", []) or [])):
         c = cast("dict[str, Any]", item) if isinstance(item, dict) else {}
@@ -178,15 +193,14 @@ def parse(root: Path, message: str) -> dict[str, Any]:
             send_back(
                 f'checked[{i}] needs an id and a status: "fixed", "accepted" or "open".'
             )
-        id_without_name = str(c["id"]).partition(" ")[0]
-        checked[id_without_name] = str(c["status"])
-    return {
-        "tree": tree,
-        "brief": brief,
-        "part": part,
-        "findings": findings,
-        "checked": checked,
-    }
+        found = _ID.match(c["id"])
+        if found is None or found.group() not in listed:
+            send_back(
+                f"checked[{i}]'s id {c['id']!r} isn't one the brief lists under "
+                "Findings to check: copy each id from there, and leave out any other."
+            )
+        checked[found.group()] = str(c["status"])
+    return checked
 
 
 def _part(report: dict[str, Any], brief: dict[str, Any]) -> int | None:

@@ -7,13 +7,19 @@ stderr:
 ==> accept.py near-miss <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: this looks like accepting a review finding, but nothing was accepted. To accept, the user should reply with exactly \"accept F-0a1b2c\", nothing else on the line."}}
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: this looks like accepting a review finding, but nothing was accepted. To accept, the user should reply with exactly \"accept F-0a1b2c (swallowed-error)\", nothing else on the line."}}
+stderr:
+
+==> accept.py no-review <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: nothing was accepted: this branch has no review alpha can read. Tell the user to run the principles-reviewer again, then accept what it finds."}}
 stderr:
 
 ==> accept.py not-open-finding <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: F-0a1b2c isn't an open review finding; nothing was accepted. Open findings: none."}}
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: F-9d8e7f isn't an open review finding; nothing was accepted. Open findings: F-0a1b2c (swallowed-error)."}}
 stderr:
 
 ==> accept.py other-prompt-silent <==
@@ -363,7 +369,7 @@ stderr:
 ==> review_record.py finding-incomplete <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is incomplete. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name, problem, fix, line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py finding-name-malformed <==
@@ -387,7 +393,7 @@ stderr:
 ==> review_record.py finding-unnamed <==
 exit 0
 stdout:
-{"decision": "block", "reason": "findings[0] is incomplete. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
 stderr:
 
 ==> review_record.py findings-not-list <==

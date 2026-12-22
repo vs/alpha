@@ -105,6 +105,35 @@ def test_R36_one_problem_filed_under_two_names_is_accepted_once(
     assert review.gate(project.root, project.principles()) is None
 
 
+def test_R27_accepting_one_finding_leaves_the_others_open(project: Project) -> None:
+    other = {**RISKY, "id": "F-def456", "name": "missing-index", "problem": "Slow."}
+    tree = noted(project, RISKY, other)
+    done = said(project, "accept F-abc123")
+    assert "F-abc123 (edited-migration)" in done and "F-def456" not in done
+    recorded = review.read_note(project.root, tree)
+    assert [f["name"] for f in review.open_findings(recorded)] == ["missing-index"]
+    blocked = review.gate(project.root, project.principles())
+    assert blocked is not None and "F-def456 (missing-index)" in blocked
+
+
+def test_R27_a_near_miss_on_an_id_that_isnt_open_says_so(project: Project) -> None:
+    noted(project)
+    near = said(project, "accept F-000000 please")
+    assert "F-000000 isn't an open review finding" in near
+    assert "reply with exactly" not in near
+
+
+def test_R27_accepting_without_a_readable_review_asks_for_one(
+    project: Project,
+) -> None:
+    noted(project, {k: v for k, v in RISKY.items() if k != "name"})  # a 2.x note
+    for text in ("accept F-abc123", "accept F-abc123 please"):
+        context = said(project, text)
+        assert "nothing was accepted" in context
+        assert "run the principles-reviewer again" in context
+        assert "reply with exactly" not in context
+
+
 def test_R36_names_dont_hide_a_near_miss(project: Project) -> None:
     noted(project)
     named = ", ".join(["F-abc123 (edited-migration)"] * 3)
