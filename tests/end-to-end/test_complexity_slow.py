@@ -82,6 +82,8 @@ def test_R32_a_generated_project_fails_on_a_clone(
     passed = check_duplication(repo)
     assert passed.returncode == 0, passed.stdout + passed.stderr
 
+    # Untracked, and read before billing.py.
+    (repo / "[0],{1}.py").write_text(total_function("draft_total"))
     commit_code(repo, "feat: Total", {"orders.py": total_function("order_total")})
     failed = check_duplication(repo)
     output = failed.stdout + failed.stderr

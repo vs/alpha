@@ -30,6 +30,15 @@ BASELINES = ".claude/alpha/baselines"
 # jscpd's names for the languages of the kit's stacks. It has a format of its
 # own for .tsx and .jsx.
 CODE_FORMATS = "python,typescript,tsx,javascript,jsx,rust"
+# The suffixes jscpd reads as those formats.
+CODE_SUFFIXES = (
+    *(".py", ".pyi", ".pyx", ".pxd", ".rs", ".ts", ".mts", ".cts", ".tsx"),
+    *(".js", ".mjs", ".cjs", ".es", ".es6", ".jsx"),
+)
+JSCPD_MISSING = (
+    "jscpd isn't on this shell's PATH; run: mise install, and activate mise in the "
+    "shell"
+)
 MIN_LINES = 5  # the shortest clone jscpd reports
 GIT_TIMEOUT = 60
 TOOL_TIMEOUT = 300
@@ -189,17 +198,32 @@ def _place(end: dict[str, Any]) -> Place:
     return Place(str(end["name"]), int(end["start"]), int(end["end"]))
 
 
+def _ignored(path: str) -> str:
+    """jscpd's glob for one path, or for all in the folder a `/` ends. A comma
+    separates its globs, whatever is around it."""
+    literal = re.sub(r"[][{}*?]", r"[\g<0>]", path).replace("\\", "?")
+    return f"./{literal.replace(',', '?')}{'**' if path.endswith('/') else ''}"
+
+
 def _unscanned(root: Path) -> list[str]:
     """The globs jscpd leaves out: alpha's own files, whose copies repeat each
-    other, and the not-code folders. Its `*` also matches `/`, so theirs is
-    expanded here."""
+    other, the not-code folders, and the untracked files, which no commit has.
+    Its `*` also matches `/`, so the folders' is expanded here."""
     principles = _common.load_principles(root, fail_code=1) or {}
     folders = [
-        path.relative_to(root).as_posix()
+        f"{path.relative_to(root).as_posix()}/"
         for folder in _common.not_code_folders(principles)
         for path in sorted(root.glob(folder))
     ]
-    return [f"./{folder}/**" for folder in (".claude", *folders)]
+    others = (
+        "ls-files -z --others --exclude-standard --directory --no-empty-directory"
+    ).split()
+    untracked = [
+        path
+        for path in git("-C", str(root), *others).stdout.split("\0")
+        if path.endswith(("/", *CODE_SUFFIXES))
+    ]
+    return [_ignored(path) for path in (".claude/", *folders, *untracked)]
 
 
 def _clones(root: Path, start: str, timeout: int) -> list[Clone]:
@@ -293,10 +317,16 @@ def added_clones(
     return added
 
 
-def clones_since(root: Path, start: str, timeout: int) -> list[tuple[Place, Place]]:
+def clones_since(
+    root: Path, start: str, timeout: int, files: list[str] | None = None
+) -> list[tuple[Place, Place]]:
     """The clones the commits since the commit `start` add, as `added_clones`
-    gives them. The review brief lists them too (additions.py)."""
-    return added_clones(_clones(root, start, timeout), _hunks(root, start))
+    gives them. The review brief lists them too (additions.py): what those
+    commits changed outside its `files`, main's work, counts as there before."""
+    hunks = _hunks(root, start)
+    if files is not None:
+        hunks = {path: found for path, found in hunks.items() if path in files}
+    return added_clones(_clones(root, start, timeout), hunks)
 
 
 def duplication() -> int:
@@ -304,7 +334,7 @@ def duplication() -> int:
     if base is None or not changes(base):
         return 0
     if shutil.which("jscpd") is None:
-        print("alpha: jscpd is not installed; run: mise install")
+        print(f"alpha: {JSCPD_MISSING}")
         return 1
     try:
         added = clones_since(Path.cwd(), _merge_base(base), TOOL_TIMEOUT)

@@ -196,14 +196,22 @@ def new_names(
 
 
 def added_clones(
-    root: Path, base: str, files: list[str], principles: dict[str, Any]
+    root: Path,
+    base: str,
+    files: list[str],
+    principles: dict[str, Any],
+    reviewed: list[str],
 ) -> list[str]:
-    """The clones the change adds whose copy is in `files`, as the project's
-    duplication check judges them, each with the place it repeats."""
+    """The clones the change to the `reviewed` files adds whose copy is in
+    `files`, as the project's duplication check judges them, each with the place
+    it repeats."""
+    code = (path for path in files if path.endswith(diff_checks.CODE_SUFFIXES))
+    if not any((root / path).is_file() for path in code):
+        return []
     if all(c["id"] != "duplication" for c in principles.get("repo_checks", [])):
         raise complexity.NotMeasuredError("the project has no duplication check")
     if shutil.which("jscpd") is None:
-        raise complexity.NotMeasuredError("jscpd isn't installed; run: mise install")
+        raise complexity.NotMeasuredError(diff_checks.JSCPD_MISSING)
     # jscpd compares with a commit, and a rebase may leave the base tree none.
     identity = ("-c", "user.name=alpha", "-c", "user.email=alpha@localhost")
     start = diff_checks.git(
@@ -213,7 +221,7 @@ def added_clones(
         raise diff_checks.GitError(f"git commit-tree failed: {start.stderr}")
     try:
         clones = diff_checks.clones_since(
-            root, start.stdout.strip(), complexity.TOOL_TIMEOUT
+            root, start.stdout.strip(), complexity.TOOL_TIMEOUT, reviewed
         )
     except diff_checks.ScanError as e:
         raise complexity.NotMeasuredError(f"jscpd gave no answer: {e}") from None
@@ -226,10 +234,14 @@ def added_clones(
 
 
 def sections(
-    root: Path, base: str, files: list[str], principles: dict[str, Any]
+    root: Path,
+    base: str,
+    files: list[str],
+    principles: dict[str, Any],
+    reviewed: list[str],
 ) -> list[str]:
     """The brief's sections on what the commits since the tree `base` added to
-    `files`."""
+    `files`: those of one part of the `reviewed` files."""
     try:
         tracked = consistency.tracked_files(root)
         project = consistency.Project(root, principles, tracked, {}, {})
@@ -242,7 +254,7 @@ def sections(
     clones: list[str] = []
     unmeasured: list[str] = []
     try:
-        clones = added_clones(root, base, files, principles)
+        clones = added_clones(root, base, files, principles, reviewed)
     except (
         complexity.NotMeasuredError,
         diff_checks.GitError,

@@ -42,7 +42,11 @@ def listed(
     base = project.git("rev-parse", "HEAD^{tree}").stdout.strip()
     commit(project, after)
     lines = additions.sections(
-        project.root, base, files or list(after), project.principles()
+        project.root,
+        base,
+        files or list(after),
+        project.principles(),
+        list(after),
     )
     return "\n".join([*lines, "", ""])
 
@@ -329,14 +333,16 @@ def test_R28_a_link_adds_nothing(project: Project) -> None:
     (project.root / "api/src/b.py").symlink_to("a.py")
     commit(project, {})
     files = ["api/src/b.py"]
-    found = additions.sections(project.root, base, files, project.principles())
+    found = additions.sections(project.root, base, files, project.principles(), files)
     assert found == []
 
 
 def test_R28_additions_say_when_git_fails(project: Project) -> None:
     commit(project, {"api/src/a.py": NOQA})
     files = ["api/src/a.py"]
-    lines = additions.sections(project.root, "0" * 40, files, project.principles())
+    lines = additions.sections(
+        project.root, "0" * 40, files, project.principles(), files
+    )
     assert lines[1] == "## Opt-outs and names not read"
     assert lines[3].startswith("- not read: git diff failed (exit ")
 
@@ -376,8 +382,18 @@ def test_R28_without_jscpd_clones_are_not_measured(
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     text = clones_listed(project, ["src/orders.py"])
     assert section(text, "Clones not measured") == [
-        "- not measured: jscpd isn't installed; run: mise install"
+        "- not measured: jscpd isn't on this shell's PATH; run: mise install, and "
+        "activate mise in the shell"
     ]
+
+
+def test_R28_without_code_nothing_is_measured(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    before: dict[str, str | bytes | None] = {"src/old.py": ORDERS}
+    after: dict[str, str | bytes | None] = {"README.md": "x\n", "src/old.py": None}
+    assert listed(project, before, after).strip() == ""
 
 
 def test_R28_without_a_duplication_check_clones_are_not_measured(

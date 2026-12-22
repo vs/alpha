@@ -778,6 +778,45 @@ def test_R28_the_brief_lists_added_clones(
     assert "## Clones" not in review.brief(project.root)
 
 
+def test_R28_a_copy_of_a_file_main_brought_in_is_listed(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Since the last review both files are new, and only one is the branch's."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    reviewed(project)
+    project.git("switch", "-q", "main")
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    project.git("switch", "-q", "feature")
+    project.git("merge", "-q", "--no-edit", "main")
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", f"{one}\n\n{total_function('order_total')}")
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, "new-clone.json"))
+    assert section(review.brief(project.root), "Clones added") == [
+        "- src/orders.py:5: lines 5-18 repeat src/billing.py:1-14"
+    ]
+
+
+def test_R28_a_clone_between_two_parts_is_listed_once(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(review, "PART_LINES", 1)  # a part for each file
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, "new-clone.json"))
+    on_a_branch(project)
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", f"{one}\n\n{total_function('order_total')}")
+    briefs = [review.brief(project.root, part) for part in (1, 2)]
+    assert ["## Clones added" in text for text in briefs] == [True, False]
+
+
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])
 def test_R23_history_edits_that_keep_the_content_need_no_review(
     project: Project, edit: str

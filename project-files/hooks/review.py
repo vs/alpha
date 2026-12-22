@@ -877,7 +877,11 @@ def _changed_visuals(
 
 
 def _change_facts(
-    root: Path, base: str, files: list[str], principles: dict[str, Any]
+    root: Path,
+    base: str,
+    files: list[str],
+    principles: dict[str, Any],
+    reviewed: list[str],
 ) -> list[str]:
     """The sections that compare the changed files with their older texts."""
     # Every Bash call's guard imports this module.
@@ -886,7 +890,7 @@ def _change_facts(
 
     return [
         *complexity.sections(root, base, files, principles),
-        *additions.sections(root, base, files, principles),
+        *additions.sections(root, base, files, principles, reviewed),
     ]
 
 
@@ -988,7 +992,7 @@ def brief(root: Path, part: int | None = None) -> str:
     shortcuts = added_shortcuts(root, base, head, diffed)
     if shortcuts:
         lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
-    lines += _change_facts(root, base, shown, principles)
+    lines += _change_facts(root, base, shown, principles, scope.shown)
     exceptions = _common.exception_rows(root)
     if exceptions:
         lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]

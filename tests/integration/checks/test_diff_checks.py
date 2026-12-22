@@ -138,10 +138,14 @@ def test_squawk_without_added_files_exits_zero(repo: Path):
 
 
 @pytest.mark.parametrize(
-    ("check", "tool"), [("squawk", "squawk"), ("duplication", "jscpd")]
+    ("check", "says"),
+    [
+        ("squawk", "squawk is not installed; run: mise install"),
+        ("duplication", "jscpd isn't on this shell's PATH; run: mise install"),
+    ],
 )
 def test_missing_binary_fails_helpfully(
-    repo: Path, tmp_path: Path, check: str, tool: str
+    repo: Path, tmp_path: Path, check: str, says: str
 ):
     (repo / "migrations" / "0002.sql").write_text("select 1;\n")
     commit(repo)
@@ -159,7 +163,7 @@ def test_missing_binary_fails_helpfully(
         env=env,
     )
     assert result.returncode == 1
-    assert f"{tool} is not installed; run: mise install" in result.stdout
+    assert says in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -594,6 +598,26 @@ def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Pa
     assert jscpd_option(tmp_path, "--ignore") == (
         "./.claude/**,./examples/**,./docs/a/runs/**"
     )
+
+
+def test_R32_untracked_files_are_left_out(billing: Path, tmp_path: Path):
+    """No commit has them. A name's glob characters stand for themselves."""
+    files = ("src/[id].ts", "src/{a,b}?.py", "src/sp ace.rs", "src/notes.txt")
+    for name in (*files, "drafts/a.py", "drafts/deep/b.py"):
+        (billing / name).parent.mkdir(parents=True, exist_ok=True)
+        (billing / name).write_text("x = 1\n")
+    git(billing, "commit", "-q", "--allow-empty", "-m", "change")
+    (billing / "src/orders.py").write_text("def one() -> int:\n    return 2\n")
+    git(billing, "commit", "-q", "-a", "-m", "change")
+    bindir = fake_jscpd(tmp_path, "no-clone.json")
+    assert run(billing, "duplication", path=bindir).returncode == 0
+    assert jscpd_option(tmp_path, "--ignore").split(",") == [
+        "./.claude/**",
+        "./drafts/**",
+        "./src/[[]id[]].ts",
+        "./src/sp ace.rs",
+        "./src/[{]a?b[}][?].py",
+    ]
 
 
 INVOICE, ORDER = total_function("invoice_total"), total_function("order_total")
