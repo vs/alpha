@@ -1,0 +1,71 @@
+{
+  "duplicates": [
+    {
+      "firstFile": {
+        "end": 14,
+        "endLoc": {
+          "column": 16,
+          "line": 14,
+          "position": 458
+        },
+        "name": "src/a.py",
+        "start": 2,
+        "startLoc": {
+          "column": 12,
+          "line": 2,
+          "position": 82
+        }
+      },
+      "format": "python",
+      "fragment": "    total = 0\n    for line in lines:\n        quantity = line[\"quantity\"]\n        price = line[\"price\"]\n        if quantity > 10:\n            total += quantity * price - discount\n        elif quantity > 5:\n            total += quantity * price - discount // 2\n        else:\n            total += quantity * price\n    if total < 0:\n        raise ValueError(\"negative total\")\n    return total",
+      "isNew": true,
+      "kind": "exact",
+      "lines": 13,
+      "secondFile": {
+        "end": 17,
+        "endLoc": {
+          "column": 16,
+          "line": 17,
+          "position": 468
+        },
+        "name": "src/b.py",
+        "start": 5,
+        "startLoc": {
+          "column": 16,
+          "line": 5,
+          "position": 92
+        }
+      },
+      "tokens": 67
+    }
+  ],
+  "statistics": {
+    "detectionDate": "2026-12-22T00:32:32.174Z",
+    "formats": {
+      "python": {
+        "clones": 1,
+        "duplicatedLines": 13,
+        "duplicatedTokens": 67,
+        "lines": 31,
+        "newClones": 1,
+        "newDuplicatedLines": 12,
+        "percentage": 41.935483870967744,
+        "percentageTokens": 35.44973544973545,
+        "sources": 2,
+        "tokens": 189
+      }
+    },
+    "total": {
+      "clones": 1,
+      "duplicatedLines": 13,
+      "duplicatedTokens": 67,
+      "lines": 31,
+      "newClones": 1,
+      "newDuplicatedLines": 12,
+      "percentage": 41.935483870967744,
+      "percentageTokens": 35.44973544973545,
+      "sources": 2,
+      "tokens": 189
+    }
+  }
+}

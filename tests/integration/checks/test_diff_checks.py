@@ -5,6 +5,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -434,8 +435,7 @@ def test_a_branch_behind_the_base_is_compared_where_it_started(baselined: Path):
 # --- duplication: the clones a change adds ---
 
 # What jscpd 5.4.4 wrote for a branch that appends `order_total`, a copy of
-# `invoice_total`; for one that edits a line of an old copy; for one whose only
-# clone is in Markdown.
+# `invoice_total`, and for one whose only clone is in Markdown.
 JSCPD = Path(__file__).parents[2] / "fixtures" / "jscpd"
 
 
@@ -450,19 +450,30 @@ def billing(repo: Path) -> Path:
     return repo
 
 
-def fake_jscpd(tmp_path: Path, report: str | None = None, fails: str = "") -> str:
+def write_files(repo: Path, files: Mapping[str, str | None]) -> None:
+    for name, text in files.items():
+        path = repo / name
+        if text is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+    commit(repo)
+
+
+def fake_jscpd(
+    tmp_path: Path, report: str | None = None, does: Sequence[str] = ()
+) -> str:
     """A folder whose `jscpd` logs its arguments, then writes the report it is
-    given or fails with a message."""
+    given, or does what the shell lines `does` say with `$out` as the report."""
     bindir = tmp_path / "bin"
     bindir.mkdir()
     lines = ["#!/bin/sh", f'printf "%s\\n" "$@" > "{tmp_path / "jscpd.log"}"']
-    if fails:
-        lines += [f"echo '{fails}' >&2", "exit 1"]
-    if report:
-        lines += [
-            'while [ "$1" != --output ]; do shift; done',
-            f'cp "{JSCPD / report}" "$2/jscpd-report.json"',
-        ]
+    lines += [
+        'while [ "$1" != --output ]; do shift; done',
+        'out="$2/jscpd-report.json"',
+        *([f'cp "{JSCPD / report}" "$out"'] if report else does),
+    ]
     exe = bindir / "jscpd"
     exe.write_text("\n".join([*lines, ""]))
     exe.chmod(0o755)
@@ -520,16 +531,90 @@ def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Pa
     )
 
 
-def test_R32_an_old_clone_an_edit_shortens_passes(billing: Path, tmp_path: Path):
-    git(billing, "checkout", "-q", "main")
-    orders = billing / "src" / "orders.py"
-    orders.write_text(f"X = 1\n\n\n{total_function('order_total')}")
-    commit(billing)
-    git(billing, "checkout", "-q", "-B", "feature")
-    orders.write_text(orders.read_text().replace("discount // 2", "discount // 3 + 1"))
-    commit(billing)
-    result = run(billing, "duplication", path=fake_jscpd(tmp_path, "shrunk-clone.json"))
-    assert result.returncode == 0, result.stdout + result.stderr
+INVOICE, ORDER = total_function("invoice_total"), total_function("order_total")
+OLD = {"src/a.py": INVOICE, "src/b.py": f"X = 1\n\n\n{ORDER}"}
+
+# Per case: main's files, the files the branch writes (None: deletes), and the
+# clone the check names, if any. `clones/<case>.json` is what jscpd 5.4.4 wrote
+# for that branch.
+CLONES: dict[str, tuple[dict[str, str], dict[str, str | None], str]] = {
+    # jscpd marks the pair a.py and b.py as the new one.
+    "third-copy": (
+        OLD,
+        {"src/ab.py": total_function("third_total")},
+        "src/ab.py:1: duplication/new-clone: lines 1-14 repeat src/a.py:1-14",
+    ),
+    "odd-path": (
+        {"src/a.py": INVOICE},
+        {'my dir/b "1".py': ORDER},
+        'my dir/b "1".py:1: duplication/new-clone: lines 1-14 repeat src/a.py:1-14',
+    ),
+    # A one-line edit just before the clone's last line.
+    "edit-completes-a-copy": (
+        {"src/a.py": INVOICE, "src/b.py": ORDER.replace("negative", "bad")},
+        {"src/b.py": ORDER},
+        "src/b.py:1: duplication/new-clone: lines 1-14 repeat src/a.py:1-14",
+    ),
+    "deletion-completes-a-copy": (
+        {
+            "src/a.py": INVOICE,
+            "src/b.py": ORDER.replace("    if total", "    log()\n    if total"),
+        },
+        {"src/b.py": ORDER},
+        "src/b.py:1: duplication/new-clone: lines 1-14 repeat src/a.py:1-14",
+    ),
+    "two-new-copies": (
+        {"README.md": "Billing.\n"},
+        {"src/a.py": INVOICE, "src/b.py": ORDER},
+        "src/a.py:1: duplication/new-clone: lines 1-14 repeat src/b.py:1-14",
+    ),
+    # What is left of the old clone ends, or starts, inside the edited line.
+    "edit-cuts-the-end": (
+        OLD,
+        {"src/b.py": OLD["src/b.py"].replace("discount // 2", "discount // 3 + 1")},
+        "",
+    ),
+    "edit-cuts-the-start": (
+        OLD,
+        {"src/b.py": OLD["src/b.py"].replace("total = 0", "total = 7 * 0")},
+        "",
+    ),
+    "same-fix-in-both": (
+        OLD,
+        {name: text.replace("> 10", "> 12") for name, text in OLD.items()},
+        "",
+    ),
+    "moved-and-edited": (
+        OLD,
+        {
+            "src/b.py": None,
+            "lib/c.py": OLD["src/b.py"].replace("discount // 2", "discount // 3 + 1"),
+        },
+        "",
+    ),
+    # jscpd doesn't call it new, though git has every line of it as added.
+    "function-moved": (
+        OLD,
+        {"src/b.py": "X = 1\n", "src/c.py": f"Y = 2\n\n\n{ORDER}"},
+        "",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", CLONES)
+def test_R32_only_the_clones_a_branch_adds_fail(repo: Path, tmp_path: Path, case: str):
+    before, after, named = CLONES[case]
+    git(repo, "checkout", "-q", "main")
+    write_files(repo, before)
+    git(repo, "checkout", "-q", "-B", "feature")
+    write_files(repo, after)
+    bindir = fake_jscpd(tmp_path, f"clones/{case}.json")
+    result = run(repo, "duplication", path=bindir)
+    found = [ln for ln in result.stdout.splitlines() if "duplication/" in ln]
+    assert [
+        ln.removesuffix(": keep one copy and use it in both places.") for ln in found
+    ] == ([named] if named else []), result.stdout + result.stderr
+    assert result.returncode == (1 if named else 0)
 
 
 def test_R32_clones_are_compared_where_the_branch_started(
@@ -547,18 +632,43 @@ def test_R32_clones_are_compared_where_the_branch_started(
     assert jscpd_option(tmp_path, "--baseline-from-ref") == start
 
 
-@pytest.mark.parametrize("fails", ["config file .jscpd.json line 1: bad key", ""])
+@pytest.mark.parametrize(
+    ("does", "says"),
+    [
+        (["echo 'config file .jscpd.json line 1: bad key' >&2", "exit 1"], "bad key"),
+        ([], "JSON report can't be read"),  # it exits 0 and writes no report
+        (["echo '{' > \"$out\""], "JSON report can't be read"),
+        (['echo \'{"duplicates": [{}]}\' > "$out"'], "JSON report can't be read"),
+    ],
+)
 def test_R32_a_failing_jscpd_is_neither_a_pass_nor_a_clone(
-    billing: Path, tmp_path: Path, fails: str
+    billing: Path, tmp_path: Path, does: list[str], says: str
 ):
-    # Without a message it exits 0 and writes no report.
     (billing / "README.md").write_text("unrelated\n")
     commit(billing)
-    result = run(billing, "duplication", path=fake_jscpd(tmp_path, fails=fails))
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, does=does))
     assert result.returncode == 1
     assert "jscpd couldn't compare" in result.stdout
-    assert fails in result.stdout
+    assert says in result.stdout
     assert "duplication/new-clone" not in result.stdout
+
+
+def test_R32_a_jscpd_that_hangs_fails(
+    billing: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    (billing / "README.md").write_text("unrelated\n")
+    commit(billing)
+    checks = _load(SCRIPT, "diff_checks_that_time_out")
+    monkeypatch.setattr(checks, "JSCPD_TIMEOUT", 0.5)
+    monkeypatch.chdir(billing)
+    monkeypatch.setenv("ALPHA_BASE", "main")
+    bindir = fake_jscpd(tmp_path, does=["sleep 30"])
+    monkeypatch.setenv("PATH", bindir + os.pathsep + os.environ["PATH"])
+    assert checks.main(["diff_checks.py", "duplication"]) == 1
+    assert "it didn't finish in 0.5 s" in capsys.readouterr().out
 
 
 def test_R32_a_base_that_shares_no_history_fails(repo: Path, tmp_path: Path):

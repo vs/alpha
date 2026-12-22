@@ -6,6 +6,7 @@ Stdlib only. ALPHA_BASE is the base ref (empty outside pull requests) and
 PR_BODY the pull request description.
 """
 
+import ast
 import fnmatch
 import json
 import os
@@ -31,7 +32,7 @@ BASELINES = ".claude/alpha/baselines"
 CODE_FORMATS = "python,typescript,tsx,javascript,jsx,rust"
 GIT_TIMEOUT = 60
 JSCPD_TIMEOUT = 300
-HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
 def _match_parts(path: list[str], pat: list[str]) -> bool:
@@ -68,12 +69,16 @@ class GitError(Exception):
 def git(*args: str) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            ["git", *args], capture_output=True, text=True, timeout=GIT_TIMEOUT
+            ["git", *args],
+            capture_output=True,
+            text=True,
+            errors="replace",  # a diff holds files of any encoding
+            timeout=GIT_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         raise GitError(
-            f"alpha: git {args[0]} didn't finish in {GIT_TIMEOUT} s; run the check "
-            "again."
+            f"alpha: git {shlex.join(args)} didn't finish in {GIT_TIMEOUT} s; run "
+            "the check again."
         ) from None
 
 
@@ -149,6 +154,24 @@ class Place(NamedTuple):
     last: int
 
 
+class Clone(NamedTuple):
+    one: Place
+    other: Place
+    is_new: bool
+
+
+class Hunk(NamedTuple):
+    """Lines the branch added or changed, or with `size` 0 the line it deleted
+    others after."""
+
+    first: int
+    size: int
+
+
+# How much of a place the branch wrote.
+NONE, PART, WHOLE = range(3)
+
+
 class ScanError(Exception):
     """jscpd gave no answer: neither a pass nor a clone."""
 
@@ -170,8 +193,8 @@ def _unscanned() -> list[str]:
     return [f"./{folder}/**" for folder in (".claude", *folders)]
 
 
-def _new_clones(start: str) -> list[tuple[Place, Place]]:
-    """The clones in the code that aren't in `start`'s tree."""
+def _clones(start: str) -> list[Clone]:
+    """The clones in the code, each new or already in `start`'s tree."""
     with tempfile.TemporaryDirectory() as out:
         command = ["jscpd", "--baseline-from-ref", start, "--format", CODE_FORMATS]
         command += ["--ignore", ",".join(_unscanned())]
@@ -187,29 +210,68 @@ def _new_clones(start: str) -> list[tuple[Place, Place]]:
         try:
             report = json.loads((Path(out) / "jscpd-report.json").read_text("utf-8"))
             return [
-                (_place(clone["firstFile"]), _place(clone["secondFile"]))
-                for clone in report["duplicates"]
-                if clone["isNew"]
+                Clone(_place(c["firstFile"]), _place(c["secondFile"]), bool(c["isNew"]))
+                for c in report["duplicates"]
             ]
         except (OSError, ValueError, KeyError, TypeError) as err:
             raise ScanError(f"its JSON report can't be read ({err!r})") from err
 
 
-def _adds_to(base: str, place: Place) -> bool:
-    """Whether this branch added or changed a line inside `place`. Its first and
+def _hunks(base: str) -> dict[str, list[Hunk]]:
+    """What the branch changed in each file; a moved file's lines are compared
+    with the file it was."""
+    options = "--unified=0 --no-color --no-ext-diff --find-renames --dst-prefix=b/"
+    diff = git("-c", "core.quotePath=false", "diff", *options.split(), f"{base}...HEAD")
+    if diff.returncode != 0:
+        raise GitError(f"alpha: git diff {base}...HEAD failed:\n{diff.stderr}")
+    found: dict[str, list[Hunk]] = {}
+    path, header = "", False
+    for line in diff.stdout.split("\n"):
+        hunk = HUNK.match(line)
+        if line.startswith("diff --git "):
+            header = True
+        elif header and line.startswith("+++ "):
+            name = line.removeprefix("+++ ").rstrip("\t")
+            # git quotes a name that holds a quote, a backslash or a tab.
+            name = str(ast.literal_eval(name)) if name.startswith('"') else name
+            path = name.removeprefix("b/")
+        elif hunk:
+            header = False
+            found.setdefault(path, []).append(Hunk(int(hunk[1]), int(hunk[2] or 1)))
+    return found
+
+
+def _written(place: Place, hunks: list[Hunk]) -> int:
+    """How much of `place` the branch wrote: NONE, PART or WHOLE. Its first and
     last lines don't count: a clone may share only part of them, so the edit
     that cuts an old clone short is on one."""
-    diff = git(
-        "diff", "-U0", "--no-color", f"{base}...HEAD", "--", f":(literal){place.file}"
-    )
-    if diff.returncode != 0:
-        raise GitError(f"alpha: git diff of {place.file} failed:\n{diff.stderr}")
-    for hunk in HUNK.finditer(diff.stdout):
-        first = int(hunk[1])
-        end = first + int(hunk[2] or 1)
-        if first < place.last and place.first + 1 < end:
-            return True
-    return False
+    inside = range(place.first + 1, place.last)
+    lines = {n for h in hunks for n in range(h.first, h.first + h.size)}
+    added = lines.intersection(inside)
+    deleted = any(h.size == 0 and h.first in inside[:-1] for h in hunks)
+    if not added and not deleted:
+        return NONE
+    return WHOLE if len(added) == len(inside) else PART
+
+
+def added_clones(
+    clones: list[Clone], hunks: dict[str, list[Hunk]]
+) -> list[tuple[Place, Place]]:
+    """The clones the branch adds: the place it wrote more of, then the other.
+
+    A clone is an old one when the branch wrote neither place, or a part of
+    each, as the same fix in both copies does. So is one that shares no place
+    with a clone jscpd calls new: of several equal clones, jscpd calls as many
+    new as there are more than before, whichever they are.
+    """
+    new = {place for c in clones if c.is_new for place in (c.one, c.other)}
+    added: list[tuple[Place, Place]] = []
+    for one, other, _ in clones:
+        written = [_written(p, hunks.get(p.file, [])) for p in (one, other)]
+        old = written in ([NONE, NONE], [PART, PART])
+        if not old and (one in new or other in new):
+            added.append((one, other) if written[0] >= written[1] else (other, one))
+    return added
 
 
 def duplication() -> int:
@@ -220,7 +282,7 @@ def duplication() -> int:
         print("alpha: jscpd is not installed; run: mise install")
         return 1
     try:
-        clones = _new_clones(_merge_base(base))
+        clones = _clones(_merge_base(base))
     except ScanError as err:
         print(
             f"alpha: jscpd couldn't compare this branch with {base}: {err}\n"
@@ -228,15 +290,8 @@ def duplication() -> int:
             "has one), then run the check again."
         )
         return 1
-    added = False
-    for one, other in clones:
-        # An edit inside an old copy leaves a shorter clone, which jscpd calls
-        # new though none of its lines are.
-        here = next((p for p in (one, other) if _adds_to(base, p)), None)
-        if here is None:
-            continue
-        there = other if here is one else one
-        added = True
+    added = added_clones(clones, _hunks(base))
+    for here, there in added:
         print(
             f"{here.file}:{here.first}: duplication/new-clone: lines "
             f"{here.first}-{here.last} repeat {there.file}:{there.first}-{there.last}: "
