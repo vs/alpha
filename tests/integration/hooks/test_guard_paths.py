@@ -536,6 +536,18 @@ def test_R17_the_guards_hold_with_an_invalid_principles_file(
     assert proc.returncode == 0 and proc.stdout == proc.stderr == ""
 
 
+@pytest.mark.parametrize("typo", ['not_code = "x"', "components = 3"])
+def test_R17_a_wrong_type_elsewhere_keeps_the_protected_paths(
+    project: Project, typo: str
+) -> None:
+    text = f'{typo}\n[protected]\npaths = ["**/.env"]\n'
+    project.write(PRINCIPLES, text)
+    written = run(project, "Write", {"file_path": str(project.root / ".env")})
+    assert ".env is protected" in reason(written)
+    command = {"tool_name": "Bash", "tool_input": {"command": "echo x > .env"}}
+    assert ".env is protected" in reason(project.run_hook("guard_bash.py", command))
+
+
 def test_R17_a_new_permission_passes(project: Project) -> None:
     path = _settings(project)
     result = run(

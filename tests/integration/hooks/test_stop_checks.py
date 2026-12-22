@@ -15,7 +15,7 @@ import review
 import stop_checks
 import waiver
 
-from .conftest import HOOKS, STUB, Project
+from .conftest import HOOKS, PRINCIPLES, STUB, Project
 
 FAIL = "python3 -c \"import sys; print('boom'); sys.exit(1)\""
 PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
@@ -190,6 +190,53 @@ def test_R20_a_secret_is_found_in_a_file_git_shows_no_diff_of(
     text = reason(run(project))
     assert "1. a.lock:2: looks like a secret" in text
     assert ".bin" not in text
+
+
+def test_R20_stop_blocks_while_the_principles_cant_be_read(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(unreadable))
+    assert "1. notes.txt:1: looks like a secret" in text
+    unreadable.write("notes.txt", "clean\n")
+    for _ in range(3):
+        text = reason(run(unreadable))
+        assert f"alpha can't read {PRINCIPLES}" in text
+        assert f"git checkout HEAD -- {PRINCIPLES}" in text
+    given_up = run(unreadable)
+    assert "decision" not in json.loads(given_up.stdout)
+    assert "decision" not in json.loads(run(unreadable).stdout)
+    unreadable.git("checkout", "HEAD", "--", PRINCIPLES)
+    assert "can't read" not in run(unreadable).stdout
+
+
+def test_R20_a_session_that_changed_nothing_stops_without_the_principles(
+    unreadable: Project,
+) -> None:
+    proc = unreadable.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize("unreadable", ["conflict"], indirect=True)
+def test_R20_a_subagent_answers_for_the_principles_only_when_it_broke_them(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", "x\n")
+    edited_by(unreadable, "a1", "notes.txt")
+    assert subagent_stop(unreadable, "a1").stdout == ""
+    edited_by(unreadable, "a1", PRINCIPLES)
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "a1"))
+    unreadable.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "abc"))
+
+
+def test_the_tests_command_fails_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    proc = unreadable.run_tests()
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert f"alpha can't read {PRINCIPLES}" in proc.stderr
+    assert f"git checkout HEAD -- {PRINCIPLES}" in proc.stderr
 
 
 def test_secret_without_any_commit(project: Project) -> None:

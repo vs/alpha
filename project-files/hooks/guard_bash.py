@@ -472,10 +472,11 @@ def check_review(root: Path) -> None:
     principles, problem = _common.guard_principles(root)
     if problem:
         _common.block(
-            f"alpha can't read {_common.PRINCIPLES} in {root} ({problem}), so it "
-            "can't check that what reaches main is reviewed and tested. Restore it "
-            f"with git checkout HEAD -- {_common.PRINCIPLES}, or, when HEAD's is no "
-            "better, fix it with an edit and commit it; then retry."
+            _common.unreadable_message(
+                root,
+                problem,
+                "it can't check that what reaches main is reviewed and tested",
+            )
         )
     reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
@@ -626,9 +627,12 @@ def git_wiring_paths(sub: str, raw_args: list[str], args: list[str]) -> list[str
 
 def from_head(sub: str, raw_args: list[str]) -> bool:
     """Whether the command brings its paths back as HEAD has them."""
-    cut = raw_args.index("--") if "--" in raw_args else len(raw_args)
-    head = {"HEAD", "--source=HEAD", "-sHEAD"}
-    return sub in ("checkout", "restore") and bool(head & set(raw_args[:cut]))
+    if sub == "checkout":
+        before = raw_args[: raw_args.index("--")]
+        return [a for a in before if not a.startswith("-")] == ["HEAD"]
+    words = " ".join(raw_args).replace("--source ", "--source=").split()
+    sources = [w for w in words if w.startswith(("--source", "-s"))]
+    return sub == "restore" and sources == ["--source=HEAD"]
 
 
 def check_git_wiring(

@@ -121,10 +121,17 @@ UNREADABLE: dict[str, bytes | None] = {
     "paths-numbers": b"[protected]\npaths = [1]\n",
     "risk-paths-text": b'[review]\nrisk_paths = "**/auth/**"\n',
     "not-code-text": b'not_code = "examples"\n',
+    "review-text": b'review = "strict"\n',
+    "extra-text": b'[protected]\nextra = "config/**"\n',
     "components-number": b"components = 3\n",
     "principles-table": b'[principles]\nid = "no-secrets"\n',
     "commands-text": b'[[components]]\nname = "api"\ncommands = "make"\n',
+    "command-list": b'[[components]]\n[components.commands]\ntest = ["pytest"]\n',
     "globs-text": b'[[components]]\nname = "api"\nsource_globs = "**/*.py"\n',
+    "tests-text": b'[[components]]\ntest_globs = "tests/**"\n',
+    "excluded-text": b'[[components]]\nexclude_globs = "dist/**"\n',
+    "manifests-text": b'[[components]]\nmanifests = "pyproject.toml"\n',
+    "lockfiles-text": b'[[components]]\nlockfiles = "uv.lock"\n',
 }
 
 

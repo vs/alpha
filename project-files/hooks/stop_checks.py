@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -86,7 +87,6 @@ def is_scannable(path: Path) -> bool:
         small = path.is_file() and path.stat().st_size <= MAX_SCAN_BYTES
     except OSError:
         return False
-
     return small and not is_binary(path)
 
 
@@ -532,13 +532,10 @@ def run_tests() -> NoReturn:
     """`stop_checks.py tests`: run each changed component's test suite and
     remember the result for the checkpoint before main."""
     root = _common.project_root({"cwd": os.getcwd()})
-    principles = _common.load_principles(root)
-    if principles is None:
-        print(
-            "stop_checks.py: no docs/alpha/principles.toml here. Run it from the "
-            "project root.",
-            file=sys.stderr,
-        )
+    principles, problem = _common.guard_principles(root)
+    if problem:
+        so = "it can't tell which tests to run"
+        print(_common.unreadable_message(root, problem, so), file=sys.stderr)
         sys.exit(1)
     deadline = time.monotonic() + TESTS_LIMIT
     problems: list[str] = []
@@ -1000,12 +997,14 @@ def stop_problems(
     return secrets, others
 
 
-def subagent_stop(
-    root: Path, principles: dict[str, Any], agent: str, session: str
-) -> NoReturn:
+UNCHECKED = "it checked this work for secrets only"
+
+
+def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
     """Check the files the subagent edited. A run's orchestrator gets the
     main session's Stop checks on every file the run's worktree changed,
     which that Stop leaves to it."""
+    principles, problem = _common.guard_principles(root)
     orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
     base = session_base(root, session)
@@ -1029,6 +1028,8 @@ def subagent_stop(
         others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
     else:
         secrets, others = [], []
+    if problem and mine and (orchestrator or _common.PRINCIPLES in mine):
+        others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others
     if not problems:
         record.unlink(missing_ok=True)
@@ -1066,33 +1067,19 @@ def subagent_stop(
     block(listing, count + 1)
 
 
-def main() -> None:
-    _common.check_python()
-    if sys.argv[1:] == ["tests"]:
-        run_tests()
-    inp = _common.read_input()
-    root = _common.project_root(inp)
-    principles = _common.load_principles(root)
-    if principles is None:
-        sys.exit(0)
-    session = _common.session_of(inp)
-    if inp.get("hook_event_name") == "SubagentStop":
-        agent = inp.get("agent_id")
-        if not isinstance(agent, str) or not agent:
-            sys.exit(0)
-        subagent_stop(root, principles, agent, session)
-    if (root / _common.HEARTBEAT).is_file():
-        ledger = _common.newest_ledger(root)
-        slug = "unknown" if ledger is None else ledger.parent.name
-        flag(
-            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
-            "agents check their own work there. Read it with alpha status --build "
-            "or git -C, not cd."
-        )
+def session_stop(root: Path, session: str) -> NoReturn:
+    """Check the files the session changed."""
+    principles, problem = _common.guard_principles(root)
     base = session_base(root, session)
     changed = own_changes(root, changed_since(root, base, principles), session)
+    if problem and not changed:
+        with contextlib.suppress(OSError):
+            _common.load_principles(root)  # says so when it isn't valid TOML
+        sys.exit(0)
     counter = _common.session_state(root, "stop-blocks", session)
     secrets, others = stop_problems(root, principles, changed, base, session)
+    if problem:
+        others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others
     accepted = _common.session_state(root, "stop-accepted", session)
     if not problems:
@@ -1127,6 +1114,31 @@ def main() -> None:
         )
     write_count(counter, count + 1)
     block(listing, count + 1)
+
+
+def main() -> None:
+    _common.check_python()
+    if sys.argv[1:] == ["tests"]:
+        run_tests()
+    inp = _common.read_input()
+    root = _common.project_root(inp)
+    if _common.checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    session = _common.session_of(inp)
+    if inp.get("hook_event_name") == "SubagentStop":
+        agent = inp.get("agent_id")
+        if not isinstance(agent, str) or not agent:
+            sys.exit(0)
+        subagent_stop(root, agent, session)
+    if (root / _common.HEARTBEAT).is_file():
+        ledger = _common.newest_ledger(root)
+        slug = "unknown" if ledger is None else ledger.parent.name
+        flag(
+            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
+            "agents check their own work there. Read it with alpha status --build "
+            "or git -C, not cd."
+        )
+    session_stop(root, session)
 
 
 if __name__ == "__main__":

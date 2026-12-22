@@ -23,7 +23,7 @@ from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
 
 def test_malformed_principles_explains_and_exits_zero(project: Project):
     project.write("docs/alpha/principles.toml", "schema = = 1")
-    r = project.run_hook("stop_checks.py", {"hook_event_name": "Stop"})
+    r = project.run_hook("subagent_start.py", {})
     assert r.returncode == 0
     assert "not valid TOML" in r.stderr
     assert "git checkout docs/alpha/principles.toml" in r.stderr
@@ -146,7 +146,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     other = tmp_path / "elsewhere"
     other.mkdir()
     r = project.run_hook(
-        "stop_checks.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},
@@ -154,7 +154,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     assert r.returncode == 0
     project.write("docs/alpha/principles.toml", "schema = = 1")
     r = project.run_hook(
-        "stop_checks.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},

@@ -28,7 +28,7 @@ def principles_problem(path: Path) -> str | None:
     try:
         with path.open("rb") as f:
             tomllib.load(f)
-    except tomllib.TOMLDecodeError as e:
+    except ValueError as e:
         return (
             f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
             "the single source of truth for alpha's checks), or restore it with "
@@ -70,7 +70,7 @@ def _lenient_principles(root: Path) -> dict[str, Any]:
     try:
         with (root / _common.PRINCIPLES).open("rb") as f:
             return tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         return {}
 
 

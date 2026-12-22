@@ -84,9 +84,9 @@ def main() -> None:
     ):
         sys.exit(0)
     root = _common.project_root(inp)
-    principles = _common.load_principles(root)
-    if principles is None:
+    if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
+    principles, _ = _common.guard_principles(root)
     snapshot = _common.bash_snapshot_path(root, tool_use)
     started = time.time_ns()
     head = stop_checks.head_sha(root)

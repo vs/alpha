@@ -691,6 +691,11 @@ def test_R17_the_guards_hold_with_an_invalid_principles_file(
         ("echo x > .claude/alpha/hooks/stop_checks.py", WIRING),
         (f"rm {PRINCIPLES}", WIRING),
         (f"git checkout HEAD~1 -- {PRINCIPLES}", WIRING),
+        ("git checkout HEAD -- .claude/settings.json", WIRING),
+        (f"git checkout HEAD -- {PRINCIPLES} .claude/settings.json", WIRING),
+        (f"git restore --source=HEAD --source=old {PRINCIPLES}", WIRING),
+        (f"git restore --source=old HEAD {PRINCIPLES}", WIRING),
+        (f"git restore -s old --source=HEAD {PRINCIPLES}", WIRING),
         ("git commit --no-verify -m x", NO_VERIFY),
         ("git config core.hooksPath /dev/null", HOOKS_CONFIG),
     ):
@@ -708,6 +713,7 @@ def test_R22_no_readable_principles_file_blocks_the_merge(unreadable: Project) -
         assert proc.returncode == 2, (command, proc.stderr)
         assert f"alpha can't read {PRINCIPLES}" in proc.stderr
         assert RESTORE in proc.stderr
+        assert "merge main in" in proc.stderr
     proc = bash(unreadable, "git push origin topic")
     assert proc.returncode == 0, proc.stderr
 

@@ -217,6 +217,12 @@ def _all(kind: type, value: object) -> bool:
     )
 
 
+def _text_table(value: object) -> bool:
+    return isinstance(value, dict) and _all(
+        str, list(cast("dict[str, object]", value).values())
+    )
+
+
 COMPONENT_LISTS = (
     "source_globs",
     "test_globs",
@@ -236,8 +242,8 @@ def _wrong_type(principles: dict[str, Any]) -> str | None:
         if not _all(dict, principles.get(name, [])):
             return f"{name} isn't a list of tables"
     components: list[dict[str, Any]] = principles.get("components", [])
-    if not all(isinstance(c.get("commands", {}), dict) for c in components):
-        return "a component's commands isn't a table"
+    if not all(_text_table(c.get("commands", {})) for c in components):
+        return "a component's commands isn't a table of strings"
     for where, table, names in (
         ("", principles, ("not_code",)),
         ("protected.", principles.get("protected", {}), ("paths", "extra")),
@@ -251,8 +257,9 @@ def _wrong_type(principles: dict[str, Any]) -> str | None:
 
 
 def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
-    """The principles for a guard, which must hold without them: the file's
-    tables, or none and why it can't be read."""
+    """The principles for a hook that must hold without them: the file's
+    tables, or why it can't be read and, when only another setting has a wrong
+    type, its protected paths."""
     try:
         principles = read_toml(root / PRINCIPLES)
     except FileNotFoundError:
@@ -262,7 +269,20 @@ def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
     except ValueError as e:
         return {}, f"it isn't valid TOML: {e}"
     problem = _wrong_type(principles)
-    return ({}, problem) if problem else (principles, None)
+    if problem is None:
+        return principles, None
+    kept = {"protected": principles.get("protected", {})}
+    return ({} if _wrong_type(kept) else kept), problem
+
+
+def unreadable_message(root: Path, problem: str, so: str) -> str:
+    """What a hook that needs the principles says without them."""
+    return (
+        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. Restore it "
+        f"with git checkout HEAD -- {PRINCIPLES}. If HEAD's is missing or broken "
+        "too, fix it with an edit and commit it, or, on a branch from before alpha, "
+        "merge main in."
+    )
 
 
 def principle_applies(
