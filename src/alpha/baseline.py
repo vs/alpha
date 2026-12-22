@@ -76,20 +76,24 @@ def _text(d: Mapping[str, object], key: str, where: str, fail: Fail) -> str:
     return value
 
 
-def _pattern(value: str, where: str, fail: Fail) -> str:
+def checked_pattern(
+    value: str, where: str, fail: Fail, groups: tuple[str, ...] = _GROUPS
+) -> str:
     try:
         compiled = re.compile(value)
     except re.error as e:
         raise fail(
             where, f"isn't a valid regular expression ({e})", "Fix the expression"
         ) from None
-    missing = [g for g in _GROUPS if g not in compiled.groupindex]
+    missing = [g for g in groups if g not in compiled.groupindex]
     if missing:
         raise fail(
             where,
             f"has no {' or '.join(f'(?P<{g}>…)' for g in missing)} group",
-            "Name the file and the rule with (?P<file>…) and (?P<rule>…); make a "
-            "group optional with (…)? when some findings lack it",
+            f"Name the {', the '.join(groups[:-1])} and the {groups[-1]} with "
+            f"{', '.join(f'(?P<{g}>…)' for g in groups[:-1])} and "
+            f"(?P<{groups[-1]}>…); make a group optional with (…)? when some "
+            "findings lack it",
         )
     return value
 
@@ -208,7 +212,7 @@ def baseline_from_data(
         )
     return Baseline(
         command=command,
-        pattern=_pattern(pattern, f"{where}.pattern", fail) if pattern else "",
+        pattern=checked_pattern(pattern, f"{where}.pattern", fail) if pattern else "",
         json=_json(d["json"], f"{where}.json", fail) if has_json else None,
         file_command=file_command,
     )

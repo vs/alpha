@@ -12,6 +12,7 @@ from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles, render_principles
+from alpha.recipes import RecipeBook
 
 REPO = Path(__file__).resolve().parents[3]
 HOOKS = REPO / "project-files" / "hooks"
@@ -109,6 +110,20 @@ class Project:
         )
 
 
+def measure_with_ruff(project: Project) -> None:
+    """Give `api` the kit's complexity command back, on this suite's own ruff."""
+    data = project.principles()
+    api = next(c for c in data["components"] if c["name"] == "api")
+    table = RecipeBook().data("python")["complexity"]
+    command = table["command"].removeprefix("uv run ")
+    api["complexity"] = {**table, "command": command}
+    project.write_principles(data)
+
+
+def section(brief: str, heading: str) -> list[str]:
+    return brief.split(f"## {heading}\n\n")[1].split("\n\n")[0].splitlines()
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
     p = Project(tmp_path)
@@ -119,6 +134,8 @@ def project(tmp_path: Path) -> Project:
     data = build_principles(defaults, load_answers(FIXTURE), "0.1.0")
     for comp in data["components"]:
         comp["commands"] = dict.fromkeys(comp["commands"], STUB)
+        if "complexity" in comp:
+            comp["complexity"]["command"] = STUB
     for check in data.get("repo_checks", []):  # nor the real repository checks
         check["stop"] = False
     p.write_principles(data)

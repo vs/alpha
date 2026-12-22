@@ -808,6 +808,11 @@ format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
 run = ""
 
+[components.complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = "^(?P<file>.+?):(?P<line>\\d+):\\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)"
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
+
 [[components.rules]]
 id = "python:uv-for-dependencies"
 rule = "Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`."

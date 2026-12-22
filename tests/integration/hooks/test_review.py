@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 import review
 import waiver
-from helpers import show_signatures
+from helpers import complex_function, show_signatures
 
-from .conftest import HOOKS, Project
+from .conftest import HOOKS, Project, measure_with_ruff, section
 
 FINDING = {
     "name": "swallowed-error",
@@ -689,6 +689,24 @@ def test_R28_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
         ">",
         "> Sort.",
     ]
+
+
+def test_R28_the_brief_lists_complexity_and_names(project: Project) -> None:
+    measure_with_ruff(project)
+    commit(project, "api/src/a.py", complex_function("f"))
+    commit(project, "api/src/b.py", "x = 1\n")
+    on_a_branch(project)
+    split = "def g(): ...\n\n\ndef h(): ...\n\n\ndef f(x: int) -> int:\n    return x\n"
+    commit(project, "api/src/a.py", split)
+    text = review.brief(project.root)
+    assert section(text, "Complexity removed") == [
+        "- api/src/a.py: f (C901); functions the change adds there: g, h"
+    ]
+    assert "## Complexity added" not in text
+    commit(project, "api/src/b.py", complex_function("k"))
+    text = review.brief(project.root)
+    assert section(text, "Complexity added") == ["- api/src/b.py: k (C901)"]
+    assert "not measured" not in text
 
 
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])

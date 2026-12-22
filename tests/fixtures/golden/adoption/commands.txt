@@ -50,7 +50,7 @@ stderr:
 
 ==> 02 $ alpha apply <tmp>/legacy --dry-run (exit 0) <==
 stdout:
-alpha apply (adoption): 46 files to change
+alpha apply (adoption): 47 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -66,6 +66,7 @@ alpha apply (adoption): 46 files to change
   new       .claude/alpha/hooks/accept.py
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
+  new       .claude/alpha/hooks/complexity.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
   new       .claude/alpha/hooks/message_names.py
@@ -684,7 +685,7 @@ alpha apply (adoption): 46 files to change
 +|---|---|---|---|
 --- a/docs/alpha/principles.toml
 +++ b/docs/alpha/principles.toml
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,742 @@
 +# Single source of truth for this project's principles, review risk paths,
 +# protected paths and component commands. Edit by hand or through alpha skills;
 +# hooks and reviewers read this file.
@@ -747,6 +748,11 @@ alpha apply (adoption): 46 files to change
 +format_file = "uv run ruff format {file}"
 +lint_file = "uv run ruff check {file}"
 +run = ""
++
++[components.complexity]
++command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
++pattern = "^(?P<file>.+?):(?P<line>\\d+):\\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)"
++config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
 +
 +[[components.rules]]
 +id = "ml-python:uv-for-dependencies"
@@ -1567,7 +1573,7 @@ stderr:
 
 ==> 03 $ alpha apply <tmp>/legacy (exit 0) <==
 stdout:
-alpha apply (adoption): 46 files to change
+alpha apply (adoption): 47 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -1583,6 +1589,7 @@ alpha apply (adoption): 46 files to change
   new       .claude/alpha/hooks/accept.py
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
+  new       .claude/alpha/hooks/complexity.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
   new       .claude/alpha/hooks/message_names.py

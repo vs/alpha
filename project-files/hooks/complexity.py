@@ -1,0 +1,317 @@
+"""The functions whose complexity findings a change adds or removes, which the
+review brief lists as facts for the reviewer to judge (alpha's spec,
+R28 (brief-facts)).
+
+Each component's own linter measures its changed files twice, as they are and
+as they were at the base, with the command its stack's recipe gives. The older
+texts are written to a temporary folder outside the project, the files the
+tool reads its settings from beside them. Findings are compared by function,
+so one that only changed its line is in neither list.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import shutil
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+from typing import Any, NamedTuple
+from urllib.parse import unquote
+
+sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "checks"))
+import _common
+import consistency
+
+TOOL_TIMEOUT = 60
+UNNAMED = "an unnamed function"
+
+
+class NotMeasuredError(Exception):
+    """Why a component's functions can't be compared."""
+
+
+class Change(NamedTuple):
+    """A changed file's path at the base and now: None where it didn't exist."""
+
+    old: str | None
+    new: str | None
+
+    @property
+    def path(self) -> str:
+        return self.new or self.old or ""
+
+
+class Name(NamedTuple):
+    """A name a file defines, with its classes and functions around it."""
+
+    line: int
+    indent: int
+    qualified: str
+    function: bool
+    block: bool
+
+
+class Measured(NamedTuple):
+    """The findings of the files in a folder, as (line, rule) by path, and the
+    files the tool can't parse."""
+
+    findings: dict[str, list[tuple[int, str]]]
+    unparsed: set[str]
+
+
+def _run(command: str, cwd: Path, name: str) -> tuple[int, str]:
+    try:
+        return _common.run_command(command, cwd, TOOL_TIMEOUT)
+    except _common.TimedOut:
+        raise NotMeasuredError(f"{name} took longer than {TOOL_TIMEOUT}s") from None
+    except UnicodeDecodeError:
+        raise NotMeasuredError(f"{name}'s output isn't UTF-8") from None
+
+
+def _failed(name: str, code: int, output: str) -> NotMeasuredError:
+    said = " ".join(output.split())[:300]
+    return NotMeasuredError(f"{name} failed (exit {code}): {said}")
+
+
+def _changes(root: Path, base: str, files: list[str]) -> list[Change]:
+    """What the commits since `base` did to `files`: a moved file is compared
+    with its old path's text, and that path isn't a deleted file."""
+    command = f"git diff --name-status -z --find-renames {base} HEAD 2>/dev/null"
+    code, output = _run(command, root, "git diff")
+    if code != 0:
+        raise _failed("git diff", code, output)
+    wanted = set(files)
+    found: list[Change] = []
+    fields = iter(output.split("\0"))
+    for status in filter(None, fields):
+        old = next(fields)
+        new = next(fields) if status.startswith("R") else old
+        change = Change(None if status == "A" else old, None if status == "D" else new)
+        if change.path in wanted:
+            found.append(change)
+    return found
+
+
+def _write_older(
+    root: Path, base: str, paths: list[str], config: list[str], to: Path
+) -> None:
+    """The files as they were at `base`, under `to`, with the settings files
+    of each folder above them as they are now."""
+    index = shlex.quote(str(to.with_name("index")))
+    listed = " ".join(map(shlex.quote, paths))
+    code, output = _run(
+        f"export GIT_INDEX_FILE={index}; git read-tree {base} && "
+        f"git checkout-index --prefix={shlex.quote(f'{to}/')} -- {listed}",
+        root,
+        "git checkout-index",
+    )
+    if code != 0:
+        raise _failed("git checkout-index", code, output)
+    for folder in {folder for path in paths for folder in Path(path).parents}:
+        for name in config:
+            if (root / folder / name).is_file():
+                shutil.copyfile(root / folder / name, to / folder / name)
+
+
+def _measure(comp: dict[str, Any], cwd: Path, tree: Path, paths: list[str]) -> Measured:
+    """What the component's tool, run in its folder `cwd`, finds in the files
+    under `tree`."""
+    measured = Measured({}, set())
+    if not paths:
+        return measured
+    table: dict[str, str] = comp["complexity"]
+    folder = shlex.quote(str(tree / str(comp["path"])))
+    files = " ".join(shlex.quote(str(tree / path)) for path in paths)
+    command = table["command"].replace("{folder}", folder).replace("{files}", files)
+    name = _common.first_word(command)
+    code, output = _run(command, cwd, name)
+    if code == _common.NOT_FOUND:
+        raise NotMeasuredError(
+            f"{name} isn't installed; run its setup command: "
+            f"{comp['commands']['setup']}"
+        )
+    found = list(re.finditer(table["pattern"], output, re.MULTILINE))
+    if code not in (0, 1) or (code == 1 and not found):
+        raise _failed(name, code, output)
+    for m in found:
+        path = os.path.relpath(cwd / m["file"], tree)
+        if path not in paths:  # GitHub's output format writes `,` as `%2C`
+            path = unquote(path)
+        if path not in paths:
+            raise NotMeasuredError(f"{name} names {path}, which it wasn't given")
+        if m["rule"] is None:
+            measured.unparsed.add(path)
+        else:
+            finding = (int(m["line"]), m["rule"])
+            measured.findings.setdefault(path, []).append(finding)
+    return measured
+
+
+_PYTHON_FUNCTION = re.compile(r"[ \t]*(?:async[ \t]+)?def\b")
+# What makes the value of a TypeScript name a function: `(x) =>`, `x =>`, a `(`
+# whose parameters are on later lines, `function`.
+_TS_VALUE = r"(?:async[ \t]*)?(?:function\b|\([^\n]*=>|\($|<[^\n]*=>|[\w$]+[ \t]*=>)"
+_TS_FUNCTION = re.compile(
+    r"[ \t]*(?!(?:export[ \t]+)?(?:type|interface)\b)"
+    rf"[^\n]*(?:\bfunction\b|=[ \t]*{_TS_VALUE})"
+)
+_TS_KEYWORDS = "if|for|while|switch|catch|with|return|function|await|new|super|typeof"
+_TS_MODIFIERS = "public|private|protected|static|async|override|readonly|get|set"
+# A method, or a property whose value is a function, which consistency's names
+# leave out. A method's parameters end on its line, unless the line passes a
+# function to a call (`it("x", () => {`), or at a `) {` indented as it is.
+_TS_MEMBER = re.compile(
+    rf"^(?P<indent>[ \t]+)(?:(?:{_TS_MODIFIERS})[ \t]+)*\*?(?!(?:{_TS_KEYWORDS})\b)"
+    r"(?P<name>#?[A-Za-z_$][\w$]*)(?:"
+    r"(?:<[^\n]*?>)?\((?![^\n]*(?:=>[ \t]*\{|\bfunction\b))[^\n]*\)[^\n]*\{"
+    r"|(?:<[^\n]*?>)?\(\n(?:(?:(?P=indent)[ \t]+[^\n]*)?\n)*(?P=indent)\)[^\n]*\{"
+    rf"|[ \t]*[:=][ \t]*{_TS_VALUE}"
+    r")",
+    re.MULTILINE,
+)
+_BLOCK = re.compile(r"\bclass\b|\{$")
+
+
+def names(path: str, text: str) -> list[Name]:
+    """The names the file defines, in line order, one a line."""
+    lines = text.split("\n")
+    at: dict[int, str] = {}
+    members: set[int] = set()
+    is_function = _PYTHON_FUNCTION
+    if Path(path).suffix != ".py":
+        is_function = _TS_FUNCTION
+        for m in _TS_MEMBER.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            at[line] = m["name"]
+            members.add(line)
+    for line, name in consistency.defined_names(path, text):
+        at.setdefault(line, name)
+    found: list[Name] = []
+    around: list[Name] = []
+    for line, name in sorted(at.items()):
+        code = lines[line - 1].rstrip()
+        indent = len(code) - len(code.lstrip())
+        while around and around[-1].indent >= indent:
+            around.pop()
+        function = line in members or bool(is_function.match(code))
+        qualified = ".".join([*(n.qualified for n in around[-1:]), name])
+        block = function or bool(_BLOCK.search(code))
+        found.append(Name(line, indent, qualified, function, block))
+        if block:
+            around.append(found[-1])
+    return found
+
+
+def _function_at(line: int, lines: list[str], defined: list[Name]) -> str:
+    """The function a finding on `line` is about: the name defined there, else
+    the innermost one around it."""
+    code = lines[line - 1]
+    indent = len(code) - len(code.lstrip())
+    for name in reversed(defined):
+        if name.line == line or (
+            name.line < line and name.block and name.indent < indent
+        ):
+            return name.qualified
+    return UNNAMED
+
+
+def _read(
+    tree: Path, path: str | None, measured: Measured
+) -> tuple[Counter[tuple[str, str]], list[str]]:
+    """The file's findings, as (function, rule), and its functions."""
+    if path is None:
+        return Counter(), []
+    text = (tree / path).read_text("utf-8", "replace")
+    lines, defined = text.split("\n"), names(path, text)
+    findings = Counter(
+        (_function_at(line, lines, defined), rule)
+        for line, rule in measured.findings.get(path, [])
+    )
+    return findings, [n.qualified for n in defined if n.function]
+
+
+def _by_function(path: str, findings: Counter[tuple[str, str]]) -> dict[str, str]:
+    """The line naming each function's findings."""
+    rules: dict[str, list[str]] = {}
+    for function, rule in findings.elements():
+        rules.setdefault(function, []).append(rule)
+    return {f: f"- {path}: {f} ({', '.join(found)})" for f, found in rules.items()}
+
+
+def _compare(
+    root: Path, base: str, comp: dict[str, Any], changes: list[Change]
+) -> tuple[list[str], list[str], list[str]]:
+    """The lines of the component's added, removed and unmeasured findings."""
+    if "complexity" not in comp:
+        raise NotMeasuredError(
+            f"its stack, {comp['stack']}, has no command that measures single files"
+        )
+    added: list[str] = []
+    removed: list[str] = []
+    unmeasured: list[str] = []
+    cwd = root / str(comp["path"])
+    with tempfile.TemporaryDirectory(prefix="alpha-complexity-") as folder:
+        older = Path(folder).resolve() / "tree"
+        olds = [c.old for c in changes if c.old is not None]
+        if olds:
+            _write_older(root, base, olds, comp["complexity"]["config"], older)
+        now = _measure(comp, cwd, root, [c.new for c in changes if c.new is not None])
+        was = _measure(comp, cwd, older, olds)
+        for change in changes:
+            if change.new in now.unparsed or change.old in was.unparsed:
+                unmeasured.append(
+                    f"- {change.path}: not measured: the linter can't parse it"
+                )
+                continue
+            after, functions = _read(root, change.new, now)
+            before, known = _read(older, change.old, was)
+            added += _by_function(change.path, after - before).values()
+            new = [f for f in dict.fromkeys(functions) if f not in known]
+            beside = f"; functions the change adds there: {', '.join(new)}"
+            removed += [
+                line + (beside if new else "")
+                for line in _by_function(change.path, before - after).values()
+            ]
+    return added, removed, unmeasured
+
+
+def sections(
+    root: Path, base: str, files: list[str], principles: dict[str, Any]
+) -> list[str]:
+    """The brief's sections on the complexity findings that the commits since
+    the tree `base` added to and removed from `files`: source and test files
+    of a component. A component that can't be measured says why."""
+    root = root.resolve()
+    added: list[str] = []
+    removed: list[str] = []
+    unmeasured: list[str] = []
+    code: dict[str, list[str]] = {}
+    for path in files:
+        comp = _common.component_for(path, principles)
+        if comp and (_common.is_source(path, comp) or _common.is_test(path, comp)):
+            code.setdefault(str(comp["name"]), []).append(path)
+    for comp in principles.get("components", []):
+        name = str(comp["name"])
+        try:
+            changes = _changes(root, base, code[name]) if name in code else []
+            if changes:
+                found = _compare(root, base, comp, changes)
+                added += found[0]
+                removed += found[1]
+                unmeasured += found[2]
+        except (NotMeasuredError, OSError) as e:
+            unmeasured.append(f"- {name}: not measured: {e}")
+    lines: list[str] = []
+    for heading, listed in (
+        ("Complexity added", added),
+        ("Complexity removed", removed),
+        ("Complexity not measured", unmeasured),
+    ):
+        if listed:
+            lines += ["", f"## {heading}", "", *listed]
+    return lines

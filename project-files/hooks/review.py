@@ -31,6 +31,7 @@ from typing import Any, NamedTuple, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
+import complexity
 import waiver
 
 SCRIPT = ".claude/alpha/hooks/review.py"
@@ -974,10 +975,15 @@ def brief(root: Path, part: int | None = None) -> str:
     shortcuts = added_shortcuts(root, base, head, diffed)
     if shortcuts:
         lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
+    lines += complexity.sections(root, base, shown, principles)
     exceptions = _common.exception_rows(root)
     if exceptions:
-        lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]
-        lines += [e.row for e in exceptions]
+        lines += [
+            "",
+            "## Exceptions (CONTRIBUTING.md)",
+            "",
+            *(e.row for e in exceptions),
+        ]
     to_check = [f for f in previous if part_of(str(f["file"]), part_files) == k]
     if to_check:
         lines += [

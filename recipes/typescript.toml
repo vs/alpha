@@ -53,6 +53,15 @@ structure = "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
 format_file = "pnpm biome format --write {file}"
 lint_file = "pnpm biome lint --error-on-warnings {file}"
 
+# How the review brief measures the functions of changed files. Biome prints no
+# findings for a text on stdin, so a file's older text is a file too, outside
+# the project; the files in `config` are copied beside it (Biome needs the
+# ignore file when its config reads it).
+[complexity]
+command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --reporter=github --config-path={folder} {files}"
+pattern = '^::(?:error|warning) title=(?:lint/complexity/(?P<rule>\w+)|parse),file=(?P<file>.+?),line=(?P<line>\d+),'
+config = ["biome.json", "biome.jsonc", ".gitignore"]
+
 # How each check's findings read, for an adopted project's baselines.
 # Matched against output recorded from the pinned tools; see
 # tests/fixtures/baseline-output/.

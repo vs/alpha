@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from typing import Any, cast
 
 from alpha.answers import (
@@ -10,7 +11,7 @@ from alpha.answers import (
 )
 from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
-from alpha.recipes import RecipeBook
+from alpha.recipes import Recipe, RecipeBook
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import (
     DEAD_CODE,
@@ -192,6 +193,10 @@ def writes_sql(migration_tool: str) -> bool:
     return any(name in tool for name in SQL_MIGRATION_TOOLS)
 
 
+def _complexity_table(recipe: Recipe) -> dict[str, Any]:
+    return {"complexity": asdict(recipe.complexity)} if recipe.complexity else {}
+
+
 def build_principles(
     defaults: dict[str, Any],
     a: Answers,
@@ -266,6 +271,7 @@ def build_principles(
                 "test_globs": [prefixed(c.path, g) for g in recipe.test_globs],
                 "exclude_globs": [prefixed(c.path, g) for g in recipe.exclude_globs],
                 "commands": {**recipe.commands, "run": c.run or recipe.commands["run"]},
+                **_complexity_table(recipe),
                 "rules": [
                     {"id": f"{c.stack}:{rule_id}", "rule": rule}
                     for rule_id, rule in rules.items()

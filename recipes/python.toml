@@ -30,6 +30,14 @@ structure = "uv run deptry ."
 format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
 
+# How the review brief measures the functions of changed files. The files in
+# `config` are copied beside a file's older text, so both are measured by the
+# same settings.
+[complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = '^(?P<file>.+?):(?P<line>\d+):\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)'
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
+
 # How each check's findings read, for an adopted project's baselines.
 # Matched against output recorded from the pinned tools; see
 # tests/fixtures/baseline-output/.

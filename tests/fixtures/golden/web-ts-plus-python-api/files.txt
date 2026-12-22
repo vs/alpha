@@ -999,6 +999,11 @@ format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
 run = ""
 
+[components.complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = "^(?P<file>.+?):(?P<line>\\d+):\\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)"
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
+
 [[components.rules]]
 id = "python:uv-for-dependencies"
 rule = "Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`."
@@ -1033,6 +1038,11 @@ format = "pnpm biome format --write ."
 format_file = "pnpm biome format --write {file}"
 lint_file = "pnpm biome lint --error-on-warnings {file}"
 run = ""
+
+[components.complexity]
+command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --reporter=github --config-path={folder} {files}"
+pattern = "^::(?:error|warning) title=(?:lint/complexity/(?P<rule>\\w+)|parse),file=(?P<file>.+?),line=(?P<line>\\d+),"
+config = ["biome.json", "biome.jsonc", ".gitignore"]
 
 [[components.rules]]
 id = "typescript:top-level-imports"

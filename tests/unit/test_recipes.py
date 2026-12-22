@@ -28,6 +28,8 @@ from alpha.recipes import (
 )
 from alpha.registry import BUNDLED, load_registry
 
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+
 
 def _component(stack: str, kind: str, name: str, path: str) -> Component:
     traits = Traits(False, False, False, False, False, False)
@@ -633,6 +635,64 @@ def test_drafted_recipe_carries_its_baseline():
     changed = copy.deepcopy(raw)
     changed["baseline"]["lint"]["pattern"] = LINE + "x"
     assert recipe_hash(changed) != recipe_hash(raw)
+
+
+def test_R28_kit_recipes_measure_complexity():
+    """Each pattern reads its tool's recorded output; a file the tool can't
+    parse has no rule."""
+    recorded = {
+        "python": (
+            "ruff.txt",
+            {("pkg/bad.py", "5", "C901"), ("pkg/syn.py", "1", None)},
+        ),
+        "typescript": (
+            "biome.txt",
+            {("/ROOT/src/bad.ts", "6", "noExcessiveCognitiveComplexity")},
+        ),
+    }
+    for stack, (output, expected) in recorded.items():
+        reader = load_recipe(stack).complexity
+        assert reader is not None
+        text = (FIXTURES / "baseline-output" / output).read_text()
+        read = re.finditer(reader.pattern, text, re.MULTILINE)
+        found = {(m["file"], m["line"], m["rule"]) for m in read}
+        assert found >= expected
+        assert {rule for *_, rule in found} == {rule for *_, rule in expected}
+    assert load_recipe("rust").complexity is None
+
+
+COMPLEXITY = {
+    "command": "measure {files}",
+    "pattern": r"^(?P<file>[^:]+):(?P<line>\d+): (?P<rule>\w+)",
+    "config": ["measure.toml"],
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "where"),
+    [
+        ({"command": "measure"}, r"complexity\.command: .*\{files\}"),
+        ({"pattern": "^(?P<file>.+)"}, r"complexity\.pattern: .*\(\?P<line>"),
+        ({"config": ["conf/x.toml"]}, r"complexity\.config\[0\]: .*conf/x\.toml"),
+        ({"stdin": "x"}, r"complexity: unknown key stdin"),
+    ],
+)
+def test_R28_a_malformed_complexity_table_names_the_field(
+    changes: dict[str, Any], where: str
+):
+    table = {**COMPLEXITY, **changes}
+    with pytest.raises(RecipeError, match=where):
+        recipe_from_data("sh", drafted(complexity=table), "recipe", None)
+
+
+def test_R28_an_adopted_recipe_measures_with_the_lint_tool_it_keeps():
+    kit = RecipeBook().data("python")
+    entry: dict[str, Any] = {"adopted": True, "extends": "python"}
+    assert adopted_data(entry, kit)["complexity"] == kit["complexity"]
+    other = {**entry, "commands": {"lint": "flake8"}}
+    assert "complexity" not in adopted_data(other, kit)
+    own = {**other, "complexity": COMPLEXITY}
+    assert adopted_data(own, kit)["complexity"] == COMPLEXITY
 
 
 def test_kit_recipes_detect():

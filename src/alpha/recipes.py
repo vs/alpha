@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from alpha.baseline import Baseline, baseline_from_data
+from alpha.baseline import Baseline, baseline_from_data, checked_pattern
 from alpha.defaults import USER_RECIPES, DefaultsError, locate_source
 from alpha.repo_checks import Check, Runs
 from alpha.validate import AnswersError, unmatchable
@@ -70,6 +70,20 @@ class DependencyTool:
 
 
 @dataclass(frozen=True)
+class Complexity:
+    """How the review brief measures the functions of a component's changed
+    files, as they are and as they were. `command` gets the files as `{files}`
+    and the component's folder as `{folder}`. `pattern`, matched per line, has
+    `file`, `line` and `rule` groups; a line with no rule names a file the
+    tool can't parse. `config` lists the files the tool reads its settings
+    from, copied beside the older text."""
+
+    command: str
+    pattern: str
+    config: list[str]
+
+
+@dataclass(frozen=True)
 class Recipe:
     stack: str
     bootstrap: list[str]
@@ -105,6 +119,8 @@ class Recipe:
     dependency_folders: Mapping[str, str] = field(default_factory=lambda: {})
     # Keyed by the locked dependency's package name.
     dependency_tools: Mapping[str, DependencyTool] = field(default_factory=lambda: {})
+    # None for a stack whose tools don't measure single files.
+    complexity: Complexity | None = None
 
 
 class RecipeError(AnswersError):
@@ -119,6 +135,7 @@ _RECIPE_KEYS = frozenset(
         "proven",
         "bootstrap",
         "commands",
+        "complexity",
         "lockfiles",
         "manifests",
         "source_globs",
@@ -424,20 +441,44 @@ def _workspace(
     )
 
 
+def _file_names(value: object, where: str, fix: str) -> list[str]:
+    names = _texts(value, where)
+    for i, name in enumerate(names):
+        if "/" in name or set(name) & _GLOB_CHARS:
+            raise _fail(f"{where}[{i}]", f"{name!r} isn't a plain file name", fix)
+    return names
+
+
 def _detect(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object", 'Write {"markers": ["Cargo.toml"]}')
     data = cast("dict[str, object]", value)
     _unknown(data, ("markers",), where)
-    markers = _texts(data.get("markers", []), f"{where}.markers")
-    for i, name in enumerate(markers):
-        if "/" in name or set(name) & _GLOB_CHARS:
-            raise _fail(
-                f"{where}.markers[{i}]",
-                f"{name!r} isn't a plain file name",
-                'Name the file itself, e.g. "Cargo.toml": its folder is the component',
-            )
-    return tuple(markers)
+    fix = 'Name the file itself, e.g. "Cargo.toml": its folder is the component'
+    return tuple(_file_names(data.get("markers", []), f"{where}.markers", fix))
+
+
+def _complexity(value: object, where: str) -> Complexity | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", "Give command, pattern and config")
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("command", "pattern", "config"), where)
+    texts = _mapping({k: data.get(k, "") for k in ("command", "pattern")}, where)
+    for key, text in texts.items():
+        _one_line(text, f"{where}.{key}")
+    if "{files}" not in texts["command"]:
+        raise _fail(
+            f"{where}.command", "doesn't say where the files go", "Put {files} in it"
+        )
+    groups = ("file", "line", "rule")
+    fix = 'Name the file itself, e.g. "ruff.toml": it is copied from every folder'
+    return Complexity(
+        command=texts["command"],
+        pattern=checked_pattern(texts["pattern"], f"{where}.pattern", _fail, groups),
+        config=_file_names(data.get("config", []), f"{where}.config", fix),
+    )
 
 
 def _dependency_folders(value: object, where: str) -> dict[str, str]:
@@ -733,6 +774,7 @@ def recipe_from_data(
         dependency_tools=_dependency_tools(
             data.get("dependency_tools", {}), f"{where}.dependency_tools", why
         ),
+        complexity=_complexity(data.get("complexity"), f"{where}.complexity"),
     )
 
 
@@ -759,7 +801,8 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
     """An adopted recipe's entry over the kit recipe it extends.
     A step whose command the entry changes drops the kit's baseline reader for
     it, which reads the kit's tool; a changed `lint_file` drops the lint
-    reader too, whose `file_command` runs the kit's."""
+    reader too, whose `file_command` runs the kit's. A changed `lint` drops
+    the complexity command, which runs the kit's lint tool."""
     merged: dict[str, Any] = {k: kit[k] for k in _INHERITED if k in kit}
     merged.update({"bootstrap": [], "why": {}, "templates": {}})
     # The kit's [adopt] variants: commands that keep alpha's own folder out
@@ -781,6 +824,8 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
             continue  # its file_command runs the kit's lint_file
         readers[step] = {**cast("dict[str, Any]", reader), **variants.get(step, {})}
     readers.update(cast("dict[str, Any]", entry.get("baseline", {})))
+    if "complexity" in kit and commands.get("lint") == kit_commands.get("lint"):
+        merged["complexity"] = kit["complexity"]
     merged.update({k: v for k, v in entry.items() if k not in ("commands", "baseline")})
     merged["commands"] = commands
     if readers:
