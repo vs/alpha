@@ -469,9 +469,14 @@ def changes_hooks_path(args: list[str]) -> bool:
 
 
 def check_review(root: Path) -> None:
-    principles = _common.load_principles(root)
-    if principles is None:
-        return
+    principles, problem = _common.guard_principles(root)
+    if problem:
+        _common.block(
+            f"alpha can't read {_common.PRINCIPLES} in {root} ({problem}), so it "
+            "can't check that what reaches main is reviewed and tested. Restore it "
+            f"with git checkout HEAD -- {_common.PRINCIPLES}, or, when HEAD's is no "
+            "better, fix it with an edit and commit it; then retry."
+        )
     reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
     )
@@ -619,13 +624,22 @@ def git_wiring_paths(sub: str, raw_args: list[str], args: list[str]) -> list[str
     return []
 
 
+def from_head(sub: str, raw_args: list[str]) -> bool:
+    """Whether the command brings its paths back as HEAD has them."""
+    cut = raw_args.index("--") if "--" in raw_args else len(raw_args)
+    head = {"HEAD", "--source=HEAD", "-sHEAD"}
+    return sub in ("checkout", "restore") and bool(head & set(raw_args[:cut]))
+
+
 def check_git_wiring(
     sub: str, raw_args: list[str], args: list[str], root: Path
 ) -> None:
-    principles = _common.load_principles(root) or {}
+    principles, problem = _common.guard_principles(root)
     for path in git_wiring_paths(sub, raw_args, args):
         rel = _common.rel_to_root(root, str(root / path))
         if rel is None:
+            continue
+        if problem and rel == _common.PRINCIPLES and from_head(sub, raw_args):
             continue
         glob = _common.protected_glob(rel, principles, shell=True)
         if (
@@ -778,7 +792,7 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    principles = _common.load_principles(root) or {}
+    principles, _ = _common.guard_principles(root)
     if inp.get("tool_name") != "Bash":
         sys.exit(0)
     _common.beat(root)

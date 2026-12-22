@@ -7,7 +7,7 @@ import pytest
 import review
 import stop_checks
 
-from .conftest import Project
+from .conftest import PRINCIPLES, Project
 
 NO_VERIFY = "--no-verify skips the project's commit checks."
 HOOKS_CONFIG = "Changing core.hooksPath switches off the project's commit checks."
@@ -677,6 +677,67 @@ def test_R17_the_guard_holds_without_the_principles_file(project: Project) -> No
     (project.root / "docs" / "alpha" / "principles.toml").unlink()
     (project.root / ".claude" / "alpha" / "hooks").mkdir(parents=True, exist_ok=True)
     proc = bash(project, "rm .claude/settings.json")
+    assert proc.returncode == 2 and WIRING in proc.stderr
+
+
+RESTORE = f"git checkout HEAD -- {PRINCIPLES}"
+
+
+def test_R17_the_guards_hold_with_an_invalid_principles_file(
+    unreadable: Project,
+) -> None:
+    for command, needle in (
+        ("rm .claude/settings.json", WIRING),
+        ("echo x > .claude/alpha/hooks/stop_checks.py", WIRING),
+        (f"rm {PRINCIPLES}", WIRING),
+        (f"git checkout HEAD~1 -- {PRINCIPLES}", WIRING),
+        ("git commit --no-verify -m x", NO_VERIFY),
+        ("git config core.hooksPath /dev/null", HOOKS_CONFIG),
+    ):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 2 and needle in proc.stderr, (command, proc.stderr)
+    for command in ("ls", "git commit -m x", "echo x > api/src/app.py"):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 0 and proc.stderr == "", (command, proc.stderr)
+
+
+def test_R22_no_readable_principles_file_blocks_the_merge(unreadable: Project) -> None:
+    unreadable.git("switch", "-q", "-c", "topic")
+    for command in ("git push origin HEAD:main", "gh pr merge"):
+        proc = bash(unreadable, command)
+        assert proc.returncode == 2, (command, proc.stderr)
+        assert f"alpha can't read {PRINCIPLES}" in proc.stderr
+        assert RESTORE in proc.stderr
+    proc = bash(unreadable, "git push origin topic")
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        RESTORE,
+        f"git checkout -- {PRINCIPLES}",
+        f"git restore {PRINCIPLES}",
+        f"git restore --source=HEAD {PRINCIPLES}",
+        f"git restore --staged --worktree --source HEAD {PRINCIPLES}",
+    ],
+)
+@pytest.mark.parametrize(
+    "unreadable", ["missing", "conflict", "no-permission"], indirect=True
+)
+def test_R17_a_principles_file_that_cant_be_read_is_restored(
+    unreadable: Project, command: str
+) -> None:
+    proc = bash(unreadable, command)
+    assert proc.returncode == 0, proc.stderr
+    unreadable.git(*command.split()[1:])
+    assert unreadable.principles()["schema"] == 1
+
+
+def test_R17_a_readable_principles_file_is_never_taken_from_a_revision(
+    project: Project,
+) -> None:
+    proc = bash(project, RESTORE)
     assert proc.returncode == 2 and WIRING in proc.stderr
 
 

@@ -170,7 +170,7 @@ def checkout_of(path: Path) -> Path | None:
     one with alpha's hooks, even when its principles file is gone."""
     for folder in (path, *path.parents):
         if (folder / ".git").exists():
-            alpha = (folder / PRINCIPLES).is_file() or (folder / HOOKS_DIR).is_dir()
+            alpha = (folder / HOOKS_DIR).is_dir() or (folder / PRINCIPLES).is_file()
             return folder if alpha else None
     return None
 
@@ -209,6 +209,60 @@ def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
             file=sys.stderr,
         )
         sys.exit(fail_code)
+
+
+def _all(kind: type, value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, kind) for item in cast("list[object]", value)
+    )
+
+
+COMPONENT_LISTS = (
+    "source_globs",
+    "test_globs",
+    "exclude_globs",
+    "manifests",
+    "lockfiles",
+)
+
+
+def _wrong_type(principles: dict[str, Any]) -> str | None:
+    """The first setting the guards read that has another type than alpha
+    writes: a string of globs would be read letter by letter."""
+    for name in ("protected", "review"):
+        if not isinstance(principles.get(name, {}), dict):
+            return f"{name} isn't a table"
+    for name in ("components", "principles"):
+        if not _all(dict, principles.get(name, [])):
+            return f"{name} isn't a list of tables"
+    components: list[dict[str, Any]] = principles.get("components", [])
+    if not all(isinstance(c.get("commands", {}), dict) for c in components):
+        return "a component's commands isn't a table"
+    for where, table, names in (
+        ("", principles, ("not_code",)),
+        ("protected.", principles.get("protected", {}), ("paths", "extra")),
+        ("review.", principles.get("review", {}), ("risk_paths",)),
+        *(("a component's ", c, COMPONENT_LISTS) for c in components),
+    ):
+        for name in names:
+            if not _all(str, table.get(name, [])):
+                return f"{where}{name} isn't a list of strings"
+    return None
+
+
+def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
+    """The principles for a guard, which must hold without them: the file's
+    tables, or none and why it can't be read."""
+    try:
+        principles = read_toml(root / PRINCIPLES)
+    except FileNotFoundError:
+        return {}, "it is missing"
+    except OSError as e:
+        return {}, str(e.strerror)
+    except ValueError as e:
+        return {}, f"it isn't valid TOML: {e}"
+    problem = _wrong_type(principles)
+    return ({}, problem) if problem else (principles, None)
 
 
 def principle_applies(

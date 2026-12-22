@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from .conftest import HOOKS, Project
+from .conftest import HOOKS, PRINCIPLES, Project
 
 
 def run(
@@ -518,6 +518,22 @@ def test_R17_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
         assert result.returncode == 2, (tool, args, result.stderr)
         assert "/alpha:hooks-off" in result.stderr
     assert path.read_text() == text
+
+
+def test_R17_the_guards_hold_with_an_invalid_principles_file(
+    unreadable: Project,
+) -> None:
+    hook = ".claude/alpha/hooks/stop_checks.py"
+    assert "/alpha:hooks-off" in reason(edit(unreadable, hook, "a", "b"))
+    settings = str(unreadable.root / ".claude/settings.json")
+    off = {"file_path": settings, "content": '{"disableAllHooks": true}'}
+    assert "/alpha:hooks-off" in reason(run(unreadable, "Write", off))
+    skipped = edit(unreadable, "api/tests/test_a.py", "a", "@pytest.mark.skip")
+    assert "weakens a check" in reason(skipped)
+    fixed = {"file_path": str(unreadable.root / PRINCIPLES), "content": "schema = 1\n"}
+    assert "single source of truth" in asked(run(unreadable, "Write", fixed))
+    proc = edit(unreadable, "api/src/app.py", "a", "b")
+    assert proc.returncode == 0 and proc.stdout == proc.stderr == ""
 
 
 def test_R17_a_new_permission_passes(project: Project) -> None:

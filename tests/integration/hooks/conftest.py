@@ -111,6 +111,42 @@ class Project:
         )
 
 
+PRINCIPLES = "docs/alpha/principles.toml"
+UNREADABLE: dict[str, bytes | None] = {
+    "missing": None,
+    "conflict": b"<<<<<<< HEAD\nschema = 1\n=======\nschema = 2\n>>>>>>> topic\n",
+    "not-utf-8": b'name = "\xff"\n',
+    "protected-text": b'protected = "**/.env"\n',
+    "paths-text": b'[protected]\npaths = "**/.env"\n',
+    "paths-numbers": b"[protected]\npaths = [1]\n",
+    "risk-paths-text": b'[review]\nrisk_paths = "**/auth/**"\n',
+    "not-code-text": b'not_code = "examples"\n',
+    "components-number": b"components = 3\n",
+    "principles-table": b'[principles]\nid = "no-secrets"\n',
+    "commands-text": b'[[components]]\nname = "api"\ncommands = "make"\n',
+    "globs-text": b'[[components]]\nname = "api"\nsource_globs = "**/*.py"\n',
+}
+
+
+@pytest.fixture(params=[*UNREADABLE, "no-permission"])
+def unreadable(project: Project, request: pytest.FixtureRequest) -> Project:
+    """A committed project whose principles file its guards can't read."""
+    project.write(".claude/alpha/hooks/stop_checks.py")
+    project.git("add", "-A")
+    project.git("commit", "-q", "-m", "chore: Baseline")
+    path = project.root / PRINCIPLES
+    how: str = request.param
+    if how == "no-permission":
+        path.chmod(0)
+        return project
+    content = UNREADABLE[how]
+    if content is None:
+        path.unlink()
+    else:
+        path.write_bytes(content)
+    return project
+
+
 def measure_with_ruff(project: Project) -> None:
     """Give `api` the kit's complexity command back, on this suite's own ruff."""
     data = project.principles()

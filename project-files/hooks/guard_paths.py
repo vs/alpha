@@ -151,7 +151,7 @@ def main() -> None:
     root = _common.project_root(inp, file_path)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    principles = _common.load_principles(root) or {}
+    principles, _ = _common.guard_principles(root)
     rel = _common.rel_to_root(root, file_path)
     if rel is None:
         sys.exit(0)
