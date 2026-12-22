@@ -537,11 +537,15 @@ def _husky(root: Path, line: str) -> None:
     git(root, "config", "core.hooksPath", ".husky/_")
 
 
-def test_commit_hook_runs_through_a_hook_manager(tmp_path: Path, git_env: None):
+@pytest.mark.parametrize("before", ["", "printf 'caf\\351\\n'; "])
+def test_commit_hook_runs_through_a_hook_manager(
+    tmp_path: Path, git_env: None, before: str
+):
+    """The manager's own output may not be UTF-8."""
     root = plan_repo(
         tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
     )
-    _husky(root, 'sh .claude/alpha/githooks/commit-msg "$1"')
+    _husky(root, before + 'sh .claude/alpha/githooks/commit-msg "$1"')
     done(root, "p2-lint-ml")
     assert statuses(root) == {"p2-lint-ml": "done"}
 
