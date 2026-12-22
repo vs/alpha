@@ -83,7 +83,7 @@ def test_R28_rust_is_not_measured(project: Project) -> None:
             "echo 'elsewhere.py:1:1: C901 x'; : {files}",
             "echo names api/elsewhere.py, which it wasn't given",
         ),
-        ("printf '\\377' {files}", "printf's output isn't UTF-8"),
+        ("printf '\\377'; exit 1; : {files}", "printf failed (exit 1): \ufffd"),
         ("sleep 5; : {files}", "sleep took longer than 0.2s"),
     ],
 )

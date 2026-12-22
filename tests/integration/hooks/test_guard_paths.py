@@ -520,6 +520,13 @@ def test_R17_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     assert path.read_text() == text
 
 
+def test_R17_settings_that_arent_utf8_keep_their_wiring(project: Project) -> None:
+    path = _settings(project)
+    path.write_bytes(path.read_bytes().replace(b"uv run", b"caf\xe9"))
+    off = {"file_path": str(path), "content": '{"disableAllHooks": true}'}
+    assert "/alpha:hooks-off" in reason(run(project, "Write", off))
+
+
 def test_R17_the_guards_hold_with_an_invalid_principles_file(
     unreadable: Project,
 ) -> None:

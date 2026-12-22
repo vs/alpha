@@ -63,7 +63,7 @@ def data_globs(key: str) -> list[str]:
     try:
         with open("docs/alpha/principles.toml", "rb") as f:
             data = tomllib.load(f).get("data", {})
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         return []
     value = data.get(key, [])
     if not isinstance(value, list):
@@ -429,7 +429,7 @@ def _excepted_here(ref: str, check: str) -> bool:
     contributing = _common.CONTRIBUTING
     try:
         now = Path(contributing).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
         return False
     before = git("show", f"{ref}:{contributing}").stdout
     return _common.newly_excepted(now, before, check)
@@ -443,7 +443,7 @@ def baselines() -> int:
     principles = "docs/alpha/principles.toml"
     try:
         listed_now = _baselined(Path(principles).read_text(encoding="utf-8"))
-    except OSError:
+    except (OSError, ValueError):
         listed_now: set[str] = set()
     listed_before = _baselined(git("show", f"{ref}:{principles}").stdout)
     folder = Path(BASELINES)

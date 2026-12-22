@@ -285,6 +285,7 @@ def git(
             input=stdin,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=_common.GIT_TIMEOUT,
             check=False,
         )
@@ -412,6 +413,7 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
             cwd=project.root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=LINT_LIST_TIMEOUT,
             check=False,
         )

@@ -88,6 +88,13 @@ def test_R22_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None
         review.brief(project.root)
 
 
+def test_R28_a_change_that_isnt_utf8_is_briefed(project: Project) -> None:
+    on_a_branch(project)
+    (project.root / "menu.txt").write_bytes(b"caf\xe9\n")
+    commit(project, "api/src/a.py")
+    assert "menu.txt" in review.brief(project.root)
+
+
 def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None:
     on_a_branch(project)
     commit(project, "api/src/a.py")

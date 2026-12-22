@@ -34,6 +34,7 @@ def worktrees(root: Path) -> list[Path]:
         cwd=root,
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=_common.GIT_TIMEOUT,
         check=False,
     )

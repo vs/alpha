@@ -357,6 +357,7 @@ def changed_files(root: Path) -> list[str] | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
     except OSError as e:
@@ -542,6 +543,7 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             start_new_session=True,
         )
     except OSError as err:
@@ -1012,6 +1014,7 @@ def run_rules(root: Path, ledger: Path) -> str:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=GIT_TIMEOUT,
             check=False,
         )

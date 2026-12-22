@@ -240,7 +240,6 @@ def _try_adopted(
             "--quiet",
             str(tree),
             "HEAD",
-            errors="replace",
         )
         if added.returncode != 0:
             return (

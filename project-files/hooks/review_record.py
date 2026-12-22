@@ -43,7 +43,11 @@ def send_back(problem: str) -> NoReturn:
 def is_tree(root: Path, sha: str) -> bool:
     try:
         proc = subprocess.run(
-            ["git", "cat-file", "-t", sha], cwd=root, capture_output=True, text=True
+            ["git", "cat-file", "-t", sha],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
         )
     except OSError:
         return False

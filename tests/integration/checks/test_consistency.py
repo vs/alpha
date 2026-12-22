@@ -7,6 +7,7 @@ from pathlib import Path
 
 import consistency as checks
 import pytest
+from helpers import track_latin1_name
 
 REPO = Path(__file__).parents[3]
 SCRIPT = REPO / "project-files" / "checks" / "consistency.py"
@@ -1328,3 +1329,17 @@ def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
         if any(f": consistency/{rule}:" in line for rule in GLOSSARY_RULES)
     ]
     assert found == [], "\n".join(found)
+
+
+def test_R29_output_that_isnt_utf8_is_read(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = project(tmp_path / "repo", {}, [])
+    track_latin1_name(root, "old.md")
+    assert consistency(root).returncode == 0
+    stub = tmp_path / "clippy-driver"
+    stub.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    done = consistency(root)
+    assert "`clippy-driver -W help` failed (caf\ufffd)" in done.stdout

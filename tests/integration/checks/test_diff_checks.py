@@ -463,6 +463,21 @@ def test_R3_a_new_finding_that_names_no_rule_is_growth(
     assert f"a {new}: 1 findings, 0 before" in result.stdout
 
 
+@pytest.mark.parametrize("name", ["docs/alpha/principles.toml", "CONTRIBUTING.md"])
+def test_growth_is_judged_beside_a_file_that_isnt_utf8(baselined: Path, name: str):
+    _baseline(baselined, {"a.py": {"E501": 9}})
+    (baselined / name).write_bytes(b'name = "\xff"\n')
+    commit(baselined)
+    result = run(baselined, "baselines")
+    assert result.returncode == 1 and "baselines only shrink" in result.stdout
+
+
+def test_migrations_with_principles_that_arent_utf8_are_not_checked(repo: Path):
+    (repo / "docs/alpha/principles.toml").write_bytes(b'name = "\xff"\n')
+    commit(repo)
+    assert run(repo, "immutable-migrations").returncode == 0
+
+
 def test_new_baseline_file_needs_an_exception(repo: Path):
     _baseline(repo, {"api/a.py": {"E1": 1}})
     commit(repo)

@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from helpers import track_latin1_name
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "palette.py"
 PRINCIPLES = """\
@@ -194,9 +195,19 @@ def test_a_value_after_a_selector_on_one_line_is_still_read(tmp_path: Path) -> N
     assert "#feed" not in done.stdout
 
 
-def test_an_unreadable_principles_file_stops_with_a_fix(tmp_path: Path) -> None:
+def test_a_name_that_isnt_utf8_is_skipped(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"web/app.css": "a { color: #ff00aa }\n"})
+    track_latin1_name(root, "old.css")
+    done = run(root)
+    assert done.returncode == 1 and "web/app.css:1: #ff00aa" in done.stdout
+
+
+@pytest.mark.parametrize("text", [b"[visuals\n", b'name = "\xff"\n'])
+def test_an_unreadable_principles_file_stops_with_a_fix(
+    tmp_path: Path, text: bytes
+) -> None:
     root = repo(tmp_path, {})
-    (root / "docs/alpha/principles.toml").write_text("[visuals\n")
+    (root / "docs/alpha/principles.toml").write_bytes(text)
     done = run(root)
     assert done.returncode == 2
     assert "docs/alpha/principles.toml can't be read" in done.stdout

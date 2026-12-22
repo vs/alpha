@@ -66,6 +66,7 @@ def toplevel() -> Path:
             ["git", "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
     except OSError:

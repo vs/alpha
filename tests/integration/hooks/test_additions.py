@@ -417,7 +417,7 @@ def test_R28_without_a_duplication_check_clones_are_not_measured(
             "jscpd gave no answer: it exited 1: bad key",
         ),
         (["sleep 60"], "jscpd gave no answer: it didn't finish in 5 s"),
-        (["printf '\\351'"], "'utf-8' codec can't decode"),
+        (["printf '\\351'", "exit 1"], "jscpd gave no answer: it exited 1: \ufffd"),
     ],
     ids=["fails", "hangs", "not UTF-8"],
 )

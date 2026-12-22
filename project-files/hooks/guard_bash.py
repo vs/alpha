@@ -155,7 +155,12 @@ def short_flags(arg: str, sub: str) -> str:
 def git_output(root: Path, *args: str) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
         )
     except OSError:
         return None
@@ -523,6 +528,7 @@ def pr_branch(root: Path, target: str | None) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -552,6 +558,7 @@ def pr_head(root: Path, target: str) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )

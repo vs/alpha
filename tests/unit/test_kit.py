@@ -115,3 +115,20 @@ def test_every_git_call_in_src_goes_through_the_runner():
         for m in GIT_ARGV.finditer(text)
     )
     assert direct == []
+
+
+def test_no_command_alpha_runs_must_print_utf8():
+    """A project's tools, its git hooks and filters, and file names print any
+    bytes: a strict read ends a hook in a traceback, which Claude Code takes
+    for a pass."""
+    strict = [
+        f"{path.relative_to(PLUGIN_ROOT)}:{call.lineno}"
+        for folder in ("project-files", "src")
+        for path in sorted((PLUGIN_ROOT / folder).rglob("*.py"))
+        for call in ast.walk(ast.parse(path.read_text("utf-8")))
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func).startswith("subprocess.")
+        and {"text", "encoding"} & (given := {k.arg for k in call.keywords})
+        and "errors" not in given
+    ]
+    assert strict == []

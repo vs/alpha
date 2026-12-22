@@ -69,8 +69,6 @@ def _run(command: str, cwd: Path, name: str) -> tuple[int, str]:
         return _common.run_command(command, cwd, TOOL_TIMEOUT)
     except _common.TimedOut:
         raise NotMeasuredError(f"{name} took longer than {TOOL_TIMEOUT}s") from None
-    except UnicodeDecodeError:
-        raise NotMeasuredError(f"{name}'s output isn't UTF-8") from None
 
 
 def _failed(name: str, code: int, output: str) -> NotMeasuredError:
@@ -86,8 +84,6 @@ def changed_since(root: Path, base: str) -> list[Change]:
         output = consistency.git(root, args)
     except consistency.ConsistencyError as e:
         raise NotMeasuredError(" ".join(str(e).split())) from None
-    except UnicodeDecodeError:
-        raise NotMeasuredError("git diff's output isn't UTF-8") from None
     found: list[Change] = []
     fields = iter(output.split("\0"))
     for status in filter(None, fields):

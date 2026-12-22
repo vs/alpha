@@ -1216,6 +1216,14 @@ def test_subagent_implementing_tests_the_session_wrote_is_not_blocked(
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
+def test_R20_a_failing_check_blocks_whatever_bytes_it_prints(project: Project) -> None:
+    project.set_commands("api", typecheck="printf 'caf\\351\\n'; exit 1")
+    commit_all(project)
+    project.write("api/src/x.py", "y = 2\n")
+    project.write("api/tests/test_x.py", "y = 2\n")
+    assert "caf\ufffd" in reason(run(project))
+
+
 def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     project: Project,
 ) -> None:

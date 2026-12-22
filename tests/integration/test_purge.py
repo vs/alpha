@@ -564,10 +564,11 @@ def test_R18_a_purge_git_cant_commit_prints_the_commit(
     lock = project / ".git/index.lock"
     hook = project / ".git/hooks/pre-commit"
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.write_text("#!/bin/sh\nprintf 'caf\\351\\n'\nexit 1\n")
     hook.chmod(0o755)
     done = run_cli("purge", str(project), "--trailer", "Reviewed-by: Dana")
     assert done.returncode == 1 and not lock.exists()
+    assert "caf\ufffd" in done.stderr
     hook.unlink()
     command = shown_command(done.stderr, "git -C")
     subprocess.run(command, shell=True, check=True, cwd=tmp_path)

@@ -75,6 +75,7 @@ def _run(
             input=stdin,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             env={**os.environ, **(env or {})},
         )
@@ -828,6 +829,7 @@ def _off_palette(root: Path, files: list[str]) -> list[str]:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
     except OSError:

@@ -97,6 +97,15 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def track_latin1_name(cwd: Path, name: str) -> None:
+    """Track a file whose name starts with a byte that isn't UTF-8; only in
+    the index, since macOS stores no such name."""
+    blob = git(cwd, "hash-object", "-w", "/dev/null")
+    entry = f"100644 {blob}\t".encode() + b"caf\xe9-" + name.encode() + b"\0"
+    command = ["git", "update-index", "-z", "--index-info"]
+    subprocess.run(command, cwd=cwd, input=entry, check=True)
+
+
 def fetch_from_origin(what: str, needed: Callable[[], list[str] | None]) -> None:
     """`git fetch <args>` from origin into this checkout, which CI clones at
     depth 1, failing with git's error and the command to run by hand.

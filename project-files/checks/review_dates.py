@@ -69,6 +69,7 @@ def osv_files() -> list[str]:
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             capture_output=True,
             text=True,
+            errors="replace",
         )
         listed = done.stdout.split("\0") if done.returncode == 0 else None
     except OSError:

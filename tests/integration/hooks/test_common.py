@@ -11,6 +11,7 @@ from typing import Any
 
 import _common
 import pytest
+import waiver
 from helpers import single_component, union_annotations
 
 from alpha.answers import load_answers
@@ -71,6 +72,19 @@ def test_changed_files_tracked_and_state_excluded(project: Project):
         "keep.py",
         "sub/new.py",
     ]
+
+
+def test_a_clean_filter_may_print_any_bytes(project: Project):
+    loud = "printf 'caf\\351\\n' >&2; cat"
+    project.write(".gitattributes", "*.py filter=loud\n")
+    project.write("a.py", "1")
+    project.git("add", "-A")
+    project.git("commit", "-qm", "init")
+    project.git("config", "filter.loud.clean", loud)
+    project.write("a.py", "2")
+    assert _common.changed_files(project.root) == ["a.py"]
+    assert waiver.waive(project.root, "a constant", [str(project.root / "a.py")]) == []
+    assert waiver.waivers(project.root) == {"a.py": "a constant"}
 
 
 def test_matches_double_star():

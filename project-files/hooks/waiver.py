@@ -45,6 +45,7 @@ def _blob(root: Path, rel: str) -> str:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=GIT_TIMEOUT,
         )

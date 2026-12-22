@@ -1,5 +1,6 @@
 """Running a tool's command under a time limit."""
 
+import io
 import os
 import signal
 import subprocess
@@ -19,14 +20,13 @@ def git(
     *args: str,
     stdin: str | None = None,
     env: Mapping[str, str] | None = None,
-    errors: str = "strict",
 ) -> subprocess.CompletedProcess[str]:
     """git `args` in `target`, under GIT_TIMEOUT, with paths in its output
     left unquoted and no signature checks mixed into log or show output.
-    `errors="replace"` is for a command that runs the repo's hooks, whose
-    output may not be UTF-8."""
+    stderr, where the repo's hooks and filters print too, reads with
+    replacement characters; stdout, which may be a file's text, must be UTF-8."""
     try:
-        return subprocess.run(
+        done = subprocess.run(
             [
                 "git",
                 "-c",
@@ -36,10 +36,8 @@ def git(
                 *args,
             ],
             cwd=target,
-            input=stdin,
+            input=None if stdin is None else stdin.encode(),
             capture_output=True,
-            encoding="utf-8",
-            errors=errors,
             timeout=GIT_TIMEOUT,
             env={**os.environ, **env} if env else None,
         )
@@ -50,6 +48,12 @@ def git(
             f"git {args[0]} took longer than {GIT_TIMEOUT:g}s in {target}, so alpha "
             "stopped it. Run it yourself to see what it waits for, then retry."
         ) from None
+    return subprocess.CompletedProcess(
+        done.args,
+        done.returncode,
+        io.TextIOWrapper(io.BytesIO(done.stdout), encoding="utf-8").read(),
+        done.stderr.decode(errors="replace"),
+    )
 
 
 def literal(path: str) -> str:

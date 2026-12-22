@@ -161,7 +161,7 @@ def main() -> None:
     if rel in (_common.SETTINGS, _common.LOCAL_SETTINGS):
         current = root / rel
         try:
-            before = current.read_text() if current.is_file() else ""
+            before = current.read_text(errors="replace") if current.is_file() else ""
         except OSError:
             before = ""
         problem = wiring_problem(rel, before, edited(str(tool), args, before))

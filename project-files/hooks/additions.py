@@ -255,12 +255,7 @@ def sections(
     unmeasured: list[str] = []
     try:
         clones = added_clones(root, base, files, principles, reviewed)
-    except (
-        complexity.NotMeasuredError,
-        diff_checks.GitError,
-        OSError,
-        UnicodeDecodeError,
-    ) as e:
+    except (complexity.NotMeasuredError, diff_checks.GitError, OSError) as e:
         unmeasured = [f"not measured: {' '.join(str(e).split())[:300]}"]
     lines: list[str] = []
     for heading, listed in (
