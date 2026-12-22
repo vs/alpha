@@ -58,7 +58,7 @@ lint_file = "pnpm biome lint --error-on-warnings {file}"
 # the project; the files in `config` are copied beside it (Biome needs the
 # ignore file when its config reads it).
 [complexity]
-command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --reporter=github --config-path={folder} {files}"
+command = "pnpm biome lint --only=complexity/noExcessiveCognitiveComplexity --only=complexity/useMaxParams --only=complexity/noExcessiveLinesPerFunction --no-errors-on-unmatched --files-max-size=1073741824 --reporter=github --config-path={folder} {files}"
 pattern = '^::(?:error|warning) title=(?:lint/complexity/(?P<rule>\w+)|parse),file=(?P<file>.+?),line=(?P<line>\d+),'
 config = ["biome.json", "biome.jsonc", ".gitignore"]
 

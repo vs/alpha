@@ -74,7 +74,8 @@ def test_R28_rust_is_not_measured(project: Project) -> None:
     project.write_principles(data)
     text = listed(project, {}, {"vm/src/run.rs": "fn run() {}\n"})
     assert section(text, "Complexity not measured") == [
-        "- vm: not measured: its stack, rust, has no command that measures single files"
+        "- vm: not measured: its recipe, rust, has no command that measures "
+        "single files"
     ]
 
 
@@ -207,12 +208,17 @@ def test_R28_the_older_text_is_measured_by_the_projects_settings(
     assert text.strip() == ""
 
 
-def test_R28_a_file_the_tool_cant_parse_is_not_measured(project: Project) -> None:
+@pytest.mark.parametrize("broken_now", [False, True])
+def test_R28_a_file_the_tool_cant_parse_is_not_measured(
+    project: Project, broken_now: bool
+) -> None:
     measure_with_ruff(project)
+    texts = ["def (\n" + complex_function("f"), complex_function("f")]
+    before, after = reversed(texts) if broken_now else texts
     text = listed(
         project,
-        {"api/src/a.py": "def (\n" + complex_function("f"), "api/src/b.py": ""},
-        {"api/src/a.py": "x = 1\n", "api/src/b.py": complex_function("k")},
+        {"api/src/a.py": before, "api/src/b.py": ""},
+        {"api/src/a.py": after, "api/src/b.py": complex_function("k")},
     )
     assert section(text, "Complexity added") == ["- api/src/b.py: k (C901)"]
     assert section(text, "Complexity not measured") == [
@@ -221,13 +227,70 @@ def test_R28_a_file_the_tool_cant_parse_is_not_measured(project: Project) -> Non
     assert "## Complexity removed" not in text
 
 
+@pytest.mark.parametrize("latin_now", [False, True])
+def test_R28_a_file_that_isnt_utf8_is_not_measured(
+    project: Project, latin_now: bool
+) -> None:
+    """Both linters skip such a file without failing."""
+    measure_with_ruff(project)
+    path = project.write("api/src/a.py")
+    texts = [complex_function("f").encode(), b"# caf\xe9\n"]
+    before, after = texts if latin_now else reversed(texts)
+    path.write_bytes(before)
+    commit(project, {})
+    base = project.git("rev-parse", "HEAD^{tree}").stdout.strip()
+    path.write_bytes(after)
+    commit(project, {})
+    lines = complexity.sections(
+        project.root, base, ["api/src/a.py"], project.principles()
+    )
+    assert lines == [
+        "",
+        "## Complexity not measured",
+        "",
+        "- api/src/a.py: not measured: it isn't UTF-8",
+    ]
+
+
+def test_R28_a_missing_file_is_not_measured(project: Project) -> None:
+    measure_with_ruff(project)
+    (project.root / "api/src").mkdir(parents=True)
+    (project.root / "api/src/a.py").symlink_to("gone.py")
+    text = listed(project, {}, {"api/src/b.py": "x = 1\n"})
+    assert text.strip() == ""
+    (project.root / "api/src/a.py").unlink()
+    (project.root / "api/src/a.py").symlink_to("elsewhere.py")
+    base = project.git("rev-parse", "HEAD^{tree}").stdout.strip()
+    commit(project, {})
+    lines = complexity.sections(
+        project.root, base, ["api/src/a.py"], project.principles()
+    )
+    assert lines[1] == "## Complexity not measured"
+    assert lines[3].startswith("- api: not measured: ")
+
+
+def test_R28_a_test_file_is_measured_and_a_file_of_another_part_isnt(
+    project: Project,
+) -> None:
+    measure_with_ruff(project)
+    commit(project, {"README.md": "# Base\n"})
+    base = project.git("rev-parse", "HEAD^{tree}").stdout.strip()
+    wide = WIDE.format("wide")
+    commit(project, {"api/tests/test_a.py": wide, "api/src/b.py": wide})
+    lines = complexity.sections(
+        project.root, base, ["api/tests/test_a.py"], project.principles()
+    )
+    assert lines[3:] == ["- api/tests/test_a.py: wide (PLR0913)"]
+
+
 def test_R28_only_a_components_code_is_measured(project: Project) -> None:
     table(project, "api", command="no-such-tool {files}")
     text = listed(project, {}, {"api/notes.md": "x\n", "scripts/a.py": "x = 1\n"})
     assert text.strip() == ""
 
 
-# Prints Biome's github line for each line of a file marked `// complex`.
+# Prints Biome's github line for each line of a file marked `// complex`; Biome
+# reports an arrow function at the line of its `=>`.
 FAKE_BIOME = """\
 import json, sys
 folder, *files = sys.argv[1:]
@@ -271,6 +334,25 @@ export function plain(x: number) { // complex
 
 describe("cart", () => { // complex
 });
+
+export const Panel = ({
+  x,
+}: { x: number }) => { // complex
+};
+
+class Till {
+  static open = async (
+    x: number,
+  ) => { // complex
+  };
+}
+
+const limit = 1;
+describe(
+  "till",
+  () => { // complex
+  },
+);
 """
 
 
@@ -300,7 +382,7 @@ const api = {
     assert found == ["many", "api.load", "api.save"]
 
 
-def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) -> None:
+def measure_with_fake_biome(project: Project, tmp_path: Path) -> None:
     fake = tmp_path / "biome.py"
     fake.write_text(FAKE_BIOME)
     data = project.principles()
@@ -311,6 +393,23 @@ def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) ->
         "command": command + " {folder} {files}",
     }
     project.write_principles(data)
+
+
+def test_R28_a_file_moved_in_is_measured_by_its_components_settings(
+    project: Project, tmp_path: Path
+) -> None:
+    measure_with_fake_biome(project, tmp_path)
+    kept = "export function kept() { // complex\n}\n"
+    text = listed(
+        project,
+        {"web/biome.json": "{}", "shared/a.ts": kept},
+        {"shared/a.ts": None, "web/src/a.ts": kept},
+    )
+    assert text.strip() == ""
+
+
+def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) -> None:
+    measure_with_fake_biome(project, tmp_path)
     before = {
         "web/biome.json": json.dumps({}),
         "web/src/a, b.ts": "export function plain() { // complex\n}\n",
@@ -326,7 +425,10 @@ def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) ->
         f"- web/src/a, b.ts: Cart.handle {rule}",
         f"- web/src/a, b.ts: Cart.price {rule}",
         f"- web/src/a, b.ts: arrow {rule}",
-        f"- web/src/a, b.ts: an unnamed function {rule}",
+        "- web/src/a, b.ts: an unnamed function "
+        "(noExcessiveCognitiveComplexity, noExcessiveCognitiveComplexity)",
+        f"- web/src/a, b.ts: Panel {rule}",
+        f"- web/src/a, b.ts: Till.open {rule}",
     ]
     assert section(text, "Complexity removed") == [
         f"- web/src/b.ts: Old.run {rule}; functions the change adds there: Old.half"

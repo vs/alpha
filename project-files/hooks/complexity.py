@@ -98,10 +98,10 @@ def _changes(root: Path, base: str, files: list[str]) -> list[Change]:
 
 
 def _write_older(
-    root: Path, base: str, paths: list[str], config: list[str], to: Path
+    root: Path, base: str, paths: list[str], comp: dict[str, Any], to: Path
 ) -> None:
-    """The files as they were at `base`, under `to`, with the settings files
-    of each folder above them as they are now."""
+    """The component's files as they were at `base`, under `to`, with the
+    settings files of the folders above them and it as they are now."""
     index = shlex.quote(str(to.with_name("index")))
     listed = " ".join(map(shlex.quote, paths))
     code, output = _run(
@@ -112,9 +112,13 @@ def _write_older(
     )
     if code != 0:
         raise _failed("git checkout-index", code, output)
-    for folder in {folder for path in paths for folder in Path(path).parents}:
-        for name in config:
+    inside = f"{comp['path']}/file"  # a moved file's old path may be elsewhere
+    for folder in {
+        folder for path in [*paths, inside] for folder in Path(path).parents
+    }:
+        for name in comp["complexity"]["config"]:
             if (root / folder / name).is_file():
+                (to / folder).mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / folder / name, to / folder / name)
 
 
@@ -155,7 +159,7 @@ def _measure(comp: dict[str, Any], cwd: Path, tree: Path, paths: list[str]) -> M
 _PYTHON_FUNCTION = re.compile(r"[ \t]*(?:async[ \t]+)?def\b")
 # What makes the value of a TypeScript name a function: `(x) =>`, `x =>`, a `(`
 # whose parameters are on later lines, `function`.
-_TS_VALUE = r"(?:async[ \t]*)?(?:function\b|\([^\n]*=>|\($|<[^\n]*=>|[\w$]+[ \t]*=>)"
+_TS_VALUE = r"(?:async[ \t]*)?(?:function\b|\([^\n]*=>|\(\{?$|<[^\n]*=>|[\w$]+[ \t]*=>)"
 _TS_FUNCTION = re.compile(
     r"[ \t]*(?!(?:export[ \t]+)?(?:type|interface)\b)"
     rf"[^\n]*(?:\bfunction\b|=[ \t]*{_TS_VALUE})"
@@ -211,12 +215,16 @@ def _function_at(line: int, lines: list[str], defined: list[Name]) -> str:
     """The function a finding on `line` is about: the name defined there, else
     the innermost one around it."""
     code = lines[line - 1]
-    indent = len(code) - len(code.lstrip())
+    text = code.lstrip()
+    # A line that closes its function's parameters is indented as the function.
+    indent = len(code) - len(text) + text.startswith((")", "}"))
     for name in reversed(defined):
-        if name.line == line or (
-            name.line < line and name.block and name.indent < indent
-        ):
+        if name.line == line:
             return name.qualified
+        if name.line < line and name.indent < indent:
+            if name.block:
+                return name.qualified
+            indent = name.indent  # what is around the line is around this name
     return UNNAMED
 
 
@@ -226,7 +234,12 @@ def _read(
     """The file's findings, as (function, rule), and its functions."""
     if path is None:
         return Counter(), []
-    text = (tree / path).read_text("utf-8", "replace")
+    if path in measured.unparsed:
+        raise NotMeasuredError("the linter can't parse it")
+    try:
+        text = (tree / path).read_text("utf-8")
+    except UnicodeDecodeError:  # the linters skip it without failing
+        raise NotMeasuredError("it isn't UTF-8") from None
     lines, defined = text.split("\n"), names(path, text)
     findings = Counter(
         (_function_at(line, lines, defined), rule)
@@ -249,7 +262,7 @@ def _compare(
     """The lines of the component's added, removed and unmeasured findings."""
     if "complexity" not in comp:
         raise NotMeasuredError(
-            f"its stack, {comp['stack']}, has no command that measures single files"
+            f"its recipe, {comp['stack']}, has no command that measures single files"
         )
     added: list[str] = []
     removed: list[str] = []
@@ -259,17 +272,16 @@ def _compare(
         older = Path(folder).resolve() / "tree"
         olds = [c.old for c in changes if c.old is not None]
         if olds:
-            _write_older(root, base, olds, comp["complexity"]["config"], older)
+            _write_older(root, base, olds, comp, older)
         now = _measure(comp, cwd, root, [c.new for c in changes if c.new is not None])
         was = _measure(comp, cwd, older, olds)
         for change in changes:
-            if change.new in now.unparsed or change.old in was.unparsed:
-                unmeasured.append(
-                    f"- {change.path}: not measured: the linter can't parse it"
-                )
+            try:
+                after, functions = _read(root, change.new, now)
+                before, known = _read(older, change.old, was)
+            except NotMeasuredError as e:
+                unmeasured.append(f"- {change.path}: not measured: {e}")
                 continue
-            after, functions = _read(root, change.new, now)
-            before, known = _read(older, change.old, was)
             added += _by_function(change.path, after - before).values()
             new = [f for f in dict.fromkeys(functions) if f not in known]
             beside = f"; functions the change adds there: {', '.join(new)}"
