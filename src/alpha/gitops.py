@@ -390,6 +390,7 @@ def commit(
         state: dict[str, Any] = json.loads(state_file.read_text(encoding="utf-8"))
         by_group: dict[str, str] = state["groups"]
         new_components: list[str] = state["new_components"]
+        left_workspace: list[str] = state.get("left_workspace", [])
         conflicts: dict[str, str] = state["conflicts"]
         render_tree: str = state["render_tree"]
     except (OSError, ValueError, KeyError, TypeError):
@@ -438,14 +439,18 @@ def commit(
     workspaces: dict[str, list[str]] = {}
     for c in principles["components"]:
         own = paths_of(f"build:{c['name']}")
-        # When the update changed a workspace's root files, the setup command
-        # rewrote its lockfile, which is outside the members' folders. A
-        # component that left one gets a lockfile of its own.
-        shared = bool(set(own) & set(c.get("workspace", [])))
+        # The setup command rewrote a workspace's lockfile, which is outside
+        # the members' folders, when the update changed its root files or added
+        # or renamed a member; it wrote one for a component that left.
+        workspace = c.get("workspace", [])
+        rewritten = set(own) & set(workspace) or (
+            workspace and c["name"] in new_components
+        )
+        left = c["name"] in left_workspace
         own += [
             lock
             for lock in c["lockfiles"]
-            if own and lock not in own and (shared or _new(target, lock))
+            if lock not in own and (rewritten or (left and _new(target, lock)))
         ]
         if c["name"] in new_components and c["path"] == ".":
             groups.append((_build_subject(c, scopes), [*own, *c["lockfiles"]]))

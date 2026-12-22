@@ -110,6 +110,14 @@ def test_R31_separate_services_are_not_said_to_import_each_other(tmp_path: Path)
     components = section(contributing(out), "Components")
     assert "Components of one stack call each other without a contract." in components
 
+    def with_a_contract(data: dict[str, Any]) -> None:
+        services(data)
+        data["architecture"]["contracts"] = {"format": "openapi", "paths": ["a.yaml"]}
+
+    out = render(load(tmp_path / "contract", mutate=with_a_contract))
+    components = section(contributing(out), "Components")
+    assert "keep their contract explicit" in components
+
 
 def test_R31_an_open_architecture_keeps_the_contract_reminder(tmp_path: Path):
     def undecided(data: dict[str, Any]) -> None:

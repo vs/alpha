@@ -3,6 +3,7 @@
 import json
 import tomllib
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,7 +26,7 @@ from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit
-from alpha.recipes import load_recipe, render_template
+from alpha.recipes import Recipe, RecipeBook, load_recipe, render_template
 
 SOURCE = Source(PLUGIN_ROOT, True)
 SINGLE = load_recipe("python").templates
@@ -68,6 +69,20 @@ def save(target: Path, path: str, text: str) -> None:
     git(target, "commit", "-q", "--no-verify", "-m", f"chore: Save {path}")
 
 
+def environment(folder: Path) -> None:
+    (folder / ".venv").mkdir()
+    (folder / ".venv/pyvenv.cfg").touch()
+    (folder / ".venv/.gitignore").write_text("*\n")  # as uv writes
+
+
+def edit_notes(p: Plan) -> list[str]:
+    return [note for note in p.notes if "holds your edits" in note]
+
+
+def notes_of(p: Plan, start: str) -> list[str]:
+    return [note for note in p.notes if note.startswith(start)]
+
+
 def join(data: dict[str, Any]) -> None:
     set_calls(data, {"api": ["core"]})
 
@@ -93,6 +108,12 @@ def entries(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
             if isinstance(listed, list):
                 lists.append(cast(list[dict[str, Any]], listed))
     return lists
+
+
+def adopt_tools(data: dict[str, Any]) -> None:
+    add_tools(data)
+    data["components"][2]["stack"] = "own-python"
+    data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
 
 
 def remove_core(data: dict[str, Any]) -> None:
@@ -183,12 +204,6 @@ def test_R31_a_component_that_calls_nothing_joins_its_stack(tmp_path: Path):
 def test_R31_a_component_on_another_stack_stays_out(tmp_path: Path):
     """A recipe of the project's own is another stack than the kit's: alpha
     doesn't write its tool configs."""
-
-    def adopt_tools(data: dict[str, Any]) -> None:
-        add_tools(data)
-        data["components"][2]["stack"] = "own-python"
-        data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
-
     edit(place_python_monorepo(tmp_path), adopt_tools)
     prove(tmp_path)
     a = apply.parse_answers(
@@ -228,6 +243,7 @@ def test_R31_a_first_call_joins_the_components(tmp_path: Path, git_env: None):
     save(tmp_path, "core/leaf/prices.py", "PRICE = 3\n")
     save(tmp_path, "core/uv.lock", "version = 1\n")
     save(tmp_path, "api/.python-version", "3.13\n")
+    environment(tmp_path / "core")
     edit(answers, join)
 
     p = planned(tmp_path)
@@ -241,18 +257,20 @@ def test_R31_a_first_call_joins_the_components(tmp_path: Path, git_env: None):
     text = describe(p, tmp_path)
     assert (
         "stale     core/uv.lock (core now locks its dependencies in uv.lock: delete "
-        "this file and the build output beside it; `uv sync --inexact` writes uv.lock)"
+        "core/uv.lock and core/.venv, then run `uv sync --inexact` in core/)"
     ) in text
     for name in ("api", "core"):
         assert (
             f"  {name} is now a package its siblings import as leaf_lens_{name}: "
-            f"move its code into {name}/src/leaf_lens_{name}/"
+            f"move its code into {name}/src/leaf_lens_{name}/, and import it by "
+            "that name in its own code and tests"
         ) in text
     # The version the user chose for one component is every member's choice now.
-    assert (
-        "  api/.python-version holds your edits: carry them into .python-version\n"
-    ) in text
-    assert "core/.python-version holds" not in text
+    assert edit_notes(p) == [
+        "api/.python-version holds your edits: carry them into .python-version"
+    ]
+    # core/uv.lock's folder has a .venv; api has no lockfile on disk.
+    assert text.count("now locks its") == 1
 
     apply.write(tmp_path, p)
     (tmp_path / "uv.lock").write_text("version = 1\n")  # the setup command's
@@ -279,6 +297,8 @@ def test_R31_leaving_the_workspace_says_what_to_do(
     save(tmp_path, "uv.lock", "version = 1\n")
     save(tmp_path, "api/src/leaf_lens_api/orders.py", "TOTAL = 3\n")
     save(tmp_path, ".python-version", "3.13\n")
+    depend(tmp_path, "api", {"leaf-lens-core": "{ workspace = true }"})
+    environment(tmp_path)
 
     def and_no_calls(data: dict[str, Any]) -> None:
         change(data)
@@ -289,32 +309,124 @@ def test_R31_leaving_the_workspace_says_what_to_do(
     p = planned(tmp_path)
     changed = kinds(p)
     assert {changed[f] for f in WORKSPACE_FILES} == {"stale"}
-    assert changed["api/pyproject.toml"] == "change"
+    assert changed["api/pyproject.toml"] == "merge"
     assert changed["api/.python-version"] == "new"
-    text = describe(p, tmp_path)
-    assert (
-        "  pyproject.toml still joins the components on disk: delete it before you "
-        "run `uv sync`\n"
-    ) in text
-    assert (
-        "  api is no longer a package its siblings import as leaf_lens_api: run "
-        "`uv remove` in api/ for each sibling it depends on, and if its tests import "
-        "leaf_lens_api, put the [build-system] table back in api/pyproject.toml in "
-        "place of `package = false`"
-    ) in text
-    assert ".python-version holds your edits: carry them into api/.python-version" in (
-        text
-    )
-    assert (
+    left = ["api"] if change is remove_core else ["api", "core"]
+    assert notes_of(p, "stale") == [
         "stale     uv.lock (api now locks its dependencies in api/uv.lock: delete "
-        "this file and the build output beside it; `uv sync` writes api/uv.lock)"
-    ) in text
+        "uv.lock and .venv, then run `uv sync` in api/)"
+        if change is remove_core
+        else "stale     uv.lock (api and core now lock their dependencies in "
+        "api/uv.lock and core/uv.lock: delete uv.lock and .venv, then run `uv sync` "
+        "in api/ and core/)"
+    ]
+    assert [n for n in p.notes if "still joins" in n] == [
+        "pyproject.toml still joins the components on disk: delete it before you "
+        "run `uv sync`"
+    ]
+    # core has no code to keep importable, so only api hears about its package.
+    assert [n for n in p.notes if "package" in n] == [
+        "api is no longer built as a package: in api/pyproject.toml, replace "
+        "[tool.uv] `package = false` with the [build-system] table that `git show "
+        "HEAD:api/pyproject.toml` has, and keep every file in api/src/leaf_lens_api/"
+    ]
+    assert edit_notes(p) == [
+        f".python-version holds your edits: carry them into {c}/.python-version"
+        for c in left
+    ]
+    assert [n for n in p.notes if "depends on" in n] == [
+        "api depends on leaf-lens-core, which left its workspace: in api/, run "
+        "`uv remove --frozen leaf-lens-core`"
+    ]
 
     apply.write(tmp_path, p)
     assert (tmp_path / "api/src/leaf_lens_api/orders.py").is_file()
-    (tmp_path / "api/uv.lock").write_text("version = 1\n")  # the setup command's
+    for name in left:  # as the setup command writes
+        (tmp_path / name / "uv.lock").write_text("version = 1\n")
     commit(tmp_path, load_project_principles(tmp_path), [], "Part them.")
-    assert "api/uv.lock" in git(tmp_path, "ls-files").splitlines()
+    tracked = git(tmp_path, "ls-files").splitlines()
+    assert {f"{name}/uv.lock" for name in left} <= set(tracked)
+
+
+def depend(target: Path, name: str, sources: dict[str, str], group: str = "") -> None:
+    """What `uv add` leaves in the component's pyproject.toml."""
+    path = target / name / "pyproject.toml"
+    listed = json.dumps(list(sources))
+    old = "dev = [" if group else "dependencies = ["
+    text = path.read_text().replace(f"{old}]", old + listed[1:], 1)
+    rows = "".join(f"{package} = {source}\n" for package, source in sources.items())
+    if "[tool.uv.sources]" not in text:
+        text += "\n[tool.uv.sources]\n"
+    save(target, f"{name}/pyproject.toml", text + rows)
+
+
+def test_R31_a_sibling_by_path_joins_by_uv_s_command(tmp_path: Path, git_env: None):
+    """uv refuses a member that names another member by its path."""
+    answers = place_python_monorepo(tmp_path, calls=False)
+    edit(answers, adopt_tools)
+    prove(tmp_path)
+    install(tmp_path)
+    save(tmp_path, "tools/pyproject.toml", SINGLE["pyproject.toml"])
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    # tools stays out of the workspace, so its path source stays right.
+    depend(tmp_path, "tools", {"leaf-lens-core": '{ path = "../core" }'})
+    depend(tmp_path, "api", {"leaf-lens-core": '{ path = "../core" }'})
+    depend(tmp_path, "core", {"leaf-lens-api": '{ path = "../api" }'}, "dev")
+    depend(tmp_path, "api", {"other": '{ path = "../../other" }'}, "dev")
+    edit(answers, join)
+    p = planned(tmp_path)
+    assert [n for n in p.notes if "depends on" in n] == [
+        "api depends on ../core, now in its workspace: in api/, run "
+        "`uv add --frozen ../core`",
+        "core depends on ../api, now in its workspace: in core/, run "
+        "`uv add --frozen --group dev ../api`",
+    ]
+
+
+def test_R31_the_user_s_root_manifest_is_kept(tmp_path: Path, git_env: None):
+    answers = installed(tmp_path)
+    root = (tmp_path / "pyproject.toml").read_text()
+    save(tmp_path, "pyproject.toml", "[tool.black]\nline-length = 90\n\n" + root)
+    edit(answers, leave)
+    p = planned(tmp_path)
+    assert [n for n in p.notes if "pyproject.toml" in n] == [
+        "pyproject.toml still joins the components on disk: before you run `uv "
+        "sync`, take its workspace tables out and keep the rest (what you added to "
+        "those tables goes in each component's own pyproject.toml)"
+    ]
+
+
+def test_R31_an_update_takes_only_the_lockfiles_it_moved(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+):
+    """A newer kit changes each pyproject.toml; no component joined or left."""
+    installed(tmp_path, calls=False)
+    save(tmp_path, "api/uv.lock", "version = 1\n")
+    (tmp_path / "api/uv.lock").write_text("version = 1\n# the user's own work\n")
+    (tmp_path / "core/uv.lock").write_text("version = 1\n")
+    templates = {**SINGLE, "pyproject.toml": SINGLE["pyproject.toml"] + "# newer\n"}
+    newer = replace(load_recipe("python"), templates=templates)
+
+    def get(_book: RecipeBook, _stack: str) -> Recipe:
+        return newer
+
+    monkeypatch.setattr(RecipeBook, "get", get)
+    apply.write(tmp_path, planned(tmp_path))
+    commit(tmp_path, load_project_principles(tmp_path), [], "Bring the kit.")
+    changed = git(tmp_path, "show", "--name-only", "--format=").splitlines()
+    assert {"api/pyproject.toml", "core/pyproject.toml"} <= set(changed)
+    assert not {"api/uv.lock", "core/uv.lock"} & set(changed)
+
+
+def test_R31_an_ignored_lockfile_stays_out(tmp_path: Path, git_env: None):
+    answers = installed(tmp_path)
+    ignored = (tmp_path / ".gitignore").read_text()
+    save(tmp_path, ".gitignore", f"{ignored}uv.lock\n")
+    edit(answers, leave)
+    apply.write(tmp_path, planned(tmp_path))
+    (tmp_path / "api/uv.lock").write_text("version = 1\n")
+    commit(tmp_path, load_project_principles(tmp_path), [], "Part them.")
+    assert "api/uv.lock" not in git(tmp_path, "ls-files").splitlines()
 
 
 def test_R31_the_build_table_put_back_stays(tmp_path: Path, git_env: None):
@@ -331,8 +443,10 @@ def test_R31_the_build_table_put_back_stays(tmp_path: Path, git_env: None):
 def test_R31_a_member_added_to_a_workspace_moves_no_code(tmp_path: Path, git_env: None):
     answers = installed(tmp_path)
     assert "is now a package" not in describe(planned(tmp_path), tmp_path)
+    save(tmp_path, "api/.python-version", "3.13\n")  # uv reads the root's
     edit(answers, add_tools)
     p = planned(tmp_path)
+    assert edit_notes(p) == [] and p.left_workspace == ()
     assert '"tools"' in text_of(p, "pyproject.toml")
     assert p.new_components == ("tools",)
     assert "package" not in describe(p, tmp_path)
@@ -348,16 +462,24 @@ def test_R31_a_member_removed_leaves_the_others_joined(tmp_path: Path, git_env: 
         remove_core(data)
         set_calls(data, {"api": ["tools"]})
 
+    depend(tmp_path, "api", {"leaf-lens-core": "{ workspace = true }"})
     edit(answers, without_core)
     p = planned(tmp_path)
     assert 'members = ["api", "tools"]' in text_of(p, "pyproject.toml")
     assert kinds(p)["core/pyproject.toml"] == "stale"
-    assert "still joins" not in describe(p, tmp_path)
+    assert [n for n in p.notes if not n.startswith("stale")] == [
+        "api depends on leaf-lens-core, which left its workspace: in api/, run "
+        "`uv remove --frozen leaf-lens-core`",
+        "uv.lock lists the packages that changed: last, run `uv sync --inexact` in "
+        "api/",
+    ]
 
 
 def test_R31_a_renamed_member_names_both_packages(tmp_path: Path, git_env: None):
     answers = installed(tmp_path)
     save(tmp_path, "core/src/leaf_lens_core/prices.py", "PRICE = 3\n")
+    save(tmp_path, "uv.lock", "version = 1\n")
+    depend(tmp_path, "api", {"leaf-lens-core": "{ workspace = true }"})
     edit(answers, rename_core)
     p = planned(tmp_path)
     changed = kinds(p)
@@ -366,8 +488,19 @@ def test_R31_a_renamed_member_names_both_packages(tmp_path: Path, git_env: None)
     assert (
         "  kernel is now a package its siblings import as leaf_lens_kernel: move its "
         "code from core/src/leaf_lens_core/ into core/src/leaf_lens_kernel/, and "
-        "rename it in their imports and dependencies"
+        "import it by that name everywhere"
     ) in describe(p, tmp_path)
+    assert [n for n in p.notes if "depends on" in n] == [
+        "api depends on leaf-lens-core, which left its workspace: in api/, run "
+        "`uv remove --frozen leaf-lens-core`",
+        "api depends on ../core, now in its workspace: in api/, run "
+        "`uv add --frozen ../core`",
+    ]
+    assert p.notes[-1].startswith("uv.lock lists the packages that changed: last")
+    apply.write(tmp_path, p)
+    (tmp_path / "uv.lock").write_text("version = 1\n# kernel\n")  # as uv writes
+    commit(tmp_path, load_project_principles(tmp_path), [], "Rename core.")
+    assert "uv.lock" not in git(tmp_path, "status", "--porcelain")
 
 
 def test_R31_a_component_joins_and_moves_in_one_update(tmp_path: Path, git_env: None):
@@ -385,6 +518,11 @@ def test_R31_a_component_joins_and_moves_in_one_update(tmp_path: Path, git_env: 
     (tmp_path / "libs").mkdir()
     git(tmp_path, "mv", "core", "libs/core")
     git(tmp_path, "commit", "-q", "--no-verify", "-m", "chore: Move core")
+    assert edit_notes(planned(tmp_path)) == []
+    save(tmp_path, "libs/core/.python-version", "3.13\n")
     p = planned(tmp_path)
     assert kinds(p)["libs/core/src/leaf_lens_core/py.typed"] == "new"
     assert "move its code into libs/core/src/leaf_lens_core/" in describe(p, tmp_path)
+    assert edit_notes(p) == [
+        "libs/core/.python-version holds your edits: carry them into .python-version"
+    ]

@@ -11,7 +11,7 @@ agents and skills) are always replaced, never proposed for a hand merge.
 import difflib
 import re
 import tomllib
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -64,6 +64,7 @@ from alpha.rendered import Base, find_base, write_tree
 from alpha.shell import git
 from alpha.status import contents, numeric_version
 from alpha.validate import AnswersError, prefixed
+from alpha.workspace_notes import component_moves, workspace_notes
 
 OSV_CONFIG = "osv-scanner.toml"
 # osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
@@ -89,6 +90,7 @@ class Plan:
     new_components: tuple[str, ...]
     groups: dict[str, str]
     installed: Installed
+    left_workspace: tuple[str, ...] = ()  # each gets a lockfile of its own
     notes: tuple[str, ...] = ()
     upgraded_from: str | None = None
     git_hooks: str = "alpha"
@@ -233,6 +235,11 @@ def _written_as(
     return (PurePosixPath(old) / PurePosixPath(path).relative_to(new)).as_posix()
 
 
+def _listed(items: Iterable[str]) -> str:
+    *earlier, last = dict.fromkeys(items)
+    return f"{', '.join(earlier)} and {last}" if earlier else last
+
+
 def _moved_lockfiles(
     target: Path, before: Mapping[str, dict[str, Any]], after: Rendered
 ) -> list[str]:
@@ -240,98 +247,32 @@ def _moved_lockfiles(
     manager wrote it, so deleting it is the user's."""
     now = {c["name"]: c for c in after.principles["components"]}
     used = {lock for c in now.values() for lock in c["lockfiles"]}
-    notes: list[str] = []
+    markers: dict[str, str] = after.principles["dependency_folders"]
+    stale: dict[str, list[dict[str, Any]]] = {}
     for name, c in before.items():
         for lock in cast(list[str], c.get("lockfiles", [])):
-            if name not in now or lock in used or not (target / lock).is_file():
-                continue
-            new = ", ".join(now[name]["lockfiles"])
-            notes.append(
-                f"{'stale':<10}{lock} ({name} now locks its dependencies in {new}: "
-                f"delete this file and the build output beside it; "
-                f"`{now[name]['commands']['setup']}` writes {new})"
-                if new
-                else f"{'stale':<10}{lock} ({name} has no lockfile any more: delete it)"
-            )
-    return notes
-
-
-def _package_folder(texts: Mapping[str, str], path: str) -> PurePosixPath | None:
-    """The folder of the package alpha writes for the component at `path`, for
-    its siblings to import; None when its recipe writes none."""
-    source = PurePosixPath(path, "src")
-    inits = (PurePosixPath(t) for t in texts if t.endswith("/__init__.py"))
-    return next((i.parent for i in inits if i.parent.parent == source), None)
-
-
-def _package_note(
-    component: Mapping[str, Any], old: PurePosixPath | None, new: PurePosixPath | None
-) -> str | None:
-    """What to do about code when the component's package changed from `old`:
-    alpha doesn't move app code."""
-    name, path = component["name"], component["path"]
-    if new is None:
-        return old and (
-            f"{name} is no longer a package its siblings import as {old.name}: run "
-            f"`uv remove` in {path}/ for each sibling it depends on, and if its tests "
-            f"import {old.name}, put the [build-system] table back in "
-            f"{path}/pyproject.toml in place of `package = false`"
-        )
-    now = f"{name} is now a package its siblings import as {new.name}: move its code"
-    if old is None:
-        return f"{now} into {new}/"
-    if old.name == new.name:
-        return None
-    return (
-        f"{now} from {old}/ into {new}/, and rename it in their imports and "
-        "dependencies"
-    )
-
-
-def _workspace_notes(
-    target: Path,
-    base_texts: Mapping[str, str],
-    before: Mapping[str, dict[str, Any]],
-    after: Rendered,
-) -> list[str]:
-    """What only the user can do when a component joins or leaves its stack's
-    workspace: delete the root manifest that would still join them, carry
-    their edits of a file to where it is read now, and place their code."""
-    components: list[dict[str, Any]] = after.principles["components"]
+            if name in now and lock not in used and (target / lock).is_file():
+                stale.setdefault(lock, []).append(now[name])
     notes: list[str] = []
-    shared = {rel for c in components for rel in c.get("workspace", [])}
-    setup = {c["name"]: c["commands"]["setup"] for c in components}
-    for name, c in before.items():
-        roots = {*c.get("workspace", [])} & {*c.get("manifests", [])} - shared
-        notes += [
-            f"{rel} still joins the components on disk: delete it before you run "
-            f"`{setup[name]}`"
-            for rel in sorted(roots)
-            if name in setup and (target / rel).is_file()
+    for lock, comps in stale.items():
+        names = _listed(c["name"] for c in comps)
+        new = [new for c in comps for new in c["lockfiles"]]
+        if not new:
+            notes.append(f"{'stale':<10}{lock} ({names} has no lockfile: delete it)")
+            continue
+        beside = [
+            prefixed(PurePosixPath(lock).parent.as_posix(), folder)
+            for folder, marker in markers.items()
+            if ((target / lock).parent / folder / marker).exists()
         ]
-    by_path = {c["path"]: c for c in before.values()}
-    for c in components:
-        was = before.get(c["name"]) or by_path.get(c["path"])
-        if was is None:
-            continue
-        joined: list[str] = c.get("workspace", [])
-        left: list[str] = was.get("workspace", [])
-        if not (joined or left):
-            continue
-        moved = [(prefixed(was["path"], rel), rel) for rel in joined if not left]
-        moved += [(rel, prefixed(c["path"], rel)) for rel in left if not joined]
-        for old, new in moved:
-            disk = read_text(target / old)
-            if old not in after.texts and disk not in (None, base_texts.get(old)):
-                notes.append(f"{old} holds your edits: carry them into {new}")
-        note = _package_note(
-            c,
-            _package_folder(base_texts, was["path"]),
-            _package_folder(after.texts, c["path"]),
+        verb = "locks its" if len(comps) == 1 else "lock their"
+        notes.append(
+            f"{'stale':<10}{lock} ({names} now {verb} dependencies in "
+            f"{_listed(new)}: delete {_listed([lock, *beside])}, then run "
+            f"`{comps[0]['commands']['setup']}` in "
+            f"{_listed(c['path'] + '/' for c in comps)})"
         )
-        if note is not None:
-            notes.append(note)
-    return list(dict.fromkeys(notes))
+    return notes
 
 
 def _left_dependency_folders(
@@ -759,6 +700,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     new_components = tuple(c.name for c in a.components if c.name in fresh)
     if mode != "new":
         _refuse_uncommitted(target, touched, a, new_components)
+    shifted = component_moves(
+        before_comps, after.principles["components"], base_texts, texts
+    )
     record = Installed(
         VERSION,
         prior.on,
@@ -772,12 +716,13 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         executable=executable,
         new_components=new_components,
         groups={p: commit_group(p, after.component_of) for p in touched},
+        left_workspace=tuple(m.now["name"] for m in shifted if m.left),
         installed=record,
         notes=tuple(
             notes
             + _moved_lockfiles(target, before_comps, after)
             + _left_dependency_folders(target, before_comps, after)
-            + _workspace_notes(target, base_texts, before_comps, after)
+            + workspace_notes(target, shifted, before_comps, base_texts, texts)
             + (
                 _new_component_notes(
                     target, a, {p["id"] for p in defaults["principles"]}, new_components
@@ -831,6 +776,7 @@ def write(target: Path, p: Plan) -> list[str]:
             "kind": p.mode,
             "groups": p.groups,
             "new_components": list(p.new_components),
+            "left_workspace": list(p.left_workspace),
             "conflicts": {
                 c.path: digest((target / c.path).read_bytes())
                 for c in p.changes

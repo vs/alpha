@@ -196,7 +196,7 @@ def test_R31_crates_leaving_the_workspace_say_what_to_do(tmp_path: Path, git_env
         assert (
             f"clippy.toml holds your edits: carry them into {member}/clippy.toml"
         ) in text
-    assert "is no longer a package" not in text
+    assert "package" not in text and "rust-toolchain.toml holds" not in text
 
 
 def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env: None):
@@ -218,8 +218,8 @@ def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env
     for member in ("cli", "core"):
         assert (
             f"stale     {member}/Cargo.lock ({member} now locks its dependencies in "
-            "Cargo.lock: delete this file and the build output beside it; "
-            "`cargo fetch --target host-tuple` writes Cargo.lock)"
+            f"Cargo.lock: delete {member}/Cargo.lock, then run "
+            f"`cargo fetch --target host-tuple` in {member}/)"
         ) in text
 
     apply.write(tmp_path, plan)
