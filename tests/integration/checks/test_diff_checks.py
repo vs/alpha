@@ -593,6 +593,30 @@ def test_R32_files_alpha_wrote_may_repeat_each_other(
     assert ("duplication/new-clone" in result.stdout) == bool(code)
 
 
+def test_R32_a_block_repeated_in_one_file_alpha_wrote_fails(
+    billing: Path, tmp_path: Path
+):
+    """alpha repeats no block within a file: the user wrote both copies."""
+    orders = billing / "src" / "orders.py"
+    orders.write_text(f"{total_function('one')}\n\n{total_function('two')}")
+    installed = billing / ".claude/alpha/installed.json"
+    installed.parent.mkdir(parents=True)
+    installed.write_text(json.dumps({"generated": ["src/orders.py"]}))
+    commit(billing)
+    places = [
+        {"name": "src/orders.py", "start": first, "end": first + 13}
+        for first in (1, 17)
+    ]
+    clone = {"firstFile": places[0], "secondFile": places[1], "isNew": True}
+    does = [f"echo '{json.dumps({'duplicates': [clone]})}' > \"$out\""]
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, does=does))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "src/orders.py:1: duplication/new-clone: lines 1-14 repeat "
+        "src/orders.py:17-30" in result.stdout
+    )
+
+
 def test_R32_clones_in_docs_pass(billing: Path, tmp_path: Path):
     text = "The release takes these steps, in this order, on every platform.\n" * 12
     (billing / "docs" / "a.md").write_text(text)

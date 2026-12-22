@@ -333,9 +333,9 @@ def clones_since(
     root: Path, start: str, timeout: int, files: list[str] | None = None
 ) -> list[tuple[Place, Place]]:
     """The clones the commits since the commit `start` add, as `added_clones`
-    gives them, but not those between two files alpha wrote. The review brief
-    lists them too (additions.py): what those commits changed outside its
-    `files`, main's work, counts as there before."""
+    gives them, but not those between two different files alpha wrote. The
+    review brief lists them too (additions.py): what those commits changed
+    outside its `files`, main's work, counts as there before."""
     hunks = _hunks(root, start)
     if files is not None:
         hunks = {path: found for path, found in hunks.items() if path in files}
@@ -343,7 +343,8 @@ def clones_since(
     clones = [
         clone
         for clone in _clones(root, start, timeout)
-        if not {clone.one.file, clone.other.file} <= alphas
+        if clone.one.file == clone.other.file
+        or not {clone.one.file, clone.other.file} <= alphas
     ]
     return added_clones(clones, hunks)
 

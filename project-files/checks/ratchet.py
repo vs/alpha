@@ -348,11 +348,6 @@ def project_root(here: Path) -> Path | None:
 NOT_FOUND = 127  # the shell's exit code for a command it can't find
 
 
-def _first_word(command: str) -> str:
-    words = [w for w in command.split() if "=" not in w]
-    return words[0] if words else command
-
-
 def _setup_hint(principles: dict[str, Any], folder: str) -> str:
     for entry in cast("list[object]", principles.get("components", [])):
         if not isinstance(entry, dict):
@@ -484,7 +479,7 @@ def main() -> None:
     if done.returncode == NOT_FOUND and not findings:
         _fail(
             2,
-            f"\"{command}\" couldn't run: {_first_word(command)} isn't "
+            f"\"{command}\" couldn't run: {_common.first_word(command)} isn't "
             f"installed (exit {NOT_FOUND}). {_setup_hint(principles, folder)}",
         )
     if done.returncode != 0 and not findings:

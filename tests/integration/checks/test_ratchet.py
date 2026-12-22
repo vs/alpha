@@ -359,8 +359,7 @@ def test_coverage_runs_the_coverage_command(tmp_path: Path):
 
 
 def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
-    entry = _entry("", command="no-such-linter --check")
-    entry["command"] = "no-such-linter --check"
+    entry = _entry("", command='LINT_OPTIONS="-q -x" no-such-linter --check')
     root = _project(tmp_path, [entry])
     data = tomllib.loads((root / "docs/alpha/principles.toml").read_text())
     data["components"] = [
@@ -370,5 +369,5 @@ def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
     _set_baseline(root, {})
     done = _run(root, "lint:api")
     assert done.returncode == 2
-    assert "isn't installed (exit 127)" in done.stderr
+    assert "couldn't run: no-such-linter isn't installed (exit 127)" in done.stderr
     assert "Run the component's setup first: uv sync" in done.stderr
