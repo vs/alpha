@@ -29,7 +29,8 @@ KIT_VERSION = json.loads((PLUGIN_ROOT / ".claude-plugin" / "plugin.json").read_t
     "version"
 ]
 DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-HASH = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
+# The words are English ones spelled with a hash's letters alone.
+HASH = re.compile(r"\b(?!(?:acceded|defaced|effaced)\b)[0-9a-f]{7,40}\b")
 RERECORD = "; if the change is intended, rerun with ALPHA_GOLDEN=record"
 HEADER = re.compile(r"^==> (.+) <==\n", re.MULTILINE)
 
@@ -84,10 +85,12 @@ def check_pin(name: str, entries: dict[str, str]) -> None:
 def test_F4_normalize_keeps_what_isnt_volatile(tmp_path: Path):
     text = (
         f"made 2026-10-19 by {KIT_VERSION} at 1a2b3c4 and 4486364 in {tmp_path}/x.py\n"
+        "at adcabbb, not effaced\n"
         "colour #0b5fff, deadline R12, defaced\n"
     )
     assert normalize(text, tmp_path) == (
         "made <date> by <kit-version> at <hash> and <hash> in <tmp>/x.py\n"
+        "at <hash>, not effaced\n"
         "colour #0b5fff, deadline R12, defaced\n"
     )
 
