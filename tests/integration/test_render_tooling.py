@@ -15,7 +15,9 @@ import yaml
 from helpers import (
     SCENARIOS,
     TODAY,
+    add_packages,
     clone_component,
+    place_answers,
     place_python_monorepo,
     place_rust_monorepo,
     place_typescript_monorepo,
@@ -860,3 +862,160 @@ def test_R31_a_baselined_typescript_component_keeps_its_contract(tmp_path: Path)
     assert [commands["ui"][c.partition(":")[0]] for c in checks] == [
         ratchet + check for check in checks
     ]
+
+
+def packaged(
+    tmp_path: Path,
+    answers: Path,
+    component: str,
+    calls: dict[str, list[str]],
+    **changes: Any,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The rendered files of these answers with the component's packages, and
+    each component's commands."""
+    data = json.loads(answers.read_text())
+    data.update(changes)
+    add_packages(tmp_path, data, component, calls)
+    answers.write_text(json.dumps(data))
+    a = load_answers(answers)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
+
+
+def forbidden(contract: str) -> dict[tuple[str, ...], list[str]]:
+    return {
+        tuple(c["source_modules"]): c["forbidden_modules"]
+        for c in tomllib.loads(contract)["contracts"]
+    }
+
+
+def test_R31_package_calls_become_contracts(tmp_path: Path):
+    place = place_python_monorepo(tmp_path)
+    module = "src/leaf_lens_core/"
+    calls = {
+        f"{module}billing": [f"{module}utils"],
+        f"{module}orders": [],
+        f"{module}utils": [f"{module}orders"],
+    }
+    out, _ = packaged(tmp_path, place, "core", calls)
+    core = out["core/importlinter.toml"]
+    assert tomllib.loads(core)["root_packages"] == ["leaf_lens_core"]
+    assert forbidden(core) == {
+        ("leaf_lens_core",): ["leaf_lens_api"],
+        ("leaf_lens_core.billing",): ["leaf_lens_core.orders"],
+        ("leaf_lens_core.orders",): ["leaf_lens_core.billing", "leaf_lens_core.utils"],
+        ("leaf_lens_core.utils",): ["leaf_lens_core.billing"],
+    }
+    billing = tomllib.loads(core)["contracts"][1]
+    assert billing == {
+        "name": "src/leaf_lens_core/billing calls only what the architecture lists",
+        "type": "forbidden",
+        "source_modules": ["leaf_lens_core.billing"],
+        "forbidden_modules": ["leaf_lens_core.orders"],
+        "allow_indirect_imports": True,
+        "broken_contract_guidance": UNLISTED,
+    }
+    comment = core.split("\n\n")[0]
+    assert "main.py" in comment and "does not exist" in comment
+    assert "/alpha:" not in comment
+    # api may import its only sibling and has no packages.
+    assert "api/importlinter.toml" not in out
+
+
+@pytest.mark.parametrize(
+    ("calls", "roots", "contract"),
+    [
+        (
+            {"billing": ["utils"], "orders": [], "utils": ["orders"]},
+            ["billing", "orders", "utils"],
+            {
+                ("billing",): ["orders"],
+                ("orders",): ["billing", "utils"],
+                ("utils",): ["billing"],
+            },
+        ),
+        # src/ is no package: each folder in it is a top one.
+        (
+            {"src/billing/deep": [], "src/orders": ["src/billing/deep"]},
+            ["billing", "orders"],
+            {("billing.deep",): ["orders"]},
+        ),
+    ],
+)
+def test_R31_a_single_python_component_checks_its_packages(
+    tmp_path: Path,
+    calls: dict[str, list[str]],
+    roots: list[str],
+    contract: dict[tuple[str, ...], list[str]],
+):
+    path = place_answers(tmp_path, "python-ml-single")
+    out, commands = packaged(tmp_path, path, "ml", calls)
+    assert tomllib.loads(out["importlinter.toml"])["root_packages"] == roots
+    assert forbidden(out["importlinter.toml"]) == contract
+    assert commands["ml"]["structure"] == CONTRACT
+    assert commands["ml"]["setup"] == CONTRACT_SETUP.replace(" --inexact", "")
+    assert structure_checks(out) == {"ml": {CONTRACT}}
+    assert "| import-linter | ml |" in out["docs/alpha/dependencies.md"]
+    assert CONTRACT in out["CONTRIBUTING.md"]
+
+
+def test_R31_separate_services_still_check_their_packages(tmp_path: Path):
+    path = place_python_monorepo(tmp_path)
+    calls = {"billing": [], "orders": ["billing"]}
+    out, commands = packaged(tmp_path, path, "core", calls, workspace=False)
+    assert forbidden(out["core/importlinter.toml"]) == {("billing",): ["orders"]}
+    assert contracts(out) == {"core/importlinter.toml"}
+    assert commands["api"]["structure"] == "uv run deptry ."
+
+
+def test_R31_typescript_packages_become_path_rules(tmp_path: Path):
+    path = place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    calls = {"src/order": ["src/c++"], "src/orders": [], "src/c++": ["src/orders"]}
+    out, commands = packaged(tmp_path, path, "ui", calls)
+    contract = out["packages/ui/.component-edges.cjs"]
+    rules = contract.partition("forbidden: [\n")[2].partition("\n  ],")[0]
+    assert rules.count("severity") == 5  # two siblings, three packages
+    assert (
+        r"""    {
+      name: "src/order-calls-unlisted",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {
+        path: "^src/order/",
+      },
+      to: {
+        path: "^(src/orders)/",
+      },
+    },
+""".replace("UNLISTED", UNLISTED)
+        in rules
+    )
+    assert re.findall(r'        path: "(\^\S*src\S+)",', rules) == [
+        "^src/order/",
+        "^(src/orders)/",
+        "^src/orders/",
+        r"^(src/order|src/c\\+\\+)/",
+        r"^src/c\\+\\+/",
+        "^(src/order)/",
+    ]
+    header = contract.partition("/**")[0]
+    assert "src/index.ts" in header and "this component, its tests included" in header
+    # Purge can't clean a comment that names alpha's command.
+    assert "/alpha:" not in header
+    assert commands["ui"]["structure"] == EDGES_CHECK
+
+    # Packages alone, with no sibling to forbid.
+    data = json.loads(path.read_text())
+    set_calls(data, {})
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    path.write_text(json.dumps(data))
+    calls["src/order"] += ["src/orders"]  # every other one, so it needs no rule
+    out, commands = packaged(tmp_path, path, "ui", calls)
+    assert contracts(out) == {"packages/ui/.component-edges.cjs"}
+    alone = out["packages/ui/.component-edges.cjs"]
+    assert "ui-calls-web" not in alone and alone.count("severity") == 2
+    assert "tests included" not in alone.partition("/**")[0]
+    assert commands["ui"]["structure"] == EDGES_CHECK

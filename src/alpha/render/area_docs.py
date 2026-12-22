@@ -98,6 +98,22 @@ def _responsibilities(architecture: Architecture, separate: bool) -> list[str]:
         row(c.name, c.responsibility, ", ".join(c.calls) or "-")
         for c in architecture.components
     ]
+    packages = [
+        row(c.name, f"`{p.name}`", ", ".join(f"`{call}`" for call in p.calls) or "-")
+        for c in architecture.components
+        for p in c.packages
+    ]
+    if packages:
+        lines += [
+            "",
+            "### Packages",
+            "",
+            "Inside a component, these packages import each other only as listed.",
+            "",
+            "| Component | Package | Calls |",
+            "|---|---|---|",
+            *packages,
+        ]
     lines += ["", "## Contracts", ""]
     contracts = architecture.contracts
     if contracts.format == "none":

@@ -882,6 +882,74 @@ def _check_protected(
                 )
 
 
+def _check_packages(
+    architecture: Architecture, comps: Sequence[Component], book: RecipeBook, base: Path
+) -> None:
+    """Each package is one its component's import contract can name: a missing
+    one stops import-linter, and dependency-cruiser passes it unread."""
+    by_name = {c.name: c for c in comps}
+    for i, entry in enumerate(architecture.components):
+        if not entry.packages:
+            continue
+        where = f"architecture.components[{i}].packages"
+        component = by_name[entry.name]
+        recipe = book.get(component.stack)
+        edges = recipe.component_edges
+        if edges is None:
+            raise fail(
+                where,
+                "is set, but alpha writes import contracts only for its kit's "
+                f"recipes, and {recipe.stack} isn't one",
+                'Remove "packages", and keep these imports apart with the '
+                "project's own tools",
+            )
+        if "${unlisted}" in edges.check:
+            raise fail(
+                where,
+                f"is set, but the {recipe.stack} check reads which crates a "
+                "component depends on, not the modules inside one",
+                'Make the part a component of its own, or remove "packages"',
+            )
+        for j, package in enumerate(entry.packages):
+            _check_package(package.name, f"{where}[{j}].name", component, recipe, base)
+
+
+def _check_package(
+    name: str, where: str, component: Component, recipe: Recipe, base: Path
+) -> None:
+    inside = f"{name}/x".split("/")
+    if any(match_parts(inside, g.split("/")) for g in recipe.exclude_globs):
+        raise fail(
+            where,
+            f"{name!r} can't be checked: alpha's checks leave this folder out",
+            "Rename the folder, or take the package off the list",
+        )
+    fix = "Add it, correct the name, or take the package off the list"
+    folder = base / component.path
+    if not any(g.endswith(".py") for g in recipe.source_globs):
+        if not (folder / name).is_dir():
+            raise fail(where, f"{prefixed(component.path, name)} isn't a folder", fix)
+        return
+    parts = name.removeprefix("src/").split("/")
+    for part in parts:
+        if not part.isidentifier():
+            raise fail(
+                where,
+                f"{part!r} can't be imported in Python",
+                "Write the folder's or module's import name, with no .py; "
+                "rename one with a hyphen or a dot in it",
+            )
+    source = name.removesuffix("/".join(parts))
+    needed = [
+        f"{source}{'/'.join(parts[: k + 1])}/__init__.py" for k in range(len(parts))
+    ]
+    if (folder / f"{name}.py").is_file():
+        needed.pop()
+    for path in needed:
+        if not (folder / path).is_file():
+            raise fail(where, f"{prefixed(component.path, path)} doesn't exist", fix)
+
+
 def _override(raw: object, i: int, names: set[str] | None) -> Override:
     where = f"overrides[{i}]"
     d = obj(raw, where)
@@ -1225,8 +1293,9 @@ def parse_answers(
     former: Collection[str] = (),
     proven: bool = True,
 ) -> Answers:
-    """`proven`: a drafted recipe must be proven in this clone, as anything
-    that renders and runs its commands needs; purge, which runs none, doesn't."""
+    """`proven`: a drafted recipe must be proven in this clone, and a listed
+    package be one its contract can check, as anything that renders and runs the
+    commands needs; purge, which runs none, doesn't."""
     _known_keys(top)
     for area in require_areas:
         if area not in AREAS:
@@ -1318,6 +1387,8 @@ def parse_answers(
         if active("architecture")
         else None
     )
+    if architecture is not None and comps and proven:
+        _check_packages(architecture, comps, RecipeBook(drafted), base)
     errors = (
         core_areas.errors(get(top, "errors", ""), comps_or_none)
         if active("errors")

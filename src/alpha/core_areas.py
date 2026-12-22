@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING, Any
@@ -16,6 +16,7 @@ from alpha.validate import (
     relative,
     string,
     strings,
+    unmatchable,
 )
 
 if TYPE_CHECKING:
@@ -52,10 +53,20 @@ RELEASE_SCOPES: tuple[str, ...] = ("repo", "component")
 
 
 @dataclass(frozen=True)
+class Package:
+    """A folder of a component's code, or a Python module, by its path from
+    the component, and the other packages it imports."""
+
+    name: str
+    calls: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Responsibility:
     name: str
     responsibility: str
     calls: tuple[str, ...]
+    packages: tuple[Package, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -256,26 +267,79 @@ def has_contracts(architecture: Architecture | None, talk: bool) -> bool:
     return talk if architecture is None else architecture.contracts.format != "none"
 
 
+def _calls(
+    d: Mapping[str, Any], where: str, names: Collection[str] | None, kind: str
+) -> tuple[str, ...]:
+    """The entry's calls, each to one of the other `names` when they're known."""
+    calls = strings(d, "calls", where)
+    others = sorted({*(names or ())} - {d["name"]})
+    for call in calls:
+        if calls.count(call) > 1:
+            raise fail(f"{where}.calls", f"{call!r} is listed twice", "List it once")
+        if names is not None and call not in others:
+            raise fail(
+                f"{where}.calls",
+                f"{call!r} is not another {kind}",
+                f"Use one of: {', '.join(others) or '(none)'}",
+            )
+    return calls
+
+
+def _packages(d: Mapping[str, Any], where: str) -> tuple[Package, ...]:
+    """Packages always import each other, so a cycle is refused whatever the
+    `workspace` answer says of the components."""
+    w = f"{where}.packages"
+    raw = [obj(p, f"{w}[{i}]") for i, p in enumerate(as_list(d.get("packages", []), w))]
+    names = [string(p, "name", f"{w}[{i}]") for i, p in enumerate(raw)]
+    for i, name in enumerate(names):
+        if unmatchable(name):
+            raise fail(
+                f"{w}[{i}].name",
+                f"{name!r} must be a folder in the component",
+                'Write its path from the component, e.g. "src/billing": no leading '
+                '"/" or "./", no trailing "/", no ".." or "//"',
+            )
+        if names.count(name) > 1:
+            raise fail(f"{w}[{i}].name", f"{name!r} is listed twice", "List it once")
+        outer = next((n for n in names if name.startswith(f"{n}/")), None)
+        if outer is not None:
+            raise fail(
+                f"{w}[{i}].name",
+                f"{name!r} is inside {outer!r}",
+                "List the outer package or the ones inside it, not both",
+            )
+    if len(names) == 1:
+        raise fail(
+            w,
+            "lists one package, which leaves no import to check",
+            'List the packages beside it too, or remove "packages"',
+        )
+    packages = tuple(
+        Package(name, _calls(p, f"{w}[{i}]", names, "package"))
+        for i, (name, p) in enumerate(zip(names, raw, strict=True))
+    )
+    cycle = find_cycle({p.name: p.calls for p in packages})
+    if cycle:
+        raise fail(
+            w,
+            f"{' → '.join(cycle)} is a cycle",
+            "Remove one of these calls, or move what both need into a package of "
+            "its own",
+        )
+    return packages
+
+
 def _responsibilities(
     d: Mapping[str, Any], comps: "Sequence[Component] | None", talk: bool
 ) -> tuple[Responsibility, ...]:
     w = "architecture"
-    names = {c.name for c in comps or ()}
+    names = None if comps is None else [c.name for c in comps]
     entries: list[Responsibility] = []
     for i, e in enumerate(as_list(get(d, "components", w), f"{w}.components")):
         ew = f"{w}.components[{i}]"
         eo = obj(e, ew)
         name = string(eo, "name", ew)
-        calls = strings(eo, "calls", ew)
-        for call in calls:
-            if calls.count(call) > 1:
-                raise fail(f"{ew}.calls", f"{call!r} is listed twice", "List it once")
-            if comps is not None and (call == name or call not in names):
-                raise fail(
-                    f"{ew}.calls",
-                    f"{call!r} is not another component",
-                    f"Use one of: {', '.join(sorted(names - {name})) or '(none)'}",
-                )
+        calls = _calls(eo, ew, names, "component")
         if calls and not talk:
             raise fail(
                 f"{ew}.calls",
@@ -283,7 +347,8 @@ def _responsibilities(
                 "Set components_talk to true in the components area, or remove "
                 "the call",
             )
-        entries.append(Responsibility(name, string(eo, "responsibility", ew), calls))
+        responsibility = string(eo, "responsibility", ew)
+        entries.append(Responsibility(name, responsibility, calls, _packages(eo, ew)))
     if comps is not None:
         per_component(entries, comps, f"{w}.components", ("responsibility", "calls:[]"))
     if talk and not any(e.calls for e in entries):

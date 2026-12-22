@@ -435,6 +435,33 @@ def set_calls(data: dict[str, Any], calls: dict[str, list[str]]) -> None:
         entry["calls"] = calls.get(entry["name"], [])
 
 
+def add_packages(
+    target: Path,
+    data: dict[str, Any],
+    component: str,
+    calls: dict[str, list[str]],
+    file: str = "__init__.py",
+) -> None:
+    """List these packages of `component`, each with those it calls, in the
+    answers, and put `file` in each one's folder and, for Python, above it."""
+    entry = next(
+        e for e in data["architecture"]["components"] if e["name"] == component
+    )
+    entry["packages"] = [{"name": n, "calls": called} for n, called in calls.items()]
+    path = next(c["path"] for c in data["components"] if c["name"] == component)
+    for name in calls:
+        folder = target / path / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / file).touch()
+        parent = folder.parent
+        while file == "__init__.py" and parent not in (
+            target / path,
+            target / path / "src",
+        ):
+            (parent / file).touch()
+            parent = parent.parent
+
+
 def uv_python(version: str) -> str:
     """An interpreter of `version`: uv finds an installed one or downloads it
     once."""

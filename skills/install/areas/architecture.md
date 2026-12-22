@@ -6,13 +6,14 @@
 
 ## Purpose
 
-Keep the design as simple as the problem allows ("Simplest sufficient architecture"): one sentence of responsibility per component, and the calls between them. When a component calls one of another stack, their interface is defined once, in a contract file ("Contracts are the source of truth"); alpha treats changes there as risky for review. Components of one stack may import each other, which needs no contract. When there is more than one component, or the domain has its own jargon, a glossary keeps one name per idea across code, docs and UI ("One vocabulary").
+Keep the design as simple as the problem allows ("Simplest sufficient architecture"): one sentence of responsibility per component, and the calls between them, and between the packages inside one when it has several. When a component calls one of another stack, their interface is defined once, in a contract file ("Contracts are the source of truth"); alpha treats changes there as risky for review. Components of one stack may import each other, which needs no contract. When there is more than one component, or the domain has its own jargon, a glossary keeps one name per idea across code, docs and UI ("One vocabulary").
 
 ## Fields this area settles
 
 - `architecture.components[].name` - one entry per component, by name.
 - `architecture.components[].responsibility` - one sentence: what this component owns.
 - `architecture.components[].calls` - names of the components it calls or imports; `[]` when none. Calls between components of one stack may not form a cycle, unless `workspace` is `false`.
+- `architecture.components[].packages` - optional, for a component on the kit's `python` or `typescript` recipe: two or more folders of its code whose imports of each other are checked, each `{"name", "calls"}`. `name` is the folder's path from the component (`"src/leaf_lens_core/billing"`, `"src/billing"`); in Python a single module counts too, named without `.py`. `calls` lists the packages it imports, by those names; `[]` when none. Each listed package must exist (in Python with an `__init__.py` in every folder of its path below `src/`), none may be inside another, and their calls may not form a cycle, whatever `workspace` says. Leave the key out to check none.
 - `architecture.contracts.format` - `openapi`, `json-schema`, `protobuf`, `graphql`, `other`, or `none` when no call crosses stacks. Two components are on one stack when their `components[].stack` is the same name, so a component on an adopted or drafted recipe is on another stack than one on the kit's.
 - `architecture.contracts.paths` - the contract files or globs, relative to the project root (e.g. `"api/openapi.yaml"`); `[]` with `none`.
 - `architecture.glossary[].term` - a term, unique regardless of case.
@@ -27,6 +28,7 @@ Round 1:
 
 - **Responsibility per component** - draft one sentence each from the requirements, and ask for all of them in one question. Push back on overlap: two components owning the same thing is a sign one is unneeded.
 - **Calls** - ask only when `components_talk` is true. Recommend from the kinds (a `frontend` calls the `backend`; a `worker` is called by the `backend` through a queue; a `cli` imports a `library`). Within one stack, the check below refuses a cycle (`api` calls `core`, `core` calls `api`), naming its path: remove one of the calls, move what both need into a component of its own, or, when these calls go over HTTP or a queue, save `"workspace": false` (the components area's field). With `components_talk` false, save `calls: []` for every component without asking.
+- **Packages** - ask only for a component on the kit's `python` or `typescript` recipe that has two or more package folders on disk; a new project has none yet, so skip it there. Read which of them import which, and propose the packages and their calls. Explain in one line: the component's structure check then fails when one imports another it doesn't list. Code outside the listed packages (`main.py`, `src/index.ts`) isn't checked, nor is a package left out, so name the ones you leave out. A cycle is refused, naming its path: remove one of the calls, or move what both need into a package of its own. For a Rust component, a part with calls of its own is a component of its own. When the user wants none, leave `packages` out.
 
 Round 2 (needs the calls):
 
@@ -34,7 +36,7 @@ Round 2 (needs the calls):
 - **Separate services** - ask only when a call within one stack goes over HTTP or messages (a `backend` and its `worker`, a web app and its API), one question for `workspace` and the contract: are these separate services, and is their interface kept in a contract file? Recommend separate services with no contract file. For separate services, save `"workspace": false`; with a contract file, save its format and paths as above. `false` holds for the whole project: when other components of one stack import each other's code or share a Rust workspace, say so, and leave the key as it is unless the user still wants it. An answer already saved isn't asked again.
 - **Glossary** - ask when there is more than one component or `requirements.domain_jargon` is true. Propose 3 to 8 terms drawn from the requirements, each with a one-sentence meaning. With jargon, at least one term is required. Otherwise save `[]` without asking.
 
-When the contract format differs from `defaults.architecture.contract_format`, follow the grilling skill's override protocol (key `architecture.contract_format`). Responsibilities, calls and terms are per project, not kit defaults, so the override protocol doesn't apply to them.
+When the contract format differs from `defaults.architecture.contract_format`, follow the grilling skill's override protocol (key `architecture.contract_format`). Responsibilities, calls, packages and terms are per project, not kit defaults, so the override protocol doesn't apply to them.
 
 ## Writing the answers
 
@@ -46,7 +48,7 @@ Each top-level key you send replaces that key in project.json; the others stay a
 
 1. Read `<target>/.claude/alpha/project.json`.
 2. When you start asking, save `areas` with `architecture` set to `"in_progress"`.
-3. When the user confirms the area, save the `architecture` object `{"components": [{"name", "responsibility", "calls"}], "contracts": {"format", "paths"}, "glossary": [{"term", "meaning"}]}`, with one component entry per component. Keep the exact field names.
+3. When the user confirms the area, save the `architecture` object `{"components": [{"name", "responsibility", "calls", "packages"}], "contracts": {"format", "paths"}, "glossary": [{"term", "meaning"}]}`, with one component entry per component, and `packages` only where the component has some. Keep the exact field names.
 4. In the same call, save `areas` with `architecture` set to `"done"`.
 
 ## Check

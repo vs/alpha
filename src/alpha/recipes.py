@@ -70,11 +70,11 @@ class Workspace:
 @dataclass(frozen=True)
 class ComponentEdges:
     """The import contracts of a component that may not import every sibling
-    of its stack: `check` runs before the recipe's structure command, `setup`
-    after its setup command ("" when the check needs nothing more), and `why`
-    names the tools only they run, each with its reason. `check` gets the
-    component as `${name}`, those siblings as `${unlisted}` and the folder of
-    alpha's checks as `${checks}`."""
+    of its stack, or whose packages may not all import each other: `check` runs
+    before the recipe's structure command, `setup` after its setup command (""
+    when the check needs nothing more), and `why` names the tools only they
+    run, each with its reason. `check` gets the component as `${name}`, those
+    siblings as `${unlisted}` and the folder of alpha's checks as `${checks}`."""
 
     setup: str
     check: str
@@ -1046,6 +1046,12 @@ def module_name(slug: str, name: str) -> str:
     """The import name of the project `<slug>-<name>`, as uv derives it: a run
     of hyphens is one underscore."""
     return re.sub("-+", "_", f"{slug}-{name}")
+
+
+def package_module(name: str) -> str:
+    """The import name of the package at `name` in a Python component: `src/`
+    is on the import path, not a package."""
+    return name.removeprefix("src/").replace("/", ".")
 
 
 def render_component(

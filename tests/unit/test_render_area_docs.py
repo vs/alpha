@@ -3,7 +3,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, TODAY, clone_component, single_component
+from helpers import (
+    SCENARIOS,
+    TODAY,
+    add_packages,
+    clone_component,
+    single_component,
+)
 
 from alpha.answers import Answers, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -117,6 +123,23 @@ def test_R31_separate_services_are_not_said_to_import_each_other(tmp_path: Path)
     out = render(load(tmp_path / "contract", mutate=with_a_contract))
     components = section(contributing(out), "Components")
     assert "keep their contract explicit" in components
+
+
+def test_R31_the_specification_lists_package_calls(tmp_path: Path):
+    def packaged(data: dict[str, Any]) -> None:
+        calls = {"src/billing": ["src/utils"], "src/utils": []}
+        add_packages(tmp_path, data, "api", calls)
+
+    listed = section(spec(render(load(tmp_path, mutate=packaged))), "Responsibilities")
+    assert listed.split("### Packages\n")[1].strip().splitlines() == [
+        "Inside a component, these packages import each other only as listed.",
+        "",
+        "| Component | Package | Calls |",
+        "|---|---|---|",
+        "| api | `src/billing` | `src/utils` |",
+        "| api | `src/utils` | - |",
+    ]
+    assert "Packages" not in spec(render(load(tmp_path / "none")))
 
 
 def test_R31_an_open_architecture_keeps_the_contract_reminder(tmp_path: Path):

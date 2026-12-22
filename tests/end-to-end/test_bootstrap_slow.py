@@ -4,12 +4,14 @@ import re
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from helpers import (
     TODAY,
     GenerateScenario,
+    add_packages,
     clone_component,
     git,
     install,
@@ -1060,3 +1062,112 @@ def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
     output = done.stdout + done.stderr
     assert "error ui-calls-web-admin: src/button.ts" in output
     assert "ui-calls-web:" not in output
+
+
+def packages_added(target: Path, answers: Path, *packages: Any) -> dict[str, Any]:
+    """Bootstrap and commit the project, then list these packages of a component
+    (add_packages) and update it; returns its principles."""
+    install(target)
+    path = target / "docs/alpha/principles.toml"
+    principles = tomllib.loads(path.read_text())
+    bootstrap(target, principles)
+    commit(target, principles, [])
+    data = json.loads(answers.read_text())
+    add_packages(target, data, *packages)
+    answers.write_text(json.dumps(data))
+    install(target)
+    return tomllib.loads(path.read_text())
+
+
+@pytest.mark.slow
+def test_R31_an_unlisted_package_import_fails(tmp_path: Path, git_env: None):
+    """In a single Python component whose packages sit at its root, beside code
+    of no package."""
+    answers = place_answers(tmp_path, "python-ml-single")
+    calls = {"billing": ["utils"], "orders": [], "utils": ["orders"]}
+    packages_added(tmp_path, answers, "ml", calls)
+    (tmp_path / "orders/total.py").write_text("TOTAL = 3\n")
+    (tmp_path / "utils/money.py").write_text(
+        "from orders.total import TOTAL as TOTAL\n"
+    )
+    (tmp_path / "billing/bill.py").write_text(
+        "from utils.money import TOTAL as TOTAL\n"
+    )
+    # Not in a package, so it may import them all.
+    (tmp_path / "report.py").write_text(
+        "from billing.bill import TOTAL\nfrom orders import total\n\n"
+        "print(TOTAL, total)\n"
+    )
+    done = mise_run(tmp_path, "check:component:ml")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "orders calls only what the architecture lists KEPT" in done.stdout
+
+    (tmp_path / "billing/bill.py").write_text("TOTAL = 4\n")
+    (tmp_path / "orders/total.py").write_text(
+        "from billing.bill import TOTAL as TOTAL\n"
+    )
+    done = mise_run(tmp_path, "check:component:ml")
+    assert done.returncode != 0
+    output = " ".join((done.stdout + done.stderr).split())
+    assert "orders is not allowed to import billing:" in output
+    assert "orders.total -> billing.bill (l.1)" in output
+    assert "add the call with /alpha:update architecture" in output
+
+
+@pytest.mark.slow
+def test_R31_an_unlisted_typescript_package_import_fails(tmp_path: Path, git_env: None):
+    """However the import is written, but not of a folder whose name only starts
+    the same, nor by code of no package."""
+    answers = place_typescript_monorepo(tmp_path, {})
+    data = json.loads(answers.read_text())
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    answers.write_text(json.dumps(data))
+    calls = {"src/order": ["src/orders"], "src/orders": ["src/c++"], "src/c++": []}
+    principles = packages_added(tmp_path, answers, "ui", calls, "index.ts")
+    ui = tmp_path / "packages/ui"
+    (ui / "src/c++/index.ts").write_text('export const kit = "x";\n')
+    (ui / "src/orders/index.ts").write_text(
+        'export { kit as all } from "../c++/index.js";\n'
+    )
+    (ui / "src/order/index.ts").write_text(
+        'export { all as one } from "../orders/index.js";\n'
+    )
+    (ui / "src/index.ts").write_text('export { one } from "./order/index.js";\n')
+    (ui / "tests/values.test.ts").write_text(
+        'import { expect, test } from "vitest";\n'
+        'import { one } from "../src/index.js";\n\n'
+        'test("values", () => {\n  expect(one).toBe("x");\n});\n'
+    )
+    done = mise_run(tmp_path, "check:component:ui")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    config = ui / "tsconfig.json"
+    options = '"compilerOptions": {'
+    alias = f'{options}\n    "paths": {{ "@/*": ["./src/*"] }},'
+    config.write_text(config.read_text().replace(options, alias))
+    source = "../order/index.js"
+    bad = {
+        "src/orders/bad.ts": f'export {{ one }} from "{source}";\n',
+        "src/orders/bad.test.ts": f'import "{source}";\n',
+        "src/c++/alias.ts": 'export { one } from "@/order/index.js";\n',
+        "src/c++/typed.ts": f'export type One = typeof import("{source}").one;\n',
+        # Through code of no package: not seen, as the contract's comment says.
+        "src/c++/through.ts": 'export { one } from "../index.js";\n',
+    }
+    for path, text in bad.items():
+        (ui / path).write_text(text)
+    structure = next(
+        c["commands"]["structure"]
+        for c in principles["components"]
+        if c["name"] == "ui"
+    )
+    done = _sh(structure, ui)
+    assert done.returncode != 0
+    found = re.findall(r"error (\S+)-calls-unlisted: (\S+) → (\S+)", done.stdout)
+    assert sorted(found) == [
+        (str(Path(p).parent), p, "src/order/index.ts")
+        for p in sorted(bad)
+        if "through" not in p
+    ]
