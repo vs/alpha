@@ -11,7 +11,7 @@ from alpha.answers import (
 )
 from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
-from alpha.core_areas import has_contracts
+from alpha.core_areas import has_contracts, same_stack_calls
 from alpha.recipes import Recipe, RecipeBook
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import (
@@ -126,17 +126,22 @@ def exhaustive_testing(a: Answers, defaults: dict[str, Any]) -> bool:
 def workspace_members(a: Answers, defaults: dict[str, Any]) -> frozenset[str]:
     """The components that share their stack's workspace at the repository
     root: in a monorepo, those whose recipe has one, unless
-    the answers or the kit's default switch it off."""
+    the answers or the kit's default switch it off. Where the recipe joins only
+    components that call each other, one call within the stack joins them all."""
     on = a.workspace
     if on is None:
         on = defaults.get("components", {}).get("workspace") is True
     if not on or a.layout != "monorepo":
         return frozenset()
     book = a.book()
+    stacks = {c.name: c.stack for c in a.components}
+    calling = {stacks[name] for name in same_stack_calls(a.architecture, stacks)}
     return frozenset(
         c.name
         for c in a.components
-        if c.path != "." and book.get(c.stack).workspace is not None
+        if c.path != "."
+        and (workspace := book.get(c.stack).workspace) is not None
+        and (c.stack in calling or not workspace.only_with_calls)
     )
 
 
@@ -253,11 +258,13 @@ def build_principles(
         lockfiles = [prefixed("." if member else c.path, x) for x in recipe.lockfiles]
         manifests = [prefixed(c.path, m) for m in recipe.manifests]
         rules = {r.id: r.rule for r in recipe.rules}
+        commands = dict(recipe.commands)
         shared: list[str] = []
         if member:
             assert recipe.workspace is not None  # workspace_members checked it
             manifests += recipe.manifests
             rules.update({r.id: r.rule for r in recipe.workspace.rules})
+            commands.update(recipe.workspace.commands)
             shared = sorted(recipe.workspace.root_templates)
         protected += lockfiles
         components.append(
@@ -271,7 +278,7 @@ def build_principles(
                 "source_globs": [prefixed(c.path, g) for g in recipe.source_globs],
                 "test_globs": [prefixed(c.path, g) for g in recipe.test_globs],
                 "exclude_globs": [prefixed(c.path, g) for g in recipe.exclude_globs],
-                "commands": {**recipe.commands, "run": c.run or recipe.commands["run"]},
+                "commands": {**commands, "run": c.run or commands["run"]},
                 **_complexity_table(recipe),
                 "rules": [
                     {"id": f"{c.stack}:{rule_id}", "rule": rule}

@@ -13,6 +13,7 @@ from helpers import (
     git,
     install,
     place_answers,
+    place_python_monorepo,
     place_rust_monorepo,
 )
 
@@ -799,3 +800,92 @@ def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     for f, data in saved.items():
         f.write_bytes(data)
     assert git(tmp_path, "status", "--porcelain") == ""
+
+
+_PRICE = """\
+def price(cents: int) -> str:
+    return f"{cents / 100:.2f}"
+"""
+_PRICE_TEST = """\
+from leaf_lens_core.prices import price
+
+
+def test_price():
+    assert price(250) == "2.50"
+"""
+_ORDER = """\
+import httpx
+from leaf_lens_core.prices import price
+
+
+def order(cents: int) -> str:
+    return str(httpx.URL("https://shop.test", params={"total": price(cents)}))
+"""
+_ORDER_TEST = """\
+from leaf_lens_api.orders import order
+
+
+def test_order():
+    assert order(250) == "https://shop.test?total=2.50"
+"""
+
+
+@pytest.mark.slow
+def test_R31_python_members_import_each_other(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
+):
+    """Two Python components in one uv workspace, `api` importing `core`, on
+    real tools: from each one's folder, side by side, and in CI's jobs."""
+    place_python_monorepo(tmp_path)
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    assert git(tmp_path, "status", "--porcelain") == ""
+    tracked = git(tmp_path, "ls-files").splitlines()
+    assert {"pyproject.toml", "uv.lock", ".python-version"} <= set(tracked)
+    assert not [f for f in tracked if ".venv/" in f]
+    api, core = tmp_path / "api", tmp_path / "core"
+    for member in (api, core):
+        assert not (member / "uv.lock").exists()
+        assert not (member / ".venv").exists()
+    git(tmp_path, "branch", "-M", "main")
+    git(tmp_path, "switch", "-c", "feature")
+
+    done = _sh("uv add ../core httpx", api)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "leaf-lens-core = { workspace = true }" in (
+        (api / "pyproject.toml").read_text()
+    )
+    (core / "src/leaf_lens_core/prices.py").write_text(_PRICE)
+    (core / "tests/test_prices.py").write_text(_PRICE_TEST)
+    (api / "src/leaf_lens_api/orders.py").write_text(_ORDER)
+    (api / "tests/test_orders.py").write_text(_ORDER_TEST)
+    _commit(tmp_path, "feat(api): Add orders", "api", "core", "uv.lock")
+
+    done = mise_run(tmp_path, "check:component:api")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # core's checks leave what only api needs in the .venv they share: `mise
+    # run check` runs the two components' checks at the same time.
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode == 0, done.stdout + done.stderr
+    done = _sh(".venv/bin/python -c 'import httpx, leaf_lens_api'", tmp_path)
+    assert done.returncode == 0, done.stderr
+    done = mise_run(tmp_path, "check")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    # A CI job has a fresh clone and installs one component.
+    env = {**os.environ, "UV_LOCKED": "1", "BASE_REF": "main"}
+    for name in ("core", "api"):
+        clone = tmp_path_factory.mktemp(name) / "clone"
+        git(tmp_path, "clone", "-q", str(tmp_path), str(clone))
+        git(clone, "branch", "main", "origin/main")
+        steps = _ci_steps(clone, name)
+        assert steps["setup"] == "uv sync --inexact"
+        for step, command in steps.items():
+            done = _sh(command, clone / name, env)
+            assert done.returncode == 0, f"{name} {step}: {done.stdout}{done.stderr}"
+        report = (clone / name / "coverage.xml").read_text()
+        assert f'filename="src/leaf_lens_{name}/' in report
+        assert git(clone, "status", "--porcelain") == ""

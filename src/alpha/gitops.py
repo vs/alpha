@@ -439,9 +439,14 @@ def commit(
     for c in principles["components"]:
         own = paths_of(f"build:{c['name']}")
         # When the update changed a workspace's root files, the setup command
-        # rewrote its lockfile, which is outside the members' folders.
-        if set(own) & set(c.get("workspace", [])):
-            own += [lock for lock in c["lockfiles"] if lock not in own]
+        # rewrote its lockfile, which is outside the members' folders. A
+        # component that left one gets a lockfile of its own.
+        shared = bool(set(own) & set(c.get("workspace", [])))
+        own += [
+            lock
+            for lock in c["lockfiles"]
+            if own and lock not in own and (shared or _new(target, lock))
+        ]
         if c["name"] in new_components and c["path"] == ".":
             groups.append((_build_subject(c, scopes), [*own, *c["lockfiles"]]))
             if state.get("kind") != "new":
@@ -494,6 +499,12 @@ def commit(
     record(target, render_tree)
     state_file.unlink()
     return hashes, notes
+
+
+def _new(target: Path, path: str) -> bool:
+    """Whether `path` is a file git neither tracks nor ignores."""
+    found = git(target, "ls-files", "--others", "--exclude-standard", "--", path)
+    return bool(found.stdout.strip())
 
 
 def _tracked(target: Path, path: str) -> bool:

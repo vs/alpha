@@ -629,11 +629,14 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
     for stack in dict.fromkeys(c.stack for c in a.components):
         recipe = book.get(stack)
         tools = ", ".join(recipe.why) or "the stack's own toolchain"
-        commands = [recipe.commands[s] for s in _STEPS if recipe.commands.get(s)]
-        line = f"- {stack}: {tools}. Commands: " + ", ".join(f"`{c}`" for c in commands)
         shared = [
             f"`{f}`" for c in members if c["stack"] == stack for f in c["workspace"]
         ]
+        steps = dict(recipe.commands)
+        if shared and recipe.workspace is not None:
+            steps.update(recipe.workspace.commands)
+        commands = [steps[s] for s in _STEPS if steps.get(s)]
+        line = f"- {stack}: {tools}. Commands: " + ", ".join(f"`{c}`" for c in commands)
         if shared:
             line += (
                 ". Its components form one workspace at the repository root "

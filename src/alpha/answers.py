@@ -27,6 +27,7 @@ from alpha.recipes import (
     Recipe,
     RecipeBook,
     adopted_data,
+    module_name,
     read_proofs,
     recipe_from_data,
     recipe_hash,
@@ -572,15 +573,7 @@ def _run(d: Mapping[str, Any], where: str) -> str | None:
     return run
 
 
-def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, ...]:
-    stacks = {*book.kit_stacks(), *book.drafted}
-    drafted = set(book.drafted)
-    comps = [
-        _component(c, i, stacks, drafted)
-        for i, c in enumerate(as_list(raw, "components"))
-    ]
-    if not comps:
-        raise fail("components", "is empty", "Add at least one component")
+def _distinct_names(comps: Sequence[Component]) -> None:
     seen: dict[str, int] = {}
     for i, c in enumerate(comps):
         if c.name in seen:
@@ -590,6 +583,33 @@ def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, 
                 "Give each component its own name",
             )
         seen[c.name] = i
+        twin = next(
+            (
+                o.name
+                for o in comps[:i]
+                if module_name("", o.name) == module_name("", c.name)
+            ),
+            None,
+        )
+        if twin is not None:
+            raise fail(
+                f"components[{i}].name",
+                f"{c.name!r} and {twin!r} differ only in repeated hyphens, which "
+                "package managers read as one",
+                "Give each component its own name",
+            )
+
+
+def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, ...]:
+    stacks = {*book.kit_stacks(), *book.drafted}
+    drafted = set(book.drafted)
+    comps = [
+        _component(c, i, stacks, drafted)
+        for i, c in enumerate(as_list(raw, "components"))
+    ]
+    if not comps:
+        raise fail("components", "is empty", "Add at least one component")
+    _distinct_names(comps)
     if layout == "single":
         if len(comps) != 1:
             raise fail(

@@ -20,6 +20,7 @@ from alpha.recipes import (
     adopted_data,
     component_checks,
     load_recipe,
+    module_name,
     recipe_from_data,
     recipe_hash,
     render_component,
@@ -775,6 +776,64 @@ def test_rust_workspace_member_files():
     assert set(root) == {"Cargo.toml", "clippy.toml", "rust-toolchain.toml"}
     members = tomllib.loads(root["Cargo.toml"])["workspace"]["members"]
     assert members == ["crates/core", "cli"]
+
+
+def test_R31_python_member_template_matches_the_single_one():
+    """The member's pyproject.toml is a copy, so a setting changed in one is
+    changed in both; only a member is built, for its siblings to import."""
+    recipe = load_recipe("python")
+    assert recipe.workspace is not None
+    single = recipe.templates["pyproject.toml"]
+    member = recipe.workspace.member_templates["pyproject.toml"]
+    build = tomllib.loads(member)["build-system"]
+    table = (
+        f'[build-system]\nrequires = ["{build["requires"][0]}"]\n'
+        'build-backend = "uv_build"\n'
+    )
+    assert single == member.replace(table, "[tool.uv]\npackage = false\n")
+    uv = load_registry(Source(PLUGIN_ROOT, True)).tool("uv").pin
+    assert uv is not None
+    major, minor, patch = map(int, uv.version.split("."))
+    # The backend's version is uv's: a new minor of the pinned uv moves both.
+    low, high = build["requires"][0].removeprefix("uv_build>=").split(",<")
+    assert high == f"{major}.{minor + 1}"
+    assert low.startswith(f"{major}.{minor}.") and int(low.split(".")[2]) <= patch
+
+
+@pytest.mark.parametrize(
+    ("slug", "name", "module"),
+    [
+        ("leaf-lens", "core", "leaf_lens_core"),
+        ("leaf--lens", "core--io", "leaf_lens_core_io"),
+        ("leaf-", "core", "leaf_core"),
+        ("tidy", "class", "tidy_class"),
+        ("tidy", "2d", "tidy_2d"),
+        ("tidy", "json", "tidy_json"),
+    ],
+)
+def test_R31_module_name_is_the_one_uv_builds(slug: str, name: str, module: str):
+    assert module_name(slug, name) == module
+    files = render_component(
+        py_component(name), slug, load_recipe("python"), member=True
+    )
+    assert f"api/src/{module}/__init__.py" in files
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "problem"),
+    [
+        ("only_with_calls", "yes", "only_with_calls: must be true or false"),
+        ("commands", {"set-up": "uv sync"}, "commands: unknown key set-up"),
+        ("commands", {"setup": "a\nb"}, "commands.setup: 'a\\nb' has a line break"),
+        ("commands", {"setup": " "}, "commands.setup: is empty"),
+    ],
+)
+def test_R31_a_malformed_workspace_is_refused(field: str, value: object, problem: str):
+    data = copy.deepcopy(RecipeBook().data("python"))
+    data["workspace"][field] = value
+    with pytest.raises(RecipeError) as e:
+        recipe_from_data("python", data, "python", PLUGIN_ROOT / "recipes")
+    assert str(e.value).startswith(f"python.workspace.{problem}")
 
 
 def test_adopted_recipe_inherits_the_kit_s_vars():

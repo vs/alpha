@@ -80,6 +80,29 @@ command = "uv run deptry . --extend-exclude .claude"
 "tests/test_setup.py" = "test_setup.py.tmpl"
 ".python-version" = "python-version.tmpl"
 
+# In a monorepo, Python components that call each other form one uv workspace
+# at the repository root: one uv.lock, .venv and Python version. Each is built
+# as a package, so its siblings can import it.
+[workspace]
+only_with_calls = true
+member_ignores = ["__pycache__/", ".pytest_cache/", "coverage.xml", ".coverage"]
+
+# `mise run check` runs the members' checks at the same time in the .venv they
+# share: a plain `uv sync` would remove what only a sibling needs, under its
+# running tests.
+[workspace.commands]
+setup = "uv sync --inexact"
+
+[workspace.files]
+"pyproject.toml" = "workspace/pyproject.toml.tmpl"
+".python-version" = "python-version.tmpl"
+
+[workspace.member_files]
+"pyproject.toml" = "workspace/member.pyproject.toml.tmpl"
+"tests/test_setup.py" = "test_setup.py.tmpl"
+"src/$module/__init__.py" = "workspace/empty.tmpl"
+"src/$module/py.typed" = "workspace/empty.tmpl"
+
 [why]
 pytest = "Test runner"
 pytest-cov = "Coverage of the lines a pull request changes"

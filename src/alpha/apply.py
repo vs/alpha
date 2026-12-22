@@ -189,17 +189,24 @@ def _unbuilt(target: Path, a: Answers) -> set[str]:
 def _moves(
     target: Path,
     before: Mapping[str, dict[str, Any]],
+    base_texts: Mapping[str, str],
     after: Rendered,
     a_paths: Mapping[str, str],
 ) -> dict[str, tuple[str, str]]:
     """The components whose folder moved since the last render. alpha doesn't
-    move app code, so their files must already be in the new folder."""
+    move app code, so the files it wrote in the old folder must already be in
+    the new one; those this render adds can't be."""
     moves: dict[str, tuple[str, str]] = {}
     for name, path in a_paths.items():
         old = before.get(name, {}).get("path")
         if not isinstance(old, str) or old == path:
             continue
-        theirs = [p for p, n in after.component_of.items() if n == name]
+        moved = {name: (old, path)}
+        theirs = [
+            p
+            for p, n in after.component_of.items()
+            if n == name and _written_as(p, after, moved) in base_texts
+        ]
         there = (
             all((target / p).is_file() for p in theirs)
             if theirs
@@ -247,6 +254,84 @@ def _moved_lockfiles(
                 else f"{'stale':<10}{lock} ({name} has no lockfile any more: delete it)"
             )
     return notes
+
+
+def _package_folder(texts: Mapping[str, str], path: str) -> PurePosixPath | None:
+    """The folder of the package alpha writes for the component at `path`, for
+    its siblings to import; None when its recipe writes none."""
+    source = PurePosixPath(path, "src")
+    inits = (PurePosixPath(t) for t in texts if t.endswith("/__init__.py"))
+    return next((i.parent for i in inits if i.parent.parent == source), None)
+
+
+def _package_note(
+    component: Mapping[str, Any], old: PurePosixPath | None, new: PurePosixPath | None
+) -> str | None:
+    """What to do about code when the component's package changed from `old`:
+    alpha doesn't move app code."""
+    name, path = component["name"], component["path"]
+    if new is None:
+        return old and (
+            f"{name} is no longer a package its siblings import as {old.name}: run "
+            f"`uv remove` in {path}/ for each sibling it depends on, and if its tests "
+            f"import {old.name}, put the [build-system] table back in "
+            f"{path}/pyproject.toml in place of `package = false`"
+        )
+    now = f"{name} is now a package its siblings import as {new.name}: move its code"
+    if old is None:
+        return f"{now} into {new}/"
+    if old.name == new.name:
+        return None
+    return (
+        f"{now} from {old}/ into {new}/, and rename it in their imports and "
+        "dependencies"
+    )
+
+
+def _workspace_notes(
+    target: Path,
+    base_texts: Mapping[str, str],
+    before: Mapping[str, dict[str, Any]],
+    after: Rendered,
+) -> list[str]:
+    """What only the user can do when a component joins or leaves its stack's
+    workspace: delete the root manifest that would still join them, carry
+    their edits of a file to where it is read now, and place their code."""
+    components: list[dict[str, Any]] = after.principles["components"]
+    notes: list[str] = []
+    shared = {rel for c in components for rel in c.get("workspace", [])}
+    setup = {c["name"]: c["commands"]["setup"] for c in components}
+    for name, c in before.items():
+        roots = {*c.get("workspace", [])} & {*c.get("manifests", [])} - shared
+        notes += [
+            f"{rel} still joins the components on disk: delete it before you run "
+            f"`{setup[name]}`"
+            for rel in sorted(roots)
+            if name in setup and (target / rel).is_file()
+        ]
+    by_path = {c["path"]: c for c in before.values()}
+    for c in components:
+        was = before.get(c["name"]) or by_path.get(c["path"])
+        if was is None:
+            continue
+        joined: list[str] = c.get("workspace", [])
+        left: list[str] = was.get("workspace", [])
+        if not (joined or left):
+            continue
+        moved = [(prefixed(was["path"], rel), rel) for rel in joined if not left]
+        moved += [(rel, prefixed(c["path"], rel)) for rel in left if not joined]
+        for old, new in moved:
+            disk = read_text(target / old)
+            if old not in after.texts and disk not in (None, base_texts.get(old)):
+                notes.append(f"{old} holds your edits: carry them into {new}")
+        note = _package_note(
+            c,
+            _package_folder(base_texts, was["path"]),
+            _package_folder(after.texts, c["path"]),
+        )
+        if note is not None:
+            notes.append(note)
+    return list(dict.fromkeys(notes))
 
 
 def _left_dependency_folders(
@@ -644,11 +729,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     texts = after.texts
     preexisting = _preexisting(target, installed, texts)
     keep = set(preexisting)
-    moves = _moves(target, before_comps, after, {c.name: c.path for c in a.components})
     notes: list[str] = []
     changes: list[Change] = []
     on_disk = set(_replaced_on_disk(target))
     base_texts = base.texts if base else {}
+    moves = _moves(
+        target,
+        before_comps,
+        base_texts,
+        after,
+        {c.name: c.path for c in a.components},
+    )
     alphas = alpha_files(copies, base_texts)
     for path in sorted(set(texts) | set(base_texts) | on_disk):
         row = row_of(path, alphas, keep)
@@ -686,6 +777,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
             notes
             + _moved_lockfiles(target, before_comps, after)
             + _left_dependency_folders(target, before_comps, after)
+            + _workspace_notes(target, base_texts, before_comps, after)
             + (
                 _new_component_notes(
                     target, a, {p["id"] for p in defaults["principles"]}, new_components

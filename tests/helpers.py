@@ -394,6 +394,33 @@ def place_rust_monorepo(
     return answers
 
 
+def place_python_monorepo(target: Path, calls: bool = True) -> Path:
+    """The python-ml-single scenario as a monorepo: the Python components
+    `api` and `core`, `api` calling `core` unless `calls` is false."""
+    answers = place_answers(target, "python-ml-single")
+    data = json.loads(answers.read_text())
+    single = data["components"][0]["name"]
+    for name in ("api", "core"):
+        clone_component(data, single, name, name)
+    for section in (data, *data.values()):
+        if isinstance(section, dict):
+            entries: object = cast(dict[str, Any], section).get("components")
+            if isinstance(entries, list):
+                listed = cast(list[dict[str, Any]], entries)
+                listed[:] = [e for e in listed if e["name"] != single]
+    data["git"]["scopes"] = ["api", "core"]
+    set_calls(data, {"api": ["core"]} if calls else {})
+    answers.write_text(json.dumps(data))
+    return answers
+
+
+def set_calls(data: dict[str, Any], calls: dict[str, list[str]]) -> None:
+    """Make `calls`, each component to those it calls, the answers' only ones."""
+    data["components_talk"] = bool(calls)
+    for entry in data["architecture"]["components"]:
+        entry["calls"] = calls.get(entry["name"], [])
+
+
 def uv_python(version: str) -> str:
     """An interpreter of `version`: uv finds an installed one or downloads it
     once."""

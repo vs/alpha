@@ -176,6 +176,29 @@ def test_skeleton_commits_a_workspace_with_its_members(tmp_path: Path, git_env: 
     assert not [f for f in changed if f.startswith("api/")]
 
 
+def test_R31_crates_leaving_the_workspace_say_what_to_do(tmp_path: Path, git_env: None):
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    (tmp_path / "Cargo.lock").write_text("version = 4\n")
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    clippy = tmp_path / "clippy.toml"
+    clippy.write_text(clippy.read_text() + "msrv = '1.99'\n")
+    git(tmp_path, "commit", "-qam", "chore: Set the oldest Rust", "--no-verify")
+    data = json.loads(answers.read_text())
+    data["workspace"] = False
+    answers.write_text(json.dumps(data))
+
+    text = describe(apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY), tmp_path)
+    # While the root manifest lists them, cargo keeps one Cargo.lock for both.
+    note = "Cargo.toml still joins the components on disk: delete it before you run"
+    assert text.count(note) == 1
+    for member in ("cli", "core"):
+        assert (
+            f"clippy.toml holds your edits: carry them into {member}/clippy.toml"
+        ) in text
+    assert "is no longer a package" not in text
+
+
 def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env: None):
     answers = place_rust_monorepo(tmp_path, workspace=False)
     install(tmp_path)

@@ -56,8 +56,12 @@ class Workspace:
     root_templates: dict[str, str]
     member_templates: dict[str, str]
     member_ignores: list[str]
-    # A rule here replaces the recipe's rule of the same id for a member.
+    # A rule here replaces the recipe's rule of the same id for a member, and a
+    # command the recipe's command of the same step.
     rules: list[StackRule]
+    commands: dict[str, str]
+    # Whether the components share it only once one of them calls another.
+    only_with_calls: bool
 
 
 @dataclass(frozen=True)
@@ -207,7 +211,7 @@ _ALLOW = re.compile(r"Bash\(([A-Za-z0-9_.-]+)((?: [A-Za-z0-9_.=/-]+)*):\*\)")
 _ACTION = re.compile(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@(v\d+(\.\d+){0,2}|[0-9a-f]{40})")
 _SHA_ACTION = re.compile(r"[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}")
 _RULE_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-_TEMPLATE_NAMES = "name|slug|members|root"
+_TEMPLATE_NAMES = "name|slug|members|root|module"
 _TEMPLATE_VALUE = re.compile(
     rf"(?<!\$)\$(?:\{{({_TEMPLATE_NAMES})\}}|({_TEMPLATE_NAMES})\b)"
 )
@@ -418,8 +422,20 @@ def _workspace(
     if not isinstance(value, dict):
         raise _fail(where, "must be a table", "Give files and member_files")
     data = cast("dict[str, object]", value)
-    keys = ("files", "member_files", "member_ignores", "rules")
+    keys = (
+        "files",
+        "member_files",
+        "member_ignores",
+        "rules",
+        "commands",
+        "only_with_calls",
+    )
     _unknown(data, keys, where)
+    only_with_calls = data.get("only_with_calls", False)
+    if not isinstance(only_with_calls, bool):
+        raise _fail(
+            f"{where}.only_with_calls", "must be true or false", "Use true or false"
+        )
     read: dict[str, dict[str, str]] = {}
     for key in ("files", "member_files"):
         if key not in data:
@@ -439,7 +455,21 @@ def _workspace(
             data.get("member_ignores", []), f"{where}.member_ignores"
         ),
         rules=_rules(data.get("rules", []), f"{where}.rules"),
+        commands=_member_commands(data.get("commands", {}), f"{where}.commands"),
+        only_with_calls=only_with_calls,
     )
+
+
+def _member_commands(value: object, where: str) -> dict[str, str]:
+    commands = _mapping(value, where)
+    _unknown(commands, COMMAND_KEYS, where)
+    for step, command in commands.items():
+        _one_line(command, f"{where}.{step}")
+        if not command.strip():
+            raise _fail(
+                f"{where}.{step}", "is empty", "Remove it to keep the recipe's own"
+            )
+    return commands
 
 
 def _file_names(value: object, where: str, fix: str) -> list[str]:
@@ -910,8 +940,8 @@ def load_recipe(stack: str) -> Recipe:
 
 
 def render_template(text: str, values: Mapping[str, str]) -> str:
-    """The template with `$name`, `$slug`, `$members` and `$root` filled in;
-    one the caller has no value for stays as written."""
+    """The template with `$name`, `$slug`, `$members`, `$root` and `$module`
+    filled in; one the caller has no value for stays as written."""
     return _TEMPLATE_VALUE.sub(
         lambda m: values.get(m.group(1) or m.group(2), m.group(0)), text
     )
@@ -937,6 +967,12 @@ def component_checks(comp: Mapping[str, Any], recipe: Recipe) -> list[Check]:
     ]
 
 
+def module_name(slug: str, name: str) -> str:
+    """The import name of the project `<slug>-<name>`, as uv derives it: a run
+    of hyphens is one underscore."""
+    return re.sub("-+", "_", f"{slug}-{name}")
+
+
 def render_component(
     component: Component,
     project_slug: str,
@@ -954,8 +990,11 @@ def render_component(
         assert recipe.workspace is not None  # only its members are rendered so
         templates = recipe.workspace.member_templates
         values["root"] = "/".join(".." for _ in base.parts)
+        values["module"] = module_name(project_slug, component.name)
     return {
-        (base / relpath).as_posix(): render_template(text, values)
+        (base / render_template(relpath, values)).as_posix(): render_template(
+            text, values
+        )
         for relpath, text in templates.items()
     }
 
