@@ -162,6 +162,42 @@ def test_missing_binary_fails_helpfully(
     assert f"{tool} is not installed; run: mise install" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("check", "tool"), [("squawk", "squawk"), ("duplication", "jscpd")]
+)
+def test_a_tool_that_hangs_fails(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    check: str,
+    tool: str,
+):
+    (repo / "migrations" / "0002.sql").write_text("select 1;\n")
+    commit(repo)
+    exe = tmp_path / "bin" / tool
+    exe.parent.mkdir()
+    exe.write_text("#!/bin/sh\nsleep 5\n")
+    exe.chmod(0o755)
+    checks = _load(SCRIPT, "diff_checks_that_time_out")
+    monkeypatch.setattr(checks, "TOOL_TIMEOUT", 0.5)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("ALPHA_BASE", "main")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    assert checks.main(["diff_checks.py", check]) == 1
+    assert "didn't finish in 0.5 s" in capsys.readouterr().out
+
+
+def test_squawk_findings_are_shown(repo: Path, fake_squawk: tuple[Path, Path]):
+    bindir, _ = fake_squawk
+    (bindir / "squawk").write_text("#!/bin/sh\necho 'ban-drop-column'\nexit 1\n")
+    (repo / "migrations" / "0002.sql").write_text("select 1;\n")
+    commit(repo)
+    result = run(repo, "squawk", path=str(bindir))
+    assert result.returncode == 1
+    assert "ban-drop-column" in result.stdout
+
+
 def test_git_error_fails_closed(repo: Path):
     git(repo, "checkout", "-q", "--orphan", "unrelated")
     (repo / "x.txt").write_text("x\n")
@@ -653,24 +689,6 @@ def test_R32_a_failing_jscpd_is_neither_a_pass_nor_a_clone(
     assert "jscpd couldn't compare" in result.stdout
     assert says in result.stdout
     assert "duplication/new-clone" not in result.stdout
-
-
-def test_R32_a_jscpd_that_hangs_fails(
-    billing: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-):
-    (billing / "README.md").write_text("unrelated\n")
-    commit(billing)
-    checks = _load(SCRIPT, "diff_checks_that_time_out")
-    monkeypatch.setattr(checks, "JSCPD_TIMEOUT", 0.5)
-    monkeypatch.chdir(billing)
-    monkeypatch.setenv("ALPHA_BASE", "main")
-    bindir = fake_jscpd(tmp_path, does=["sleep 30"])
-    monkeypatch.setenv("PATH", bindir + os.pathsep + os.environ["PATH"])
-    assert checks.main(["diff_checks.py", "duplication"]) == 1
-    assert "it didn't finish in 0.5 s" in capsys.readouterr().out
 
 
 def test_R32_a_base_that_shares_no_history_fails(repo: Path, tmp_path: Path):

@@ -31,7 +31,7 @@ BASELINES = ".claude/alpha/baselines"
 # own for .tsx and .jsx.
 CODE_FORMATS = "python,typescript,tsx,javascript,jsx,rust"
 GIT_TIMEOUT = 60
-JSCPD_TIMEOUT = 300
+TOOL_TIMEOUT = 300
 HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 
 
@@ -145,7 +145,14 @@ def squawk() -> int:
     if shutil.which("squawk") is None:
         print("alpha: squawk is not installed; run: mise install")
         return 1
-    return subprocess.run(["squawk", *files]).returncode
+    command = shlex.join(["squawk", *files])
+    try:
+        code, output = _common.run_command(command, Path.cwd(), TOOL_TIMEOUT)
+    except _common.TimedOut:
+        print(f"alpha: squawk didn't finish in {TOOL_TIMEOUT} s; run the check again.")
+        return 1
+    print(output, end="")
+    return code
 
 
 class Place(NamedTuple):
@@ -201,10 +208,10 @@ def _clones(start: str) -> list[Clone]:
         command += ["--reporters", "json", "--output", out, "."]
         try:
             code, output = _common.run_command(
-                shlex.join(command), Path.cwd(), JSCPD_TIMEOUT
+                shlex.join(command), Path.cwd(), TOOL_TIMEOUT
             )
         except _common.TimedOut:
-            raise ScanError(f"it didn't finish in {JSCPD_TIMEOUT} s") from None
+            raise ScanError(f"it didn't finish in {TOOL_TIMEOUT} s") from None
         if code != 0:
             raise ScanError(f"it exited {code}:\n{_common.tail(output)}")
         try:
