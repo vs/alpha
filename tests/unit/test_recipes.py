@@ -661,6 +661,26 @@ def test_R28_kit_recipes_measure_complexity():
     assert load_recipe("rust").complexity is None
 
 
+# Biome 2.6.11's line for a rule the project's biome.json doesn't set.
+NOTICE = (
+    "::notice title=lint/complexity/noExcessiveCognitiveComplexity,"
+    "file=/ROOT/src/bad.ts,line=7,endLine=7,col=9,endColumn=16::Excessive "
+    "complexity of 17 detected (max: 15)."
+)
+
+
+def test_R28_a_rule_biomes_config_leaves_out_is_read():
+    reader = load_recipe("typescript").complexity
+    assert reader is not None
+    found = re.match(reader.pattern, NOTICE)
+    assert found is not None
+    assert found.groupdict() == {
+        "rule": "noExcessiveCognitiveComplexity",
+        "file": "/ROOT/src/bad.ts",
+        "line": "7",
+    }
+
+
 COMPLEXITY = {
     "command": "measure {files}",
     "pattern": r"^(?P<file>[^:]+):(?P<line>\d+): (?P<rule>\w+)",
