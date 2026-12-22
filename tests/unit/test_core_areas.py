@@ -564,9 +564,9 @@ def test_R29_a_term_may_hold_part_of_an_avoided_phrase(tmp_path: Path):
     [plan, step] = terms_of(
         tmp_path,
         {"term": "plan"},
-        {"term": "compliance step", "avoid": ["plan step", "stepping"]},
+        {"term": "compliance step", "avoid": ["plan step", "stepping", "lan"]},
     )
-    assert plan.avoid == () and step.avoid == ("plan step", "stepping")
+    assert plan.avoid == () and step.avoid == ("plan step", "stepping", "lan")
 
 
 @pytest.mark.parametrize("value", [[], ["Not Found"], ["internal", "internal"]])

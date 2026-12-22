@@ -5,10 +5,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import consistency as checks
 import pytest
-from helpers import track_latin1_name
+from helpers import SCENARIOS, generated_repo, track_latin1_name
 
 from alpha.answers import load_answers
 from alpha.render import area_docs
@@ -922,6 +923,29 @@ def test_R29_a_projects_avoided_word_is_a_finding(
         f"docs/guide.md:{n}: consistency/avoided-term" for n in (2, 3, 4, 5)
     ]
     assert "`in|out`" in done.stdout and "write `input|output` instead" in done.stdout
+
+
+@pytest.mark.parametrize("scenario", sorted(p.stem for p in SCENARIOS.glob("*.json")))
+def test_R29_the_guides_avoided_words_are_in_no_doc_alpha_writes(
+    tmp_path: Path, git_env: None, scenario: str
+) -> None:
+    guide = (REPO / "skills/install/areas/architecture.md").read_text()
+    [line] = [
+        x
+        for x in guide.splitlines()
+        if x.startswith("- `architecture.glossary[].avoid`")
+    ]
+    words = json.loads(line.split("such as `")[1].split("`")[0])
+    assert len(words) == 2
+
+    def name(data: dict[str, Any]) -> None:
+        term = {"term": "member", "meaning": "Who pays.", "avoid": words}
+        data["architecture"]["glossary"] = [term]
+
+    root = generated_repo(tmp_path / "theirs", scenario, name)
+    assert "| member | Who pays. |" in (root / "docs/alpha/glossary.md").read_text()
+    found = [x for x in findings(consistency(root).stdout) if "/avoided-term:" in x]
+    assert found == []
 
 
 def test_R29_a_glossary_claim_must_hold(tmp_path: Path, git_env: None) -> None:

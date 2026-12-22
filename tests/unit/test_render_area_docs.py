@@ -177,6 +177,13 @@ def test_R29_the_glossary_lists_avoid_and_code(tmp_path: Path):
         "| Payload | Data. | blob, a\\|b |  |\n"
     )
     assert "reports a word under Avoid" in glossary
+    for key in ("avoid", "code"):
+
+        def only(data: dict[str, Any], key: str = key) -> None:
+            data["architecture"]["glossary"][0][key] = ["blob"]
+
+        one = render(load(tmp_path / key, mutate=only))["docs/alpha/glossary.md"]
+        assert "| Term | Meaning | Avoid | Code |\n" in one
     plain = render(load(tmp_path / "plain"))["docs/alpha/glossary.md"]
     assert "| Term | Meaning |\n|---|---|\n" in plain and "Avoid" not in plain
 
