@@ -261,8 +261,43 @@ def test_R20_a_subagent_answers_for_the_principles_only_when_it_broke_them(
     assert subagent_stop(unreadable, "a1").stdout == ""
     edited_by(unreadable, "a1", PRINCIPLES)
     assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "a1"))
+    commit_all(unreadable)
+    unreadable.write("notes.txt", "y\n")
     unreadable.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
     assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "abc"))
+
+
+def test_R20_a_principle_switched_off_stays_off_beside_a_wrong_setting(
+    project: Project,
+) -> None:
+    project.drop_principle("no-secrets")
+    data = project.principles()
+    project.write_principles({**data, "not_code": "examples"})
+    project.write("node_modules/.package-lock.json", "{}\n")
+    project.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert "not_code isn't a list of strings" in text
+    assert "looks like a secret" not in text
+    assert "untracked dependency folder node_modules" in text
+
+
+@pytest.mark.parametrize("script", ["stop_checks.py", "post_edit.py", "bash_files.py"])
+def test_a_repository_without_alpha_is_left_alone(tmp_path: Path, script: str) -> None:
+    project = Project(tmp_path)
+    project.git("init", "-q")
+    path = project.write("notes.txt", f"{AWS_KEY}\n")
+    proc = project.run_hook(
+        script,
+        {
+            "hook_event_name": "Stop" if script == "stop_checks.py" else "PreToolUse",
+            "session_id": "s1",
+            "tool_name": "Write" if script == "post_edit.py" else "Bash",
+            "tool_input": {"file_path": str(path), "command": "true"},
+            "tool_use_id": "t1",
+        },
+    )
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not (tmp_path / ".claude").exists()
 
 
 def test_the_tests_command_fails_without_readable_principles(

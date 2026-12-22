@@ -259,7 +259,7 @@ def _wrong_type(principles: dict[str, Any]) -> str | None:
 def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
     """The principles for a hook that must hold without them: the file's
     tables, or why it can't be read and, when only another setting has a wrong
-    type, its protected paths."""
+    type, its protected paths, principles and dependency folders."""
     try:
         principles = read_toml(root / PRINCIPLES)
     except FileNotFoundError:
@@ -271,8 +271,12 @@ def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
     problem = _wrong_type(principles)
     if problem is None:
         return principles, None
-    kept = {"protected": principles.get("protected", {})}
-    return ({} if _wrong_type(kept) else kept), problem
+    kept = {
+        name: principles[name]
+        for name in ("protected", "principles", "dependency_folders")
+        if name in principles and _wrong_type({name: principles[name]}) is None
+    }
+    return kept, problem
 
 
 def unreadable_message(root: Path, problem: str, so: str) -> str:

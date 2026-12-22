@@ -34,9 +34,7 @@ def main() -> None:
     if rel is None or _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
     _common.record_edit(root, inp, [rel])
-    principles, problem = _common.guard_principles(root)
-    if problem:
-        sys.exit(0)
+    principles, _ = _common.guard_principles(root)
     comp = _common.component_for(rel, principles)
     if comp is None or _common.not_code(rel, principles):
         sys.exit(0)
