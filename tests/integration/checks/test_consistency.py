@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 
+import consistency as checks
 import pytest
 
 REPO = Path(__file__).parents[3]
@@ -1046,6 +1047,176 @@ def test_R29_an_untested_requirement_is_a_finding(
     piped = {**untested, "docs/specification.md": requirements(escaped)}
     done = consistency(project(tmp_path / "piped", piped, [], None, principles))
     assert findings(done.stdout) == []
+
+
+WEB_AND_CORE = """
+[[components]]
+name = "web"
+path = "web"
+stack = "typescript"
+source_globs = ["web/src/**/*.tsx"]
+test_globs = ["web/**/*.test.ts", "web/**/*.test.tsx"]
+
+[[components]]
+name = "core"
+path = "core"
+stack = "rust"
+source_globs = ["core/src/**/*.rs"]
+test_globs = ["core/tests/**/*.rs"]
+"""
+
+
+def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
+    """Which of the requirements R1 to R<count> no test in `files` names."""
+    rows = [
+        f"| R{n} (some-rule) | It. | Given it. | `a.test.ts` |"
+        for n in range(1, count + 1)
+    ]
+    files = {"docs/specification.md": requirements(*rows), **files}
+    done = consistency(project(root, files, [], None, WEB_AND_CORE))
+    assert done.stderr == ""
+    lines = id_findings(done.stdout, "untested-requirement")
+    return {int(line.split(":")[1]) - REQUIREMENT_ROW + 1 for line in lines}
+
+
+def test_R29_a_rust_test_names_its_requirement(tmp_path: Path, git_env: None) -> None:
+    """A function counts when a test attribute is on it, also in a source
+    file's own `mod tests`."""
+    tests = """\
+#[test]
+fn test_r1_totals() {}
+
+#[tokio::test(flavor = "multi_thread")]
+#[should_panic(expected = "a ] b")]
+// Slow.
+pub async fn test_r2_totals() {}
+
+#[rstest]
+#[case(vec![1, 2], Total { sum: 3 })]
+fn test_r3_totals(#[case] parts: Vec<u8>, #[case] total: Total) {}
+
+fn test_r4_helper() {}
+
+#[test]
+fn totals() { test_r5_helper(); }
+fn test_r5_helper() {}
+
+// #[test] fn test_r6_totals() {}
+const CODE: &str = r#"#[test] fn test_r6_totals() {}"#;
+
+#[test]
+fn test_r70_totals() {}
+
+#[cfg(test)]
+fn test_r8_helper() {}
+
+#[test]
+fn r9_totals() {}
+"""
+    source = """\
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_r10_totals() {}
+    fn test_r11_helper() {}
+}
+"""
+    files = {"core/tests/totals.rs": tests, "core/src/lib.rs": source}
+    assert untested(tmp_path, 11, files) == {4, 5, 6, 7, 8, 9, 11}
+
+
+def test_R29_a_typescript_title_names_its_requirement(
+    tmp_path: Path, git_env: None
+) -> None:
+    counted = r"""
+it("R1 adds the totals", () => {});
+test('R2 doesn\'t round', () => {});
+describe(`R3 totals`, () => {
+  it.only(
+    // Slow.
+    "R4 adds",
+    () => {},
+  );
+});
+it.each([
+  [1, "a ) b", (x: number) => x],
+  [2, `${`c (`}`, /[(/'"`]/],
+])("R5 adds %i", (n) => {});
+test.each<{ sum: number; of: () => void }>`
+  sum  | of
+  ${1} | ${`one (`}
+`("R6 adds $sum", ({ sum }) => {});
+test.describe.serial("R7 totals", () => {});
+describe.skipIf(isWindows()).each(rows)('R8 "totals"', () => {});
+expect(path).toMatch(/\/\/|["'`]/); it("R9 is on the same line", () => {});
+test.concurrent.for([1])("R10 adds", () => {});
+const half = total / 2; it("R11 adds", () => {}); const one = half / 2;
+"""
+    ignored = r"""
+// it("R12 adds", () => {});
+/* it("R12 adds", () => {}); */
+const code = 'it("R13 adds", () => {})';
+const more = `
+  it("R13 adds", () => {});
+  ${`it("R13 adds")`}
+`;
+it("R140 adds", () => {});
+it("R14: adds", () => {});
+it("adds R14 too", () => {});
+it.todo("R15 adds");
+const found = /x/.test("R16 adds") || commit("R16 adds") || limit("R16 adds");
+it("adds", () => { log("R17 adds"); });
+"""
+    page = """
+it("R18 shows the page", () => {
+  render(<p title="it's">Don't // `go` <b>it's</b></p>);
+  render(<p>Hold it "up</p>);
+});
+test("R19 shows the rest", () => { render(<br />); });
+"""
+    files = {
+        "web/src/a.test.ts": counted,
+        "web/b.test.ts": ignored,
+        "web/src/page.test.tsx": page,
+        "web/src/page.tsx": 'it("R12 is no test file", () => {});\n',
+    }
+    assert untested(tmp_path, 19, files) == set(range(12, 18))
+
+
+def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("`a.rs`")),
+        "core/tests/totals.rs": "#[test]\nfn test_r9_x() {}\nfn test_r8_x() {}\n",
+        "web/a.test.ts": '\nit(\n  "R9 adds",\n  () => {},\n);\n',
+    }
+    done = consistency(project(tmp_path, files, [], None, WEB_AND_CORE))
+    assert id_findings(done.stdout, "dead-id") == [
+        "core/tests/totals.rs:2",
+        "web/a.test.ts:3",
+    ]
+    [finding] = on_line(
+        done.stdout, f"docs/specification.md:{REQUIREMENT_ROW}", "untested-requirement"
+    )
+    assert "`test_R3_" in finding and "`test_r3_" in finding and "`R3 " in finding
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '  it("R1 adds", () => { expect(add(1, (2))).toBe(`3 ${x}`); });\n',
+        "it.each([(\n",
+        "it.each<\n",
+        "`${ `\n",
+        "x = y / '\n",
+    ],
+)
+def test_R29_a_long_test_file_is_read_within_a_second(line: str) -> None:
+    text = line * 5000
+    start = time.monotonic()
+    checks.named_tests("a.test.tsx", text)
+    assert time.monotonic() - start < 1
 
 
 def test_R29_no_named_requirements_no_id_findings(
