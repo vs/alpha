@@ -371,13 +371,7 @@ def entries(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
 def clone_component(data: dict[str, Any], source: str, name: str, path: str) -> None:
     comp = next(c for c in data["components"] if c["name"] == source)
     data["components"].append({**copy.deepcopy(comp), "name": name, "path": path})
-    for section in data.values():
-        if not isinstance(section, dict):
-            continue
-        entries: object = cast(dict[str, Any], section).get("components")
-        if not isinstance(entries, list):
-            continue
-        listed = cast(list[dict[str, Any]], entries)
+    for listed in entries(data)[1:]:
         for entry in list(listed):
             if entry.get("name") == source:
                 listed.append({**copy.deepcopy(entry), "name": name})
