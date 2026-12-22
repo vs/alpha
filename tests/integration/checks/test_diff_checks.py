@@ -78,13 +78,15 @@ def test_diff_checks_without_base_skip(repo: Path, check: str, base: str | None)
     assert "not a pull request" in result.stdout
 
 
-@pytest.mark.parametrize("check", ["immutable-migrations", "squawk", "duplication"])
+@pytest.mark.parametrize(
+    "check", ["immutable-migrations", "squawk", "duplication", "baselines"]
+)
 def test_unresolved_base_says_to_fetch_history(repo: Path, check: str):
     result = run(repo, check, base="origin/nope")
-    assert result.returncode == 0
-    assert "base origin/nope didn't resolve" in result.stdout
+    assert result.returncode == 1
+    assert f"{check} can't find the base origin/nope" in result.stdout
+    assert "git fetch origin" in result.stdout
     assert "fetch-depth: 0" in result.stdout
-    assert "not a pull request" not in result.stdout
 
 
 def test_modified_migration_fails(repo: Path):

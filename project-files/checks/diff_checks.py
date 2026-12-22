@@ -89,11 +89,11 @@ def resolve_base(check: str) -> str | None:
         return None
     if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode == 0:
         return base
-    print(
-        f"alpha: base {base} didn't resolve; fetch the full history "
-        f"(actions/checkout with fetch-depth: 0). {check} skipped"
+    raise GitError(
+        f"alpha: {check} can't find the base {base}.\n"
+        "  Fetch the full history (git fetch origin; in CI, actions/checkout with "
+        "fetch-depth: 0), then run the check again."
     )
-    return None
 
 
 def changes(base: str) -> list[tuple[str, str]]:
