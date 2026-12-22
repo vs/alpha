@@ -1102,10 +1102,16 @@ def merged_recipe(entry: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def recipe_hash(entry: Mapping[str, Any]) -> str:
-    """Changes with anything the project takes from the recipe or from the kit
-    recipe it extends; one of `vars` counts only where a value names it."""
-    filled = _expanded(merged_recipe(entry), "recipe")
-    data = {k: v for k, v in filled.items() if k != "vars"}
+    """Changes with any edit of the recipe, and with what `alpha recipe try`
+    runs from the kit recipe it extends: each check's command and baseline."""
+    data: dict[str, Any] = dict(entry)
+    if entry.get("extends") is not None:
+        merged = _expanded(merged_recipe(entry), "recipe")
+        checks = [
+            [merged["commands"].get(step), merged.get("baseline", {}).get(step)]
+            for step in COMPONENT_STEPS
+        ]
+        data = {"entry": data, "checks": checks}
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 

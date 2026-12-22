@@ -191,9 +191,8 @@ def adopting_repo(tmp_path: Path) -> Path:
         ('typecheck = "uv run pyright"', 'typecheck = "uv run pyright --stats"'),
         ("deptry . --extend-exclude .claude", "deptry src --extend-exclude .claude"),
         ("--output-format concise", "--output-format pylint"),
-        ('UV_LOCKED = "1"', 'UV_FROZEN = "1"'),
     ],
-    ids=["command", "adopt-command", "baseline-reader", "ci"],
+    ids=["command", "adopt-command", "baseline-reader"],
 )
 def test_R44_a_kit_recipe_edit_voids_the_proof(
     tmp_path: Path,
@@ -223,10 +222,28 @@ def test_R44_a_kit_recipe_edit_voids_the_proof(
         ("python", "[files]", '[files]\n"extra.toml" = "extra.toml.tmpl"'),
         ("python", "uv add --dev", "uv add --quiet --dev"),
         ("rust", "cargo clippy", "cargo clippy --quiet"),
+        ("python", 'UV_LOCKED = "1"', 'UV_FROZEN = "1"'),
+        ("python", "36300bab3f61b84e19f32b6bd26b7897f3c7e951", "0" * 40),
+        ("python", "Add and remove dependencies", "Change dependencies"),
+        ("python", 'pyright = "Strict type checking"', 'pyright = "Types"'),
+        ("python", "**/*_test.py", "**/*_spec.py"),
+        ("python", "ruff format {file}", "ruff format --quiet {file}"),
     ],
-    ids=["comment", "unused-var", "template", "bootstrap", "another-stack"],
+    ids=[
+        "comment",
+        "unused-var",
+        "template",
+        "bootstrap",
+        "another-stack",
+        "ci",
+        "action-pin",
+        "stack-rule",
+        "reason",
+        "glob",
+        "one-file-command",
+    ],
 )
-def test_R44_a_kit_edit_the_recipe_doesnt_take_keeps_the_proof(
+def test_R44_a_kit_edit_the_try_doesnt_run_keeps_the_proof(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stack: str, old: str, new: str
 ):
     recipes = kit_checkout(tmp_path, monkeypatch)
@@ -252,16 +269,35 @@ def test_R44_a_step_the_recipe_replaces_keeps_the_proof(
     assert recipe_hash(entry) == before
 
 
-def test_R44_a_dated_toolchain_the_recipe_takes_voids_the_proof(
+def test_R44_a_dated_toolchain_voids_the_proof_once_a_check_uses_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """The kit writes it once, in `vars`, and the CI steps an adopted recipe
-    takes install it."""
-    recipes = kit_checkout(tmp_path, monkeypatch)
+    """The kit writes it once, in `vars`: only a CI step of an adopted recipe
+    installs it, until one of the checks names it too."""
+    rust = kit_checkout(tmp_path, monkeypatch) / "rust.toml"
     entry = {"adopted": True, "extends": "rust"}
     before = recipe_hash(entry)
-    edit_recipe(recipes / "rust.toml", "nightly-2026-11-10", "nightly-2026-12-10")
+    edit_recipe(rust, "nightly-2026-11-10", "nightly-2026-12-10")
+    assert recipe_hash(entry) == before
+    edit_recipe(rust, 'test = "cargo ', 'test = "cargo +${coverage_toolchain} ')
+    before = recipe_hash(entry)
+    edit_recipe(rust, "nightly-2026-12-10", "nightly-2027-01-10")
     assert recipe_hash(entry) != before
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [{"vars": {"unused": "2"}}, {"ci": {"steps": [], "env": {"CI": "1"}}}],
+    ids=["unused-var", "ci"],
+)
+@pytest.mark.parametrize(
+    "recipe", [shell_recipe(), {"adopted": True, "extends": "python"}]
+)
+def test_R44_any_edit_of_the_recipe_itself_voids_the_proof(
+    recipe: dict[str, Any], edit: dict[str, Any]
+):
+    before = recipe_hash({**recipe, "vars": {"unused": "1"}})
+    assert recipe_hash({**recipe, "vars": {"unused": "1"}, **edit}) != before
 
 
 def test_R44_a_proof_doesnt_depend_on_key_order():
