@@ -73,11 +73,11 @@ class DependencyTool:
 class Complexity:
     """How the review brief measures the functions of a component's changed
     files, as they are and as they were. `command` gets the files as `{files}`
-    and the nearest folder with one of the `config` files, from the
-    component's up, as `{folder}`. `pattern`, matched per line, has
-    `file`, `line` and `rule` groups; a line with no rule names a file the
-    tool can't parse. `config` lists the files the tool reads its settings
-    from, copied beside the older text."""
+    and as `{folder}` the nearest folder, from the component's up, with one of
+    the `config` files other than `.gitignore`, else the component's.
+    `pattern`, matched per line, has `file`, `line` and `rule` groups; a line
+    with no rule names a file the tool can't parse. `config` lists the files
+    the tool reads its settings from, copied beside the older text."""
 
     command: str
     pattern: str
