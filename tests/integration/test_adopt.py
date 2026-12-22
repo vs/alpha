@@ -343,17 +343,21 @@ def test_update_after_adoption(repo: Path):
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
 
 
-def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
-    """After the adoption, alpha's change to the repo's README.md is a
-    proposal, merged into the repo's text, and the file stays as it is."""
-    _adopted(repo)
-    readme = (repo / "README.md").read_text()
+def _reword_purpose(repo: Path) -> None:
     path = repo / ".claude/alpha/project.json"
     data = json.loads(path.read_text())
     data["identity"]["value_proposition"] = "Spot leaf diseases offline."
     path.write_text(json.dumps(data, indent=2))
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--no-verify", "-m", "chore: Reword the purpose")
+
+
+def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
+    """After the adoption, alpha's change to the repo's README.md is a
+    proposal, merged into the repo's text, and the file stays as it is."""
+    _adopted(repo)
+    readme = (repo / "README.md").read_text()
+    _reword_purpose(repo)
     plan = _plan(repo)
     assert {c.path: c.kind for c in plan.changes}["README.md"] == "conflict"
     apply.write(repo, plan)
@@ -366,12 +370,7 @@ def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
 def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
     _adopted(repo)
     git(repo, "rm", "-q", "README.md")
-    path = repo / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["identity"]["value_proposition"] = "Spot leaf diseases offline."
-    path.write_text(json.dumps(data, indent=2))
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--no-verify", "-m", "chore: Drop the readme")
+    _reword_purpose(repo)
     assert _kinds(repo)["README.md"] == "skipped"
 
 
