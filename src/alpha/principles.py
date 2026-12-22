@@ -77,9 +77,7 @@ def compute_facts(a: Answers, defaults: dict[str, Any]) -> dict[str, bool]:
     multi = len(a.components) > 1
     facts = {key: any(f[key] for f in per) for key in _COMPONENT_FACTS}
     facts["multi_component"] = multi
-    facts["communicating_components"] = multi and has_contracts(
-        a.architecture, a.components_talk
-    )
+    facts["communicating_components"] = has_contracts(a.architecture, a.components_talk)
     facts["domain_jargon"] = a.requirements.domain_jargon if a.requirements else False
     facts["exhaustive_testing"] = exhaustive_testing(a, defaults)
     facts["design_language"] = bool(a.design_language and a.design_language.defined)

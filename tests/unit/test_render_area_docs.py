@@ -77,15 +77,16 @@ def test_single_component_has_no_contracts(tmp_path: Path):
     )
 
 
-def test_R31_no_contract_is_explained(tmp_path: Path):
-    def same_stack(data: dict[str, Any]) -> None:
-        clone_component(data, "api", "core", "core")
-        for entry in data["architecture"]["components"]:
-            entry["calls"] = ["core"] if entry["name"] == "api" else []
-        data["architecture"]["contracts"] = {"format": "none", "paths": []}
-        for entry in data["testing"]["components"]:
-            entry["levels"] = ["unit"]
+def same_stack(data: dict[str, Any]) -> None:
+    clone_component(data, "api", "core", "core")
+    for entry in data["architecture"]["components"]:
+        entry["calls"] = ["core"] if entry["name"] == "api" else []
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
 
+
+def test_R31_no_contract_is_explained(tmp_path: Path):
     out = render(load(tmp_path, mutate=same_stack))
     assert section(spec(out), "Contracts").strip() == (
         "No contracts: components of one stack import each other, and no call "
@@ -94,6 +95,31 @@ def test_R31_no_contract_is_explained(tmp_path: Path):
     components = section(contributing(out), "Components")
     assert "Components of one stack communicate by importing each other." in components
     assert "contract" not in components
+
+
+def test_R31_separate_services_are_not_said_to_import_each_other(tmp_path: Path):
+    def services(data: dict[str, Any]) -> None:
+        same_stack(data)
+        data["workspace"] = False
+
+    out = render(load(tmp_path, mutate=services))
+    assert section(spec(out), "Contracts").strip() == (
+        "No contracts: components of one stack call each other without one, and no "
+        "call crosses stacks."
+    )
+    components = section(contributing(out), "Components")
+    assert "Components of one stack call each other without a contract." in components
+
+
+def test_R31_an_open_architecture_keeps_the_contract_reminder(tmp_path: Path):
+    def undecided(data: dict[str, Any]) -> None:
+        data["areas"]["architecture"] = "open"
+        del data["architecture"]
+
+    components = section(
+        contributing(render(load(tmp_path, mutate=undecided))), "Components"
+    )
+    assert "keep their contract explicit" in components
 
 
 def test_glossary_written_when_terms_exist(tmp_path: Path):

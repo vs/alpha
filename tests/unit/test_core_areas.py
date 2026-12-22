@@ -114,7 +114,7 @@ def architecture_of(
         for name, called in calls.items()
     ]
     raw = {"components": entries, "contracts": NO_CONTRACT, "glossary": []}
-    return core_areas.architecture(raw, comps, talk=True, jargon=False)
+    return core_areas.architecture(raw, comps, talk=True, jargon=False, separate=False)
 
 
 def test_R31_same_stack_calls_need_no_contract(tmp_path: Path):
@@ -146,11 +146,31 @@ def test_R31_a_cycle_is_refused(tmp_path: Path):
         check(tmp_path, calling(api=["core"], core=["api"]))
     assert str(e.value) == (
         "architecture.components: api → core → api is a cycle. Remove one of these "
-        "calls, or move what both need into a component of its own"
+        "calls, move what both need into a component of its own, or set "
+        '"workspace": false in the components area when these calls go over HTTP or '
+        "a queue"
     )
     d = calling(api=["web"], web=["api"])
     d["architecture"]["contracts"] = {"format": "openapi", "paths": ["api/api.yaml"]}
     assert check(tmp_path, d).architecture
+
+
+@pytest.mark.parametrize("stack", ["python", "typescript", "rust"])
+def test_R31_separate_services_may_call_each_other(tmp_path: Path, stack: str):
+    """`"workspace": false` as saved says so, for any stack; a missing key,
+    whatever the kit's default, doesn't."""
+    d = calling(api=["core"], core=["api"])
+    for component in d["components"]:
+        if component["name"] != "web":
+            component["stack"] = stack
+    d["workspace"] = False
+    assert check(tmp_path, d).architecture
+    d["workspace"] = True
+    with pytest.raises(AnswersError, match=r"api → core → api is a cycle"):
+        check(tmp_path, d)
+    del d["workspace"]
+    with pytest.raises(AnswersError, match=r"api → core → api is a cycle"):
+        check(tmp_path, d)
 
 
 def test_R31_a_cycle_names_only_the_calls_in_it():
@@ -200,7 +220,9 @@ def test_R31_contract_tests_need_a_call_between_stacks(tmp_path: Path):
     levels = d["testing"]["components"][0]["levels"]
     levels.append("contract")
     with pytest.raises(
-        AnswersError, match=r"testing\.components\[0\]\.levels: .*Remove contract"
+        AnswersError,
+        match=r"testing\.components\[0\]\.levels: .*Remove contract, "
+        r"or name their contract file in the architecture area",
     ):
         check(tmp_path, d)
     d["areas"]["architecture"] = "open"

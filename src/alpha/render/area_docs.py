@@ -66,7 +66,7 @@ def not_settled(area: str) -> str:
 def architecture_section(a: Answers) -> list[str]:
     if a.architecture is None:
         return ["## Responsibilities and contracts", "", not_settled("architecture")]
-    return _responsibilities(a.architecture)
+    return _responsibilities(a.architecture, separate=a.workspace is False)
 
 
 def errors_section(a: Answers) -> list[str]:
@@ -87,7 +87,7 @@ def errors_section(a: Answers) -> list[str]:
     return lines
 
 
-def _responsibilities(architecture: Architecture) -> list[str]:
+def _responsibilities(architecture: Architecture, separate: bool) -> list[str]:
     lines = [
         "## Responsibilities",
         "",
@@ -101,12 +101,18 @@ def _responsibilities(architecture: Architecture) -> list[str]:
     lines += ["", "## Contracts", ""]
     contracts = architecture.contracts
     if contracts.format == "none":
-        lines.append(
-            "No contracts: components of one stack import each other, and no call "
-            "crosses stacks."
-            if any(c.calls for c in architecture.components)
-            else "No contracts: components don't call each other."
-        )
+        if not any(c.calls for c in architecture.components):
+            why = "components don't call each other."
+        elif separate:
+            why = (
+                "components of one stack call each other without one, and no call "
+                "crosses stacks."
+            )
+        else:
+            why = (
+                "components of one stack import each other, and no call crosses stacks."
+            )
+        lines.append(f"No contracts: {why}")
     else:
         lines.append(
             f"Interfaces between components are defined once, as {contracts.format}, "

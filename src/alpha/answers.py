@@ -347,7 +347,8 @@ class Answers:
     # The compliance plan of an adopted repo, in order.
     steps: tuple["Step", ...] = ()
     # Whether a monorepo's components of a stack whose recipe has a workspace
-    # share it; None takes `defaults.components.workspace`.
+    # share it; None takes `defaults.components.workspace`. False also says that
+    # components of one stack may call each other in a cycle, over the wire.
     workspace: bool | None = None
     requirements: ProductRequirements | None = None
     auth: Auth | None = None
@@ -1246,6 +1247,7 @@ def parse_answers(
             "is true but there is only one component",
             "Set components_talk to false",
         )
+    workspace = boolean(top, "workspace", "") if "workspace" in top else None
     comps_or_none = comps if active("components") else None
     requirements = (
         _requirements(get(top, "requirements", "")) if active("requirements") else None
@@ -1254,7 +1256,11 @@ def parse_answers(
     jargon = requirements.domain_jargon if requirements else False
     architecture = (
         core_areas.architecture(
-            get(top, "architecture", ""), comps_or_none, talk, jargon
+            get(top, "architecture", ""),
+            comps_or_none,
+            talk,
+            jargon,
+            separate=workspace is False,
         )
         if active("architecture")
         else None
@@ -1354,7 +1360,7 @@ def parse_answers(
         _git_hooks(top.get("adoption", {})),
         hook_files,
         steps,
-        boolean(top, "workspace", "") if "workspace" in top else None,
+        workspace,
         requirements,
         auth,
         not_code,

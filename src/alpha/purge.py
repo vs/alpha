@@ -49,6 +49,7 @@ from alpha.records import (
     chained,
     read_installed,
     read_record,
+    record_of,
 )
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
@@ -56,6 +57,7 @@ from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
 from alpha.repo_checks import repo_checks
 from alpha.shell import git
 from alpha.status import CHAIN_STATE, SETTINGS
+from alpha.validate import AnswersError
 
 DELETED_FOLDERS = tuple(row.pattern for row in ROWS if row.purge == "delete")
 REVIEW_NOTES = "refs/notes/alpha-review"
@@ -425,7 +427,12 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         )
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run purge again"))
-    a = parse_answers(top, target, former=installed.components, proven=False)
+    try:
+        a = parse_answers(top, target, former=installed.components, proven=False)
+    except AnswersError as e:
+        raise GenerateError(
+            f"Fix {record_of(e.where)}, commit it, then rerun alpha purge: {e}"
+        ) from None
     copies = copied_files(plugin_root)
     rendered_paths = set(
         full_render(

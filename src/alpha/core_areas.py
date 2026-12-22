@@ -337,8 +337,14 @@ def _contracts(
 
 
 def architecture(
-    raw: object, comps: "Sequence[Component] | None", talk: bool, jargon: bool
+    raw: object,
+    comps: "Sequence[Component] | None",
+    talk: bool,
+    jargon: bool,
+    separate: bool,
 ) -> Architecture:
+    """`separate`: the answers say the components are services of their own,
+    which may call each other in a cycle."""
     w = "architecture"
     d = obj(raw, w)
     stacks = {c.name: c.stack for c in comps or ()}
@@ -363,12 +369,13 @@ def architecture(
         )
     built = Architecture(entries, contracts, tuple(terms))
     cycle = find_cycle(same_stack_calls(built, stacks)) if stacks else ()
-    if cycle:
+    if cycle and not separate:
         raise fail(
             f"{w}.components",
             f"{' → '.join(cycle)} is a cycle",
-            "Remove one of these calls, or move what both need into a component "
-            "of its own",
+            "Remove one of these calls, move what both need into a component of "
+            'its own, or set "workspace": false in the components area when these '
+            "calls go over HTTP or a queue",
         )
     return built
 
@@ -433,7 +440,7 @@ def testing(
             raise fail(
                 f"{ew}.levels",
                 "has contract tests but no component keeps to a contract",
-                "Remove contract",
+                "Remove contract, or name their contract file in the architecture area",
             )
         entries.append(TestPlan(string(eo, "name", ew), levels))
     if comps is not None:

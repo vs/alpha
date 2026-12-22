@@ -173,8 +173,9 @@ def test_R31_a_cycle_in_an_installed_project_names_the_area(
         plan(tmp_path)
     assert str(err.value) == (
         "Revisit the architecture area: architecture.components: api → core → api "
-        "is a cycle. Remove one of these calls, or move what both need into a "
-        "component of its own"
+        "is a cycle. Remove one of these calls, move what both need into a "
+        'component of its own, or set "workspace": false in the components area '
+        "when these calls go over HTTP or a queue"
     )
 
 

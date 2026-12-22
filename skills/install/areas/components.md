@@ -13,7 +13,7 @@ Any stack works. The kit has proven recipes for some (`"${CLAUDE_PLUGIN_ROOT}/bi
 ## Fields this area settles
 
 - `layout` - `"single"` (one component at the project root) or `"monorepo"` (each component in its own folder).
-- `workspace` - optional `true` or `false`, for a monorepo: whether the components of a stack whose recipe has a workspace share it. Leave it out to take `defaults.components.workspace` (on). Today that is Rust: its components form one Cargo workspace at the repository root, with one `Cargo.lock`, toolchain and `target/`; `false` keeps each a crate of its own.
+- `workspace` - optional `true` or `false`, for a monorepo: whether the components of a stack whose recipe has a workspace share it. Leave it out to take `defaults.components.workspace` (on). Today that is Rust: its components form one Cargo workspace at the repository root, with one `Cargo.lock`, toolchain and `target/`; `false` keeps each a crate of its own. For any stack, `false` as saved also says that the project's components are separate services which may call each other over HTTP or a queue, so the architecture area accepts a cycle of calls within one stack; leaving the key out doesn't say so.
 - `components_talk` - `true` when components call each other: over HTTP, by messages or shared files, or by importing each other's code.
 - `components[].name` - lowercase letters, digits and hyphens, e.g. `api`; also the commit scope.
 - `components[].path` - the component's folder relative to the root.

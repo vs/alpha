@@ -620,6 +620,8 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         talk = "Components do not communicate with each other."
     elif has_contracts(a.architecture, a.components_talk):
         talk = "Components communicate with each other; keep their contract explicit."
+    elif a.workspace is False:
+        talk = "Components of one stack call each other without a contract."
     else:
         talk = "Components of one stack communicate by importing each other."
     lines += ["", talk, "", *_not_code(a), "### Tool choices", ""]

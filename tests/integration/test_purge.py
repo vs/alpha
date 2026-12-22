@@ -440,6 +440,20 @@ def test_a_purge_refused_by_the_answers_leaves_the_hooks_off(project: Path) -> N
     assert ".claude/alpha/hooks/" not in (project / ".claude/settings.json").read_text()
 
 
+def test_R18_a_purge_refused_by_the_answers_says_how_to_go_on(project: Path) -> None:
+    path = project / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["testing"]["components"][0]["levels"] = []
+    path.write_text(json.dumps(data))
+    git(project, "commit", "-q", "-am", "chore: Empty the test levels")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert done.stderr.startswith(
+        "Fix .claude/alpha/project.json, commit it, then rerun alpha purge: "
+        "testing.components[0].levels: "
+    )
+
+
 def test_R18_purge_deletes_a_skill_the_kit_retired(
     tmp_path: Path, git_env: None
 ) -> None:
