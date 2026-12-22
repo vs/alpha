@@ -62,9 +62,19 @@ def _unwrapped(text: str) -> str:
     return " ".join(text.split())
 
 
+def _holds(held: str, quote: str) -> bool:
+    """Whether the text holds the quote, whatever its line breaks, as whole
+    words: `\\b` only at an ASCII end, since not every script spaces its words."""
+    words = _unwrapped(quote)
+    start, end = (
+        r"\b" if re.match(r"\w", c, re.A) else "" for c in (words[0], words[-1])
+    )
+    pattern = f"{start}{re.escape(words)}{end}"
+    return re.search(pattern, _unwrapped(held), re.A) is not None
+
+
 def _quotes(root: Path, tree: str, raw: object, where: str) -> list[dict[str, str]]:
-    """The finding's two quotes, each found in its file as `tree` holds it,
-    whatever its line breaks."""
+    """The finding's two quotes, each found in its file as `tree` holds it."""
     listed = cast("list[Any]", raw) if isinstance(raw, list) else []
     quotes = [
         {"file": q["file"], "text": q["text"]}
@@ -76,8 +86,12 @@ def _quotes(root: Path, tree: str, raw: object, where: str) -> list[dict[str, st
             f"{where} needs two quotes, each with a file and its text."
         )
     for q in quotes:
+        if q["text"].isascii() and len(re.findall(r"\w+", q["text"])) < 2:
+            raise _common.ReportError(
+                f"{where}: the quote {q['text']!r} needs at least two words."
+            )
         held = _git(root, "cat-file", "blob", f"{tree}:{q['file']}")
-        if held is None or _unwrapped(q["text"]) not in _unwrapped(held):
+        if held is None or not _holds(held, q["text"]):
             raise _common.ReportError(
                 f"{where}: the quote {q['text']!r} isn't in {q['file']!r} as HEAD "
                 "holds it. Copy it word for word from `git show HEAD:<file>`, "
@@ -119,6 +133,8 @@ def _verdicts(raw: object, waiting: list[str]) -> dict[str, str]:
             raise _common.ReportError(
                 f'verdicts[{i}] must be "confirmed" or "rejected".'
             )
+        if name in given:
+            raise _common.ReportError(f"verdicts[{i}]: {name!r} is judged twice.")
         given[name] = verdict
     missing = [name for name in waiting if name not in given]
     if missing:
@@ -133,8 +149,13 @@ def _read(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         data = None
     record = cast("dict[str, Any]", data) if isinstance(data, dict) else {}
-    if isinstance(record.get("findings"), list) and isinstance(
-        record.get("waiting"), list
+    listed = [record.get("findings"), record.get("waiting")]
+    if isinstance(record.get("tree"), str) and all(
+        isinstance(found, list)
+        and all(
+            isinstance(f, dict) and "name" in f for f in cast("list[object]", found)
+        )
+        for found in listed
     ):
         return record
     return {"tree": "", "findings": [], "waiting": []}

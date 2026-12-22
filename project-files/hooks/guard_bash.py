@@ -253,9 +253,36 @@ def review_notes_written(raw: list[str], sub: str, args: list[str]) -> bool:
     return False
 
 
+RECORD_HOOKS = {"review_record", "consistency_record"}
+RECORD_HOOK_MESSAGE = (
+    "This hook records what a reviewer reports when it stops, so only Claude Code "
+    "runs it. Start the reviewer instead."
+)
+LAUNCHER = re.compile(
+    r"env|uv|run|mise|nohup|timeout|nice|sudo|xargs|-.*|\d+[smhd]?|\w+=.*"
+)
+INTERPRETER = re.compile(r"python[\d.]*|bash|dash|zsh|sh|source|\.")
+
+
+def script_run(segment: list[str]) -> str:
+    """The name, without its suffix, of the program, script or Python module
+    the segment runs."""
+    words = segment
+    while words and LAUNCHER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+    if words and INTERPRETER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+        while words and words[0].startswith("-") and words[0] != "-m":
+            words = words[2 if words[0] in ("-W", "-X") else 1 :]
+        words = words[1:] if words[:1] == ["-m"] else words
+    return posixpath.basename(words[0]).removesuffix(".py") if words else ""
+
+
 def check_command(command: str, root: Path, here: Path) -> None:
     for raw in split_segments(command) or []:
         segment = strip_prefix(raw)
+        if script_run(segment) in RECORD_HOOKS:
+            _common.block(RECORD_HOOK_MESSAGE)
         invocation = git_invocation(segment)
         if invocation is not None and review_notes_written(
             raw, invocation[0], invocation[1]

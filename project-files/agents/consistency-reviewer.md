@@ -23,6 +23,8 @@ Task folders (`docs/alpha/features/`, `bug-fixes/`, `refactorings/`, `perf/`) an
 
 ## 2. Find
 
+When `.claude/alpha/state/consistency.json` exists and its `tree` is the one git printed, leave out what its `findings` already say, under any name.
+
 Report only these:
 
 - **Contradiction.** Two passages that can't both hold: following one breaks the other. Name the case where they part.
@@ -33,15 +35,17 @@ These are not contradictions; leave them out:
 
 - a general rule and an exception that names itself as one, or a table row that narrows a rule for its case;
 - a summary with less detail than the passage it sums up;
+- an example, or the sample values of an acceptance check;
+- a row of CONTRIBUTING.md's Exceptions table, which excuses its path from its rule;
 - two wordings of the same thing, or the same fact stated twice;
 - behavior marked `planned`, open or not settled yet, against code that doesn't do it;
 - something missing, unclear, badly worded or that you would have decided otherwise.
 
 For each candidate, look for the reading under which both passages hold. When there is a plain one, there is no finding. When you're unsure, leave it out.
 
-Each finding needs two quotes, one from each side, copied word for word from their files: short enough to hold only the clash, whole enough to be read alone, each within one paragraph, table row or line of code. A line break inside a quote doesn't matter; every other character does, Markdown's backticks and stars included. Without two such passages there is no finding.
+Each finding needs two quotes, one from each side, copied word for word from their files: short enough to hold only the clash, whole enough to be read alone, two words or more, each within one paragraph, table row or line of code. A line break inside a quote doesn't matter; every other character does, Markdown's backticks and stars included. Without two such passages there is no finding.
 
-Write a short summary, then end your reply with exactly one fenced json block, and nothing after it:
+Write a short summary. When you report findings, say in it that they count only once a second consistency-reviewer, started afresh, has judged them. Then end your reply with exactly one fenced json block, and nothing after it:
 
 ```json
 {

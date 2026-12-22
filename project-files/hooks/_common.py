@@ -1179,7 +1179,11 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
 
 # --- a reviewer's report, read when it stops ---
 
-_JSON_BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
+# The block ends at a fence that starts or ends a line: one inside a JSON string,
+# which holds no line break, does neither.
+_JSON_BLOCK = re.compile(
+    r"```json[ \t]*\n(.*?)(?:(?<=\n)[ \t]*```|```[ \t]*(?=[\r\n]|\Z))", re.S
+)
 # Claude Code may still be appending the reviewer's last entry to its
 # transcript when the hook starts, so a report not there yet is looked for
 # again this many times, this many seconds apart.

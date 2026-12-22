@@ -108,7 +108,10 @@ def quoting(file: str, text: str) -> dict[str, Any]:
         (GUIDE, "Links expire."),
         ("docs/gone.md", "Links never expire."),
         ("../outside.md", "Links never expire."),
-        ("/etc/hosts", "localhost"),
+        ("/etc/hosts", "local host"),
+        ("docs/\0guide.md", "Links never expire."),
+        (GUIDE, "inks never expire."),
+        (GUIDE, "Links never expir"),
         ("docs", "our guide.md"),
         ("docs/linked.md", "Links never expire."),
     ],
@@ -171,15 +174,16 @@ def test_R30_a_rejected_finding_is_dropped(docs: Project) -> None:
 
 def test_R30_a_changed_tree_voids_the_record(docs: Project) -> None:
     assert found(docs, "a1", FINDING) == ""
+    assert judged(docs, "a2", link_lifetime="confirmed") == ""
+    assert found(docs, "a1", OTHER) == ""
     docs.write("docs/other.md", "New.\n")
     commit(docs)
-    said = refused(judged(docs, "a2", link_lifetime="confirmed"))
+    said = refused(judged(docs, "a2", guest_upload="confirmed"))
     assert "changed since" in said and "a first review" in said
-    kept = record(docs)
-    assert kept is not None and kept["findings"] == []
     assert found(docs, "a3", OTHER) == ""
     kept = record(docs)
     assert kept is not None and kept["tree"] == tree(docs)
+    assert kept["findings"] == []
     assert [f["name"] for f in kept["waiting"]] == ["guest-upload"]
 
 
@@ -241,6 +245,7 @@ def test_R30_a_later_review_of_the_tree_keeps_what_was_confirmed(
         ({"findings": [{**FINDING, "quotes": FINDING["quotes"][:1]}]}, "two quotes"),
         ({"findings": [{**FINDING, "quotes": ["a", "b"]}]}, "two quotes"),
         ({"findings": [quoting(GUIDE, " ")]}, "two quotes"),
+        ({"findings": [quoting(GUIDE, "Links")]}, "two words"),
         ({"findings": [quoting(SPEC, "A link lasts  seven days.")]}, "same passage"),
         ({"findings": [FINDING, FINDING]}, "twice"),
         ({"findings": [], "tree": "0" * 40}, "isn't the tree of HEAD"),
@@ -261,6 +266,13 @@ def test_R30_a_report_it_cant_use_is_sent_back(
         ([{"name": "link-life", "verdict": "confirmed"}], "'link-life'"),
         ([{"name": "link-lifetime", "verdict": "yes"}], "confirmed"),
         (["link-lifetime"], "confirmed"),
+        (
+            [
+                {"name": "link-lifetime", "verdict": "confirmed"},
+                {"name": "link-lifetime", "verdict": "rejected"},
+            ],
+            "judged twice",
+        ),
     ],
 )
 def test_R30_each_waiting_finding_needs_a_verdict(
@@ -277,7 +289,23 @@ def test_R30_a_report_is_sent_back_three_times_at_most(docs: Project) -> None:
         assert "no json block" in sent_back(stop(docs, "a1", "All good."))
     said = refused(stop(docs, "a1", "All good."))
     assert "no json block" in said and "fresh" in said
-    assert "no json block" in sent_back(stop(docs, "a2", "All good."))
+    for _ in range(2):
+        for _ in range(3):
+            assert "no json block" in sent_back(stop(docs, "a2", "All good."))
+        assert found(docs, "a2", FINDING) == ""
+
+
+def test_R30_a_quote_may_hold_a_code_fence(docs: Project) -> None:
+    docs.write(GUIDE, "# Guide\n\n```sh\nlink keep\n```\n\nLinks never expire.\n")
+    commit(docs)
+    fenced = quoting(GUIDE, "```sh\nlink keep\n```")
+    assert found(docs, "a1", {**fenced, "problem": "It says ```link keep```."}) == ""
+
+
+def test_R30_a_quote_needs_no_spaces_between_its_words(docs: Project) -> None:
+    docs.write(GUIDE, "リンクは期限切れになりません。\n")
+    commit(docs)
+    assert found(docs, "a1", quoting(GUIDE, "期限切れになりません")) == ""
 
 
 def test_R30_a_report_handed_back_is_recorded(docs: Project) -> None:
@@ -305,7 +333,15 @@ def test_R30_other_agents_are_ignored(docs: Project) -> None:
 
 
 def test_R30_a_damaged_record_is_replaced(docs: Project) -> None:
-    for text in ("{", "[]", '{"tree": 1}'):
+    damaged: list[Any] = [
+        [],
+        {"tree": 1},
+        {"findings": [], "waiting": []},
+        {"tree": tree(docs), "findings": ["x"], "waiting": []},
+        {"tree": tree(docs), "findings": [], "waiting": [1]},
+        {"tree": tree(docs), "findings": [{"file": SPEC}], "waiting": []},
+    ]
+    for text in ("{", *map(json.dumps, damaged)):
         docs.write(RECORD, text)
         assert found(docs, "a1", FINDING) == ""
         kept = record(docs)

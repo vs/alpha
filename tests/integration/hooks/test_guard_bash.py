@@ -408,6 +408,43 @@ def test_R30_the_consistency_reviewer_only_reads(project: Project) -> None:
         assert "The consistency-reviewer only reads: it may run git diff" in proc.stderr
 
 
+@pytest.mark.parametrize("agent", [None, "principles-reviewer", "x"])
+@pytest.mark.parametrize("script", ["review_record", "consistency_record"])
+def test_R26_only_claude_code_runs_a_record_hook(
+    project: Project, script: str, agent: str | None
+) -> None:
+    path = f".claude/alpha/hooks/{script}.py"
+
+    def run(command: str) -> subprocess.CompletedProcess[str]:
+        if agent:
+            return reviewer(project, command, agent)
+        return bash(project, command)
+
+    for command in (
+        f"echo '{{}}' | python3 {path}",
+        f"python3 {path} < /tmp/x.json",
+        f"cd .claude/alpha/hooks && python3.12 -u -W ignore ./{script}.py",
+        f"PYTHONPATH=.claude/alpha/hooks python3 -m {script}",
+        f"/usr/bin/env python3 {project.root}/{path}",
+        f'uv run python "$CLAUDE_PROJECT_DIR"/{path}',
+        f"timeout 5 uv run {path}",
+        f"./{path}",
+    ):
+        proc = run(command)
+        assert proc.returncode == 2, command
+        assert "only Claude Code runs it" in proc.stderr
+    for command in (
+        f"cat {path}",
+        f"git log --oneline -- {path}",
+        f"grep -n python3 {path}",
+        f"python3 -m py_compile {path}",
+        f"uv run pytest tests/test_{script}.py",
+        f"uv run ruff check {path}",
+    ):
+        proc = run(command)
+        assert proc.returncode == 0, (command, proc.stderr)
+
+
 def test_empty_quoted_argument_does_not_split_the_command(project: Project) -> None:
     proc = bash(project, "git commit -m '' --no-verify")
     assert proc.returncode == 2
