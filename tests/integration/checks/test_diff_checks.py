@@ -526,6 +526,7 @@ def jscpd_option(tmp_path: Path, name: str) -> str:
 def test_R32_a_new_clone_fails(billing: Path, tmp_path: Path):
     orders = billing / "src" / "orders.py"
     orders.write_text(f"{orders.read_text()}\n\n{total_function('order_total')}")
+    (billing / "menu.txt").write_bytes(b"caf\xe9\n")  # latin-1, so not UTF-8
     commit(billing)
     result = run(billing, "duplication", path=fake_jscpd(tmp_path, "new-clone.json"))
     assert result.returncode == 1, result.stdout + result.stderr
@@ -547,6 +548,7 @@ def test_R32_clones_in_docs_pass(billing: Path, tmp_path: Path):
     formats = jscpd_option(tmp_path, "--format").split(",")
     code = ["javascript", "jsx", "python", "rust", "tsx", "typescript"]
     assert sorted(formats) == code
+    assert jscpd_option(tmp_path, "--min-lines") == "5"
 
 
 def test_R32_duplication_skips_a_push(billing: Path):
@@ -570,6 +572,31 @@ def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Pa
 
 
 INVOICE, ORDER = total_function("invoice_total"), total_function("order_total")
+EDITED_ORDER = ORDER.replace("> 10", "> 12").replace("// 2", "// 3")
+AUDIT = """\
+    if discount > total:
+        audit.record("discount", total, discount, reason="too large")
+        discount = max(0, total - minimum_charge(lines))
+    for line in lines:
+        if line["quantity"] == 0:
+            audit.record("empty", line["price"], line["quantity"])
+            raise EmptyLine(line["price"], line["quantity"])
+"""
+HELP = """\
+def usage() -> None:
+    print("Usage: bill <file>")
+    print("Reads the lines of one invoice.")
+    print("Prints the total of the lines.")
+    print("Takes the discount from the file.")
+    print("Fails on a negative total.")
+"""
+
+
+def rewritten(text: str) -> str:
+    """`text` with two variables renamed, on six lines in a row and one more."""
+    return text.replace("quantity", "count").replace("price", "cost")
+
+
 OLD = {"src/a.py": INVOICE, "src/b.py": f"X = 1\n\n\n{ORDER}"}
 
 # Per case: main's files, the files the branch writes (None: deletes), and the
@@ -606,6 +633,24 @@ CLONES: dict[str, tuple[dict[str, str], dict[str, str | None], str]] = {
         {"src/a.py": INVOICE, "src/b.py": ORDER},
         "src/a.py:1: duplication/new-clone: lines 1-14 repeat src/b.py:1-14",
     ),
+    # git takes lines of the copy for lines of the function it copies, so which
+    # of the two is the copy isn't known.
+    "edited-then-copied-below": (
+        {"src/a.py": INVOICE},
+        {
+            "src/a.py": EDITED_ORDER.replace("order_total", "invoice_total")
+            + f"\n\n{EDITED_ORDER}"
+        },
+        "src/a.py:1: duplication/new-clone: lines 1-14 repeat src/a.py:17-30",
+    ),
+    "same-block-into-both": (
+        OLD,
+        {
+            name: text.replace("    if total", f"{AUDIT}    if total")
+            for name, text in OLD.items()
+        },
+        "src/a.py:1: duplication/new-clone: lines 1-21 repeat src/b.py:4-24",
+    ),
     # What is left of the old clone ends, or starts, inside the edited line.
     "edit-cuts-the-end": (
         OLD,
@@ -620,6 +665,15 @@ CLONES: dict[str, tuple[dict[str, str], dict[str, str | None], str]] = {
     "same-fix-in-both": (
         OLD,
         {name: text.replace("> 10", "> 12") for name, text in OLD.items()},
+        "",
+    ),
+    # The same six lines in a row rewritten in both, beside a new function in one.
+    "same-rewrite-in-both": (
+        OLD,
+        {
+            "src/a.py": f"{rewritten(OLD['src/a.py'])}\n\n{HELP}",
+            "src/b.py": rewritten(OLD["src/b.py"]),
+        },
         "",
     ),
     "moved-and-edited": (
@@ -676,6 +730,7 @@ def test_R32_clones_are_compared_where_the_branch_started(
         (["echo 'config file .jscpd.json line 1: bad key' >&2", "exit 1"], "bad key"),
         ([], "JSON report can't be read"),  # it exits 0 and writes no report
         (["echo '{' > \"$out\""], "JSON report can't be read"),
+        (['echo null > "$out"'], "JSON report can't be read"),
         (['echo \'{"duplicates": [{}]}\' > "$out"'], "JSON report can't be read"),
     ],
 )

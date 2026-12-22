@@ -1,0 +1,71 @@
+{
+  "duplicates": [
+    {
+      "firstFile": {
+        "end": 14,
+        "endLoc": {
+          "column": 16,
+          "line": 14,
+          "position": 432
+        },
+        "name": "src/a.py",
+        "start": 1,
+        "startLoc": {
+          "column": 17,
+          "line": 1,
+          "position": 17
+        }
+      },
+      "format": "python",
+      "fragment": "def invoice_total(lines: list[dict[str, int]], discount: int) -> int:\n    total = 0\n    for line in lines:\n        count = line[\"count\"]\n        cost = line[\"cost\"]\n        if count > 10:\n            total += count * cost - discount\n        elif count > 5:\n            total += count * cost - discount // 2\n        else:\n            total += count * cost\n    if total < 0:\n        raise ValueError(\"negative total\")\n    return total",
+      "isNew": true,
+      "kind": "exact",
+      "lines": 14,
+      "secondFile": {
+        "end": 17,
+        "endLoc": {
+          "column": 16,
+          "line": 17,
+          "position": 438
+        },
+        "name": "src/b.py",
+        "start": 4,
+        "startLoc": {
+          "column": 15,
+          "line": 4,
+          "position": 23
+        }
+      },
+      "tokens": 90
+    }
+  ],
+  "statistics": {
+    "detectionDate": "2026-12-22T00:54:35.476Z",
+    "formats": {
+      "python": {
+        "clones": 1,
+        "duplicatedLines": 14,
+        "duplicatedTokens": 90,
+        "lines": 39,
+        "newClones": 1,
+        "newDuplicatedLines": 13,
+        "percentage": 35.8974358974359,
+        "percentageTokens": 41.86046511627907,
+        "sources": 2,
+        "tokens": 215
+      }
+    },
+    "total": {
+      "clones": 1,
+      "duplicatedLines": 14,
+      "duplicatedTokens": 90,
+      "lines": 39,
+      "newClones": 1,
+      "newDuplicatedLines": 13,
+      "percentage": 35.8974358974359,
+      "percentageTokens": 41.86046511627907,
+      "sources": 2,
+      "tokens": 215
+    }
+  }
+}

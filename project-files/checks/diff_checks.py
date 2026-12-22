@@ -30,9 +30,10 @@ BASELINES = ".claude/alpha/baselines"
 # jscpd's names for the languages of the kit's stacks. It has a format of its
 # own for .tsx and .jsx.
 CODE_FORMATS = "python,typescript,tsx,javascript,jsx,rust"
+MIN_LINES = 5  # the shortest clone jscpd reports
 GIT_TIMEOUT = 60
 TOOL_TIMEOUT = 300
-HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def _match_parts(path: list[str], pat: list[str]) -> bool:
@@ -173,6 +174,7 @@ class Hunk(NamedTuple):
 
     first: int
     size: int
+    replaced: int  # how many lines it had before
 
 
 # How much of a place the branch wrote.
@@ -204,6 +206,7 @@ def _clones(start: str) -> list[Clone]:
     """The clones in the code, each new or already in `start`'s tree."""
     with tempfile.TemporaryDirectory() as out:
         command = ["jscpd", "--baseline-from-ref", start, "--format", CODE_FORMATS]
+        command += ["--min-lines", str(MIN_LINES)]
         command += ["--ignore", ",".join(_unscanned())]
         command += ["--reporters", "json", "--output", out, "."]
         try:
@@ -244,21 +247,31 @@ def _hunks(base: str) -> dict[str, list[Hunk]]:
             path = name.removeprefix("b/")
         elif hunk:
             header = False
-            found.setdefault(path, []).append(Hunk(int(hunk[1]), int(hunk[2] or 1)))
+            replaced, first, size = hunk.groups(default="1")
+            found.setdefault(path, []).append(
+                Hunk(int(first), int(size), int(replaced))
+            )
     return found
 
 
 def _written(place: Place, hunks: list[Hunk]) -> int:
     """How much of `place` the branch wrote: NONE, PART or WHOLE. Its first and
     last lines don't count: a clone may share only part of them, so the edit
-    that cuts an old clone short is on one."""
+    that cuts an old clone short is on one. A block long enough to be a clone,
+    in a hunk that lengthens the file by as much, is WHOLE: git may take lines
+    of a copy for old ones."""
     inside = range(place.first + 1, place.last)
-    lines = {n for h in hunks for n in range(h.first, h.first + h.size)}
-    added = lines.intersection(inside)
+    added = [
+        len(set(range(h.first, h.first + h.size)).intersection(inside)) for h in hunks
+    ]
     deleted = any(h.size == 0 and h.first in inside[:-1] for h in hunks)
-    if not added and not deleted:
+    if not any(added) and not deleted:
         return NONE
-    return WHOLE if len(added) == len(inside) else PART
+    block = any(
+        n >= MIN_LINES and h.size - h.replaced >= MIN_LINES
+        for h, n in zip(hunks, added, strict=True)
+    )
+    return WHOLE if block or sum(added) == len(inside) else PART
 
 
 def added_clones(

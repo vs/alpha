@@ -1,0 +1,71 @@
+{
+  "duplicates": [
+    {
+      "firstFile": {
+        "end": 14,
+        "endLoc": {
+          "column": 16,
+          "line": 14,
+          "position": 458
+        },
+        "name": "src/a.py",
+        "start": 1,
+        "startLoc": {
+          "column": 17,
+          "line": 1,
+          "position": 17
+        }
+      },
+      "format": "python",
+      "fragment": "def invoice_total(lines: list[dict[str, int]], discount: int) -> int:\n    total = 0\n    for line in lines:\n        quantity = line[\"quantity\"]\n        price = line[\"price\"]\n        if quantity > 12:\n            total += quantity * price - discount\n        elif quantity > 5:\n            total += quantity * price - discount // 3\n        else:\n            total += quantity * price\n    if total < 0:\n        raise ValueError(\"negative total\")\n    return total",
+      "isNew": true,
+      "kind": "exact",
+      "lines": 14,
+      "secondFile": {
+        "end": 30,
+        "endLoc": {
+          "column": 16,
+          "line": 30,
+          "position": 917
+        },
+        "name": "src/a.py",
+        "start": 17,
+        "startLoc": {
+          "column": 15,
+          "line": 17,
+          "position": 476
+        }
+      },
+      "tokens": 90
+    }
+  ],
+  "statistics": {
+    "detectionDate": "2026-12-22T00:54:34.607Z",
+    "formats": {
+      "python": {
+        "clones": 1,
+        "duplicatedLines": 14,
+        "duplicatedTokens": 90,
+        "lines": 30,
+        "newClones": 1,
+        "newDuplicatedLines": 13,
+        "percentage": 46.666666666666664,
+        "percentageTokens": 48.91304347826087,
+        "sources": 1,
+        "tokens": 184
+      }
+    },
+    "total": {
+      "clones": 1,
+      "duplicatedLines": 14,
+      "duplicatedTokens": 90,
+      "lines": 30,
+      "newClones": 1,
+      "newDuplicatedLines": 13,
+      "percentage": 46.666666666666664,
+      "percentageTokens": 48.91304347826087,
+      "sources": 1,
+      "tokens": 184
+    }
+  }
+}
