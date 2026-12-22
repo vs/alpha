@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.plan_check import TASK_HEADING, malformed_headings
+from alpha.plan_check import ITEM_NAME, TASK_HEADING, malformed_headings, task_names
 from alpha.shell import git, git_output
 
 NOTES = ".claude/alpha/notes"
@@ -23,63 +23,81 @@ STOPPED_AFTER = 20 * 60
 DISK_FLOOR = 10 * 2**30
 
 _STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
-_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): complete\b", re.M)
+_NAME = rf"\({ITEM_NAME}\)"
+_TASK = rf"Task (R?\d+) {_NAME}"
+_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}{_TASK}: complete\b", re.M)
 _COMPLETE_HEAD = re.compile(
-    rf"^(?:- )?{_STAMP}Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
+    rf"^(?:- )?{_STAMP}(Task R?\d+ {_NAME}): "
+    r"complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
     re.M,
 )
-_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): blocked — (.*)$", re.M)
-_QUESTION = re.compile(rf"^(?:- )?{_STAMP}(Q(\d+): .*)$", re.M)
+_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}({_TASK}): blocked — (.*)$", re.M)
+_QUESTION = re.compile(rf"^(?:- )?{_STAMP}((Q(\d+) {_NAME}): .*)$", re.M)
 _ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
 _AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
 _RULING = re.compile(
-    rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling (\d+) "
-    r"\[(product|principle|build) (none|low|medium|high)\]: (.*)$",
+    rf"^(?:- )?{_STAMP}(?P<line>(?P<task>Task (?P<n>R?\d+) {_NAME}): "
+    rf"Ruling (?P<k>\d+) (?P<name>{_NAME}) "
+    r"\[(?P<scope>product|principle|build) (?P<cost>none|low|medium|high)\]: .*)$",
     re.M,
 )
-_COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
-_COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
+_COVERS = re.compile(
+    rf"^(?:- )?{_STAMP}Q\d+ (?:{_NAME}|amended): .* — covers: (.*)$", re.M
+)
+_COVERED = re.compile(rf"{_TASK} ruling (\d+) {_NAME}")
 CLASSES = ("high", "medium", "low", "none")
 _BUILD = re.compile(rf"^(?:- )?{_STAMP}Build: (interrupted|resumed)(?: — (.*))?$", re.M)
 
-_RULING_START = re.compile(r"Task R?\d+: Ruling\b")
+_GAP = "<two-or-three-words>"
+# The task a line starts with, after its `Q<n>` in a question
+_TASK_REF = re.compile(
+    r"(Q\d+(?: \([^()]*\)| amended)?: )?(Task (R?\d+)(?: \([^()]*\))?): "
+)
+_UNNAMED_RULING = re.compile(
+    rf"Task R?\d+(?: \([^()]*\))?: Ruling\b(?! (?:\d+ )?{_NAME})"
+)
+_TAG = r"\[(?:product|principle|build) (?:none|low|medium|high)\]"
+_UNNAMED_QUESTION = re.compile(rf"(Q\d+)(?! {_NAME})(?: \([^()]*\))?: (?!answered\b)")
+_COVERED_IDS = re.compile(r"Task (R?\d+)\b.*? ruling (\d+)\b")
+_RULING_START = re.compile(rf"{_TASK}: Ruling\b")
 _RULING_IN = re.compile(
-    r"Task (R?\d+): Ruling "
-    r"(\[(?:product|principle|build) (?:none|low|medium|high)\]: .+ — .+ — .+)"
+    rf"({_TASK}): Ruling "
+    rf"({_NAME} {_TAG}: .+ — .+ — .+)"
 )
 _RULING_FORM = (
-    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
-    "<scope> product, principle or build, <class> none, low, medium or high, "
-    "and no number (record numbers it)"
+    "`Task <N> (<name>): Ruling (<name>) [<scope> <class>]: <what> — <why> — "
+    "<cost if wrong>`, <scope> product, principle or build, <class> none, low, "
+    "medium or high, and no number (record numbers it)"
 )
 _CHECKED = (
     (
-        re.compile(r"Task R?\d+: Delta\b"),
-        re.compile(r'Task R?\d+: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
-        '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+        re.compile(rf"{_TASK}: Delta\b"),
+        re.compile(rf'{_TASK}: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
+        '`Task <N> (<name>): Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
         "both texts in double quotes",
     ),
     (
-        re.compile(r"Q\d+: (?!answered\b)"),
-        re.compile(r"Q\d+: .+ — provisional: .+ — affects: .+"),
-        "`Q<n>: <task>: <kind>: <question> — provisional: <what the build does "
-        "meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
-        "before: … — after: …`, then ` — covers: Task <N> ruling <k>, …` for the "
-        "product and principle rulings it asks about",
+        re.compile(rf"Q\d+ {_NAME}: (?!answered\b)"),
+        re.compile(rf"Q\d+ {_NAME}: .+ — provisional: .+ — affects: .+"),
+        "`Q<n> (<name>): <task>: <kind>: <question> — provisional: <what the build "
+        "does meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
+        "before: … — after: …`, then ` — covers: Task <N> (<name>) ruling <k> "
+        "(<name>), …` for the product and principle rulings it asks about",
     ),
 )
 _UNCHECKED = re.compile(
-    r"Task R?\d+: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
+    rf"{_TASK}: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
     r"|Q\d+ amended: |Q\d+: answered\b"
     r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
     r"|Final:|Pre-flight:|Build: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
 )
 _FORMS = (
-    "`Task <N>: complete (commits <base>..<head>, tests: …)`, "
-    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
-    '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
-    "`Task <N>: blocked|denied|paused|orchestrator fix — …`, "
-    "`Q<n>: <task>: <kind>: <question> — provisional: … — affects: …`, "
+    "`Task <N> (<name>): complete (commits <base>..<head>, tests: …)`, "
+    "`Task <N> (<name>): Ruling (<name>) [<scope> <class>]: <what> — <why> — "
+    "<cost if wrong>`, "
+    '`Task <N> (<name>): Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+    "`Task <N> (<name>): blocked|denied|paused|orchestrator fix — …`, "
+    "`Q<n> (<name>): <task>: <kind>: <question> — provisional: … — affects: …`, "
     "`Q<n> amended: …`, `Q<n>: answered — … — kept|rework`, "
     "`Checkpoint after Task <N>: …`, `Checkpoint review after Task <N>: complete`, "
     "`Final: …`, `Pre-flight: …`, `Build: interrupted — …`, `Build: resumed`, "
@@ -95,7 +113,7 @@ class RunError(Exception):
 class Ledger:
     plan: str
     complete: frozenset[str]
-    blocked: dict[str, str]  # only the tasks blocked now
+    blocked: dict[str, str]  # by number, `Task <N> (<name>): <why>`, blocked now
     questions: list[str]  # the open ones, as written or as last amended
     # product and principle rulings no question covers, costliest first
     user_rulings: list[str]
@@ -142,7 +160,7 @@ def read_ledger(text: str) -> Ledger:
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
         elif block := _BLOCKED.match(line):
-            blocked[block[1]] = block[2]
+            blocked[block[2]] = f"{block[1]}: {block[3]}"
         elif _ANSWERED.match(line):
             blocked.clear()
     covered = {
@@ -150,14 +168,13 @@ def read_ledger(text: str) -> Ledger:
         for clause in _COVERS.findall(text)
         for ruling in _COVERED.findall(clause)
     }
-    rulings = sorted(
-        (
-            (CLASSES.index(cost), f"Task {task}: Ruling {k} [{scope} {cost}]: {rest}")
-            for task, k, scope, cost, rest in _RULING.findall(text)
-            if scope in ("product", "principle") and (task, k) not in covered
-        ),
-        key=lambda ruling: ruling[0],
-    )
+    rulings = [
+        ruling
+        for ruling in _RULING.finditer(text)
+        if ruling["scope"] in ("product", "principle")
+        and (ruling["n"], ruling["k"]) not in covered
+    ]
+    rulings.sort(key=lambda ruling: CLASSES.index(ruling["cost"]))
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
@@ -165,11 +182,11 @@ def read_ledger(text: str) -> Ledger:
         complete=frozenset(_COMPLETE.findall(text)),
         blocked=blocked,
         questions=[
-            f"Q{n}: {amended[n]}" if n in amended else line
-            for line, n in _QUESTION.findall(text)
+            f"{question}: {amended[n]}" if n in amended else line
+            for line, question, n in _QUESTION.findall(text)
             if n not in answered
         ],
-        user_rulings=[line for _, line in rulings],
+        user_rulings=[ruling["line"] for ruling in rulings],
         interrupted=(builds[-1][1] or "a step it didn't name")
         if builds and builds[-1][0] == "interrupted"
         else None,
@@ -180,20 +197,76 @@ def stamp(now: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now))
 
 
-def check_line(line: str, ledger_text: str) -> str:
+def _covers_problem(line: str, ledger_text: str) -> str | None:
+    """The first ruling the line's `covers:` clause doesn't name as the ledger
+    does: it would wait for the user as if no question asked about it."""
+    covers = _COVERS.match(line)
+    if covers is None:
+        return None
+    rulings = {
+        (ruling["n"], ruling["k"]): f"{ruling['task']} ruling {ruling['k']} "
+        f"{ruling['name']}"
+        for ruling in _RULING.finditer(ledger_text)
+    }
+    for item in covers[1].split(", "):
+        if item in rulings.values():
+            continue
+        ids = _COVERED_IDS.match(item)
+        if ids and (ids[1], ids[2]) in rulings:
+            return f"its covers: clause says `{item}`: write {rulings[ids[1], ids[2]]}"
+        return (
+            f"its covers: clause says `{item}` and the ledger has no such ruling: "
+            "write each one as Task <N> (<name>) ruling <k> (<name>), comma-separated"
+        )
+    return None
+
+
+def _name_problem(
+    line: str, ledger_text: str, names: dict[str, str] | None
+) -> str | None:
+    """What keeps an item the line names from having its name, with the form
+    to write. `names` are the plan's task names by number, None when the plan
+    can't be read."""
+    ref = _TASK_REF.match(line)
+    task = f"Task {ref[3]} ({(names or {}).get(ref[3], _GAP)})" if ref else ""
+    if _UNNAMED_RULING.match(line):
+        tag = re.search(_TAG, line)
+        return (
+            f"a ruling needs its name: {task}: Ruling ({_GAP}) "
+            f"{tag[0] if tag else '[<scope> <class>]'}: …"
+        )
+    if question := _UNNAMED_QUESTION.match(line):
+        body = f"{task}: …" if ref else "…"
+        return f"a question needs its name: {question[1]} ({_GAP}): {body}"
+    if ref and names is not None and ref[3] not in names:
+        known = ", ".join(f"Task {n} ({name})" for n, name in names.items())
+        return (
+            f"the plan has no heading `## Task {ref[3]} (<name>): <title>`: write one "
+            f"of its tasks ({known or 'it has none'}), or fix the plan first"
+        )
+    if ref and (ref[2] != task if names else not re.fullmatch(_TASK, ref[2])):
+        return f"a task needs its name: {ref[1] or ''}{task}: …"
+    return _covers_problem(line, ledger_text)
+
+
+def check_line(line: str, ledger_text: str, names: dict[str, str] | None) -> str:
     """The line as the ledger stores it, unstamped: one of the forms status
-    reads, a ruling numbered one more than its task's last in `ledger_text`."""
+    reads, each item in it named, a ruling numbered one more than its task's
+    last in `ledger_text`. Two rulings may share a name: the task and the
+    number tell them apart."""
     refused = f"Nothing recorded: `{line}`"
+    if problem := _name_problem(line, ledger_text, names):
+        raise RunError(f"{refused}, since {problem}")
     if _RULING_START.match(line):
         ruling = _RULING_IN.fullmatch(line)
         if ruling is None:
             raise RunError(f"{refused} isn't a ruling. Write it as {_RULING_FORM}.")
-        task, rest = ruling.groups()
+        task, number, rest = ruling.groups()
         last = max(
-            (int(k) for t, k, *_ in _RULING.findall(ledger_text) if t == task),
+            (int(r["k"]) for r in _RULING.finditer(ledger_text) if r["n"] == number),
             default=0,
         )
-        return f"Task {task}: Ruling {last + 1} {rest}"
+        return f"{task}: Ruling {last + 1} {rest}"
     for start, form, expected in _CHECKED:
         if start.match(line):
             if not form.fullmatch(line):
@@ -314,7 +387,7 @@ def describe(run: Run, now: float) -> str:
         lines += [f"  {r}" for r in ledger.user_rulings]
     if ledger.blocked:
         lines.append(f"Blocked: {len(ledger.blocked)}")
-        lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]
+        lines += [f"  {task}" for task in ledger.blocked.values()]
     return "\n".join(lines)
 
 
@@ -374,7 +447,7 @@ def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | 
     heads = _COMPLETE_HEAD.findall(ledger_text)
     if heads:
         task, head = heads[-1]
-        label, args = f"Task {task} completed", (head, "--")
+        label, args = f"{task} completed", (head, "--")
     elif plan:
         label, args = "the plan was committed", ("--", plan)
     else:
@@ -482,7 +555,9 @@ def record_line(target: Path, slug: str, line: str, now: float) -> str:
     names, and move the heartbeat as the hooks do: its time, never its text."""
     ledger, tree = _one_ledger(target, slug)
     text = _ledger_text(ledger)
-    stored = f"{stamp(now)} {check_line(line, text)}"
+    plan = _read(tree / read_ledger(text).plan)
+    names = None if plan is None else task_names(plan)
+    stored = f"{stamp(now)} {check_line(line, text, names)}"
     try:
         with ledger.open("a", encoding="utf-8") as out:
             out.write(("" if text.endswith("\n") else "\n") + stored + "\n")

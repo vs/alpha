@@ -13,9 +13,9 @@ from pathlib import Path
 
 from alpha.shell import git_output, run_command
 
-_TASK_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"
+ITEM_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"
 TASK_HEADING = re.compile(
-    rf"^## Task (?P<number>R?\d+) \((?P<name>{_TASK_NAME})\): (?P<title>.+)$", re.M
+    rf"^## Task (?P<number>R?\d+) \((?P<name>{ITEM_NAME})\): (?P<title>.+)$", re.M
 )
 _SECTION = re.compile(r"^## (.+)$", re.M)
 _ANY_TASK = re.compile(r"##\s+Task\s+(?P<number>R?\d+)\b", re.I)
@@ -28,7 +28,7 @@ _REFS = re.compile(
     rf"\bTasks? (R?\d+{_NAMED}(?:(?:,? and |, | or | to |-)R?\d+{_NAMED})*)"
 )
 _ID = re.compile(rf"(R?\d+){_NAMED}")
-_NAMED_ID = re.compile(rf"(R?\d+) \(({_TASK_NAME})\)")
+_NAMED_ID = re.compile(rf"(R?\d+) \(({ITEM_NAME})\)")
 _NAME = re.compile(r"`([^`]+)`")
 _FROM = re.compile(r"\((Tasks? (?:[^()]|\([^)]*\))*)\)")
 _POSSESSIVE = re.compile(rf"\bTask (R?\d+){_NAMED}'s ((?:`[^`]+`(?:,? and |, )?)+)")

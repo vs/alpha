@@ -8,7 +8,7 @@ from typing import Any
 
 from .conftest import Project
 
-START = "Task 1: complete\n"
+START = "Task 1 (token-kinds): complete\n"
 LIMIT = "You've hit your weekly limit · resets Mon 12:00am · /upgrade to keep going"
 USAGE = "Build: interrupted — usage limit, resets Mon 12:00am\n"
 SERVER = "Build: interrupted — API error server_error: 529 Overloaded\n"
