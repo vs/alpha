@@ -517,6 +517,58 @@ def test_duplicate_glossary_terms(tmp_path: Path):
         check(tmp_path, d)
 
 
+def terms_of(tmp_path: Path, *terms: dict[str, Any]) -> tuple[core_areas.Term, ...]:
+    d = valid()
+    d["architecture"]["glossary"] = [{"meaning": "What it is.", **t} for t in terms]
+    answer = check(tmp_path, d).architecture
+    assert answer is not None
+    return answer.glossary
+
+
+def test_R29_a_term_takes_avoid_and_code(tmp_path: Path):
+    [payload, plain] = terms_of(
+        tmp_path,
+        {"term": "Payload", "avoid": ["blob", "it's|data"], "code": ["Payload", "a/"]},
+        {"term": "Intact"},
+    )
+    assert payload.avoid == ("blob", "it's|data")
+    assert payload.code == ("Payload", "a/")
+    assert (plain.avoid, plain.code) == ((), ())
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "problem"),
+    [
+        ({"avoid": ["INTACT"]}, {}, r"\[0\]\.avoid\[0\]: 'INTACT'.*term 'Intact'"),
+        ({"avoid": ["intacts"]}, {}, r"\[0\]\.avoid\[0\]: .*term 'Intact'"),
+        ({}, {"term": "Trust  blob", "avoid": ["blob"]}, r"\.avoid\[0\]: .*'Trust"),
+        ({"avoid": ["blob"]}, {"term": "Blobs of data"}, r"\.avoid\[0\]: .*'Blobs"),
+        ({"avoid": ["a blob"]}, {"avoid": ["A-Blobs"]}, r"\[1\].*'Payload' already"),
+        ({"avoid": ["blob", "blob"]}, {}, r"\[0\]\.avoid\[1\]: .*already"),
+        ({"avoid": ["blob, lump"]}, {}, r"\[0\]\.avoid\[0\]: 'blob, lump'"),
+        ({"avoid": ["`blob`"]}, {}, r"\[0\]\.avoid\[0\]: '`blob`'"),
+        ({"avoid": ["--"]}, {}, r"\[0\]\.avoid\[0\]: '--'"),
+        ({"avoid": "blob"}, {}, r"\[0\]\.avoid: must be a list"),
+        ({"code": ["`Payload`"]}, {}, r"\[0\]\.code\[0\]: '`Payload`'"),
+        ({"code": [" "]}, {}, r"\[0\]\.code\[0\]: ' '"),
+    ],
+)
+def test_R29_an_avoided_word_has_one_meaning(
+    tmp_path: Path, first: dict[str, Any], second: dict[str, Any], problem: str
+):
+    with pytest.raises(AnswersError, match=r"^architecture\.glossary.*" + problem):
+        terms_of(tmp_path, {"term": "Payload", **first}, {"term": "Intact", **second})
+
+
+def test_R29_a_term_may_hold_part_of_an_avoided_phrase(tmp_path: Path):
+    [plan, step] = terms_of(
+        tmp_path,
+        {"term": "plan"},
+        {"term": "compliance step", "avoid": ["plan step", "stepping"]},
+    )
+    assert plan.avoid == () and step.avoid == ("plan step", "stepping")
+
+
 @pytest.mark.parametrize("value", [[], ["Not Found"], ["internal", "internal"]])
 def test_error_categories_rules(tmp_path: Path, value: list[str]):
     d = valid()

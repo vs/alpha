@@ -1,3 +1,4 @@
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
@@ -79,6 +80,8 @@ class Contracts:
 class Term:
     term: str
     meaning: str
+    avoid: tuple[str, ...] = ()
+    code: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -401,6 +404,61 @@ def _contracts(
     return Contracts(fmt, ())
 
 
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _spoken(text: str) -> set[str]:
+    """How the consistency check finds a term or an avoided word in prose: its
+    words in any case, the last one perhaps plural."""
+    words = " ".join(_WORD.findall(text.lower()))
+    return {f" {words}{plural} " for plural in ("", "s", "es")} if words else set()
+
+
+def _check_avoided(terms: Sequence[Term], where: str) -> None:
+    """Prose that uses a term may not hold an avoided word, and an avoided word
+    gives way to one term."""
+    avoided: list[tuple[set[str], Term]] = []
+    for i, t in enumerate(terms):
+        for j, word in enumerate(t.avoid):
+            at, forms = f"{where}[{i}].avoid[{j}]", _spoken(word)
+            if not forms or "," in word or "`" in word:
+                raise fail(
+                    at,
+                    f"{word!r} is not one word or phrase of prose",
+                    "Write it in letters or digits, with no comma or backtick, and "
+                    "each word to avoid as an entry of its own",
+                )
+            for other in terms:
+                if any(form in use for use in _spoken(other.term) for form in forms):
+                    raise fail(
+                        at,
+                        f"{word!r} is in the term {other.term!r}, so every use of "
+                        "that term would be a finding",
+                        "Leave the word out, or rename the term",
+                    )
+            rival = next((o for said, o in avoided if said & forms), None)
+            if rival is not None:
+                raise fail(
+                    at,
+                    f"{word!r} is avoided for {rival.term!r} already",
+                    "Keep it for the one term to write instead",
+                )
+            avoided.append((forms, t))
+
+
+def _code_names(d: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    names = strings(d, "code", where) if "code" in d else ()
+    for i, name in enumerate(names):
+        if not name.strip() or "`" in name:
+            raise fail(
+                f"{where}.code[{i}]",
+                f"{name!r} is not a name in the code",
+                "Write a function, class, type or constant the project defines, or "
+                "a path, without backticks",
+            )
+    return names
+
+
 def architecture(
     raw: object,
     comps: "Sequence[Component] | None",
@@ -425,7 +483,9 @@ def architecture(
         if term.casefold() in seen:
             raise fail(f"{tw}.term", f"{term!r} is listed twice", "Keep one entry")
         seen.add(term.casefold())
-        terms.append(Term(term, string(to, "meaning", tw)))
+        avoid = strings(to, "avoid", tw) if "avoid" in to else ()
+        terms.append(Term(term, string(to, "meaning", tw), avoid, _code_names(to, tw)))
+    _check_avoided(terms, f"{w}.glossary")
     if jargon and not terms:
         raise fail(
             f"{w}.glossary",

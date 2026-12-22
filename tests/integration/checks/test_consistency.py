@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -8,6 +9,9 @@ from pathlib import Path
 import consistency as checks
 import pytest
 from helpers import track_latin1_name
+
+from alpha.answers import load_answers
+from alpha.render import area_docs
 
 REPO = Path(__file__).parents[3]
 SCRIPT = REPO / "project-files" / "checks" / "consistency.py"
@@ -880,6 +884,44 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
     ]
     [line] = on_line(done.stdout, "docs/guide.md:3", "avoided-term")
     assert "`module`" in line and "`component`" in line
+
+
+def rendered_glossary(tmp_path: Path, *terms: dict[str, object]) -> str:
+    """The glossary alpha writes from answers holding `terms`."""
+    data = json.loads((REPO / "tests/fixtures/answers_valid.json").read_text())
+    data["architecture"]["glossary"] = terms
+    path = tmp_path / "answers.json"
+    path.write_text(json.dumps(data))
+    text = area_docs.glossary(load_answers(path), {"principles": []})
+    assert text is not None
+    return text
+
+
+def test_R29_a_projects_avoided_word_is_a_finding(
+    tmp_path: Path, git_env: None
+) -> None:
+    glossary = rendered_glossary(
+        tmp_path,
+        {
+            "term": "input|output",
+            "meaning": "What moves.",
+            "avoid": ["module", "don't-care", "in|out"],
+            "code": ["build"],
+        },
+        {"term": "план", "meaning": "A plan.", "avoid": ["схема"]},
+    )
+    files = {
+        "docs/alpha/glossary.md": glossary,
+        "docs/guide.md": "Each input|output is a план.\nTwo modules.\n"
+        "A don't-care.\nAn in|out.\nОдна схема.\nA pattern.\n",
+        "tools/build.py": "def build():\n    pass\n",
+    }
+    done = consistency(project(tmp_path / "theirs", files, [], cargo=None))
+    found = [line.split(": `")[0] for line in findings(done.stdout)]
+    assert found == [
+        f"docs/guide.md:{n}: consistency/avoided-term" for n in (2, 3, 4, 5)
+    ]
+    assert "`in|out`" in done.stdout and "write `input|output` instead" in done.stdout
 
 
 def test_R29_a_glossary_claim_must_hold(tmp_path: Path, git_env: None) -> None:

@@ -165,7 +165,22 @@ def glossary(a: Answers, principles: dict[str, Any]) -> str | None:
         "Use these names in code, docs and UI alike.",
         "",
     ]
-    if terms:
+    if any(t.avoid or t.code for t in terms):
+        lines[2] += (
+            " The consistency check reports a word under Avoid used anywhere else, "
+            "and a name under Code the project doesn't have."
+        )
+        lines += ["| Term | Meaning | Avoid | Code |", "|---|---|---|---|"]
+        lines += [
+            row(
+                t.term,
+                t.meaning,
+                ", ".join(t.avoid),
+                ", ".join(f"`{name}`" for name in t.code),
+            )
+            for t in terms
+        ]
+    elif terms:
         lines += ["| Term | Meaning |", "|---|---|"]
         lines += [row(t.term, t.meaning) for t in terms]
     else:

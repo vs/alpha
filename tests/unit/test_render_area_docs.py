@@ -161,6 +161,26 @@ def test_glossary_written_when_terms_exist(tmp_path: Path):
     assert "- [Glossary](docs/alpha/glossary.md)" in out["CLAUDE.md"]
 
 
+def test_R29_the_glossary_lists_avoid_and_code(tmp_path: Path):
+    def named(data: dict[str, Any]) -> None:
+        data["architecture"]["glossary"] = [
+            {"term": "Payload", "meaning": "Data.", "avoid": ["blob", "a|b"]},
+            {"term": "Intact", "meaning": "Verifies.", "code": ["is_intact", "a/"]},
+            {"term": "Key", "meaning": "Signs."},
+        ]
+
+    glossary = render(load(tmp_path / "named", mutate=named))["docs/alpha/glossary.md"]
+    assert glossary.endswith(
+        "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+        "| Intact | Verifies. |  | `is_intact`, `a/` |\n"
+        "| Key | Signs. |  |  |\n"
+        "| Payload | Data. | blob, a\\|b |  |\n"
+    )
+    assert "reports a word under Avoid" in glossary
+    plain = render(load(tmp_path / "plain"))["docs/alpha/glossary.md"]
+    assert "| Term | Meaning |\n|---|---|\n" in plain and "Avoid" not in plain
+
+
 def test_no_glossary_for_one_component_without_jargon(tmp_path: Path):
     def one(data: dict[str, Any]) -> None:
         single_component(data)

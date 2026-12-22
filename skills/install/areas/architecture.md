@@ -18,6 +18,8 @@ Keep the design as simple as the problem allows ("Simplest sufficient architectu
 - `architecture.contracts.paths` - the contract files or globs, relative to the project root (e.g. `"api/openapi.yaml"`); `[]` with `none`.
 - `architecture.glossary[].term` - a term, unique regardless of case.
 - `architecture.glossary[].meaning` - what it means here, in one sentence.
+- `architecture.glossary[].avoid` - optional: words the project must not use for this term, one word or phrase of prose per entry, such as `["module", "sub-project"]`. A word may be neither part of any term nor avoided for a second one; the check below names the clash.
+- `architecture.glossary[].code` - optional: the functions, classes, types, constants or paths that realize the term, by their names in the code, such as `["Invoice", "src/billing/"]`.
 - `areas.architecture` - `"in_progress"` while you work, `"done"` at the end.
 
 ## Questions
@@ -35,6 +37,9 @@ Round 2 (needs the calls):
 - **Contract** - ask only when a call crosses stacks. Recommend `defaults.architecture.contract_format`, with the file in the called component's folder (e.g. `api/openapi.yaml`). Explain in one line: the interface is written down once, and changes to it are reviewed as risky. When no call crosses stacks, save `{"format": "none", "paths": []}` without asking, but keep a contract saved already unless the user drops it. With `none`, no component keeps `contract` in its testing levels: when the check says to remove it, tell the user in one line and do so. If the user now says no component calls another, `components_talk` was wrong: save `components_talk` as `false` (this is the components area's field), save `calls: []` for every component and the `none` contract, and tell the user in one line.
 - **Separate services** - ask only when a call within one stack goes over HTTP or messages (a `backend` and its `worker`, a web app and its API), one question for `workspace` and the contract: are these separate services, and is their interface kept in a contract file? Recommend separate services with no contract file. For separate services, save `"workspace": false`; with a contract file, save its format and paths as above. `false` holds for the whole project: when other components of one stack import each other's code or share a Rust workspace, say so, and leave the key as it is unless the user still wants it. An answer already saved isn't asked again.
 - **Glossary** - ask when there is more than one component or `requirements.domain_jargon` is true. Propose 3 to 8 terms drawn from the requirements, each with a one-sentence meaning. With jargon, at least one term is required. Otherwise save `[]` without asking.
+- **Avoided words and code names** - for the terms just agreed, in the same question. Propose `avoid` only where the docs or the code already call one idea by two names, or the user says which word they don't want; propose `code` only from names you found in the code, so none in a new project. Explain in one line: once any term has either, the consistency check fails on an avoided word in any doc, comment or name, on a code name the project doesn't define, and on a term nothing uses. So avoid no word the project also needs in another sense, and none of the everyday words alpha's own docs use (`check`, `change`, `test`). When the user wants none, leave both out.
+
+When `documentation.existing.glossary` names the project's own glossary, these fields change no file: the check reads that doc when its table's header is `| Term | Meaning | Avoid | Code |`. Offer that form there, and leave the doc as it is on a no.
 
 When the contract format differs from `defaults.architecture.contract_format`, follow the grilling skill's override protocol (key `architecture.contract_format`). Responsibilities, calls, packages and terms are per project, not kit defaults, so the override protocol doesn't apply to them.
 
@@ -48,7 +53,7 @@ Each top-level key you send replaces that key in project.json; the others stay a
 
 1. Read `<target>/.claude/alpha/project.json`.
 2. When you start asking, save `areas` with `architecture` set to `"in_progress"`.
-3. When the user confirms the area, save the `architecture` object `{"components": [{"name", "responsibility", "calls", "packages"}], "contracts": {"format", "paths"}, "glossary": [{"term", "meaning"}]}`, with one component entry per component, and `packages` only where the component has some. Keep the exact field names.
+3. When the user confirms the area, save the `architecture` object `{"components": [{"name", "responsibility", "calls", "packages"}], "contracts": {"format", "paths"}, "glossary": [{"term", "meaning", "avoid", "code"}]}`, with one component entry per component, `packages` only where the component has some, and `avoid` and `code` only where the term has some. Keep the exact field names.
 4. In the same call, save `areas` with `architecture` set to `"done"`.
 
 ## Check

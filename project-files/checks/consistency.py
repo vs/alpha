@@ -73,7 +73,7 @@ TS_TITLE = re.compile(r"\s*\"")
 NOT_TESTED_YET = re.compile(r"\s*planned\s*|.*(?:planned: stage|Checked by: review).*")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
-PROSE_WORD = re.compile(r"[a-z0-9]+")
+PROSE_WORD = re.compile(r"[^\W_]+")
 NAME_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 UPPER_ASSIGNED = re.compile(r"[A-Z][A-Z0-9_]*(?=\s*(?::[^=\n]*)?=(?!=))")
 COMMENTS = ("//", "/*", "#")
@@ -704,7 +704,10 @@ def table_rows(project: Project) -> Iterator[tuple[str, int, list[str], list[str
             if not line.startswith("|"):
                 header = []
                 continue
-            cells = [c.strip() for c in CELL_BORDER.split(line.strip().strip("|"))]
+            cells = [
+                c.strip().replace("\\|", "|")
+                for c in CELL_BORDER.split(line.strip().strip("|"))
+            ]
             if not header:
                 header = cells
             elif line.strip("|-: "):
@@ -959,7 +962,7 @@ def vocabulary(project: Project) -> list[Finding]:
         for n, line in prose_lines(rel, text) if text else ():
             row = rows.get((rel, n))
             if row:
-                cells = line.split("|")
+                cells = CELL_BORDER.split(line)
                 line = "|".join(cells[:3] + cells[4:])
             own = phrases[row] if row else ()
             read(rel, n, PROSE_WORD.findall(line.lower()), own=own)
