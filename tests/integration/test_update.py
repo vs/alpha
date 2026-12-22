@@ -476,6 +476,7 @@ def test_update_refuses_while_an_update_awaits_commit(tmp_path: Path, git_env: N
     ) as e:
         plan(target)
     assert f"run alpha commit {target} (an update needs --body '<why>')" in str(e.value)
+    assert f"Merge or delete any proposals in {PROPOSALS}/" in str(e.value)
     assert (target / UPDATE_STATE).is_file()
     assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
 
@@ -873,8 +874,9 @@ def test_R11_an_unmerged_proposal_refuses_the_commit(
     assert done.stderr.strip() == (
         "Nothing was committed: alpha's change isn't merged into these files yet:\n"
         f"  {rel} (proposal: {PROPOSALS}/{rel})\n"
-        "Edit each file to take in alpha's change, or delete its proposal to decline "
-        f'the change and keep the file as it is, then rerun "alpha commit {target}".'
+        "Edit each file to take in alpha's change. To decline the change for good "
+        "(alpha won't offer it again), keep your version of the file and delete its "
+        f'proposal. Then rerun "alpha commit {target}".'
     )
     assert git_state() == before
     assert (target / UPDATE_STATE).read_bytes() == waiting
@@ -886,8 +888,39 @@ def test_R11_an_unmerged_proposal_refuses_the_commit(
     assert hashes == [git(target, "rev-parse", "HEAD")]
     assert notes == []
     assert principles.read_text() == kept
+    assert (rel in message_of(target)[1]) == ("infra/**" in kept)
     assert not (target / PROPOSALS).exists()
     assert plan(target).changes == ()
+
+
+@pytest.mark.parametrize("left", ["<<<<<<< yours", "||||||| before", ">>>>>>> alpha\r"])
+def test_R11_a_conflict_marker_left_in_a_file_refuses_the_commit(
+    tmp_path: Path, git_env: None, left: str
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    data = answers(target)
+    claude = target / "CLAUDE.md"
+    purpose = data["identity"]["value_proposition"]
+    claude.write_text(claude.read_text().replace(purpose, "Our own words."))
+    commit(target, "docs: Reword the purpose")
+    data["identity"]["value_proposition"] = "Alpha's new words."
+    save(target, data)
+    apply.write(target, plan(target))
+    proposal = target / PROPOSALS / "CLAUDE.md"
+    assert left.strip() in proposal.read_text().splitlines()
+    proposal.unlink()  # as `mv` over the file would
+    merged = claude.read_text().replace("Our own words.", "Our and alpha's words.")
+    claude.write_bytes(f"{merged}{left}\n".encode())
+    head = git(target, "rev-parse", "HEAD")
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert f"  CLAUDE.md (conflict markers left: {left.strip()})\n" in done.stderr
+    assert "indent one your text shows as an example" in done.stderr
+    assert git(target, "rev-parse", "HEAD") == head
+
+    claude.write_text(f"{merged}\n    {left.strip()}\n\nA heading\n=======\n")
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1 and notes == []
 
 
 def test_update_state_labels_conflict_digests(tmp_path: Path, git_env: None):

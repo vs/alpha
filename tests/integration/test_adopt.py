@@ -409,6 +409,17 @@ def test_R3_proposals_for_the_repos_own_files_dont_stop_the_commit(repo: Path):
     assert not [n for n in notes if n.startswith("README.md")]
 
 
+def test_R3_conflict_markers_in_the_repos_own_file_are_noted(repo: Path):
+    apply.write(repo, _plan(repo))
+    (repo / PROPOSALS / "README.md").replace(repo / "README.md")
+    _, notes = commit(repo, load_project_principles(repo), [])
+    assert notes == [
+        _unmerged_note(".github/workflows/ci.yml"),
+        "README.md: conflict markers left: <<<<<<< yours, ||||||| before, "
+        ">>>>>>> alpha. Finish the merge and commit it.",
+    ]
+
+
 def test_R11_the_refusal_names_only_files_alpha_wrote(repo: Path):
     _adopted(repo)
     principles = repo / "docs/alpha/principles.toml"

@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
+from alpha.merge import markers_left
 from alpha.records import (
     ADOPTION_JSON,
     INSTALLED_JSON,
@@ -48,8 +49,8 @@ def update_waiting(target: Path, then: str) -> str:
     return (
         "An update is waiting for alpha commit, which commits its files and "
         "records the render the next update merges against; it records the "
-        "render even when the files are already committed. Merge any proposals "
-        f"in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
+        "render even when the files are already committed. Merge or delete any "
+        f"proposals in {PROPOSALS}/, run alpha commit {target} (an update needs --body "
         f"'<why>'), then {then}."
     )
 
@@ -95,8 +96,8 @@ def update_branch_plan(
     if pending:
         raise GenerateError(
             f"An update is applied and waits for its commit ({UPDATE_STATE}): "
-            "finish it on the branch it was applied on (merge its proposals, then "
-            f"commit it as /alpha:update's step 8 says), {again}"
+            "finish it on the branch it was applied on (merge or delete its proposals, "
+            f"then commit it as /alpha:update's step 8 says), {again}"
         )
     if current is None:
         raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
@@ -380,34 +381,47 @@ def _remove_proposal(target: Path, path: str) -> None:
         parent = parent.parent
 
 
-def _unmerged(target: Path, conflicts: Mapping[str, str]) -> list[str]:
-    """The files still as they were when alpha left the proposals beside them:
-    an edited or deleted file, or a deleted proposal, is the user's answer."""
-    return sorted(
+def _unedited(target: Path, conflicts: Mapping[str, str]) -> list[str]:
+    """The files still as they were when alpha left the proposals beside them."""
+    return [
         path
-        for path, recorded in conflicts.items()
-        if (target / PROPOSALS / path).is_file()
-        and (target / path).is_file()
+        for path, recorded in sorted(conflicts.items())
+        if (target / path).is_file()
         and digest((target / path).read_bytes()) == recorded
-    )
+    ]
 
 
-def _refuse_unmerged(target: Path, unmerged: list[str]) -> None:
+def _refuse_unmerged(
+    target: Path, unmerged: list[str], marked: Mapping[str, str]
+) -> None:
     """Refuse to record alpha's change to a file alpha wrote as taken while it
     isn't merged; a file the repo had before alpha never stops a commit."""
-    if not unmerged:
+    if not unmerged and not marked:
         return
     installed = read_installed(target)
     theirs = installed.preexisting if installed else ()
-    waiting = [path for path in unmerged if path not in theirs]
-    if waiting:
-        listed = "\n".join(f"  {p} (proposal: {PROPOSALS}/{p})" for p in waiting)
-        raise GenerateError(
-            "Nothing was committed: alpha's change isn't merged into these files "
-            f"yet:\n{listed}\nEdit each file to take in alpha's change, or delete "
-            "its proposal to decline the change and keep the file as it is, then "
-            f'rerun "alpha commit {target}".'
-        )
+    waiting = [
+        f"  {p} (proposal: {PROPOSALS}/{p})\n" for p in unmerged if p not in theirs
+    ]
+    half_merged = [
+        f"  {p} (conflict markers left: {found})\n"
+        for p, found in marked.items()
+        if p not in theirs
+    ]
+    if not waiting and not half_merged:
+        return
+    markers = (
+        " and leave no conflict marker line (indent one your text shows as an example)"
+        if half_merged
+        else ""
+    )
+    raise GenerateError(
+        "Nothing was committed: alpha's change isn't merged into these files "
+        f"yet:\n{''.join(waiting + half_merged)}Edit each file to take in alpha's "
+        f"change{markers}. To decline the change for good (alpha won't offer it "
+        "again), keep your version of the file and delete its proposal. Then rerun "
+        f'"alpha commit {target}".'
+    )
 
 
 def commit(
@@ -444,8 +458,16 @@ def commit(
         raise GenerateError(
             "an update's commit needs --body '<why>': say why the change was made"
         )
-    unmerged = _unmerged(target, conflicts)
-    _refuse_unmerged(target, unmerged)
+    unedited = _unedited(target, conflicts)
+    unmerged = [path for path in unedited if (target / PROPOSALS / path).is_file()]
+    marked = {
+        path: ", ".join(found)
+        for path in sorted(conflicts)
+        if path not in unedited
+        and (target / path).is_file()
+        and (found := markers_left((target / path).read_bytes()))
+    }
+    _refuse_unmerged(target, unmerged, marked)
     _check_identity(target, "commit")
 
     def paths_of(group: str) -> list[str]:
@@ -516,11 +538,12 @@ def commit(
     ]
     if not in_groups:
         assert body is not None  # refused above when missing
+        changed = {p: group for p, group in by_group.items() if p not in unedited}
         # One commit: a group alone may not build, such as a workspace's root
         # Cargo.toml listing a new member before that member's files.
         message = (
             f"{_update_subject(new_components)}\n\n"
-            f"{_update_body(body, by_group, principles)}"
+            f"{_update_body(body, changed, principles)}"
         )
         staged = list(
             dict.fromkeys([*by_group, *(p for _, paths in groups for p in paths)])
@@ -536,6 +559,10 @@ def commit(
             )
         else:
             _remove_proposal(target, path)
+    notes += [
+        f"{path}: conflict markers left: {found}. Finish the merge and commit it."
+        for path, found in marked.items()
+    ]
     record(target, render_tree)
     state_file.unlink()
     return hashes, notes
