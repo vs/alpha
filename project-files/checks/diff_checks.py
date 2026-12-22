@@ -206,9 +206,8 @@ def _ignored(path: str) -> str:
 
 
 def _unscanned(root: Path) -> list[str]:
-    """The globs jscpd leaves out: alpha's own files and the import contracts it
-    writes in each TypeScript component, which repeat each other, the not-code
-    folders, and the untracked files, which no commit has.
+    """The globs jscpd leaves out: alpha's own files, whose copies repeat each
+    other, the not-code folders, and the untracked files, which no commit has.
     Its `*` also matches `/`, so the folders' is expanded here."""
     principles = _common.load_principles(root, fail_code=1) or {}
     folders = [
@@ -224,8 +223,7 @@ def _unscanned(root: Path) -> list[str]:
         for path in git("-C", str(root), *others).stdout.split("\0")
         if path.endswith(("/", *CODE_SUFFIXES))
     ]
-    alphas = ["./.claude/**", "./**/.component-edges.cjs"]
-    return alphas + [_ignored(path) for path in (*folders, *untracked)]
+    return [_ignored(path) for path in (".claude/", *folders, *untracked)]
 
 
 def _clones(root: Path, start: str, timeout: int) -> list[Clone]:
@@ -319,16 +317,35 @@ def added_clones(
     return added
 
 
+def _generated(root: Path) -> set[str]:
+    """The files alpha wrote in the components, as its install record lists
+    them: two components of one stack get the same ones."""
+    try:
+        record: object = json.loads((root / _common.INSTALL_RECORD).read_text("utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(record, dict):
+        return set()
+    return set(cast(dict[str, list[str]], record).get("generated", []))
+
+
 def clones_since(
     root: Path, start: str, timeout: int, files: list[str] | None = None
 ) -> list[tuple[Place, Place]]:
     """The clones the commits since the commit `start` add, as `added_clones`
-    gives them. The review brief lists them too (additions.py): what those
-    commits changed outside its `files`, main's work, counts as there before."""
+    gives them, but not those between two files alpha wrote. The review brief
+    lists them too (additions.py): what those commits changed outside its
+    `files`, main's work, counts as there before."""
     hunks = _hunks(root, start)
     if files is not None:
         hunks = {path: found for path, found in hunks.items() if path in files}
-    return added_clones(_clones(root, start, timeout), hunks)
+    alphas = _generated(root)
+    clones = [
+        clone
+        for clone in _clones(root, start, timeout)
+        if not {clone.one.file, clone.other.file} <= alphas
+    ]
+    return added_clones(clones, hunks)
 
 
 def duplication() -> int:

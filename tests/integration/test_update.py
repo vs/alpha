@@ -33,7 +33,7 @@ from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
-from alpha.records import PROJECT_JSON, read_installed
+from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -1526,3 +1526,24 @@ def test_R9_the_base_survives_a_rebase(
     assert git(target, "rev-parse", "HEAD~1") != before  # alpha's commit, rewritten
     base = find_base(target)
     assert base is not None and "CLAUDE.md" in base.texts
+
+
+def test_R32_the_install_record_lists_the_components_generated_files(
+    tmp_path: Path, git_env: None
+):
+    """Paths only, so the duplication check can tell alpha's copies of one file
+    from the user's. A project from before the list gets it with its next
+    update, the one that brings the check that reads it."""
+    target = generated_repo(tmp_path, SCENARIO)
+    path = target / INSTALLED_JSON
+    record = json.loads(path.read_text())
+    generated = record.pop("generated")
+    assert {"api/tests/test_setup.py", "web/.dependency-cruiser.cjs"} <= set(generated)
+    assert all((target / file).is_file() for file in generated)
+    assert not {"README.md", "mise.toml"} & set(generated)
+    path.write_text(json.dumps(record))
+    check = target / ".claude/alpha/checks/diff_checks.py"
+    check.write_text("# as an older kit wrote it\n")
+    commit(target, "chore: As an older kit left it")
+    apply.write(target, plan(target))
+    assert json.loads(path.read_text())["generated"] == generated

@@ -771,10 +771,7 @@ def test_R28_the_brief_lists_added_clones(
     # jscpd takes a commit only, and git no commit without an author.
     made = project.git("show", "-s", "--format=%an %T", base).stdout.strip()
     assert made == f"alpha {old}"
-    assert (
-        jscpd_option(folder, "--ignore")
-        == "./.claude/**,./**/.component-edges.cjs,./examples/**"
-    )
+    assert jscpd_option(folder, "--ignore") == "./.claude/**,./examples/**"
 
     reviewed(project)
     commit(project, "src/orders.py", copy.replace("return 1", "return 2"))

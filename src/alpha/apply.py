@@ -633,7 +633,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     mode = _mode(target, top, installed)
     if (target / UPDATE_STATE).exists():
         raise GenerateError(update_waiting(target, "run this again"))
-    prior = installed or Installed(VERSION, today, (), ())
+    prior = installed or Installed(VERSION, today, (), (), ())
     upgraded_from = _upgraded_from(target, prior.kit_version)
     base = find_base(target)
     before_comps = _base_components(base)
@@ -708,6 +708,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         prior.on,
         tuple(dict.fromkeys([*prior.components, *(c.name for c in a.components)])),
         preexisting,
+        tuple(sorted(after.component_of.keys() - keep)),
     )
     return Plan(
         mode=mode,

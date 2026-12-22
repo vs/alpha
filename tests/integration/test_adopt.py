@@ -223,7 +223,9 @@ def test_apply_on_an_adopted_repo_is_an_update(repo: Path):
 def test_R3_apply_records_the_install_in_installed_json(repo: Path):
     apply.write(repo, _plan(repo))
     record = json.loads((repo / ".claude/alpha/installed.json").read_text())
-    assert list(record) == ["kit_version", "on", "components", "preexisting"]
+    keys = ["kit_version", "on", "components", "preexisting", "generated"]
+    assert list(record) == keys
+    assert record["generated"] == []  # ml runs the repo's own tools
     assert record["on"] == "2026-11-11" and record["components"] == ["ml"]
     assert {"README.md", ".gitignore", ".claude/settings.json"} <= set(
         record["preexisting"]

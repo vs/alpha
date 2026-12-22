@@ -567,6 +567,32 @@ def test_R32_a_new_clone_fails(billing: Path, tmp_path: Path):
     assert "add a row to the Exceptions table in CONTRIBUTING.md" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [
+        ({"generated": ["src/billing.py", "src/orders.py"]}, 0),
+        # One of the two is the user's copy of a file alpha wrote.
+        ({"generated": ["src/billing.py"]}, 1),
+        # An older alpha's record, and one nobody can read.
+        ({"components": ["api"]}, 1),
+        ([], 1),
+        (None, 1),
+    ],
+)
+def test_R32_files_alpha_wrote_may_repeat_each_other(
+    billing: Path, tmp_path: Path, record: object, code: int
+):
+    orders = billing / "src" / "orders.py"
+    orders.write_text(f"{orders.read_text()}\n\n{total_function('order_total')}")
+    installed = billing / ".claude/alpha/installed.json"
+    installed.parent.mkdir(parents=True)
+    installed.write_text("{" if record is None else json.dumps(record))
+    commit(billing)
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, "new-clone.json"))
+    assert result.returncode == code, result.stdout + result.stderr
+    assert ("duplication/new-clone" in result.stdout) == bool(code)
+
+
 def test_R32_clones_in_docs_pass(billing: Path, tmp_path: Path):
     text = "The release takes these steps, in this order, on every platform.\n" * 12
     (billing / "docs" / "a.md").write_text(text)
@@ -596,7 +622,7 @@ def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Pa
     bindir = fake_jscpd(tmp_path, "no-clone.json")
     assert run(billing, "duplication", path=bindir).returncode == 0
     assert jscpd_option(tmp_path, "--ignore") == (
-        "./.claude/**,./**/.component-edges.cjs,./examples/**,./docs/a/runs/**"
+        "./.claude/**,./examples/**,./docs/a/runs/**"
     )
 
 
@@ -613,7 +639,6 @@ def test_R32_untracked_files_are_left_out(billing: Path, tmp_path: Path):
     assert run(billing, "duplication", path=bindir).returncode == 0
     assert jscpd_option(tmp_path, "--ignore").split(",") == [
         "./.claude/**",
-        "./**/.component-edges.cjs",
         "./drafts/**",
         "./src/[[]id[]].ts",
         "./src/sp ace.rs",
