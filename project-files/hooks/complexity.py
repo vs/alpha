@@ -168,38 +168,64 @@ _TS_KEYWORDS = "if|for|while|switch|catch|with|return|function|await|new|super|t
 _TS_MODIFIERS = "public|private|protected|static|async|override|readonly|get|set"
 # A method, or a property whose value is a function, which consistency's names
 # leave out. A method's parameters end on its line, unless the line passes a
-# function to a call (`it("x", () => {`), or at a `) {` indented as it is.
+# function to a call (`it("x", () => {`), or at the `) {` that closes it.
 _TS_MEMBER = re.compile(
-    rf"^(?P<indent>[ \t]+)(?:(?:{_TS_MODIFIERS})[ \t]+)*\*?(?!(?:{_TS_KEYWORDS})\b)"
+    rf"[ \t]+(?:(?:{_TS_MODIFIERS})[ \t]+)*\*?(?!(?:{_TS_KEYWORDS})\b)"
     r"(?P<name>#?[A-Za-z_$][\w$]*)(?:"
-    r"(?:<[^\n]*?>)?\((?![^\n]*(?:=>[ \t]*\{|\bfunction\b))[^\n]*\)[^\n]*\{"
-    r"|(?:<[^\n]*?>)?\(\n(?:(?:(?P=indent)[ \t]+[^\n]*)?\n)*(?P=indent)\)[^\n]*\{"
+    r"(?:<[^\n]*?>)?(?:(?P<open>\($)"
+    r"|\((?![^\n]*(?:=>[ \t]*\{|\bfunction\b))[^\n]*\)[^\n]*\{)"
     rf"|[ \t]*[:=][ \t]*{_TS_VALUE}"
-    r")",
-    re.MULTILINE,
+    r")"
 )
 _BLOCK = re.compile(r"\bclass\b|\{$")
+_READ = 400  # characters of a line: the patterns are quadratic in its length
+
+
+def _indent(code: str) -> int:
+    return len(code) - len(code.lstrip())
+
+
+def _openers(lines: list[str]) -> dict[int, int]:
+    """For each line that starts by closing a bracket, the line that opens it:
+    the nearest one above indented as it is."""
+    found: dict[int, int] = {}
+    above: list[tuple[int, int]] = []
+    for line, code in enumerate(lines, 1):
+        if not code.strip():
+            continue
+        indent = _indent(code)
+        while above and above[-1][0] > indent:
+            above.pop()
+        if above and above[-1][0] == indent:
+            opener = above.pop()[1]
+            if code.lstrip().startswith((")", "}")):
+                found[line] = opener
+        above.append((indent, line))
+    return found
+
+
+def _ts_members(lines: list[str]) -> dict[int, str]:
+    found = {n: m for n, code in enumerate(lines, 1) if (m := _TS_MEMBER.match(code))}
+    closed = {
+        opener
+        for line, opener in _openers(lines).items()
+        if lines[line - 1].lstrip().startswith(")") and "{" in lines[line - 1]
+    }
+    return {n: m["name"] for n, m in found.items() if not m["open"] or n in closed}
 
 
 def names(path: str, text: str) -> list[Name]:
     """The names the file defines, in line order, one a line."""
-    lines = text.split("\n")
-    at: dict[int, str] = {}
-    members: set[int] = set()
-    is_function = _PYTHON_FUNCTION
-    if Path(path).suffix != ".py":
-        is_function = _TS_FUNCTION
-        for m in _TS_MEMBER.finditer(text):
-            line = text.count("\n", 0, m.start()) + 1
-            at[line] = m["name"]
-            members.add(line)
-    for line, name in consistency.defined_names(path, text):
-        at.setdefault(line, name)
+    lines = [line[:_READ].rstrip() for line in text.split("\n")]
+    python = Path(path).suffix == ".py"
+    is_function = _PYTHON_FUNCTION if python else _TS_FUNCTION
+    members = {} if python else _ts_members(lines)
+    at = {**dict(reversed(consistency.defined_names(path, text))), **members}
     found: list[Name] = []
     around: list[Name] = []
     for line, name in sorted(at.items()):
-        code = lines[line - 1].rstrip()
-        indent = len(code) - len(code.lstrip())
+        code = lines[line - 1]
+        indent = _indent(code)
         while around and around[-1].indent >= indent:
             around.pop()
         function = line in members or bool(is_function.match(code))
@@ -211,13 +237,15 @@ def names(path: str, text: str) -> list[Name]:
     return found
 
 
-def _function_at(line: int, lines: list[str], defined: list[Name]) -> str:
+def _function_at(
+    line: int, lines: list[str], openers: dict[int, int], defined: list[Name]
+) -> str:
     """The function a finding on `line` is about: the name defined there, else
-    the innermost one around it."""
-    code = lines[line - 1]
-    text = code.lstrip()
-    # A line that closes its function's parameters is indented as the function.
-    indent = len(code) - len(text) + text.startswith((")", "}"))
+    the innermost one around it. A line that closes parameters belongs to the
+    line that opens them."""
+    while line in openers:
+        line = openers[line]
+    indent = _indent(lines[line - 1])
     for name in reversed(defined):
         if name.line == line:
             return name.qualified
@@ -230,10 +258,10 @@ def _function_at(line: int, lines: list[str], defined: list[Name]) -> str:
 
 def _read(
     tree: Path, path: str | None, measured: Measured
-) -> tuple[Counter[tuple[str, str]], list[str]]:
-    """The file's findings, as (function, rule), and its functions."""
+) -> tuple[Counter[tuple[str, str]], dict[str, None]]:
+    """The file's findings, as (function, rule), and its functions, in order."""
     if path is None:
-        return Counter(), []
+        return Counter(), {}
     if path in measured.unparsed:
         raise NotMeasuredError("the linter can't parse it")
     try:
@@ -241,11 +269,12 @@ def _read(
     except UnicodeDecodeError:  # the linters skip it without failing
         raise NotMeasuredError("it isn't UTF-8") from None
     lines, defined = text.split("\n"), names(path, text)
+    openers = _openers(lines)
     findings = Counter(
-        (_function_at(line, lines, defined), rule)
+        (_function_at(line, lines, openers, defined), rule)
         for line, rule in measured.findings.get(path, [])
     )
-    return findings, [n.qualified for n in defined if n.function]
+    return findings, dict.fromkeys(n.qualified for n in defined if n.function)
 
 
 def _by_function(path: str, findings: Counter[tuple[str, str]]) -> dict[str, str]:
@@ -283,7 +312,7 @@ def _compare(
                 unmeasured.append(f"- {change.path}: not measured: {e}")
                 continue
             added += _by_function(change.path, after - before).values()
-            new = [f for f in dict.fromkeys(functions) if f not in known]
+            new = [f for f in functions if f not in known]
             beside = f"; functions the change adds there: {', '.join(new)}"
             removed += [
                 line + (beside if new else "")

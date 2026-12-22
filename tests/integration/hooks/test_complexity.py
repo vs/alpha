@@ -2,7 +2,9 @@
 brief lists them (spec, R28 (brief-facts))."""
 
 import json
+import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,7 @@ from helpers import complex_function
 
 from alpha.recipes import RecipeBook
 
-from .conftest import Project, measure_with_ruff, section
+from .conftest import HOOKS, Project, measure_with_ruff, section
 
 WIDE = "def {}(a: int, b: int, c: int, d: int, e: int, g: int) -> None: ...\n"
 
@@ -252,6 +254,21 @@ def test_R28_a_file_that_isnt_utf8_is_not_measured(
     ]
 
 
+def test_R28_a_base_git_cant_read_is_not_measured(
+    project: Project,
+) -> None:
+    commit(project, {"api/src/a.py": "x = 1\n"})
+    base = project.git("rev-parse", "HEAD^{tree}").stdout.strip()
+    commit(project, {"api/src/a.py": "x = 2\n"})
+    files, principles = ["api/src/a.py"], project.principles()
+    lines = complexity.sections(project.root, "0" * 40, files, principles)
+    assert lines[3].startswith("- api: not measured: git diff failed (exit 128)")
+    blob = project.git("rev-parse", "HEAD~1:api/src/a.py").stdout.strip()
+    (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    lines = complexity.sections(project.root, base, files, principles)
+    assert lines[3].startswith("- api: not measured: git checkout-index failed (exit ")
+
+
 def test_R28_a_missing_file_is_not_measured(project: Project) -> None:
     measure_with_ruff(project)
     (project.root / "api/src").mkdir(parents=True)
@@ -347,6 +364,14 @@ class Till {
   };
 }
 
+function closed() {
+}
+
+setup({
+  a: 1,
+}, () => { // complex
+});
+
 const limit = 1;
 describe(
   "till",
@@ -382,6 +407,32 @@ const api = {
     assert found == ["many", "api.load", "api.save"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "function f() {\n  send(\n" + "    value,\n" * 200 + "  );\n}\n",
+        "function f() {\n  a(b)" + " a()" * 80_000 + "\n}\n",
+    ],
+    ids=["arguments on their own lines", "long line"],
+)
+def test_R28_names_are_read_in_time(text: str) -> None:
+    """In a process of its own: a pattern that backtracks can't be stopped."""
+    code = "import complexity, sys; n = complexity.names('a.ts', sys.stdin.read())"
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"{code}; print([x.qualified for x in n if x.function])",
+        ],
+        input=text,
+        env={**os.environ, "PYTHONPATH": str(HOOKS)},
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    assert done.stdout.strip() == "['f']", done.stderr
+
+
 def measure_with_fake_biome(project: Project, tmp_path: Path) -> None:
     fake = tmp_path / "biome.py"
     fake.write_text(FAKE_BIOME)
@@ -415,7 +466,10 @@ def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) ->
         "web/src/a, b.ts": "export function plain() { // complex\n}\n",
         "web/src/b.ts": "class Old {\n  run() { // complex\n  }\n}\n",
     }
-    split = "class Old {\n  run() {\n    this.half();\n  }\n\n  half() {\n  }\n}\n"
+    split = (
+        "class Old {\n  run() {\n    this.half();\n  }\n\n  half() {\n  }\n}\n"
+        "const Half = ({\n  x,\n}: { x: number }) => {\n};\n"
+    )
     text = listed(
         project, before, {"web/src/a, b.ts": TYPESCRIPT, "web/src/b.ts": split}
     )
@@ -426,10 +480,11 @@ def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) ->
         f"- web/src/a, b.ts: Cart.price {rule}",
         f"- web/src/a, b.ts: arrow {rule}",
         "- web/src/a, b.ts: an unnamed function "
-        "(noExcessiveCognitiveComplexity, noExcessiveCognitiveComplexity)",
+        f"({', '.join(['noExcessiveCognitiveComplexity'] * 3)})",
         f"- web/src/a, b.ts: Panel {rule}",
         f"- web/src/a, b.ts: Till.open {rule}",
     ]
     assert section(text, "Complexity removed") == [
-        f"- web/src/b.ts: Old.run {rule}; functions the change adds there: Old.half"
+        f"- web/src/b.ts: Old.run {rule}; functions the change adds there: Old.half, "
+        "Half"
     ]
