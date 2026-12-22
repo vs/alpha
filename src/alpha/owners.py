@@ -10,7 +10,15 @@ from typing import Literal, cast
 Owner = Literal["alpha", "shared", "record", "working", "user"]
 Sync = Literal["replace", "merge", "settings", "lines", "write", "never"]
 PurgeAs = Literal[
-    "delete", "markdown", "toml-arrays", "mise", "lines", "workflow", "settings", "keep"
+    "delete",
+    "markdown",
+    "toml-arrays",
+    "mise",
+    "lines",
+    "rule-comments",
+    "workflow",
+    "settings",
+    "keep",
 ]
 
 
@@ -41,6 +49,7 @@ ROWS: tuple[Row, ...] = (
     Row("mise.toml", "shared", "merge", "mise"),
     Row(".github/workflows/", "shared", "merge", "workflow"),
     Row("**/importlinter.toml", "shared", "merge", "lines"),
+    Row("**/.component-edges.cjs", "shared", "merge", "rule-comments"),
     Row("docs/alpha/", "shared", "merge", "delete"),
     Row(".claude/alpha/", "record", "write", "delete"),
     Row(".claude/alpha/state/", "working", "never", "delete"),

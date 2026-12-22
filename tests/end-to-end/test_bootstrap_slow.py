@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -15,6 +16,7 @@ from helpers import (
     place_answers,
     place_python_monorepo,
     place_rust_monorepo,
+    place_typescript_monorepo,
 )
 
 from alpha import apply
@@ -942,3 +944,103 @@ def test_R31_a_generated_project_fails_on_an_unlisted_import(
     done = mise_run(tmp_path, "check:component:core")
     assert done.returncode != 0
     assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in done.stdout + done.stderr
+
+
+@pytest.mark.slow
+def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
+    tmp_path: Path, git_env: None
+):
+    """`web` and `web-admin` call `ui`, and `ui` starts to import them."""
+    place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    web, ui = tmp_path / "apps/web", tmp_path / "packages/ui"
+    for folder, name in ((web, "label"), (ui, "button"), (tmp_path / "shared", "own")):
+        (folder / "src").mkdir(parents=True)
+        (folder / f"src/{name}.ts").write_text(f'export const {name} = "x";\n')
+        (folder / f"tests/{name}.test.ts").parent.mkdir(exist_ok=True)
+    # Knip wants each file used: a test is an entry.
+    for folder, imports in {
+        web: ["../src/label.js", "../../../packages/ui/src/button.js"],
+        ui: ["../src/button.js", "../../../shared/src/own.js"],
+    }.items():
+        test = 'import { expect, test } from "vitest";\n'
+        names = [Path(path).stem for path in imports]
+        pairs = sorted(zip(imports, names, strict=True), reverse=True)
+        test += "".join(f'import {{ {n} }} from "{path}";\n' for path, n in pairs)
+        test += '\ntest("values", () => {\n'
+        test += "".join(f'  expect({n}).toBe("x");\n' for n in names) + "});\n"
+        (folder / "tests/values.test.ts").write_text(test)
+    commit(tmp_path, principles, [])
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "feat: Add a label")
+
+    # A listed call and a file of no component pass, the contract's own format
+    # and lint too.
+    for name in ("web", "ui"):
+        done = mise_run(tmp_path, f"check:component:{name}")
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    # The contracts repeat each other, which no pull request adding them can help.
+    edges = [str(path) for path in tmp_path.glob("*/*/.component-edges.cjs")]
+    assert len(edges) == 3
+    git(tmp_path, "rm", "-q", "--cached", *edges)
+    git(tmp_path, "commit", "-q", "-m", "chore: Drop the contracts")
+    git(tmp_path, "add", *edges)
+    git(tmp_path, "commit", "-q", "-m", "chore: Add the contracts")
+    env = {**os.environ, "ALPHA_BASE": "HEAD~1"}
+    done = _sh("mise run check:duplication", tmp_path, env)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    config = ui / "tsconfig.json"
+    options = '"compilerOptions": {'
+    alias = f'{options}\n    "paths": {{ "@web/*": ["../../apps/web/src/*"] }},'
+    config.write_text(config.read_text().replace(options, alias))
+    manifest = web / "package.json"
+    exports = {".": {"types": "./src/label.ts", "default": "./dist/label.js"}}
+    package = {**json.loads(manifest.read_text()), "exports": exports}
+    manifest.write_text(json.dumps(package, indent=2) + "\n")
+    done = _sh("pnpm add ../../apps/web", ui)
+    assert done.returncode == 0, done.stdout + done.stderr
+    structure = next(
+        c["commands"]["structure"]
+        for c in principles["components"]
+        if c["name"] == "ui"
+    )
+    source = "../../../apps/web/src/label.js"
+    bad = {
+        "src/relative.ts": f'export {{ label }} from "{source}";\n',
+        "src/typed.ts": f'export type Label = typeof import("{source}").label;\n',
+        "src/dynamic.tsx": f'export const load = () => import("{source}");\n',
+        "src/old.js": f'module.exports = require("{source}");\n',
+        "src/alias.ts": 'export { label } from "@web/label.js";\n',
+        # The package's build output isn't there: only its types say the file.
+        "src/linked.ts": 'export { label } from "pico-trust-web";\n',
+        "tests/bad.test.ts": f'import "{source}";\n',
+    }
+    for path, text in bad.items():
+        (ui / path).write_text(text)
+    done = _sh(structure, ui)
+    assert done.returncode != 0
+    found = re.findall(r"error ui-calls-web: (\S+) → (\S+)", done.stdout)
+    assert sorted(found) == [(p, "../../apps/web/src/label.ts") for p in sorted(bad)]
+    message = (
+        "The architecture doesn't list this call: remove the import, or add the call "
+        "with /alpha:update architecture (it refuses a cycle)."
+    )
+    assert " ".join(done.stdout.split()).count(message) == len(bad)
+    assert "ui-calls-web-admin" not in done.stdout
+
+    for path in bad:
+        (ui / path).unlink()
+    (web / "src/label.ts").rename(tmp_path / "apps/web-admin/label.ts")
+    (ui / "src/button.ts").write_text(
+        'export { label as button } from "../../../apps/web-admin/label.js";\n'
+    )
+    done = mise_run(tmp_path, "check:component:ui")
+    assert done.returncode != 0
+    output = done.stdout + done.stderr
+    assert "error ui-calls-web-admin: src/button.ts" in output
+    assert "ui-calls-web:" not in output

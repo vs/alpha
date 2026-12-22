@@ -248,8 +248,8 @@ repo = "sverweij/dependency-cruiser"
 category = "JavaScript and TypeScript"
 stacks = ["typescript"]
 rationale = "import-graph rules (forbidden paths, cycles, orphans, dev dependencies in production code) with non-zero exit and JSON output; `--ignore-known` baselines legacy violations."
-limitations = "static analysis misses dynamic imports; no autofix."
-last_reviewed = 2026-10-23
+limitations = "no autofix. Verified in alpha: 18.9.1 reads a dynamic `import()` or `require` of a literal path, not of one computed at run time; it reads a package's `exports` only with `enhancedResolveOptions.exportsFields`, and silently leaves such an import unresolved without it."
+last_reviewed = 2026-12-22
 
 [tools.betterleaks]
 name = "Betterleaks"

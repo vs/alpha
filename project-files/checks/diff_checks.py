@@ -206,8 +206,9 @@ def _ignored(path: str) -> str:
 
 
 def _unscanned(root: Path) -> list[str]:
-    """The globs jscpd leaves out: alpha's own files, whose copies repeat each
-    other, the not-code folders, and the untracked files, which no commit has.
+    """The globs jscpd leaves out: alpha's own files and the import contracts it
+    writes in each TypeScript component, which repeat each other, the not-code
+    folders, and the untracked files, which no commit has.
     Its `*` also matches `/`, so the folders' is expanded here."""
     principles = _common.load_principles(root, fail_code=1) or {}
     folders = [
@@ -223,7 +224,8 @@ def _unscanned(root: Path) -> list[str]:
         for path in git("-C", str(root), *others).stdout.split("\0")
         if path.endswith(("/", *CODE_SUFFIXES))
     ]
-    return [_ignored(path) for path in (".claude/", *folders, *untracked)]
+    alphas = ["./.claude/**", "./**/.component-edges.cjs"]
+    return alphas + [_ignored(path) for path in (*folders, *untracked)]
 
 
 def _clones(root: Path, start: str, timeout: int) -> list[Clone]:

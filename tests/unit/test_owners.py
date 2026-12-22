@@ -60,3 +60,6 @@ def test_R31_an_import_contract_merges_and_outlives_alpha():
         row = row_of(path, (), ())
         assert (row.owner, row.sync, row.purge) == ("shared", "merge", "lines")
     assert row_of("core/my-importlinter.toml", (), ()).purge == "keep"
+    for path in ("packages/ui/.component-edges.cjs", ".component-edges.cjs"):
+        row = row_of(path, (), ())
+        assert (row.owner, row.sync, row.purge) == ("shared", "merge", "rule-comments")

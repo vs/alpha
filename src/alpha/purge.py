@@ -186,6 +186,17 @@ def clean_lines(text: str, removed: Removed) -> str:
     return "".join(kept)
 
 
+_RULE_COMMENT = re.compile(r'^[ \t]*comment:\s*"[^"\n]*",\n', re.MULTILINE)
+
+
+def clean_rule_comments(text: str, removed: Removed) -> str:
+    """The comments naming alpha out of dependency-cruiser's rules, each a whole
+    property, whether or not its text has a line of its own."""
+    return _RULE_COMMENT.sub(
+        lambda m: "" if removed.named_in(m.group()) else m.group(), text
+    )
+
+
 def _clean_array_line(line: str, keep: Callable[[str], bool]) -> str:
     """A one-line `key = [...]` with the entries `keep` rejects taken out; the
     line as it was when it isn't one."""
@@ -212,6 +223,12 @@ def clean_toml_arrays(text: str, removed: Removed) -> str:
         for line in text.splitlines(keepends=True)
     )
 
+
+_TEXT_CLEANERS = {
+    "toml-arrays": clean_toml_arrays,
+    "lines": clean_lines,
+    "rule-comments": clean_rule_comments,
+}
 
 # The secrets check's wrapper scans only the files git lists, so local
 # secrets in ignored files (.env) don't fail it; the same pipeline in the
@@ -526,10 +543,8 @@ def _cleaned(
                 out[rel] = clean_markdown(
                     text, removed, checks if rel == "CONTRIBUTING.md" else ()
                 )
-            case "toml-arrays":
-                out[rel] = clean_toml_arrays(text, removed)
-            case "lines":
-                out[rel] = clean_lines(text, removed)
+            case "toml-arrays" | "lines" | "rule-comments":
+                out[rel] = _TEXT_CLEANERS[cleaner](text, removed)
             case "workflow":
                 out[rel] = clean_workflow(unratcheted(text, plain, rel), gone)
             case "settings":

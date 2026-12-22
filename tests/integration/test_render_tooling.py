@@ -18,6 +18,7 @@ from helpers import (
     clone_component,
     place_python_monorepo,
     place_rust_monorepo,
+    place_typescript_monorepo,
     set_calls,
 )
 
@@ -35,7 +36,7 @@ from alpha.recipes import (
 )
 from alpha.registry import load_registry
 from alpha.render.ci import WORKFLOW
-from alpha.render.component_edges import unlisted_calls
+from alpha.render.component_edges import UNLISTED, unlisted_calls
 from alpha.render.tooling import render_tooling
 from alpha.repo_checks import repo_checks
 
@@ -687,3 +688,174 @@ def test_R31_each_stack_has_its_own_contracts(
     # A recipe whose check reads no contract file gets none.
     files = [path for path in rendered.texts if path.endswith("importlinter.toml")]
     assert files == [f"{c}/importlinter.toml" for c in unlisted if c == "worker"]
+
+
+EDGES_CHECK = (
+    "pnpm depcruise --config .component-edges.cjs --output-type err-long . && "
+    "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
+)
+# As Biome formats it, or the component's format check fails.
+UI_CONTRACT = r"""/** @type {import("dependency-cruiser").IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: "ui-calls-web",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web/",
+      },
+    },
+    {
+      name: "ui-calls-web-admin",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web\\-admin/",
+      },
+    },
+  ],
+  options: {
+    // A sibling's own imports are its own check's.
+    doNotFollow: { path: "^\\.\\./" },
+    // Only of this component: an import of a sibling's dist/ counts.
+    exclude: {
+      path: [
+        "^(?!\\.\\./)(|.*/)(\\.[^/]+|node_modules|dist|build|coverage)/",
+        "^(?!\\.\\./).*\\.config\\.m?ts$",
+      ],
+    },
+    parser: "swc",
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.json" },
+    // Finds a linked sibling's file as tsc does, its build output or not.
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["types", "import", "require", "node", "default"],
+      mainFields: ["types", "main"],
+    },
+  },
+};
+""".replace("UNLISTED", UNLISTED)
+
+
+def typescript_monorepo(
+    tmp_path: Path, calls: dict[str, list[str]], **changes: Any
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    """The rendered files of place_typescript_monorepo's components and a
+    second Python one, `worker`, with these calls and top-level answers, and
+    each component's commands."""
+    path = place_typescript_monorepo(tmp_path, {})
+    data = json.loads(path.read_text())
+    clone_component(data, "api", "worker", "worker")
+    set_calls(data, calls)
+    data.update(changes)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
+
+
+def contracts(out: dict[str, str]) -> set[str]:
+    names = (".component-edges.cjs", "importlinter.toml")
+    return {path for path in out if path.endswith(names)}
+
+
+def test_R31_typescript_calls_become_path_rules(tmp_path: Path):
+    out, commands = typescript_monorepo(tmp_path, {"web": ["ui", "web-admin"]})
+    # web may import every sibling of its stack.
+    assert contracts(out) == {
+        "packages/ui/.component-edges.cjs",
+        "apps/web-admin/.component-edges.cjs",
+    }
+    header, _, contract = out["packages/ui/.component-edges.cjs"].partition("/**")
+    assert "/**" + contract == UI_CONTRACT
+    assert all(line.startswith("// ") for line in header.splitlines())
+    admin = out["apps/web-admin/.component-edges.cjs"]
+    assert re.findall(r'(?:name|path): ("\S+calls\S+"|"\^\S+/"),', admin) == [
+        '"web-admin-calls-ui"',
+        r'"^\\.\\./\\.\\./packages/ui/"',
+        '"web-admin-calls-web"',
+        r'"^\\.\\./web/"',
+    ]
+    template = PLUGIN_ROOT / "recipes/typescript/dependency-cruiser.cjs.tmpl"
+    assert out["packages/ui/.dependency-cruiser.cjs"] == template.read_text()
+    assert commands["ui"]["structure"] == EDGES_CHECK
+    assert commands["ui"]["setup"] == "pnpm install"
+    assert commands["web"]["structure"] == EDGES_CHECK.partition(" && ")[2]
+    for file in ("mise.toml", WORKFLOW):
+        assert out[file].count(EDGES_CHECK) == 2
+
+
+def test_R31_a_typescript_rule_escapes_and_wraps_a_siblings_path(tmp_path: Path):
+    path = place_typescript_monorepo(tmp_path, {"web": ["ui"]})
+    data = json.loads(path.read_text())
+    data["components"][1]["path"] = "libs/c++ [kit] (v1.0)/" + "x" * 40
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    assert (
+        "        path:\n"
+        r'          "^\\.\\./\\.\\./libs/c\\+\\+\\ \\[kit\\]\\ \\(v1\\.0\\)/'
+        + "x" * 40
+        + '/",\n'
+    ) in out["packages/ui/.component-edges.cjs"]
+
+
+@pytest.mark.parametrize(
+    ("calls", "changes", "files"),
+    [
+        # The only calls are between stacks, or in the other one.
+        ({"web": ["api"]}, {}, set[str]()),
+        ({"api": ["worker"]}, {}, {"worker/importlinter.toml"}),
+        (
+            {"web": ["ui", "web-admin"], "api": ["worker"]},
+            {},
+            {
+                "packages/ui/.component-edges.cjs",
+                "apps/web-admin/.component-edges.cjs",
+                "worker/importlinter.toml",
+            },
+        ),
+        # Separate TypeScript services can still import each other by path.
+        (
+            {"web": ["ui", "web-admin"], "api": ["worker"]},
+            {"workspace": False},
+            {
+                "packages/ui/.component-edges.cjs",
+                "apps/web-admin/.component-edges.cjs",
+            },
+        ),
+    ],
+)
+def test_R31_typescript_contracts_need_a_typescript_call(
+    tmp_path: Path,
+    calls: dict[str, list[str]],
+    changes: dict[str, Any],
+    files: set[str],
+):
+    out, commands = typescript_monorepo(tmp_path, calls, **changes)
+    assert contracts(out) == files
+    assert {name for name, c in commands.items() if "edges" in c["structure"]} == {
+        Path(file).parent.name for file in files if file.endswith(".cjs")
+    }
+    for file in files:
+        # No component of the other stack is named in a contract.
+        others = r"\bapi\b|worker" if file.endswith(".cjs") else r"\bweb|\bui\b"
+        assert not re.search(others, out[file])
+
+
+def test_R31_a_baselined_typescript_component_keeps_its_contract(tmp_path: Path):
+    checks = ["lint:ui", "typecheck:ui", "test:ui"]
+    _, commands = typescript_monorepo(
+        tmp_path, {"web": ["ui"]}, adoption={"baselines": checks}
+    )
+    assert commands["ui"]["structure"] == EDGES_CHECK
+    ratchet = "python3 ../../.claude/alpha/checks/ratchet.py "
+    assert [commands["ui"][c.partition(":")[0]] for c in checks] == [
+        ratchet + check for check in checks
+    ]

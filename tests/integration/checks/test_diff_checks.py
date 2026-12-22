@@ -596,7 +596,7 @@ def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Pa
     bindir = fake_jscpd(tmp_path, "no-clone.json")
     assert run(billing, "duplication", path=bindir).returncode == 0
     assert jscpd_option(tmp_path, "--ignore") == (
-        "./.claude/**,./examples/**,./docs/a/runs/**"
+        "./.claude/**,./**/.component-edges.cjs,./examples/**,./docs/a/runs/**"
     )
 
 
@@ -613,6 +613,7 @@ def test_R32_untracked_files_are_left_out(billing: Path, tmp_path: Path):
     assert run(billing, "duplication", path=bindir).returncode == 0
     assert jscpd_option(tmp_path, "--ignore").split(",") == [
         "./.claude/**",
+        "./**/.component-edges.cjs",
         "./drafts/**",
         "./src/[[]id[]].ts",
         "./src/sp ace.rs",

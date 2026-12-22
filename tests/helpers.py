@@ -414,6 +414,20 @@ def place_python_monorepo(target: Path, calls: bool = True) -> Path:
     return answers
 
 
+def place_typescript_monorepo(target: Path, calls: dict[str, list[str]]) -> Path:
+    """The web-ts-plus-python-api scenario with the TypeScript components `web`
+    (apps/web), `web-admin` (apps/web-admin) and `ui` (packages/ui) beside the
+    Python component `api`, and these calls."""
+    answers = place_answers(target, "web-ts-plus-python-api")
+    data = json.loads(answers.read_text())
+    data["components"][1]["path"] = "apps/web"
+    clone_component(data, "web", "web-admin", "apps/web-admin")
+    clone_component(data, "web", "ui", "packages/ui")
+    set_calls(data, calls)
+    answers.write_text(json.dumps(data))
+    return answers
+
+
 def set_calls(data: dict[str, Any], calls: dict[str, list[str]]) -> None:
     """Make `calls`, each component to those it calls, the answers' only ones."""
     data["components_talk"] = bool(calls)
