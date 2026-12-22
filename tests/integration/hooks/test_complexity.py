@@ -15,7 +15,7 @@ from helpers import complex_function
 
 from alpha.recipes import RecipeBook
 
-from .conftest import HOOKS, Project, measure_with_ruff, section
+from .conftest import HOOKS, Project, add_rust, measure_with_ruff, section
 
 WIDE = "def {}(a: int, b: int, c: int, d: int, e: int, g: int) -> None: ...\n"
 
@@ -66,14 +66,7 @@ def test_R28_a_missing_tool_is_not_measured(project: Project) -> None:
 
 
 def test_R28_rust_is_not_measured(project: Project) -> None:
-    recipe = RecipeBook().get("rust")
-    data = project.principles()
-    api = next(c for c in data["components"] if c["name"] == "api")
-    rust = {**api, "name": "vm", "path": "vm", "stack": "rust"}
-    del rust["complexity"]
-    rust["source_globs"] = [f"vm/{glob}" for glob in recipe.source_globs]
-    data["components"].append(rust)
-    project.write_principles(data)
+    add_rust(project)
     text = listed(project, {}, {"vm/src/run.rs": "fn run() {}\n"})
     assert section(text, "Complexity not measured") == [
         "- vm: not measured: its recipe, rust, has no command that measures "

@@ -50,7 +50,7 @@ stderr:
 
 ==> 02 $ alpha apply <tmp>/legacy --dry-run (exit 0) <==
 stdout:
-alpha apply (adoption): 47 files to change
+alpha apply (adoption): 48 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -64,6 +64,7 @@ alpha apply (adoption): 47 files to change
   new       .claude/alpha/githooks/commit-msg
   new       .claude/alpha/hooks/_common.py
   new       .claude/alpha/hooks/accept.py
+  new       .claude/alpha/hooks/additions.py
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/complexity.py
@@ -1573,7 +1574,7 @@ stderr:
 
 ==> 03 $ alpha apply <tmp>/legacy (exit 0) <==
 stdout:
-alpha apply (adoption): 47 files to change
+alpha apply (adoption): 48 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
   new       .claude/agents/principles-reviewer.md
@@ -1587,6 +1588,7 @@ alpha apply (adoption): 47 files to change
   new       .claude/alpha/githooks/commit-msg
   new       .claude/alpha/hooks/_common.py
   new       .claude/alpha/hooks/accept.py
+  new       .claude/alpha/hooks/additions.py
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/complexity.py

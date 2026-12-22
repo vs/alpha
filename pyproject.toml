@@ -38,6 +38,7 @@ dev = [
 known_first_party = [
     "alpha",
     "_common",
+    "additions",
     "complexity",
     "consistency",
     "review",

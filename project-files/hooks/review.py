@@ -876,6 +876,20 @@ def _changed_visuals(
     return lines
 
 
+def _change_facts(
+    root: Path, base: str, files: list[str], principles: dict[str, Any]
+) -> list[str]:
+    """The sections that compare the changed files with their older texts."""
+    # Every Bash call's guard imports this module.
+    import additions  # noqa: PLC0415
+    import complexity  # noqa: PLC0415
+
+    return [
+        *complexity.sections(root, base, files, principles),
+        *additions.sections(root, base, files, principles),
+    ]
+
+
 def _finding_line(f: dict[str, Any]) -> str:
     place = f"{f['file']}:{f['line']}"
     return f"- {finding_label(f)} {f['principle']} {place}: {f['problem']}"
@@ -974,9 +988,7 @@ def brief(root: Path, part: int | None = None) -> str:
     shortcuts = added_shortcuts(root, base, head, diffed)
     if shortcuts:
         lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
-    import complexity  # noqa: PLC0415 - every Bash call's guard imports this module
-
-    lines += complexity.sections(root, base, shown, principles)
+    lines += _change_facts(root, base, shown, principles)
     exceptions = _common.exception_rows(root)
     if exceptions:
         lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]

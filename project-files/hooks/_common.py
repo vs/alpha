@@ -539,13 +539,17 @@ def exception_rows(root: Path) -> list[ExceptionRow]:
         return []
 
 
+def added_exceptions(now: str, before: str) -> list[ExceptionRow]:
+    """The rows of the Exceptions table in `now` whose path and check no row in
+    `before` has: rewording an older row's reason doesn't count."""
+    old = {(e.path, e.check) for e in parse_exceptions(before)}
+    return [e for e in parse_exceptions(now) if (e.path, e.check) not in old]
+
+
 def newly_excepted(now: str, before: str, check: str) -> bool:
     """Whether the Exceptions table in `now` names `check` for a path the table
-    in `before` didn't: rewording an older row's reason doesn't count."""
-    old = {(e.path, e.check) for e in parse_exceptions(before)}
-    return any(
-        e.check == check and (e.path, e.check) not in old for e in parse_exceptions(now)
-    )
+    in `before` didn't."""
+    return any(e.check == check for e in added_exceptions(now, before))
 
 
 def covers(path: str, rel: str) -> bool:

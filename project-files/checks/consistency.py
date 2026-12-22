@@ -73,7 +73,8 @@ TS_LEXER = re.compile(
 TS_DEFINES = re.compile(
     r"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\b"
     r"|\bexport\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)\s*from\b"
-    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+([A-Za-z_$][\w$]*)"
+    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+(?!enum\b)"
+    r"([A-Za-z_$][\w$]*)"
 )
 LEXERS = {
     ".ts": (TS_LEXER, TS_DEFINES),

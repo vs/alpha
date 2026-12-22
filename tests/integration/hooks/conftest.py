@@ -120,6 +120,18 @@ def measure_with_ruff(project: Project) -> None:
     project.write_principles(data)
 
 
+def add_rust(project: Project) -> None:
+    """Add a component `vm` on the kit's Rust recipe."""
+    data = project.principles()
+    api = next(c for c in data["components"] if c["name"] == "api")
+    rust = {**api, "name": "vm", "path": "vm", "stack": "rust"}
+    del rust["complexity"]
+    globs = RecipeBook().get("rust").source_globs
+    rust["source_globs"] = [f"vm/{glob}" for glob in globs]
+    data["components"].append(rust)
+    project.write_principles(data)
+
+
 def section(brief: str, heading: str) -> list[str]:
     return brief.split(f"## {heading}\n\n")[1].split("\n\n")[0].splitlines()
 

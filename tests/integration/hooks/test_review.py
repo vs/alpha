@@ -707,6 +707,34 @@ def test_R28_the_brief_lists_complexity_and_names(project: Project) -> None:
     text = review.brief(project.root)
     assert section(text, "Complexity added") == ["- api/src/b.py: k (C901)"]
     assert "not measured" not in text
+    commit(project, "api/src/c.py", "class Gap: ...\n\n\nclass _Gap: ...\n")
+    assert "## New names" not in review.brief(project.root)
+    glossary = "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+    commit(project, "docs/terms.md", f"{glossary}| hole | A lack. | | `Hole`, `g` |\n")
+    text = review.brief(project.root)
+    assert section(text, "New names") == [
+        "- api/src/a.py:4: h",
+        "- api/src/b.py:1: k",
+        "- api/src/c.py:1: Gap",
+    ]
+
+
+def test_R28_the_brief_lists_added_opt_outs(project: Project) -> None:
+    commit(project, "api/src/a.py", "import os  # noqa: F401\n\nx = 1\n")
+    table = "# Contributing\n\n## Exceptions\n\n| Path | Check | Why |\n|---|---|---|\n"
+    old_row = "| `api/src/a.py` | ruff `F401` | Loaded for its effect. |\n"
+    commit(project, "CONTRIBUTING.md", table + old_row)
+    on_a_branch(project)
+    moved = "y = 2  # noqa: E501\nx = 1\n\nimport os  # noqa: F401\n"
+    commit(project, "api/src/a.py", moved)
+    row = "| `api/src/a.py` | ruff `E501` | A long link. |"
+    commit(project, "CONTRIBUTING.md", f"{table}{old_row}{row}\n")
+    text = review.brief(project.root)
+    assert section(text, "Opt-outs added") == [
+        "- api/src/a.py:1: # noqa (E501)",
+        "- CONTRIBUTING.md: a row for `api/src/a.py`: ruff `E501`",
+    ]
+    assert text.split("\n## Diff\n")[0].count("A long link.") == 1
 
 
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])

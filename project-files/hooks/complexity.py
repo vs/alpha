@@ -78,30 +78,26 @@ def _failed(name: str, code: int, output: str) -> NotMeasuredError:
     return NotMeasuredError(f"{name} failed (exit {code}): {said}")
 
 
-def _changes(root: Path, base: str, files: list[str]) -> list[Change]:
-    """What the commits since `base` did to `files`: a moved file is compared
+def changed_since(root: Path, base: str) -> list[Change]:
+    """The files the commits since `base` changed: a moved file is compared
     with its old path's text, and that path isn't a deleted file."""
     command = f"git diff --name-status -z --find-renames {base} HEAD 2>/dev/null"
     code, output = _run(command, root, "git diff")
     if code != 0:
         raise _failed("git diff", code, output)
-    wanted = set(files)
     found: list[Change] = []
     fields = iter(output.split("\0"))
     for status in filter(None, fields):
         old = next(fields)
         new = next(fields) if status.startswith("R") else old
-        change = Change(None if status == "A" else old, None if status == "D" else new)
-        if change.path in wanted:
-            found.append(change)
+        found.append(
+            Change(None if status == "A" else old, None if status == "D" else new)
+        )
     return found
 
 
-def _write_older(
-    root: Path, base: str, paths: list[str], comp: dict[str, Any], to: Path
-) -> None:
-    """The component's files as they were at `base`, under `to`, with the
-    settings files of the folders above them and it as they are now."""
+def check_out(root: Path, base: str, paths: list[str], to: Path) -> None:
+    """Write the files as they were at `base` under `to`."""
     index = shlex.quote(str(to.with_name("index")))
     listed = " ".join(map(shlex.quote, paths))
     code, output = _run(
@@ -112,6 +108,14 @@ def _write_older(
     )
     if code != 0:
         raise _failed("git checkout-index", code, output)
+
+
+def _write_older(
+    root: Path, base: str, paths: list[str], comp: dict[str, Any], to: Path
+) -> None:
+    """The component's files as they were at `base`, under `to`, with the
+    settings files of the folders above them and it as they are now."""
+    check_out(root, base, paths, to)
     inside = f"{comp['path']}/file"  # a moved file's old path may be elsewhere
     for folder in {
         folder for path in [*paths, inside] for folder in Path(path).parents
@@ -338,8 +342,10 @@ def sections(
             code.setdefault(str(comp["name"]), []).append(path)
     for comp in principles.get("components", []):
         name = str(comp["name"])
+        if name not in code:
+            continue
         try:
-            changes = _changes(root, base, code[name]) if name in code else []
+            changes = [c for c in changed_since(root, base) if c.path in code[name]]
             if changes:
                 found = _compare(root, base, comp, changes)
                 added += found[0]
