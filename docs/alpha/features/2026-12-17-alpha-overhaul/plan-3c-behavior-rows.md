@@ -208,6 +208,22 @@ The user answered them on 2026-12-22, each as the provisional answer below says;
   3. Try it once on `~/workspace/mental`'s docs as a reader only, writing the draft to scratch: record in the report what it got wrong and fix the skill.
   4. Run `uv run pytest`. Expected: all pass, no pin changes. Commit by the commit skill.
 
+## As built
+
+Where the build differs from the tasks above; the rulings and their reasons are in the build log.
+
+- **Task 1.** Every reader of a git patch shares one command and one path reader in `_common.py`. The scan also covers text files that `.gitattributes` hides, and Stop says so when git can't show the changes.
+- **Task 2.** With an unreadable principles file the merge gate blocks, and Stop blocks a session that changed files, after scanning for secrets. C77 (restore-message) gives every such message one text.
+- **Task 3.** A file that still holds one of alpha's conflict markers is refused too, and a deleted proposal declines its change. The execute skill merges proposals in an unattended build.
+- **Task 5.** Only the checks an adopted recipe takes from the kit recipe count, not its CI steps or rules.
+- **Task 6.** Its tests are named for R18 (purge-removes-alpha). Purge stops at a file of the user's in `.claude/alpha/` that git has no copy of, and lists links to what it deleted. Hooks left by an older alpha are replaced at install and update.
+- **Task 8.** An update commits the licence file the answers name, and a linked doc must be committed first.
+- **Task 9.** C74 (package-rule) went in after it; an adopted repo keeps the old text.
+- **Task 10.** C75 (requirement-tests) moved four pin files. `alpha update` writes a requirement's Test cell, in the commit that adds the test.
+- **Task 12.** C76 (consistency-record) moved four pin files. The shared report reading is in `_common.py`, and neither record hook runs from Bash.
+- **Task 13.** The pair of agents runs before the principles review, once per checkpoint and once at the end.
+- **Checkpoints.** One ran, after Task 9; the final review covers the rest.
+
 ## Known limits
 
 - A requirement left at `planned` is never reported as untested.

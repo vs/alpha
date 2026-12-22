@@ -167,7 +167,7 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 - **Task 3.** `[component_edges]` has the keys `setup`, `check` and `why`: the check runs before the recipe's own structure command, after any ratchet, and setup fetches its tool.
 - **Task 4.** `.component-edges.cjs` stands alone, with no `extends`. The duplication check skips clones between two files alpha wrote, which `installed.json` lists under `generated`; a component folder with a glob character is refused.
 - **Task 5.** C73 (component-edges) went in approved on 2026-12-22, for the new check file alone. Purge takes the Rust check away and says so.
-- **Task 6.** The answers accept only packages a contract can read: on disk, in no excluded folder, importable by one name. The Python rule's rewording waits for a row of its own, C74 (package-rule).
+- **Task 6.** The answers accept only packages a contract can read: on disk, in no excluded folder, importable by one name. The Python rule's rewording had its own row, C74 (package-rule), built in stage 3c.
 
 ## Known limits
 
