@@ -3,7 +3,9 @@ R1 (new-project))."""
 
 import re
 from pathlib import Path
+from typing import Any
 
+import pytest
 from helpers import generated_repo, git, install, place_answers, run_cli
 
 from alpha.cli import PLUGIN_ROOT
@@ -81,6 +83,26 @@ def test_R34_commit_msg_is_the_only_git_hook(tmp_path: Path):
     hooks = sorted(p.name for p in (tmp_path / ".claude/alpha/githooks").iterdir())
     assert hooks == ["commit-msg"]
     assert git(tmp_path, "config", "core.hooksPath") == ".claude/alpha/githooks"
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("name", ["LICENSE", "EULA.txt"])
+def test_R1_a_project_with_its_own_licence_ends_clean(
+    tmp_path: Path, git_env: None, name: str, staged: bool
+):
+    if staged:
+        git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / name).write_text("Ours.\n")
+    if staged:
+        git(tmp_path, "add", name)
+
+    def own(data: dict[str, Any]) -> None:
+        data["identity"]["license_file"] = name
+
+    target = generated_repo(tmp_path, SCENARIO, own)
+    assert git(target, "status", "--porcelain") == ""
+    for rel in {name, "LICENSE"}:
+        assert git(target, "show", f"HEAD:{rel}") == "Ours."
 
 
 def test_R51_no_committed_file_holds_file_hashes(tmp_path: Path, git_env: None):

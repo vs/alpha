@@ -209,6 +209,29 @@ def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     assert "scopes: api, web, deps," in text
 
 
+@pytest.mark.parametrize("tracked", [False, True])
+def test_R1_an_update_commits_the_licence_the_answers_name(
+    tmp_path: Path, git_env: None, tracked: bool
+):
+    """A clone without that file couldn't read its answers."""
+    target = generated_repo(tmp_path, SCENARIO)
+    theirs = target / "legal" / "EULA.txt"
+    theirs.parent.mkdir()
+    theirs.write_text("A draft.\n")
+    if tracked:
+        commit(target, "docs: Draft a licence")
+    theirs.write_text("Ours.\n")
+    data = answers(target)
+    data["identity"]["license_file"] = "legal/EULA.txt"
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our licence.")
+    assert git(target, "status", "--porcelain") == ""
+    assert git(target, "show", "HEAD:legal/EULA.txt") == "Ours."
+    assert git(target, "show", "HEAD:LICENSE") == "Ours."
+    assert "- docs: LICENSE, legal/EULA.txt" in git(target, "log", "-1", "--format=%b")
+
+
 def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):
     """An area left open at setup is applied once it is settled."""
     path = place_answers(tmp_path, SCENARIO)

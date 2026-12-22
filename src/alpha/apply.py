@@ -609,6 +609,15 @@ def _refuse_uncommitted(
                 )
 
 
+def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
+    """The licence file the answers name, when alpha's commit must hold it
+    too: a clone without it can't read the answers."""
+    path = a.identity.license_file if a.identity else None
+    if path is None:
+        return []
+    return [path] if mode == "new" else status_paths(target, path, command="apply")
+
+
 def full_render(
     after: Rendered, copies: Mapping[str, Path]
 ) -> tuple[Rendered, frozenset[str]]:
@@ -721,7 +730,10 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         texts=texts,
         executable=executable,
         new_components=new_components,
-        groups={p: commit_group(p, after.component_of) for p in touched},
+        groups={
+            p: commit_group(p, after.component_of)
+            for p in [*touched, *_own_licence(target, a, mode)]
+        },
         left_workspace=tuple(m.now["name"] for m in shifted if m.left),
         installed=record,
         notes=tuple(
