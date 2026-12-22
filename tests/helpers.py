@@ -357,6 +357,17 @@ def repo_with_a_retired_copy(
         return generated_repo(tmp_path / "project", scenario)
 
 
+def entries(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Each list of the answers that has one entry per component."""
+    lists = [data["components"]]
+    for section in data.values():
+        if isinstance(section, dict):
+            listed: object = cast(dict[str, Any], section).get("components")
+            if isinstance(listed, list):
+                lists.append(cast(list[dict[str, Any]], listed))
+    return lists
+
+
 def clone_component(data: dict[str, Any], source: str, name: str, path: str) -> None:
     comp = next(c for c in data["components"] if c["name"] == source)
     data["components"].append({**copy.deepcopy(comp), "name": name, "path": path})
@@ -402,12 +413,8 @@ def place_python_monorepo(target: Path, calls: bool = True) -> Path:
     single = data["components"][0]["name"]
     for name in ("api", "core"):
         clone_component(data, single, name, name)
-    for section in (data, *data.values()):
-        if isinstance(section, dict):
-            entries: object = cast(dict[str, Any], section).get("components")
-            if isinstance(entries, list):
-                listed = cast(list[dict[str, Any]], entries)
-                listed[:] = [e for e in listed if e["name"] != single]
+    for listed in entries(data):
+        listed[:] = [e for e in listed if e["name"] != single]
     data["git"]["scopes"] = ["api", "core"]
     set_calls(data, {"api": ["core"]} if calls else {})
     answers.write_text(json.dumps(data))

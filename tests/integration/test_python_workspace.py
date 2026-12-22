@@ -5,13 +5,14 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import yaml
 from helpers import (
     TODAY,
     clone_component,
+    entries,
     git,
     install,
     place_python_monorepo,
@@ -100,21 +101,14 @@ def add_tools(data: dict[str, Any]) -> None:
     clone_component(data, "core", "tools", "tools")
 
 
-def entries(data: dict[str, Any]) -> list[list[dict[str, Any]]]:
-    """Each list of the answers that has one entry per component."""
-    lists = [data["components"]]
-    for section in data.values():
-        if isinstance(section, dict):
-            listed: object = cast(dict[str, Any], section).get("components")
-            if isinstance(listed, list):
-                lists.append(cast(list[dict[str, Any]], listed))
-    return lists
+def own_stack(data: dict[str, Any]) -> None:
+    data["components"][2]["stack"] = "own-python"
+    data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
 
 
 def adopt_tools(data: dict[str, Any]) -> None:
     add_tools(data)
-    data["components"][2]["stack"] = "own-python"
-    data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
+    own_stack(data)
 
 
 def remove_core(data: dict[str, Any]) -> None:
@@ -500,11 +494,6 @@ def test_R31_a_member_that_changes_stack_leaves_the_root_alone(
     edit(answers, add_tools)
     install(tmp_path)
     commit(tmp_path, load_project_principles(tmp_path), [])
-
-    def own_stack(data: dict[str, Any]) -> None:
-        data["components"][2]["stack"] = "own-python"
-        data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
-
     edit(answers, own_stack)
     prove(tmp_path)
     p = planned(tmp_path)
