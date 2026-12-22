@@ -7,7 +7,15 @@ from typing import Any
 
 import pytest
 import yaml
-from helpers import TODAY, git, install, place_answers, place_rust_monorepo, set_calls
+from helpers import (
+    TODAY,
+    clone_component,
+    git,
+    install,
+    place_answers,
+    place_rust_monorepo,
+    set_calls,
+)
 
 from alpha import apply
 from alpha.apply import describe
@@ -185,11 +193,12 @@ def test_R31_rust_calls_reach_the_structure_check(
     answers = place_rust_monorepo(tmp_path, workspace)
     data = json.loads(answers.read_text())
     data["components"][1]["path"] = "crates/core"
-    set_calls(data, {"cli": ["core"]})
+    clone_component(data, "cli", "extra", "crates/extra")
+    set_calls(data, {"cli": ["core", "extra"]})
     answers.write_text(json.dumps(data))
     install(tmp_path)
     components = by_name(load_project_principles(tmp_path))
-    check = "python3 ../../.claude/alpha/checks/crate_edges.py core cli"
+    check = "python3 ../../.claude/alpha/checks/crate_edges.py core cli extra"
     core = f"{check} && cargo machete"
     assert components["core"]["commands"]["structure"] == core
     assert components["cli"]["commands"]["structure"] == "cargo machete"

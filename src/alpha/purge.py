@@ -255,8 +255,12 @@ def unwrapped_secret_scan(text: str) -> str:
 def without_crate_edges(text: str) -> str:
     """The structure commands without alpha's crate check before them, and a
     list of commands naming once those that are now the same."""
-    kept, dropped = CRATE_EDGES.subn("", text)
-    return re.sub(r"(`[^`\n]+`)(?:, \1)+", r"\1", kept) if dropped else text
+
+    def cleaned(line: str) -> str:
+        kept, dropped = CRATE_EDGES.subn("", line)
+        return re.sub(r"(`[^`]+`)(?:, \1)+", r"\1", kept) if dropped else line
+
+    return "".join(map(cleaned, text.splitlines(keepends=True)))
 
 
 def unratcheted(text: str, plain: Mapping[str, str], where: str) -> str:

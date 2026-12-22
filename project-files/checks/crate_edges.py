@@ -5,7 +5,8 @@ Usage, from the component's folder:
 crate_edges.py <component> <sibling it may not call>...
 Cargo resolves every way to declare a dependency by path: its kind, a target's,
 a rename, one inherited from the workspace. Not seen: a sibling's crate taken by
-version or git, and a crate of the component that its workspace leaves out.
+version or git, and a crate of the component that is not in its workspace or,
+when it has none, not the one in the component's own folder.
 Stdlib only.
 """
 
@@ -27,8 +28,8 @@ import _common
 METADATA = "RUSTUP_AUTO_INSTALL=0 cargo metadata --no-deps --offline --format-version 1"
 CARGO_TIMEOUT = 60
 UNLISTED = (
-    "The architecture doesn't list this call: remove the import, or add the call "
-    "with /alpha:update architecture (it refuses a cycle)."
+    "The architecture doesn't list this call: remove the dependency, or add the "
+    "call with /alpha:update architecture (it refuses a cycle)."
 )
 _QUOTES_AND_SPACES = re.compile(r"[\s\"'\\]")
 

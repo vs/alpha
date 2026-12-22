@@ -240,6 +240,23 @@ def test_R3_apply_records_the_install_in_installed_json(repo: Path):
         )  # like any update, until alpha commit
 
 
+def test_R3_a_file_the_repo_had_is_not_recorded_as_alphas(repo: Path):
+    """On a kit recipe alpha renders the component's files, but not over one
+    the repo has."""
+    data = adoption_answers(repo)
+    data["components"][0]["stack"] = "python"
+    data["recipes"] = {}
+    _answers(repo, data)
+    (repo / "pyproject.toml").write_text('[project]\nname = "legacy"\n')
+    git(repo, "add", "pyproject.toml")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "build: Name the project")
+    apply.write(repo, _plan(repo))
+    record = json.loads((repo / ".claude/alpha/installed.json").read_text())
+    assert "pyproject.toml" in record["preexisting"]
+    assert "pyproject.toml" not in record["generated"]
+    assert ".python-version" in record["generated"]
+
+
 def test_copied_hook_stays_executable(repo: Path):
     apply.write(repo, _plan(repo))
     assert os.access(repo / ".claude/alpha/githooks/commit-msg", os.X_OK)

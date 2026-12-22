@@ -392,25 +392,35 @@ def test_R31_purge_takes_the_crate_check_out(tmp_path: Path, git_env: None) -> N
     stays, and purge says which components it leaves unchecked."""
     answers = place_rust_monorepo(tmp_path)
     data = json.loads(answers.read_text())
-    set_calls(data, {"cli": ["core"]})
+    data["components"][1]["path"] = "crates/core"
+    clone_component(data, "cli", "extra", "crates/extra")
+    set_calls(data, {"cli": ["core", "extra"]})
     answers.write_text(json.dumps(data))
     install(tmp_path)
+    own = "Ours, twice: `make a`, `make a`.\n"
+    with (tmp_path / "CONTRIBUTING.md").open("a") as f:
+        f.write(f"\n{own}")
     commit(tmp_path, load_project_principles(tmp_path), [])
     kept = ("CLAUDE.md", "CONTRIBUTING.md", "mise.toml", ".github/workflows/ci.yml")
     for file in kept:
-        assert "crate_edges.py core cli && cargo" in (tmp_path / file).read_text()
+        assert "crate_edges.py core cli extra && cargo" in (tmp_path / file).read_text()
     done = run_cli("purge", str(tmp_path))
     assert done.returncode == 0, done.stderr
     assert "are gone: " in done.stdout
-    assert ", core's calls to other crates." in done.stdout
+    for name in ("core", "extra"):
+        assert f", {name}'s calls to other crates" in done.stdout
+    assert "cli's calls" not in done.stdout
     for file in kept:
         assert "crate_edges" not in (tmp_path / file).read_text()
     tasks = tomllib.loads((tmp_path / "mise.toml").read_text())["tasks"]
     assert "cargo machete" in tasks["check:component:core"]["run"]
     assert "| structure | `cargo machete` |" in (tmp_path / "CLAUDE.md").read_text()
     # Each command is named once, now that core's is cli's.
-    contributing = (tmp_path / "CONTRIBUTING.md").read_text().splitlines()
-    choices = next(line for line in contributing if line.startswith("- rust: "))
+    contributing = (tmp_path / "CONTRIBUTING.md").read_text()
+    assert contributing.endswith(own)
+    choices = next(
+        line for line in contributing.splitlines() if line.startswith("- rust: ")
+    )
     assert choices.count("`cargo machete`") == 1
 
 

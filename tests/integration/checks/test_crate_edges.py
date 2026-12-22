@@ -13,12 +13,14 @@ import crate_edges
 import pytest
 from helpers import git
 
-from alpha.render.component_edges import UNLISTED
-
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "crate_edges.py"
 PRINCIPLES = 'not_code = ["core/examples"]\n' + "".join(
     f'\n[[components]]\nname = "{name}"\npath = "{path}"\n'
     for name, path in {"cli": "cli", "core": "core", "ui": "crates/ui"}.items()
+)
+UNLISTED = (
+    "The architecture doesn't list this call: remove the dependency, or add the "
+    "call with /alpha:update architecture (it refuses a cycle)."
 )
 WARNING = "warning: profiles for the non root package will be ignored"
 
@@ -121,9 +123,13 @@ def test_R31_an_unlisted_crate_dependency_fails(repo: Path, cargo: AsksCargo):
         "core": (
             package("core")
             + "[features]\ntidy-cli = []\n\n[dev-dependencies]\n"
-            + '# tidy-cli = "1"\ntidy-cli = { path = "../cli" }\n\n'
+            + '# tidy-cli = "1"\ntidy-cli-args = "1"\n'
+            + 'tidy-cli = { path = "../cli" }\n\n'
             + "[profile.dev]\nopt-level = 1\n",  # which cargo warns about
-            [dependency("tidy-cli", "cli", kind="dev")],
+            [
+                dependency("tidy-cli-args", None, kind="dev"),
+                dependency("tidy-cli", "cli", kind="dev"),
+            ],
         ),
     }
     write(repo, crates)
@@ -131,11 +137,18 @@ def test_R31_an_unlisted_crate_dependency_fails(repo: Path, cargo: AsksCargo):
     done = run(repo, path, "core", "cli", "ui")
     assert (done.returncode, done.stdout, done.stderr) == (
         1,
-        "core/Cargo.toml:11: structure/unlisted-call: core depends on cli "
+        "core/Cargo.toml:12: structure/unlisted-call: core depends on cli "
         f"([dev-dependencies] tidy-cli). {UNLISTED}\n",
         "",
     )
     done = run(repo, path, "cli", "ui")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_R31_a_crate_without_dependencies_passes(repo: Path, cargo: AsksCargo):
+    crates: Crates = {"cli": (package("cli"), []), "core": (package("core"), [])}
+    write(repo, crates)
+    done = run(repo, cargo(repo, crates), "core", "cli")
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
