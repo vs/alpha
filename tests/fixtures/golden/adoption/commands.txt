@@ -50,9 +50,10 @@ stderr:
 
 ==> 02 $ alpha apply <tmp>/legacy --dry-run (exit 0) <==
 stdout:
-alpha apply (adoption): 49 files to change
+alpha apply (adoption): 51 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
+  new       .claude/agents/consistency-reviewer.md
   new       .claude/agents/principles-reviewer.md
   new       .claude/alpha/checks/consistency.py
   new       .claude/alpha/checks/crate_edges.py
@@ -69,6 +70,7 @@ alpha apply (adoption): 49 files to change
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/complexity.py
+  new       .claude/alpha/hooks/consistency_record.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
   new       .claude/alpha/hooks/message_names.py
@@ -116,7 +118,7 @@ alpha apply (adoption): 49 files to change
 +paths = ["(?:^|/)uv\\.lock$"]
 --- a/.claude/settings.json
 +++ b/.claude/settings.json
-@@ -1,3 +1,178 @@
+@@ -1,3 +1,187 @@
  {
 -  "permissions": {"allow": ["Bash(make test:*)"]}
 +  "permissions": {
@@ -279,6 +281,15 @@ alpha apply (adoption): 49 files to change
 +          {
 +            "type": "command",
 +            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/review_record.py"
++          }
++        ]
++      },
++      {
++        "matcher": "consistency-reviewer",
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/consistency_record.py"
 +          }
 +        ]
 +      }
@@ -1575,9 +1586,10 @@ stderr:
 
 ==> 03 $ alpha apply <tmp>/legacy (exit 0) <==
 stdout:
-alpha apply (adoption): 49 files to change
+alpha apply (adoption): 51 files to change
   new       .betterleaks.toml
   new       .claude/agents/committer.md
+  new       .claude/agents/consistency-reviewer.md
   new       .claude/agents/principles-reviewer.md
   new       .claude/alpha/checks/consistency.py
   new       .claude/alpha/checks/crate_edges.py
@@ -1594,6 +1606,7 @@ alpha apply (adoption): 49 files to change
   new       .claude/alpha/hooks/bash_files.py
   new       .claude/alpha/hooks/commit_msg.py
   new       .claude/alpha/hooks/complexity.py
+  new       .claude/alpha/hooks/consistency_record.py
   new       .claude/alpha/hooks/guard_bash.py
   new       .claude/alpha/hooks/guard_paths.py
   new       .claude/alpha/hooks/message_names.py

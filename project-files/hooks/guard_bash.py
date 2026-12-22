@@ -758,7 +758,8 @@ def is_head(root: Path, ref: str) -> bool:
     return ref == "HEAD" or (bool(there) and there == here)
 
 
-REVIEWER = "principles-reviewer"
+# The read-only reviewers, and what each may run besides git.
+REVIEWERS = {"principles-reviewer": "the brief, ", "consistency-reviewer": ""}
 READ_ONLY_GIT = {
     "diff",
     "log",
@@ -781,20 +782,19 @@ UNPARSED_MESSAGE = (
     "commit -F <file>), then run it again."
 )
 
-REVIEWER_MESSAGE = (
-    "The principles-reviewer only reads: it may run the brief, git diff, log, "
-    "show and status, and read files, but not write, delete or commit. Report "
-    "the problem as a finding instead."
-)
 
-
-def check_read_only(command: str, cwd: Path) -> None:
+def check_read_only(command: str, cwd: Path, reviewer: str) -> None:
+    message = (
+        f"The {reviewer} only reads: it may run {REVIEWERS[reviewer]}git diff, log, "
+        "show and status, and read files, but not write, delete or commit. Report "
+        "the problem as a finding instead."
+    )
     if write_targets(command, cwd):
-        _common.block(REVIEWER_MESSAGE)
+        _common.block(message)
     for segment in split_segments(command) or []:
         invocation = git_invocation(strip_prefix(segment))
         if invocation is not None and invocation[0] not in READ_ONLY_GIT:
-            _common.block(REVIEWER_MESSAGE)
+            _common.block(message)
 
 
 def main() -> None:
@@ -821,8 +821,9 @@ def main() -> None:
             _common.refuse_settings_write(target)
     if split_segments(command) is None or redirect_segments(command) is None:
         _common.block(UNPARSED_MESSAGE)
-    if inp.get("agent_type") == REVIEWER:
-        check_read_only(command, cwd)
+    kind = inp.get("agent_type")
+    if isinstance(kind, str) and kind in REVIEWERS:
+        check_read_only(command, cwd, kind)
     check_command(command, root, here=cwd)
     check_writes(command, root, cwd, principles)
     sys.exit(0)

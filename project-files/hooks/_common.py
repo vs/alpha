@@ -896,6 +896,10 @@ def agent_files_path(root: Path, agent_id: str) -> Path:
     return state_path(root, f"agent-{_safe_id(agent_id)}.json")
 
 
+def agent_state_path(root: Path, agent_id: str, name: str) -> Path:
+    return state_path(root, f"agent-{_safe_id(agent_id)}-{name}")
+
+
 def session_files_path(root: Path, session: str) -> Path:
     return session_state(root, "session-files", session)
 
@@ -1168,3 +1172,105 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Lockfiles change only through the package manager (e.g. {hint})."
         )
     return f"{head} Secrets belong in the environment, never in files Claude edits."
+
+
+# --- a reviewer's report, read when it stops ---
+
+_JSON_BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
+# Claude Code may still be appending the reviewer's last entry to its
+# transcript when the hook starts, so a report not there yet is looked for
+# again this many times, this many seconds apart.
+TRANSCRIPT_TRIES = 5
+TRANSCRIPT_WAIT = 0.25
+
+
+class ReportError(Exception):
+    """A report its hook can't use; the message says what is wrong with it."""
+
+
+def send_back(problem: str, contract: str) -> NoReturn:
+    print(json.dumps({"decision": "block", "reason": f"{problem} {contract}"}))
+    sys.exit(0)
+
+
+def _is_prompt(entry: dict[str, Any]) -> bool:
+    """A message the reviewer was sent: its task, or a later request."""
+    if entry.get("type") != "user" or entry.get("isMeta"):
+        return False
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    blocks = cast("list[object]", content) if isinstance(content, list) else []
+    return not any(
+        cast("dict[str, Any]", b).get("type") == "tool_result"
+        for b in blocks
+        if isinstance(b, dict)
+    )
+
+
+def _said(entry: dict[str, Any]) -> list[str]:
+    """What an assistant entry says: its text, and the text its tool calls
+    carry, such as the report of a hand-back."""
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return [content]
+    said: list[str] = []
+    for raw in cast("list[object]", content) if isinstance(content, list) else []:
+        block = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if block.get("type") == "text":
+            said.append(str(block.get("text", "")))
+        elif block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+            values = cast("dict[str, object]", block["input"]).values()
+            said += [v for v in values if isinstance(v, str)]
+    return said
+
+
+def _latest_turn(path: object) -> str:
+    """What the reviewer said since it was last asked, from its transcript:
+    the report can end in a hand-back instead of a last message."""
+    if not isinstance(path, str):
+        return ""
+    try:
+        # A line still being written may end mid-character, and won't parse.
+        lines = Path(path).read_bytes().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    said: list[str] = []
+    for line in lines:
+        try:
+            raw: object = json.loads(line)
+        except ValueError:
+            continue
+        entry = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if _is_prompt(entry):
+            said = []
+        elif entry.get("type") == "assistant":
+            said += _said(entry)
+    return "\n".join(said)
+
+
+def report_text(inp: dict[str, Any]) -> str:
+    """The report of the reviewer whose SubagentStop input this is."""
+    message = inp.get("last_assistant_message")
+    text = message if isinstance(message, str) else ""
+    for attempt in range(TRANSCRIPT_TRIES):
+        if _JSON_BLOCK.search(text):
+            break
+        if attempt:
+            time.sleep(TRANSCRIPT_WAIT)
+        text = _latest_turn(inp.get("agent_transcript_path")) or text
+    return text
+
+
+def report_json(text: str) -> dict[str, Any]:
+    """The object in the report's last json block."""
+    blocks = _JSON_BLOCK.findall(text)
+    if not blocks:
+        raise ReportError("Your report has no json block.")
+    try:
+        data: object = json.loads(blocks[-1])
+    except ValueError as e:
+        raise ReportError(f"The json block isn't valid JSON ({e}).") from e
+    if not isinstance(data, dict):
+        raise ReportError("The json block must be an object.")
+    return cast("dict[str, Any]", data)

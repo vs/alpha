@@ -82,6 +82,7 @@ def alpha_hooks() -> dict[str, Any]:
         "SubagentStop": [
             _entry(_hook("stop_checks.py", _STOP_TIMEOUT_SECONDS)),
             _entry(_hook("review_record.py"), "principles-reviewer"),
+            _entry(_hook("consistency_record.py"), "consistency-reviewer"),
         ],
         "UserPromptSubmit": [_entry(_hook("accept.py", _MESSAGE_TIMEOUT_SECONDS))],
     }

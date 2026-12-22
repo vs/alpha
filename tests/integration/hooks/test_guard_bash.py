@@ -346,14 +346,16 @@ def test_globs_are_matched_against_the_files_they_name(project: Project) -> None
     assert proc.stderr.startswith("api/keys/a.txt is protected (")
 
 
-def reviewer(project: Project, command: str) -> subprocess.CompletedProcess[str]:
+def reviewer(
+    project: Project, command: str, agent: str = "principles-reviewer"
+) -> subprocess.CompletedProcess[str]:
     return project.run_hook(
         "guard_bash.py",
         {
             "tool_name": "Bash",
             "tool_input": {"command": command},
             "agent_id": "a1",
-            "agent_type": "principles-reviewer",
+            "agent_type": agent,
         },
     )
 
@@ -389,6 +391,21 @@ def test_the_reviewer_may_not_change_anything(project: Project, command: str) ->
     proc = reviewer(project, command)
     assert proc.returncode == 2, command
     assert "principles-reviewer only reads" in proc.stderr
+
+
+def test_R30_the_consistency_reviewer_only_reads(project: Project) -> None:
+    agent = "consistency-reviewer"
+    for command in (
+        "git rev-parse 'HEAD^{tree}'",
+        "git show 'HEAD:docs/our guide.md'",
+        "cat .claude/alpha/state/consistency.json",
+    ):
+        proc = reviewer(project, command, agent)
+        assert proc.returncode == 0, (command, proc.stderr)
+    for command in ("echo ok > notes.md", "git commit -qm 'fix: X'"):
+        proc = reviewer(project, command, agent)
+        assert proc.returncode == 2, command
+        assert "The consistency-reviewer only reads: it may run git diff" in proc.stderr
 
 
 def test_empty_quoted_argument_does_not_split_the_command(project: Project) -> None:

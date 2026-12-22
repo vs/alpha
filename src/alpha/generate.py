@@ -106,10 +106,8 @@ def copied_files(plugin_root: Path) -> dict[str, Path]:
     }
     for skill in sorted((files / "skills").glob("*/SKILL.md")):
         out[f".claude/skills/{skill.parent.name}/SKILL.md"] = skill
-    out[".claude/agents/committer.md"] = files / "agents/committer.md"
-    out[".claude/agents/principles-reviewer.md"] = (
-        files / "agents/principles-reviewer.md"
-    )
+    for agent in sorted((files / "agents").glob("*.md")):
+        out[f".claude/agents/{agent.name}"] = agent
     for script in sorted((files / "checks").glob("*.py")):
         out[f".claude/alpha/checks/{script.name}"] = script
     out[".claude/alpha/githooks/commit-msg"] = files / "githooks/commit-msg"

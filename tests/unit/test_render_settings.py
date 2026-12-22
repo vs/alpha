@@ -100,6 +100,7 @@ def test_R33_settings_wire_each_hook():
     assert entries("SubagentStop") == [
         {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
         {"matcher": "principles-reviewer", "hooks": [cmd("review_record.py")]},
+        {"matcher": "consistency-reviewer", "hooks": [cmd("consistency_record.py")]},
     ]
     assert entries("UserPromptSubmit") == [
         {"hooks": [{**cmd("accept.py"), "timeout": 10}]}
@@ -122,7 +123,7 @@ def test_every_hook_command_names_an_existing_script():
         for entry in group
         for h in entry["hooks"]
     ]
-    assert len(commands) == 15
+    assert len(commands) == 16
     for command in commands:
         match = re.search(r"/([a-z_]+\.py)$", command)
         assert match, command

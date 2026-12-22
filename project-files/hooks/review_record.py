@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import subprocess
 import sys
@@ -24,20 +23,13 @@ CONTRACT = (
     'fields non-empty text. Use "findings": [] when the changes comply. When the '
     'brief has a `Part: <k> of <n>` line, add "part": <k>.'
 )
-_BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
 _ID = re.compile(r"F-[0-9a-f]{6}(?![0-9a-f])")
 _TREE = re.compile(r"[0-9a-f]{40}")
 _TEXT_KEYS = ("name", "principle", "file", "problem", "fix")
-# Claude Code may still be appending the reviewer's last entry to its
-# transcript when the hook starts, so a report not there yet is looked for
-# again this many times, this many seconds apart.
-TRANSCRIPT_TRIES = 5
-TRANSCRIPT_WAIT = 0.25
 
 
 def send_back(problem: str) -> NoReturn:
-    print(json.dumps({"decision": "block", "reason": f"{problem} {CONTRACT}"}))
-    sys.exit(0)
+    _common.send_back(problem, CONTRACT)
 
 
 def is_tree(root: Path, sha: str) -> bool:
@@ -57,62 +49,6 @@ def is_tree(root: Path, sha: str) -> bool:
 def finding_id(f: dict[str, Any]) -> str:
     key = f"{f['principle']}|{f['file']}|{f['problem']}"
     return "F-" + hashlib.sha1(key.encode()).hexdigest()[:6]
-
-
-def _is_prompt(entry: dict[str, Any]) -> bool:
-    """A message the reviewer was sent: its task, or a later request."""
-    if entry.get("type") != "user" or entry.get("isMeta"):
-        return False
-    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return True
-    blocks = cast("list[object]", content) if isinstance(content, list) else []
-    return not any(
-        cast("dict[str, Any]", b).get("type") == "tool_result"
-        for b in blocks
-        if isinstance(b, dict)
-    )
-
-
-def _said(entry: dict[str, Any]) -> list[str]:
-    """What an assistant entry says: its text, and the text its tool calls
-    carry, such as the report of a hand-back."""
-    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return [content]
-    said: list[str] = []
-    for raw in cast("list[object]", content) if isinstance(content, list) else []:
-        block = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
-        if block.get("type") == "text":
-            said.append(str(block.get("text", "")))
-        elif block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
-            values = cast("dict[str, object]", block["input"]).values()
-            said += [v for v in values if isinstance(v, str)]
-    return said
-
-
-def latest_turn(path: object) -> str:
-    """What the reviewer said since it was last asked, from its transcript:
-    the report can end in a hand-back instead of a last message."""
-    if not isinstance(path, str):
-        return ""
-    try:
-        # A line still being written may end mid-character, and won't parse.
-        lines = Path(path).read_bytes().decode("utf-8", "replace").splitlines()
-    except OSError:
-        return ""
-    said: list[str] = []
-    for line in lines:
-        try:
-            raw: object = json.loads(line)
-        except ValueError:
-            continue
-        entry = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
-        if _is_prompt(entry):
-            said = []
-        elif entry.get("type") == "assistant":
-            said += _said(entry)
-    return "\n".join(said)
 
 
 def _finding(i: int, item: object, brief: dict[str, Any]) -> dict[str, Any]:
@@ -146,16 +82,10 @@ def _finding(i: int, item: object, brief: dict[str, Any]) -> dict[str, Any]:
 
 
 def parse(root: Path, message: str) -> dict[str, Any]:
-    blocks = _BLOCK.findall(message)
-    if not blocks:
-        send_back("Your report has no json block.")
     try:
-        data: object = json.loads(blocks[-1])
-    except ValueError as e:
-        send_back(f"The json block isn't valid JSON ({e}).")
-    if not isinstance(data, dict):
-        send_back("The json block must be an object.")
-    report = cast("dict[str, Any]", data)
+        report = _common.report_json(message)
+    except _common.ReportError as e:
+        send_back(str(e))
     tree = report.get("tree")
     if (
         not isinstance(tree, str)
@@ -286,15 +216,7 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    message = inp.get("last_assistant_message")
-    text = message if isinstance(message, str) else ""
-    for attempt in range(TRANSCRIPT_TRIES):
-        if _BLOCK.search(text):
-            break
-        if attempt:
-            time.sleep(TRANSCRIPT_WAIT)
-        text = latest_turn(inp.get("agent_transcript_path")) or text
-    report = parse(root, text)
+    report = parse(root, _common.report_text(inp))
     try:
         record(root, report, _common.load_principles(root) or {})
     except review.ReviewError as e:

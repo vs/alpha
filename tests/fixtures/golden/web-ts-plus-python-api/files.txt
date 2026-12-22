@@ -181,6 +181,15 @@ paths = ["(?:^|/)api/uv\\.lock$", "(?:^|/)web/pnpm-lock\\.yaml$"]
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/review_record.py"
           }
         ]
+      },
+      {
+        "matcher": "consistency-reviewer",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/alpha/hooks/consistency_record.py"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

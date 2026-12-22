@@ -69,7 +69,10 @@ def test_R6_docs_go_to_contributing_and_docs_alpha(tmp_path: Path):
 def test_R48_projects_get_the_agents_and_skills(tmp_path: Path):
     place_answers(tmp_path, SCENARIO)
     install(tmp_path)
-    copied = [f".claude/agents/{a}.md" for a in ("principles-reviewer", "committer")]
+    copied = [
+        f".claude/agents/{a}.md"
+        for a in ("principles-reviewer", "consistency-reviewer", "committer")
+    ]
     copied += [
         f".claude/skills/{s}/SKILL.md"
         for s in ("commit", "decision", "review-change", "audit")
