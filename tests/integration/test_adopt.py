@@ -62,6 +62,12 @@ def test_apply_dry_run_writes_nothing(repo: Path):
     assert "conflict  README.md" in done.stdout
 
 
+def test_R3_a_licence_with_windows_line_ends_gets_no_proposal(repo: Path):
+    (repo / "LICENSE").write_bytes(b"Ours.\r\nAll rights reserved.\r\n")
+    git(repo, "commit", "-q", "-m", "docs: Edit the licence", "LICENSE")
+    assert "LICENSE" not in _kinds(repo)
+
+
 def test_R3_root_files_get_proposals(repo: Path):
     apply.write(repo, _plan(repo))
     settings = json.loads((repo / ".claude/settings.json").read_text())

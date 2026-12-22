@@ -130,7 +130,7 @@ def _traits(c: Component) -> str:
 def _license(a: Answers, year: int, root: Path) -> str:
     ident = _identity(a)
     if ident.license_file is not None:
-        return (root / ident.license_file).read_text()
+        return (root / ident.license_file).read_bytes().decode("utf-8")
     if ident.license == "Proprietary":
         return f"Copyright (c) {year} {ident.copyright_holder}. All rights reserved.\n"
     text = (LICENSES_DIR / f"{ident.license}.txt").read_text()

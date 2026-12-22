@@ -425,6 +425,14 @@ def test_license_file_must_be_relative_to_project_root(
         check(tmp_path, d)
 
 
+def test_a_license_file_must_be_utf8_text(tmp_path: Path):
+    d = valid()
+    d["identity"]["license_file"] = "LICENSE"
+    (tmp_path / "LICENSE").write_bytes(b"\xa9 Ours.\n")
+    with pytest.raises(AnswersError, match=r"license_file: .*isn't UTF-8 text.*iconv"):
+        check(tmp_path, d)
+
+
 def test_relative_license_file_resolves_against_project_root(tmp_path: Path):
     meta = tmp_path / ".claude" / "alpha"
     meta.mkdir(parents=True)

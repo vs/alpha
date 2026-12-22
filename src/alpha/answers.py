@@ -502,6 +502,14 @@ def _identity(raw: object, base: Path) -> Identity:
                 "Point it at an existing file, or set it to null and pick MIT, "
                 "Apache-2.0 or Proprietary",
             )
+        try:
+            resolved.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise fail(
+                "identity.license_file",
+                f"{resolved} isn't UTF-8 text",
+                "Convert it, e.g. with iconv -f latin1 -t utf-8",
+            ) from None
     elif license_ not in LICENSES:
         raise fail(
             "identity.license",
