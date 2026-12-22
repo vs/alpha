@@ -510,6 +510,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | links-online | Links to other sites still work (lychee) | weekly |
 | agent-config | CLAUDE.md and .claude/ configuration (agnix) | pull request, at Stop |
 | consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
+| duplication | A pull request adds no copy of a block of code (jscpd) | pull request |
 | review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -1388,7 +1389,7 @@ statement = "Near-copies that must change together are merged into one. A functi
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
 core = true
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 active = true
 components = ["cli"]
 override = ""
@@ -1476,6 +1477,12 @@ id = "consistency"
 command = "mise run check:consistency"
 globs = ["**"]
 stop = true
+
+[[repo_checks]]
+id = "duplication"
+command = "mise run check:duplication"
+globs = []
+stop = false
 
 [[repo_checks]]
 id = "review-dates"
@@ -1568,6 +1575,7 @@ typos = "1.53.0"
 rumdl = "0.4.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.66.1"
+"github:kucherenko/jscpd" = "5.4.4"
 uv = "0.13.13"
 "pipx:diff-cover" = "11.0.1"
 
@@ -1600,6 +1608,9 @@ run = "agnix --strict"
 [tasks."check:consistency"]
 run = "python3 .claude/alpha/checks/consistency.py"
 
+[tasks."check:duplication"]
+run = "python3 .claude/alpha/checks/diff_checks.py duplication"
+
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
 
@@ -1612,7 +1623,7 @@ run = ["cargo fetch --target host-tuple", "cargo fmt --check", "cargo clippy --a
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:duplication", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

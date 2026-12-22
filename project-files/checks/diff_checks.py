@@ -1,19 +1,23 @@
 """Checks on a pull request's diff against its base (run in CI by mise).
 
-Usage, from the repo root: diff_checks.py immutable-migrations|squawk|baselines
+Usage, from the repo root: diff_checks.py <check>, with <check> one of
+immutable-migrations, squawk, duplication and baselines.
 Stdlib only. ALPHA_BASE is the base ref (empty outside pull requests) and
 PR_BODY the pull request description.
 """
 
 import fnmatch
+import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import ratchet
 
@@ -22,6 +26,12 @@ import _common
 
 APPROVAL = "alpha: migration edit approved"
 BASELINES = ".claude/alpha/baselines"
+# jscpd's names for the languages of the kit's stacks. It has a format of its
+# own for .tsx and .jsx.
+CODE_FORMATS = "python,typescript,tsx,javascript,jsx,rust"
+GIT_TIMEOUT = 60
+JSCPD_TIMEOUT = 300
+HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
 def _match_parts(path: list[str], pat: list[str]) -> bool:
@@ -51,8 +61,20 @@ def data_globs(key: str) -> list[str]:
     return [str(g) for g in cast(list[Any], value)]
 
 
+class GitError(Exception):
+    pass
+
+
 def git(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], capture_output=True, text=True)
+    try:
+        return subprocess.run(
+            ["git", *args], capture_output=True, text=True, timeout=GIT_TIMEOUT
+        )
+    except subprocess.TimeoutExpired:
+        raise GitError(
+            f"alpha: git {args[0]} didn't finish in {GIT_TIMEOUT} s; run the check "
+            "again."
+        ) from None
 
 
 def resolve_base(check: str) -> str | None:
@@ -67,10 +89,6 @@ def resolve_base(check: str) -> str | None:
         f"(actions/checkout with fetch-depth: 0). {check} skipped"
     )
     return None
-
-
-class GitError(Exception):
-    pass
 
 
 def changes(base: str) -> list[tuple[str, str]]:
@@ -123,6 +141,115 @@ def squawk() -> int:
         print("alpha: squawk is not installed; run: mise install")
         return 1
     return subprocess.run(["squawk", *files]).returncode
+
+
+class Place(NamedTuple):
+    file: str
+    first: int
+    last: int
+
+
+class ScanError(Exception):
+    """jscpd gave no answer: neither a pass nor a clone."""
+
+
+def _place(end: dict[str, Any]) -> Place:
+    return Place(str(end["name"]), int(end["start"]), int(end["end"]))
+
+
+def _unscanned() -> list[str]:
+    """The globs jscpd leaves out: alpha's own files, whose copies repeat each
+    other, and the not-code folders. Its `*` also matches `/`, so theirs is
+    expanded here."""
+    principles = _common.load_principles(Path.cwd(), fail_code=1) or {}
+    folders = [
+        path.as_posix()
+        for folder in _common.not_code_folders(principles)
+        for path in sorted(Path().glob(folder))
+    ]
+    return [f"./{folder}/**" for folder in (".claude", *folders)]
+
+
+def _new_clones(start: str) -> list[tuple[Place, Place]]:
+    """The clones in the code that aren't in `start`'s tree."""
+    with tempfile.TemporaryDirectory() as out:
+        command = ["jscpd", "--baseline-from-ref", start, "--format", CODE_FORMATS]
+        command += ["--ignore", ",".join(_unscanned())]
+        command += ["--reporters", "json", "--output", out, "."]
+        try:
+            code, output = _common.run_command(
+                shlex.join(command), Path.cwd(), JSCPD_TIMEOUT
+            )
+        except _common.TimedOut:
+            raise ScanError(f"it didn't finish in {JSCPD_TIMEOUT} s") from None
+        if code != 0:
+            raise ScanError(f"it exited {code}:\n{_common.tail(output)}")
+        try:
+            report = json.loads((Path(out) / "jscpd-report.json").read_text("utf-8"))
+            return [
+                (_place(clone["firstFile"]), _place(clone["secondFile"]))
+                for clone in report["duplicates"]
+                if clone["isNew"]
+            ]
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            raise ScanError(f"its JSON report can't be read ({err!r})") from err
+
+
+def _adds_to(base: str, place: Place) -> bool:
+    """Whether this branch added or changed a line inside `place`. Its first and
+    last lines don't count: a clone may share only part of them, so the edit
+    that cuts an old clone short is on one."""
+    diff = git(
+        "diff", "-U0", "--no-color", f"{base}...HEAD", "--", f":(literal){place.file}"
+    )
+    if diff.returncode != 0:
+        raise GitError(f"alpha: git diff of {place.file} failed:\n{diff.stderr}")
+    for hunk in HUNK.finditer(diff.stdout):
+        first = int(hunk[1])
+        end = first + int(hunk[2] or 1)
+        if first < place.last and place.first + 1 < end:
+            return True
+    return False
+
+
+def duplication() -> int:
+    base = resolve_base("duplication")
+    if base is None or not changes(base):
+        return 0
+    if shutil.which("jscpd") is None:
+        print("alpha: jscpd is not installed; run: mise install")
+        return 1
+    try:
+        clones = _new_clones(_merge_base(base))
+    except ScanError as err:
+        print(
+            f"alpha: jscpd couldn't compare this branch with {base}: {err}\n"
+            "  Fix what it names (its settings are in .jscpd.json, if the project "
+            "has one), then run the check again."
+        )
+        return 1
+    added = False
+    for one, other in clones:
+        # An edit inside an old copy leaves a shorter clone, which jscpd calls
+        # new though none of its lines are.
+        here = next((p for p in (one, other) if _adds_to(base, p)), None)
+        if here is None:
+            continue
+        there = other if here is one else one
+        added = True
+        print(
+            f"{here.file}:{here.first}: duplication/new-clone: lines "
+            f"{here.first}-{here.last} repeat {there.file}:{there.first}-{there.last}: "
+            "keep one copy and use it in both places."
+        )
+    if added:
+        print(
+            "  If two copies must stay apart, add a row to the Exceptions table in "
+            f"{_common.CONTRIBUTING} naming the file and `duplication`, and why, "
+            "then put `jscpd:ignore-start` and `jscpd:ignore-end` comments around "
+            "the new copy."
+        )
+    return 1 if added else 0
 
 
 def _merge_base(base: str) -> str:
@@ -231,6 +358,7 @@ def main(argv: list[str]) -> int:
     checks = {
         "immutable-migrations": immutable_migrations,
         "squawk": squawk,
+        "duplication": duplication,
         "baselines": baselines,
     }
     if len(argv) != 2 or argv[1] not in checks:

@@ -522,7 +522,7 @@ title = "Lean structure"
 statement = "Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 core = true
 
 [[principles]]

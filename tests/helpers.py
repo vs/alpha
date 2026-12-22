@@ -526,6 +526,27 @@ def complex_function(name: str) -> str:
     return f"def {name}(x: int) -> int:\n{branches}    return -1\n"
 
 
+def total_function(name: str) -> str:
+    """A function of 90 tokens: two of them are a clone to jscpd, which reports
+    50 tokens and up."""
+    return f"""\
+def {name}(lines: list[dict[str, int]], discount: int) -> int:
+    total = 0
+    for line in lines:
+        quantity = line["quantity"]
+        price = line["price"]
+        if quantity > 10:
+            total += quantity * price - discount
+        elif quantity > 5:
+            total += quantity * price - discount // 2
+        else:
+            total += quantity * price
+    if total < 0:
+        raise ValueError("negative total")
+    return total
+"""
+
+
 def kit_ruff(folder: Path) -> str:
     """`ruff check` by alpha's own ruff, configured by the pyproject.toml the
     kit's Python recipe renders, which this writes into `folder`."""
@@ -649,5 +670,11 @@ REPO_SEEDS: dict[str, tuple[str, str, Callable[[str | None], str], str]] = {
         ".claude/agents/committer.md",
         lambda text: (text or "").replace("model: inherit\n", "model: [inherit\n", 1),
         "committer.md:5:8 error: Failed to parse agent frontmatter",
+    ),
+    "duplication": (
+        "jscpd",
+        "api/tests/test_setup.py",
+        _append(f"\n\n{total_function('one')}\n\n{total_function('two')}"),
+        "duplication/new-clone",
     ),
 }

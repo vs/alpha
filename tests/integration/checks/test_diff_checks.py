@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from helpers import git
+from helpers import git, total_function
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "diff_checks.py"
 PRINCIPLES = (
@@ -77,7 +77,7 @@ def test_diff_checks_without_base_skip(repo: Path, check: str, base: str | None)
     assert "not a pull request" in result.stdout
 
 
-@pytest.mark.parametrize("check", ["immutable-migrations", "squawk"])
+@pytest.mark.parametrize("check", ["immutable-migrations", "squawk", "duplication"])
 def test_unresolved_base_says_to_fetch_history(repo: Path, check: str):
     result = run(repo, check, base="origin/nope")
     assert result.returncode == 0
@@ -134,7 +134,12 @@ def test_squawk_without_added_files_exits_zero(repo: Path):
     assert run(repo, "squawk").returncode == 0
 
 
-def test_squawk_missing_binary_fails_helpfully(repo: Path, tmp_path: Path):
+@pytest.mark.parametrize(
+    ("check", "tool"), [("squawk", "squawk"), ("duplication", "jscpd")]
+)
+def test_missing_binary_fails_helpfully(
+    repo: Path, tmp_path: Path, check: str, tool: str
+):
     (repo / "migrations" / "0002.sql").write_text("select 1;\n")
     commit(repo)
     env = {k: v for k, v in os.environ.items()}
@@ -144,14 +149,14 @@ def test_squawk_missing_binary_fails_helpfully(repo: Path, tmp_path: Path):
     (only_git / "git").symlink_to(shutil.which("git") or "git")
     env["PATH"] = str(only_git)
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "squawk"],
+        [sys.executable, str(SCRIPT), check],
         cwd=repo,
         capture_output=True,
         text=True,
         env=env,
     )
     assert result.returncode == 1
-    assert "mise install" in result.stdout + result.stderr
+    assert f"{tool} is not installed; run: mise install" in result.stdout
 
 
 def test_git_error_fails_closed(repo: Path):
@@ -424,3 +429,141 @@ def test_a_branch_behind_the_base_is_compared_where_it_started(baselined: Path):
     commit(baselined)
     result = run(baselined, "baselines")
     assert result.returncode == 0, result.stdout
+
+
+# --- duplication: the clones a change adds ---
+
+# What jscpd 5.4.4 wrote for a branch that appends `order_total`, a copy of
+# `invoice_total`; for one that edits a line of an old copy; for one whose only
+# clone is in Markdown.
+JSCPD = Path(__file__).parents[2] / "fixtures" / "jscpd"
+
+
+@pytest.fixture
+def billing(repo: Path) -> Path:
+    git(repo, "checkout", "-q", "main")
+    (repo / "src").mkdir()
+    (repo / "src" / "billing.py").write_text(total_function("invoice_total"))
+    (repo / "src" / "orders.py").write_text("def one() -> int:\n    return 1\n")
+    commit(repo)
+    git(repo, "checkout", "-q", "-B", "feature")
+    return repo
+
+
+def fake_jscpd(tmp_path: Path, report: str | None = None, fails: str = "") -> str:
+    """A folder whose `jscpd` logs its arguments, then writes the report it is
+    given or fails with a message."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    lines = ["#!/bin/sh", f'printf "%s\\n" "$@" > "{tmp_path / "jscpd.log"}"']
+    if fails:
+        lines += [f"echo '{fails}' >&2", "exit 1"]
+    if report:
+        lines += [
+            'while [ "$1" != --output ]; do shift; done',
+            f'cp "{JSCPD / report}" "$2/jscpd-report.json"',
+        ]
+    exe = bindir / "jscpd"
+    exe.write_text("\n".join([*lines, ""]))
+    exe.chmod(0o755)
+    return str(bindir)
+
+
+def jscpd_option(tmp_path: Path, name: str) -> str:
+    args = (tmp_path / "jscpd.log").read_text().splitlines()
+    return args[args.index(name) + 1]
+
+
+def test_R32_a_new_clone_fails(billing: Path, tmp_path: Path):
+    orders = billing / "src" / "orders.py"
+    orders.write_text(f"{orders.read_text()}\n\n{total_function('order_total')}")
+    commit(billing)
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, "new-clone.json"))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "src/orders.py:5: duplication/new-clone: lines 5-18 repeat "
+        "src/billing.py:1-14" in result.stdout
+    )
+    assert "keep one copy" in result.stdout
+    assert "add a row to the Exceptions table in CONTRIBUTING.md" in result.stdout
+
+
+def test_R32_clones_in_docs_pass(billing: Path, tmp_path: Path):
+    text = "The release takes these steps, in this order, on every platform.\n" * 12
+    (billing / "docs" / "a.md").write_text(text)
+    (billing / "docs" / "b.md").write_text(text)
+    commit(billing)
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, "no-clone.json"))
+    assert result.returncode == 0, result.stdout + result.stderr
+    formats = jscpd_option(tmp_path, "--format").split(",")
+    code = ["javascript", "jsx", "python", "rust", "tsx", "typescript"]
+    assert sorted(formats) == code
+
+
+def test_R32_duplication_skips_a_push(billing: Path):
+    result = run(billing, "duplication", base=None)
+    assert result.returncode == 0
+    assert "not a pull request" in result.stdout
+    assert "duplication skipped" in result.stdout
+
+
+def test_R35_duplication_leaves_out_not_code_folders(billing: Path, tmp_path: Path):
+    principles = billing / "docs" / "alpha" / "principles.toml"
+    principles.write_text('not_code = ["examples", "docs/*/runs"]\n' + PRINCIPLES)
+    for folder in ("examples", "docs/a/runs", "docs/a/b/runs"):
+        (billing / folder).mkdir(parents=True)
+    commit(billing)
+    bindir = fake_jscpd(tmp_path, "no-clone.json")
+    assert run(billing, "duplication", path=bindir).returncode == 0
+    assert jscpd_option(tmp_path, "--ignore") == (
+        "./.claude/**,./examples/**,./docs/a/runs/**"
+    )
+
+
+def test_R32_an_old_clone_an_edit_shortens_passes(billing: Path, tmp_path: Path):
+    git(billing, "checkout", "-q", "main")
+    orders = billing / "src" / "orders.py"
+    orders.write_text(f"X = 1\n\n\n{total_function('order_total')}")
+    commit(billing)
+    git(billing, "checkout", "-q", "-B", "feature")
+    orders.write_text(orders.read_text().replace("discount // 2", "discount // 3 + 1"))
+    commit(billing)
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, "shrunk-clone.json"))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_R32_clones_are_compared_where_the_branch_started(
+    billing: Path, tmp_path: Path
+):
+    start = git(billing, "rev-parse", "main")
+    git(billing, "checkout", "-q", "main")
+    (billing / "src" / "orders.py").unlink()  # main drops a copy later
+    commit(billing)
+    git(billing, "checkout", "-q", "feature")
+    (billing / "README.md").write_text("unrelated\n")
+    commit(billing)
+    bindir = fake_jscpd(tmp_path, "no-clone.json")
+    assert run(billing, "duplication", path=bindir).returncode == 0
+    assert jscpd_option(tmp_path, "--baseline-from-ref") == start
+
+
+@pytest.mark.parametrize("fails", ["config file .jscpd.json line 1: bad key", ""])
+def test_R32_a_failing_jscpd_is_neither_a_pass_nor_a_clone(
+    billing: Path, tmp_path: Path, fails: str
+):
+    # Without a message it exits 0 and writes no report.
+    (billing / "README.md").write_text("unrelated\n")
+    commit(billing)
+    result = run(billing, "duplication", path=fake_jscpd(tmp_path, fails=fails))
+    assert result.returncode == 1
+    assert "jscpd couldn't compare" in result.stdout
+    assert fails in result.stdout
+    assert "duplication/new-clone" not in result.stdout
+
+
+def test_R32_a_base_that_shares_no_history_fails(repo: Path, tmp_path: Path):
+    git(repo, "checkout", "-q", "--orphan", "unrelated")
+    commit(repo)
+    result = run(repo, "duplication", path=fake_jscpd(tmp_path, "no-clone.json"))
+    assert result.returncode == 1
+    assert "fetch-depth: 0" in result.stdout

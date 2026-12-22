@@ -216,9 +216,9 @@ def _not_code(a: Answers) -> list[str]:
     folders = ", ".join(f"`{f}/`" for f in a.not_code)
     return [
         f"Not code: {folders}: examples, fixtures and reference data. No format, "
-        "lint, test or docs rule and no principles review applies there; the "
-        "secrets scan and the repository's text checks (spelling, Markdown, links) "
-        "still do.",
+        "lint, duplication, test or docs rule and no principles review applies there; "
+        "the secrets scan and the repository's text checks (spelling, Markdown, "
+        "links) still do.",
         "",
     ]
 

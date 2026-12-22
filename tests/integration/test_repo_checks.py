@@ -31,6 +31,7 @@ TABLE = [
     "consistency",
     "migrations",
     "squawk",
+    "duplication",
     "review-dates",
     "toolchain",
 ]
@@ -83,6 +84,19 @@ def test_squawk_for_postgres_with_sql_migrations(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
     assert [c.id for c in repo_checks(a, principles, REGISTRY)] == TABLE
     assert principles["data"]["squawk_paths"] == ["api/db/migrations/**"]
+
+
+@pytest.mark.parametrize("name", [p.stem for p in SCENARIOS.glob("*.json")])
+def test_R32_duplication_is_wired(tmp_path: Path, name: str):
+    a, _ = scenario(tmp_path, name)
+    principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
+    checks = {c.id: c for c in repo_checks(a, principles, REGISTRY)}
+    check = checks["duplication"]
+    assert check.command == "python3 .claude/alpha/checks/diff_checks.py duplication"
+    assert check.runs == {"pr"}
+    assert check.tool == "jscpd"
+    by_id = {p["id"]: p for p in principles["principles"]}
+    assert "ci:duplication" in by_id["lean-structure"]["checked_by"]
 
 
 @pytest.mark.parametrize(
@@ -141,6 +155,7 @@ def test_checks_use_the_registry_commands(tmp_path: Path):
     for check in checks.values():
         if check.tool and check.id not in (
             "squawk",
+            "duplication",
             "links-online",
             "secrets",
             "vulns",
@@ -207,6 +222,7 @@ def test_R33_every_check_record_says_when_it_runs(tmp_path: Path):
         _entry("consistency", ["**"], stop=True),
         _entry("migrations", [], stop=False),
         _entry("squawk", [], stop=False),
+        _entry("duplication", [], stop=False),
         _entry("review-dates", [], stop=False),
     ]
 

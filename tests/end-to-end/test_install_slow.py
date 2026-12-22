@@ -1,6 +1,7 @@
 """install on an empty folder, on real toolchains (spec, R1 (new-project)
 and R33 (checks-wired)): uv, pnpm and mise, with network access."""
 
+import os
 import subprocess
 import tomllib
 from collections.abc import Iterator
@@ -18,9 +19,11 @@ from alpha.registry import load_registry
 SCENARIO = "web-ts-plus-python-api"
 
 
-def mise_run(cwd: Path, task: str) -> subprocess.CompletedProcess[str]:
+def mise_run(cwd: Path, task: str, base: str = "") -> subprocess.CompletedProcess[str]:
+    """The mise task as CI runs it, on a pull request into `base` if given."""
+    env = {**os.environ, "ALPHA_BASE": base}
     return subprocess.run(
-        ["mise", "run", task], cwd=cwd, capture_output=True, text=True
+        ["mise", "run", task], cwd=cwd, capture_output=True, text=True, env=env
     )
 
 
@@ -60,24 +63,26 @@ def bootstrapped_web(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def seeded(
-    bootstrapped_web: Path, request: pytest.FixtureRequest
+    bootstrapped_web: Path, request: pytest.FixtureRequest, git_env: None
 ) -> Iterator[tuple[str, Path]]:
-    """The seed's check and the bootstrapped project with the seed applied,
-    reverted afterwards."""
+    """The seed's check and the bootstrapped project with the seed as its last
+    commit, dropped afterwards."""
     check: str = request.param
     _, rel, change, _ = SEEDS[check]
+
+    def commit_all(message: str) -> None:
+        git(bootstrapped_web, "add", "-A")
+        git(bootstrapped_web, "commit", "-q", "--allow-empty", "-m", message)
+
+    commit_all("chore: Set up the project")
     path = bootstrapped_web / rel
     before = path.read_text() if path.exists() else None
     after = change(before)
     assert after != before, f"the {check} seed changed nothing"
     path.write_text(after)
-    try:
-        yield check, bootstrapped_web
-    finally:
-        if before is None:
-            path.unlink()
-        else:
-            path.write_text(before)
+    commit_all("chore: Seed a finding")
+    yield check, bootstrapped_web
+    git(bootstrapped_web, "reset", "-q", "--hard", "HEAD~1")
 
 
 @pytest.mark.slow
@@ -86,7 +91,7 @@ def test_R33_each_check_fails_on_its_seed(seeded: tuple[str, Path]) -> None:
     check, project = seeded
     pin = load_registry(Source(PLUGIN_ROOT, True)).tool(SEEDS[check][0]).pin
     assert pin is not None
-    done = mise_run(project, f"check:{check}")
+    done = mise_run(project, f"check:{check}", base="HEAD~1")
     output = done.stdout + done.stderr
     # mise run passes the task's exit code through unchanged.
     assert done.returncode == pin.fails_with, output

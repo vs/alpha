@@ -19,6 +19,7 @@ GENERATED = (
     "lychee",
     "agnix",
     "squawk",
+    "jscpd",
     "diff-cover",
     "uv",
 )

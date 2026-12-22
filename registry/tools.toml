@@ -347,6 +347,20 @@ version = "2.72.0"
 command = "squawk"
 fails_with = 1
 
+[tools.jscpd]
+name = "jscpd"
+repo = "kucherenko/jscpd"
+category = "Duplication"
+stacks = []
+rationale = "finds copied blocks of code across the kit's stacks in one binary, and tells the clones a branch adds from the ones its base already has (`--baseline-from-ref`), so a repo with old clones needs no baseline file."
+limitations = "alpha's pick that DQG doesn't list. alpha scans the languages of its own stacks only (Python, TypeScript, JavaScript, Rust), so a project on a drafted recipe's language passes unscanned. Compares tokens, so a copy with renamed variables is no clone, nor is one shorter than 50 tokens or 5 lines; files over 1 MB are skipped. Each format is compared on its own: a `.ts` block copied into a `.tsx` file isn't found. Verified in alpha (5.4.4, 2026-12-21): with `--fail-on-new-clones` it exits 1 on a new clone, and also 1 when the base ref is missing or `.jscpd.json` can't be read, so alpha leaves that flag out and reads each clone's `isNew` in the JSON report. An edit inside one copy of an old clone leaves a shorter clone it calls new, so alpha counts only clones with a line the pull request added between their first and last. A moved or renamed file adds none. It reads tracked hidden folders, `node_modules` and `dist`, and skips what .gitignore ignores; alpha leaves out `.claude/`, whose copied hooks and checks repeat each other, and the project's not-code folders. An `--ignore` glob of `**/.*/**` leaves out every file; `./<folder>/**` starts at the root. Comments `jscpd:ignore-start` and `jscpd:ignore-end` leave out what is between them. Not in the mise registry, so the spec is the `github:` backend."
+last_reviewed = 2026-12-21
+[tools.jscpd.pin]
+mise = "github:kucherenko/jscpd"
+version = "5.4.4"
+command = "jscpd --baseline-from-ref origin/main --fail-on-new-clones ."
+fails_with = 1
+
 [tools.conftest]
 name = "Conftest"
 repo = "open-policy-agent/conftest"

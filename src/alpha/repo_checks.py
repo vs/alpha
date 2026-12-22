@@ -21,6 +21,7 @@ Runs = Literal["stop", "pr", "schedule"]
 BETTERLEAKS_CONFIG = ".betterleaks.toml"  # rendered by alpha.render.tooling
 _MIGRATIONS = "python3 .claude/alpha/checks/diff_checks.py immutable-migrations"
 _SQUAWK = "python3 .claude/alpha/checks/diff_checks.py squawk"
+_DUPLICATION = "python3 .claude/alpha/checks/diff_checks.py duplication"
 _REVIEW_DATES = "python3 .claude/alpha/checks/review_dates.py"
 _BASELINES = "python3 .claude/alpha/checks/diff_checks.py baselines"
 _SECRET_SCAN = "python3 .claude/alpha/checks/secret_scan.py"
@@ -133,6 +134,12 @@ CATALOG: dict[str, Listed] = {
         "squawk",
         unbaselined="it checks only a pull request's own migrations",
     ),
+    "duplication": Listed(
+        _PR,
+        "A pull request adds no copy of a block of code",
+        "jscpd",
+        unbaselined="it checks only a pull request's own clones",
+    ),
     PALETTE: Listed(
         _STOP_PR,
         "Colors in diagrams, SVG and stylesheets come from the design "
@@ -199,6 +206,7 @@ def repo_checks(
         "links-online": _without_offline(lychee),
         "agent-config": _pin(registry, "agnix").command,
         CONSISTENCY: CONSISTENCY_BASELINE.command,
+        "duplication": _DUPLICATION,
         "review-dates": _REVIEW_DATES,
         TOOLCHAIN: _TOOLCHAIN,
     }
