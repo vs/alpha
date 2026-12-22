@@ -2,7 +2,7 @@
 alone (alpha's spec, R37 (message-names)): the user can't tell what `Ruling 1`
 or `F-043108` is without opening the file that numbers it.
 
-One name per id is enough, anywhere in the text. An id in code, a quotation, a
+An id's name is enough anywhere in the text. An id in code, a quotation, a
 path or a link isn't the message's own, and an id no item has passes.
 """
 
@@ -24,24 +24,20 @@ import review
 
 SPECS = ("docs/specification.md", "docs/alpha/specification.md")
 _LETTER_ID = r"[A-Z]\d+"
+_NUMBERED = rf"Task R?\d+|F-[0-9a-f]{{6}}|{_LETTER_ID}"
 _START = r"(?<![\w./#-])"
-_END = r"(?![\w-]|\.\w)"
-_EMPHASIS = r"[*_`]*"
-_OPEN = rf"[\]*_`\s]*\({_EMPHASIS}"
-_ITEM = re.compile(
-    rf"{_START}(?P<id>(?:Task|[Rr]uling) R?\d+|F-[0-9a-f]{{6}}|{_LETTER_ID}){_END}"
-    rf"(?:{_OPEN}(?P<name>{_common.ITEM_NAME})(?={_EMPHASIS}[),;:])"
-    rf"|[*_`\s]*\|[*_`\s]*(?P<cell>{_common.ITEM_NAME})[*_`\s]*\|)?"
-)
+_END = r"(?![\w-]|\.\w|/\S{0,80}\.\w)"  # nor in a word, or a file's name or path
+_ITEM = re.compile(rf"{_START}(?:{_NUMBERED}|[Rr]uling \d+){_END}")
+_NAMED = re.compile(rf"{_START}({_NUMBERED}) {consistency.ID_NAME}")
 _RULING = re.compile(
     rf"(Task R?\d+ {consistency.ID_NAME}): (Ruling \d+) {consistency.ID_NAME}"
 )
-_JOINED = re.compile(rf"{_START}{_LETTER_ID}(?:[-/]{_LETTER_ID})+{_END}(?!/)")
-_NUMBER = rf"R?\d+(?:{_OPEN}{_common.ITEM_NAME}{_EMPHASIS}\))?"
+_WORDS = re.compile(rf"(?<![A-Za-z0-9-]){_common.ITEM_NAME}(?![A-Za-z0-9-])")
+_JOINED = re.compile(rf"{_START}{_LETTER_ID}(?:[-/]{_LETTER_ID})+{_END}")
+_NUMBER = r"R?\d+(?: \([^()]*\))?"
 _PLURAL = re.compile(
     rf"\b(Task|[Rr]uling)s ({_NUMBER}(?:(?:,? and |, | or | to |[-–]){_NUMBER})*)"
 )
-_PATH = re.compile(r"(?<![\w.~@#$/-])[\w.~@#$-]*/[\w.~@#$/-]*")
 _QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”')
 
 
@@ -60,18 +56,13 @@ def _own_words(markdown: str) -> str:
     )
 
 
-def _items(text: str) -> Iterator[re.Match[str]]:
-    """Each id in the text with the name after it, `Tasks 1 and 2` read as
-    `Task 1 and Task 2`."""
+def _ids(text: str) -> list[str]:
+    """Each id in the text, `Tasks 1-3` read as `Task 1 - Task 3`."""
     apart = _JOINED.sub(lambda m: re.sub("[-/]", " ", m[0]), text)
     singular = _PLURAL.sub(
-        lambda m: re.sub(_NUMBER, lambda n: f"{m[1]} {n[0]}", m[2]), apart
+        lambda m: re.sub(_NUMBER, lambda n: f" {m[1]} {n[0]} ", m[2]), apart
     )
-    return _ITEM.finditer(_PATH.sub("", singular))
-
-
-def _id(item: re.Match[str]) -> str:
-    return item["id"].replace("ruling", "Ruling")
+    return [i.replace("ruling", "Ruling") for i in _ITEM.findall(singular)]
 
 
 def _sources(root: Path) -> Iterator[Path]:
@@ -88,19 +79,17 @@ def _sources(root: Path) -> Iterator[Path]:
         yield from sorted((root / plan).parent.glob("*.md"))
 
 
-def known(root: Path, findings: bool = True) -> dict[str, set[str]]:
-    """The full forms of each id the project knows, the last review's
-    `findings` too unless left out, as finding that review in git is slow. A
-    ruling's form holds its task, since each task numbers its own."""
+def known(root: Path) -> dict[str, set[str]]:
+    """The full forms of each id the project knows. A ruling's holds its
+    task, since each task numbers its own."""
     forms: defaultdict[str, set[str]] = defaultdict(set)
     for path in _sources(root):
         text = _own_words(_read(path))
         for ruling in _RULING.finditer(text):
             forms[ruling[3]].add(ruling[0])
-        for item in _ITEM.finditer(text):
-            if item["name"] and not _id(item).startswith("Ruling"):
-                forms[item["id"]].add(f"{item['id']} ({item['name']})")
-    last = review.last_review(root) if findings else None
+        for item in _NAMED.finditer(text):
+            forms[item[1]].add(item[0])
+    last = review.last_review(root)
     note = last[1] if last else {}
     for finding in cast("list[dict[str, Any]]", note.get("findings", [])):
         if finding.get("name"):  # a closed one of a 2.x review has none
@@ -109,15 +98,15 @@ def known(root: Path, findings: bool = True) -> dict[str, set[str]]:
 
 
 def unnamed(text: str, known: dict[str, set[str]]) -> list[str]:
-    """The known ids the text never gives a name, in the order it names them."""
-    named = {
-        _id(item)
-        for item in _items(consistency.LINK_TARGET.sub("]", text))
-        if item["name"]
-        or any(f.endswith(f"({item['cell']})") for f in known.get(_id(item), ()))
-    }
-    cited = dict.fromkeys(_id(item) for item in _items(_own_words(text)))
-    return [i for i in cited if i in known and i not in named]
+    """The known ids in the text's own words, in its order, that have none of
+    their names anywhere in the text."""
+    words = set(_WORDS.findall(text))
+    return [
+        i
+        for i in dict.fromkeys(_ids(_own_words(text)))
+        if i in known
+        and not any(form.rpartition("(")[2][:-1] in words for form in known[i])
+    ]
 
 
 def _strings(value: object) -> Iterator[str]:
@@ -136,7 +125,9 @@ def _shown(inp: dict[str, Any], asking: bool) -> str:
     message unless a stop hook already sent it back."""
     if asking:
         tool_input: object = inp.get("tool_input")
-        fields = cast("dict[str, object]", tool_input if tool_input else {})
+        if not isinstance(tool_input, dict):
+            return ""
+        fields = cast("dict[str, object]", tool_input)
         return "\n".join(_strings(fields.get("questions")))
     message = inp.get("last_assistant_message")
     return "" if inp.get("stop_hook_active") or message is None else str(message)
@@ -148,9 +139,9 @@ def main() -> None:
     inp = _common.read_input()
     asking = inp.get("hook_event_name") == "PreToolUse"
     text = _shown(inp, asking)
-    if next(_items(text), None) is None:
+    if not _ids(text):
         sys.exit(0)
-    forms = known(_common.project_root(inp), findings="F-" in text)
+    forms = known(_common.project_root(inp))
     ids = unnamed(text, forms)
     if not ids:
         sys.exit(0)

@@ -3,6 +3,7 @@
 
 import json
 import subprocess
+import time
 from typing import Any
 
 import message_names
@@ -31,6 +32,7 @@ def build(project: Project) -> Project:
         PLAN,
         "# Demo plan\n\n## Task 1 (first-cut): Cut\n\n## Task 2 (second-cut): Cut\n\n"
         "## Task 3 (pin-outputs): Pin\n\n## Task 5 (warm-start): Warm\n\n"
+        "## Task R1 (cache-rework): Rework\n\n"
         "```text\nR78 (also-unreal)\n```\n",
     )
     project.write(
@@ -105,7 +107,8 @@ def test_R37_a_repeated_ruling_number_names_every_match(build: Project) -> None:
 def test_R37_the_last_message_is_checked_at_stop(project: Project) -> None:
     named = {"id": "F-043108", "name": "rule2-unquoted", "status": "open"}
     fixed = {"id": "F-abc123", "name": "stale-cache", "status": "fixed"}
-    noted(project, named, fixed)
+    old = {"id": "F-000001", "status": "fixed"}  # a 2.x one, without a name
+    noted(project, named, fixed, old)
     out = json.loads(stop(project, "Only F-043108 is open; F-abc123 is fixed.").stdout)
     assert out["decision"] == "block"
     assert "F-043108 (rule2-unquoted)" in out["reason"]
@@ -138,6 +141,7 @@ def test_R37_known_ids_come_from_the_docs_the_build_and_the_review(
         "Task 2": {"Task 2 (second-cut)"},
         "Task 3": {"Task 3 (pin-outputs)"},
         "Task 5": {"Task 5 (warm-start)"},
+        "Task R1": {"Task R1 (cache-rework)"},
         "Ruling 1": {FNV},
         "Q4": {"Q4 (cache-limit)"},
         "Q5": {"Q5 (cache-place)"},
@@ -160,6 +164,17 @@ def test_R37_known_ids_come_from_the_docs_the_build_and_the_review(
         ("[R9](docs/spec.md) passes.", ["R9"]),
         ("R9 (it stays) passes.", ["R9"]),
         ("R9 and R9 again.", ["R9"]),
+        ("Tasks 1-3 are done.", ["Task 1", "Task 3"]),
+        ("Tasks 1–3 are done.", ["Task 1", "Task 3"]),
+        ("Tasks 1 or 3 is next.", ["Task 1", "Task 3"]),
+        ("Rulings 1-2 stay.", ["Ruling 1"]),
+        ("Task R1 waits.", ["Task R1"]),
+        ("R9/Task 3 hold.", ["R9"]),
+        ("R9 (render-base-line) passes.", ["R9"]),
+        ("R9 (pre-render-base) passes.", ["R9"]),
+        ("R9 (render-baseline) passes.", ["R9"]),
+        ("R9 (render-baseX) passes.", ["R9"]),
+        ("Our R9 (their-thing) passes.", ["R9"]),
     ],
 )
 def test_R37_a_bare_id_is_found(
@@ -188,7 +203,13 @@ def test_R37_a_bare_id_is_found(
         "F-043108 (rule2-unquoted, open) and R9 (render-base; done).",
         "Tasks 1 (first-cut) to 3 (pin-outputs) are done.",
         "Task 3 (pin-outputs) ruling 1 (fnv-hash) stays.",
-        "The other project's R9 (their-thing) differs.",
+        "render-base (R9) passes.",
+        "R9: _render-base_ passes.",
+        'R9, the "render-base" rule, passes.',
+        "R9 is what `render-base` stands for.",
+        "The pre-R9 name, v.R9 and api/R9.",
+        "Open docs/R9/notes.md, tests/test_R9_x.py and reports/task-3.md.",
+        "Open R9/notes.md.",
         "Task 3 (pin-outputs) and 5 tests pass.",
         "I'll split this into task 1 and task 2.",
     ],
@@ -208,6 +229,9 @@ def test_R37_every_form_it_asks_for_passes(known: dict[str, set[str]]) -> None:
 def test_R37_a_message_passes_when_nothing_can_be_read(build: Project) -> None:
     for payload in ({}, {"hook_event_name": "Stop"}, {"last_assistant_message": 3}):
         assert silent(build.run_hook("message_names.py", payload))
+    for odd in ("R9", ["R9"], 9, None, {"questions": None}):
+        payload = {"hook_event_name": "PreToolUse", "tool_input": odd}
+        assert silent(build.run_hook("message_names.py", payload)), odd
     (build.root / LEDGER).write_bytes(b"# Ledger: ../../\xff.md\n\xff\xfe")
     assert "R9 (render-base)" in ask(build, "Is R9 done?").stderr
     (build.root / LEDGER).chmod(0)
@@ -217,6 +241,8 @@ def test_R37_a_message_passes_when_nothing_can_be_read(build: Project) -> None:
 
 
 def test_R37_a_huge_message_is_read_in_time(known: dict[str, set[str]]) -> None:
-    pieces = ("word " * 60_000, "x" * 300_000, "| R9 " * 60_000, "R9 (" * 60_000)
+    pieces = ("word ", "x", "| R9 ", "R9 (", "R9/", "a-", "Tasks 1, ", "Tasks 1 (")
     for piece in pieces:
-        message_names.unnamed(piece, known)
+        start = time.monotonic()
+        message_names.unnamed(piece * (300_000 // len(piece)), known)
+        assert time.monotonic() - start < 5, piece
