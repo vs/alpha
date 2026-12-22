@@ -334,6 +334,19 @@ def _first_word(command: str) -> str:
     return words[0] if words else ""
 
 
+def _writable(value: object) -> bool:
+    """Whether a UTF-8 file, and a command line or path, can hold its text:
+    JSON may also carry NUL and half of a surrogate pair."""
+    if isinstance(value, str):
+        return not any(c == "\0" or "\ud800" <= c <= "\udfff" for c in value)
+    if isinstance(value, list):
+        return all(_writable(v) for v in cast("list[object]", value))
+    if isinstance(value, dict):
+        items = cast("dict[object, object]", value).items()
+        return all(_writable(k) and _writable(v) for k, v in items)
+    return True
+
+
 def _mapping(value: object, where: str) -> dict[str, str]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object of text values", 'Write e.g. {"a": "b"}')
@@ -638,6 +651,19 @@ def recipe_from_data(
 ) -> Recipe:
 
     _unknown(data, _RECIPE_KEYS, where)
+    for key, value in data.items():
+        if not _writable(value):
+            raise _fail(
+                f"{where}.{key}",
+                "holds a character no file can hold (NUL, or half of an emoji)",
+                "Remove it",
+            )
+    if "adopt" in data and template_dir is None:
+        raise _fail(
+            f"{where}.adopt",
+            "is set, but only a kit recipe has commands for the repos that adopt it",
+            "Remove it",
+        )
     data = _expanded(data, where)
 
     def get(key: str) -> object:
@@ -888,7 +914,6 @@ def recipe_from_data(
 # installs or writes into the repo (bootstrap and its reasons, templates) nor
 # coverage, which needs a plugin the repo may not have.
 _INHERITED = (
-    "vars",
     "lockfiles",
     "manifests",
     "source_globs",
@@ -932,8 +957,10 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
     readers.update(cast("dict[str, Any]", entry.get("baseline", {})))
     if "complexity" in kit and commands.get("lint") == kit_commands.get("lint"):
         merged["complexity"] = kit["complexity"]
-    merged.update({k: v for k, v in entry.items() if k not in ("commands", "baseline")})
+    combined = ("commands", "baseline", "vars")
+    merged.update({k: v for k, v in entry.items() if k not in combined})
     merged["commands"] = commands
+    merged["vars"] = {**kit.get("vars", {}), **entry.get("vars", {})}
     if readers:
         merged["baseline"] = readers
     return merged

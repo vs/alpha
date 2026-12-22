@@ -414,8 +414,8 @@ def drafted_recipes(
         if stack in kit:
             raise fail(
                 where,
-                f"the kit already has a {stack} recipe",
-                "Remove this one; the kit's recipe is used",
+                f"the kit or your own recipes already have a {stack} recipe",
+                "Remove this one; that recipe is used",
             )
         if "proven_hash" in fields:
             raise fail(
@@ -438,6 +438,8 @@ def drafted_recipes(
                     f"{base!r} isn't a kit recipe",
                     f"Use one of: {', '.join(sorted(kit))}, or leave extends out",
                 )
+            for key in ("commands", "baseline", "vars"):
+                obj(fields.get(key, {}), f"{where}.{key}")
             resolved = merged_recipe(fields)
         drafted[stack] = recipe_from_data(
             stack, resolved, where, None, generated=generated

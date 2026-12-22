@@ -377,20 +377,16 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             f"recipes.{stack}: you already saved a {stack} recipe in {folder}. Keep "
             f"using it, or remove {saved} and {folder / stack} to save this one."
         )
-    if stack in RecipeBook().kit_stacks():
-        raise AnswersError(
-            f"recipes.{stack}: the kit already has a {stack} recipe. Keep using it, "
-            "or change the kit's recipe by hand."
-        )
     answers = read_record(target, PROJECT_JSON) or {}
     slug = str(obj(answers.get("identity", {}), "identity").get("slug") or target.name)
+    shown = "".join(c if c.isprintable() else "?" for c in slug)
     templates: dict[str, str] = dict(data["templates"])
     fields = {k: v for k, v in data.items() if k not in ("templates", "proven")}
     toml = {"stack": stack, "proven": False, **fields}
     toml["files"] = {rel: _template_name(rel) for rel in templates}
     try:
         text = (
-            f"# Drafted in the {slug} interview and proven there; less proven than "
+            f"# Drafted in the {shown} interview and proven there; less proven than "
             "the kit's own.\n" + toml_write.dumps(toml)
         )
     except TypeError as e:
@@ -405,7 +401,7 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(template)
         saved.write_text(text)
-    except OSError:
+    except BaseException:
         shutil.rmtree(folder / stack, ignore_errors=True)
         saved.unlink(missing_ok=True)
         raise

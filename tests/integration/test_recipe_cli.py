@@ -191,8 +191,10 @@ def adopting_repo(tmp_path: Path) -> Path:
         ('typecheck = "uv run pyright"', 'typecheck = "uv run pyright --stats"'),
         ("deptry . --extend-exclude .claude", "deptry src --extend-exclude .claude"),
         ("--output-format concise", "--output-format pylint"),
+        ('setup = "uv sync"', 'setup = "uv sync --all-groups"'),
+        ("--check --extend-exclude", "--check --quiet --extend-exclude"),
     ],
-    ids=["command", "adopt-command", "baseline-reader"],
+    ids=["command", "adopt-command", "baseline-reader", "setup", "format-check"],
 )
 def test_R44_a_kit_recipe_edit_voids_the_proof(
     tmp_path: Path,
@@ -392,27 +394,122 @@ def test_R44_saving_a_recipe_without_templates_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("answers", "stack", "code", "says"),
+    ("answers", "stack", "says"),
     [
-        ({"recipes": {"shell": shell_recipe()}}, "rust", 1, "no drafted recipe"),
-        ({"recipes": {"shell": shell_recipe()}}, "shell", 1, "not proven"),
-        ({"recipes": {"shell": {}}}, "shell", 1, "is missing"),
-        (None, "shell", 3, "can't be read as the interview answers"),
+        ({"recipes": {"shell": shell_recipe()}}, "rust", "no drafted recipe"),
+        ({"recipes": {"shell": shell_recipe()}}, "shell", "not proven"),
+        ({"recipes": {"shell": {}}}, "shell", "is missing"),
     ],
 )
-def test_R44_a_refused_save_exits_1_and_unreadable_answers_3(
+def test_R44_a_refused_save_exits_1(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    answers: dict[str, Any] | None,
+    answers: dict[str, Any],
     stack: str,
-    code: int,
     says: str,
 ):
     path = tmp_path / ".claude/alpha/project.json"
     path.parent.mkdir(parents=True)
-    path.write_text("{" if answers is None else json.dumps(answers))
-    assert cli.main(["recipe", "save", str(tmp_path), stack]) == code
+    path.write_text(json.dumps(answers))
+    assert cli.main(["recipe", "save", str(tmp_path), stack]) == 1
     assert says in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["check", "try", "save"])
+def test_R44_unreadable_answers_exit_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+):
+    target = project(tmp_path)
+    (target / ".claude/alpha/project.json").write_text("{")
+    assert cli.main(["recipe", command, str(target), "shell"]) == 3
+    assert "can't be read as the interview answers" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["check", "try", "save"])
+@pytest.mark.parametrize("key", ["commands", "baseline", "vars"])
+@pytest.mark.parametrize("value", [None, ["x"], [["lint", "x"]], "x"])
+def test_R44_a_malformed_adopted_recipe_is_refused_by_name(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    key: str,
+    value: object,
+):
+    entry = {"adopted": True, "extends": "python", key: value}
+    target = project(tmp_path, entry)
+    assert cli.main(["recipe", command, str(target), "shell"]) == 1
+    assert f"recipes.shell.{key}: must be an object" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["check", "try", "save"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("why", {"tool": "half an emoji \ud83d"}),
+        ("templates", {"tests/setup.sh": "true\n", "half\ud83d.txt": "x"}),
+        ("templates", {"tests/setup.sh": "true\n", "nul\0.txt": "x"}),
+        ("rules", [{"id": "no-x", "rule": "nul \0"}]),
+    ],
+    ids=["surrogate", "surrogate-path", "nul-path", "nul"],
+)
+def test_R44_text_no_file_can_hold_is_refused_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    key: str,
+    value: object,
+):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ALPHA_CONFIG_DIR", str(config))
+    target = proven_project(tmp_path / "p", {**shell_recipe(), key: value})
+    assert cli.main(["recipe", command, str(target), "shell"]) == 1
+    assert f"recipes.shell.{key}: holds a character" in capsys.readouterr().err
+    assert not config.exists()
+
+
+def test_R44_an_interrupted_save_leaves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    src = make_source(tmp_path / "src")
+    folder = saving_to(src, monkeypatch)
+    target = proven_project(tmp_path / "p", shell_recipe())
+    write = Path.write_text
+
+    def interrupt(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self == folder / "shell.toml":
+            raise KeyboardInterrupt
+        return write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        save_recipe(target, "shell", src)
+    assert list(folder.iterdir()) == []
+
+
+@pytest.mark.parametrize("slug", ["leaf\nlens", "leaf\x00lens", "leaf\ud83dlens"])
+def test_R44_a_saved_recipe_loads_whatever_the_projects_name_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str
+):
+    src = make_source(tmp_path / "src")
+    folder = saving_to(src, monkeypatch)
+    target = proven_project(tmp_path / "p", shell_recipe())
+    path = target / ".claude/alpha/project.json"
+    data = {**json.loads(path.read_text()), "identity": {"slug": slug}}
+    path.write_text(json.dumps(data))
+    save_recipe(target, "shell", src)
+    first = (folder / "shell.toml").read_text().splitlines()[0]
+    assert first.startswith("# Drafted in the leaf?lens interview")
+    assert RecipeBook().get("shell").stack == "shell"
+
+
+def test_R44_a_drafted_recipe_has_no_adopt_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Only a kit recipe's is read, by the adopted recipes that extend it."""
+    target = project(tmp_path, {**shell_recipe(), "adopt": [1]})
+    assert cli.main(["recipe", "check", str(target), "shell"]) == 1
+    assert "recipes.shell.adopt: is set, but only a kit" in capsys.readouterr().err
 
 
 def test_R44_saving_names_an_identity_it_cant_read(
@@ -432,7 +529,7 @@ def test_save_refuses_a_recipe_you_already_saved(
     folder = saving_to(src, monkeypatch)
     target = proven_project(tmp_path / "p", shell_recipe())
     save_recipe(target, "shell", src)
-    with pytest.raises(AnswersError, match="already has a shell recipe"):
+    with pytest.raises(AnswersError, match="the kit or your own recipes already have"):
         save_recipe(target, "shell", src)
     (folder / "shell.toml").unlink()
     with pytest.raises(AnswersError, match="you already saved a shell recipe"):
@@ -448,7 +545,7 @@ def test_save_refuses_a_stack_the_kit_has(
     (src.path / "recipes/shell.toml").write_text('stack = "shell"\n')
     monkeypatch.setenv("ALPHA_SOURCE", str(src.path))
     target = proven_project(tmp_path / "p", shell_recipe())
-    with pytest.raises(AnswersError, match="the kit already has a shell recipe"):
+    with pytest.raises(AnswersError, match="the kit or your own recipes already have"):
         save_recipe(target, "shell", src)
 
 

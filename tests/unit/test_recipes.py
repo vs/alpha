@@ -874,3 +874,13 @@ def test_adopted_recipe_inherits_the_kit_s_vars():
     merged = adopted_data({"adopted": True, "extends": "rust"}, kit)
     recipe = recipe_from_data("api-rust", merged, "recipes.api-rust", None)
     assert "${coverage_toolchain}" not in json.dumps(recipe.ci.steps)
+
+
+def test_an_adopted_recipe_s_vars_add_to_the_kit_s():
+    kit = RecipeBook().data("rust")
+    entry = {"adopted": True, "extends": "rust", "vars": {"mine": "1"}}
+    merged = adopted_data(entry, kit)
+    assert merged["vars"] == {**kit["vars"], "mine": "1"}
+    entry["vars"] = {"coverage_toolchain": "nightly-2027-01-10"}
+    recipe = recipe_from_data("api-rust", adopted_data(entry, kit), "r", None)
+    assert "nightly-2027-01-10" in json.dumps(recipe.ci.steps)

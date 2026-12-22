@@ -293,7 +293,7 @@ def test_a_drafted_recipe_makes_its_stack_usable(tmp_path: Path):
     [
         ("Rust", "isn't a valid stack name"),
         ("c++", "isn't a valid stack name"),
-        ("python", "the kit already has"),
+        ("python", "the kit or your own recipes already have"),
     ],
 )
 def test_drafted_recipe_names(tmp_path: Path, name: str, problem: str):
