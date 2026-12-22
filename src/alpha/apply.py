@@ -117,8 +117,9 @@ def _mode(target: Path, top: Mapping[str, Any], installed: Installed | None) -> 
 def _refuse_nonempty(target: Path, a: Answers) -> None:
     """Refuse a new project in a folder that holds more than an interview
     leaves there."""
-    license_file = a.identity.license_file if a.identity else None
-    found = [rel for rel in contents(target) if rel not in (PROJECT_JSON, license_file)]
+    own = a.identity.license_file if a.identity else None
+    folders = [p.as_posix() for p in PurePosixPath(own).parents] if own else []
+    found = [r for r in contents(target, folders) if r not in (PROJECT_JSON, own)]
     if found:
         raise GenerateError(
             f"{target} is not empty (found: {', '.join(sorted(found))}). A new "

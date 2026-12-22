@@ -732,7 +732,29 @@ def _workflow(raw: object) -> AgentWorkflow:
     return AgentWorkflow(strings(d, "extra_risk_paths", w))
 
 
+# Every doc alpha writes (`render.docs.render_docs`).
+RENDERED_DOCS: frozenset[str] = frozenset(
+    {
+        "README.md",
+        "LICENSE",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "CLAUDE.md",
+        "docs/alpha/specification.md",
+        "docs/alpha/glossary.md",
+        "docs/alpha/adoption.md",
+        DEPENDENCY_LOG,
+        DESIGN_LANGUAGE_DOC,
+    }
+)
 EXISTING_DOC_KEYS: tuple[str, ...] = (*PRODUCT_AREAS, "glossary", "dependencies")
+
+
+def _alpha_wrote(doc: str, base: Path) -> bool:
+    """Whether a doc alpha renders is its own here: one the repo had before
+    alpha is the user's."""
+    installed = read_installed(base)
+    return installed is not None and doc not in installed.preexisting
 
 
 def _existing_docs(raw: object, base: Path) -> dict[str, str]:
@@ -756,6 +778,12 @@ def _existing_docs(raw: object, base: Path) -> dict[str, str]:
                 f"{where}.{key}",
                 f"{value} doesn't exist",
                 "Name a file the repo has, or leave the area out",
+            )
+        if value in RENDERED_DOCS and _alpha_wrote(value, base):
+            raise fail(
+                f"{where}.{key}",
+                f"alpha writes {value} itself, so it can't stand in for alpha's doc",
+                "Name a doc of the project's own, or leave the area out",
             )
         found[key] = value
     return found

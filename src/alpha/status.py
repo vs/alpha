@@ -1,6 +1,7 @@
 """What state a folder is in, for /alpha:install to take the matching path."""
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -35,8 +36,9 @@ class Status:
     detail: str = ""
 
 
-def contents(target: Path) -> list[str]:
-    """What `target` holds that an empty folder doesn't, by path from it."""
+def contents(target: Path, opened: Collection[str] = ()) -> list[str]:
+    """What `target` holds that an empty folder doesn't, by path from it; for
+    a folder in `opened`, what that folder holds."""
     found: list[str] = []
 
     def walk(folder: Path) -> None:
@@ -48,7 +50,11 @@ def contents(target: Path) -> list[str]:
                 or row_of(f"{rel}/", (), ()).owner == "working"
             ):
                 continue
-            if rel in _WALKED and entry.is_dir() and not entry.is_symlink():
+            if (
+                (rel in _WALKED or rel in opened)
+                and entry.is_dir()
+                and not entry.is_symlink()
+            ):
                 walk(entry)
             else:
                 found.append(rel)

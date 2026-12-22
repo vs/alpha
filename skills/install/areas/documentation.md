@@ -50,7 +50,7 @@ Each top-level key you send replaces that key in project.json; the others stay a
 
 1. Read `<target>/.claude/alpha/project.json`.
 2. When you start asking, save `areas` with `documentation` set to `"in_progress"`.
-3. When the user confirms the area, save the `documentation` object `{"external", "external_path", "external_location", "mappings": [{"paths": [...], "docs": [...]}]}`. Keep the exact field names; `mappings` may be `[]`.
+3. When the user confirms the area, save the `documentation` object `{"external", "external_path", "external_location", "mappings": [{"paths": [...], "docs": [...]}], "existing": {...}}`. Keep the exact field names; `mappings` may be `[]`, and `existing` holds every link step 1 read that the user didn't change: leaving it out drops them all.
 4. In the same call, save `areas` with `documentation` set to `"done"`.
 
 ## Check

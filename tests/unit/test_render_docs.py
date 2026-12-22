@@ -8,10 +8,11 @@ from typing import Any
 import pytest
 from helpers import TODAY, clone_component, single_component
 
-from alpha.answers import Answers, AnswersError, load_answers
+from alpha.answers import RENDERED_DOCS, Answers, AnswersError, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import INSTALLED_JSON, Installed, write_installed
 from alpha.render.docs import render_docs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
@@ -749,6 +750,32 @@ def test_an_existing_doc_must_be_there(tmp_path: Path):
 
     with pytest.raises(AnswersError, match=r"existing\.architecture: docs/nope\.md"):
         load(tmp_path, missing)
+
+
+def test_R6_a_linked_doc_is_the_projects_own(tmp_path: Path):
+    """A file alpha writes would link to itself; one the repo had before alpha
+    is the user's."""
+    written = set(render(load(tmp_path)))
+    assert written <= RENDERED_DOCS
+    for doc in RENDERED_DOCS:
+        path = tmp_path / doc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Ours\n")
+
+        def link(data: dict[str, Any], doc: str = doc) -> None:
+            data["documentation"]["existing"] = {"architecture": doc}
+
+        def record(*preexisting: str) -> None:
+            installed = Installed("3.0.0", TODAY, (), preexisting, ())
+            write_installed(tmp_path, installed)
+
+        (tmp_path / INSTALLED_JSON).unlink(missing_ok=True)
+        load(tmp_path, link)
+        record(doc)
+        load(tmp_path, link)
+        record()
+        with pytest.raises(AnswersError, match=rf"architecture: alpha writes {doc}"):
+            load(tmp_path, link)
 
 
 def test_R6_root_docs_are_generated(tmp_path: Path):
