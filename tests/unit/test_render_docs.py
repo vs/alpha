@@ -581,10 +581,9 @@ def test_claude_md_lists_each_stacks_rules_once(tmp_path: Path):
         "environment, requests) into dataclasses or typed models at the "
         "boundary; don't pass `dict[str, Any]` inward.",
         "- **python:import-contracts**: Once a component has more than one "
-        "package, add import-linter contracts for the layers "
-        "the architecture in `docs/alpha/specification.md` names, and add "
-        "`lint-imports` to its "
-        "`structure` command.",
+        "package, list its packages and their calls with "
+        "`/alpha:update architecture`; alpha renders them into import contracts, "
+        "which its `structure` check runs.",
         "",
         "### typescript (web)",
         "",

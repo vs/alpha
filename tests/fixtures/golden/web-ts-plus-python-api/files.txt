@@ -493,7 +493,7 @@ Hide short trust signals inside ordinary images so they survive re-sharing.
 
 - **python:uv-for-dependencies**: Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`.
 - **python:typed-boundaries**: Parse external input (JSON, files, environment, requests) into dataclasses or typed models at the boundary; don't pass `dict[str, Any]` inward.
-- **python:import-contracts**: Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command.
+- **python:import-contracts**: Once a component has more than one package, list its packages and their calls with `/alpha:update architecture`; alpha renders them into import contracts, which its `structure` check runs.
 
 ### typescript (web)
 
@@ -1014,7 +1014,7 @@ rule = "Parse external input (JSON, files, environment, requests) into dataclass
 
 [[components.rules]]
 id = "python:import-contracts"
-rule = "Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command."
+rule = "Once a component has more than one package, list its packages and their calls with `/alpha:update architecture`; alpha renders them into import contracts, which its `structure` check runs."
 
 [[components]]
 name = "web"
