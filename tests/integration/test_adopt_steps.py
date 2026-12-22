@@ -175,6 +175,12 @@ def test_R29_F9_a_consistency_baseline_gets_a_compliance_step(tmp_path: Path):
     assert found["p5-baseline-consistency"]["principles"] == ["docs-with-code"]
 
 
+def test_R32_a_dead_code_baseline_gets_a_compliance_step(tmp_path: Path):
+    a = _load(tmp_path, gap_answers(tmp_path, baselines=["dead-code"]))
+    found = {s["id"]: s for s in gaps(a, DEFAULTS)}
+    assert found["p5-baseline-dead-code"]["principles"] == ["no-dead-code"]
+
+
 def test_chain_gap(tmp_path: Path):
     data = gap_answers(tmp_path, git_hooks="chain")
     found = gaps(_load(tmp_path, data), DEFAULTS)

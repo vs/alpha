@@ -6,6 +6,7 @@ import string
 import subprocess
 import sys
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +106,7 @@ def test_mise_pins_registry_versions(tmp_path: Path):
         diff_coverage=[],
     )
     tools = tomllib.loads(with_pins["mise.toml"])["tools"]
-    assert tools == {**expected, INSTA: "1.49.0"}
+    assert tools == {**expected, "uv": gate["uv"], INSTA: "1.49.0"}
     typos = REGISTRY.tool("typos").pin
     assert typos is not None
     assert data["tools"]["typos"] == typos.version
@@ -234,7 +235,22 @@ def test_R33_diff_coverage_runs_from_mise(tmp_path: Path):
     data = tomllib.loads(off["mise.toml"])
     assert not [t for t in data["tasks"] if t.startswith("coverage:")]
     assert "pipx:diff-cover" not in data["tools"]
-    assert "uv" not in data["tools"]
+
+
+@pytest.mark.parametrize(
+    ("name", "pinned"), [("python-ml-single", True), ("rust-cli", False)]
+)
+def test_R33_mise_can_install_vulture_without_diff_coverage(
+    tmp_path: Path, name: str, pinned: bool
+):
+    a = answers(tmp_path, name)
+    assert a.testing is not None
+    a = replace(a, testing=replace(a.testing, diff_coverage=0, exhaustive=False))
+    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    tools = tomllib.loads(out["mise.toml"])["tools"]
+    assert "pipx:diff-cover" not in tools
+    assert ("pipx:vulture" in tools) is pinned
+    assert ("uv" in tools) is pinned
 
 
 def test_mise_tasks_install_no_global_tools(tmp_path: Path):

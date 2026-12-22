@@ -32,6 +32,7 @@ TABLE = [
     "migrations",
     "squawk",
     "duplication",
+    "dead-code",
     "review-dates",
     "toolchain",
 ]
@@ -97,6 +98,30 @@ def test_R32_duplication_is_wired(tmp_path: Path, name: str):
     assert check.tool == "jscpd"
     by_id = {p["id"]: p for p in principles["principles"]}
     assert "ci:duplication" in by_id["lean-structure"]["checked_by"]
+
+
+@pytest.mark.parametrize(
+    ("name", "wired"),
+    [
+        ("python-ml-single", True),
+        ("web-ts-plus-python-api", True),
+        ("rust-cli", False),
+    ],
+)
+def test_R32_dead_code_is_wired(tmp_path: Path, name: str, wired: bool):
+    a, _ = scenario(tmp_path, name)
+    principles = build_principles(D, a, "0.1.0", registry=REGISTRY)
+    checks = {c.id: c for c in repo_checks(a, principles, REGISTRY)}
+    by_id = {p["id"]: p for p in principles["principles"]}
+    # A principle names only a check the project has.
+    assert ("dead-code" in checks) is wired
+    assert ("ci:dead-code" in by_id["no-dead-code"]["checked_by"]) is wired
+    if wired:
+        check = checks["dead-code"]
+        assert check.command == "python3 .claude/alpha/checks/dead_code.py"
+        assert check.runs == {"pr"}
+        assert check.tool == "vulture"
+        assert check.reader is not None
 
 
 @pytest.mark.parametrize(
@@ -223,6 +248,7 @@ def test_R33_every_check_record_says_when_it_runs(tmp_path: Path):
         _entry("migrations", [], stop=False),
         _entry("squawk", [], stop=False),
         _entry("duplication", [], stop=False),
+        _entry("dead-code", [], stop=False),
         _entry("review-dates", [], stop=False),
     ]
 

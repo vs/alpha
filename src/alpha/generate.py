@@ -176,11 +176,9 @@ def render_project(
             args = diff_cover_args(recipe.coverage_report, testing)
             diff_coverage.append(DiffCoverage(c["name"], c["path"], run, args))
     if diff_coverage:
-        # mise's pipx backend installs diff-cover with uv, else pipx.
-        for tool in ("uv", "diff-cover"):
-            pin = registry.tool(tool).pin
-            assert pin is not None  # the registry pins every tool alpha generates
-            pins[pin.mise] = pin.version
+        pin = registry.tool("diff-cover").pin
+        assert pin is not None  # the registry pins every tool alpha generates
+        pins[pin.mise] = pin.version
     component_files: dict[str, tuple[str, str]] = {}
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}

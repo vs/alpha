@@ -27,7 +27,7 @@ alpha update: 3 files to change
  
 --- a/CONTRIBUTING.md
 +++ b/CONTRIBUTING.md
-@@ -69,7 +69,7 @@
+@@ -70,7 +70,7 @@
  Conventional commits: `type(scope): description`.
  
  - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
@@ -101,6 +101,6 @@ Committed 1 commits in <tmp>/project:
 <hash> chore: Remove alpha
 removed alpha's hook entries from .claude/settings.json
 unset core.hooksPath (.claude/alpha/githooks)
-These repository checks ran alpha's scripts and are gone: consistency, migrations, duplication, review-dates.
+These repository checks ran alpha's scripts and are gone: consistency, migrations, duplication, dead-code, review-dates.
 stderr:
 

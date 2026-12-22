@@ -25,6 +25,7 @@ _DUPLICATION = "python3 .claude/alpha/checks/diff_checks.py duplication"
 _REVIEW_DATES = "python3 .claude/alpha/checks/review_dates.py"
 _BASELINES = "python3 .claude/alpha/checks/diff_checks.py baselines"
 _SECRET_SCAN = "python3 .claude/alpha/checks/secret_scan.py"
+DEAD_CODE = "dead-code"
 PALETTE = "palette"
 _PALETTE = "python3 .claude/alpha/checks/palette.py"
 CONSISTENCY = "consistency"
@@ -140,6 +141,9 @@ CATALOG: dict[str, Listed] = {
         "jscpd",
         unbaselined="it checks only a pull request's own clones",
     ),
+    DEAD_CODE: Listed(
+        _PR, "No unused Python function, no code that never runs", "vulture"
+    ),
     PALETTE: Listed(
         _STOP_PR,
         "Colors in diagrams, SVG and stylesheets come from the design "
@@ -190,6 +194,11 @@ def _without_offline(command: str) -> str:
     return " ".join(part for part in command.split() if part != "--offline")
 
 
+def has_python(components: list[dict[str, Any]]) -> bool:
+    """Whether one of the principles file's components holds Python code."""
+    return any(g.endswith(".py") for c in components for g in c["source_globs"])
+
+
 def repo_checks(
     a: "Answers", principles: dict[str, Any], registry: Registry
 ) -> list[Check]:
@@ -225,6 +234,8 @@ def repo_checks(
         osv = _pin(registry, "osv-scanner").command
         commands["vulns"] = f"{osv} {shlex.join(folders)}"
         globs["vulns"] = lockfiles
+    if has_python(principles["components"]):
+        commands[DEAD_CODE] = _pin(registry, "vulture").command
     data = principles["data"]
     if data["migration_paths"]:
         commands["migrations"] = _MIGRATIONS

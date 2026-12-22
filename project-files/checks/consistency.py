@@ -35,9 +35,7 @@ ALPHA = ".claude/"
 MANIFEST = "Cargo.toml"
 CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
 LINT_LIST_TIMEOUT = 30
-GIT_FIX = (
-    "Run the consistency check from the root of a git repository, with git installed."
-)
+GIT_FIX = "Run the check from the root of a git repository, with git installed."
 LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
 ON = ("warn", "deny", "forbid")
 # Clippy lints that find nothing until clippy.toml lists what they forbid.

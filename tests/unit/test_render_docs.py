@@ -745,7 +745,7 @@ def test_R35_docs_name_the_not_code_folders(tmp_path: Path):
         line = next(x for x in section.splitlines() if x.startswith("Not code:"))
         assert "`examples/`, `fixtures/`" in line
         assert "principles review" in line and "secrets" in line
-        assert "duplication" in line
+        assert "duplication" in line and "dead-code" in line
 
 
 def test_F16_claude_md_says_to_review_in_parts(tmp_path: Path):

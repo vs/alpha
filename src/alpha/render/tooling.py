@@ -117,6 +117,11 @@ def _mise(
         pin = registry.tool(check.tool).pin
         assert pin is not None  # repo_checks refuses a tool without one
         tools.setdefault(pin.mise, pin.version)
+    if any(tool.startswith("pipx:") for tool in (*tools, *pins)):
+        # mise's pipx backend installs a tool with uv, else pipx.
+        uv = registry.tool("uv").pin
+        assert uv is not None  # the registry pins every tool alpha generates
+        tools[uv.mise] = uv.version
     tools.update(pins)
     tasks: dict[str, Any] = {f"check:{c.id}": {"run": c.command} for c in checks}
     for c in components:

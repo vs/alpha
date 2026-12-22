@@ -97,6 +97,10 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
         "CONTRIBUTING.md": {"exception-path": 1},
         ".betterleaksignore": {"dead-citation": 1},
     },
+    "vulture": {
+        "api/dead.py": {"unused-function": 2, "unreachable-code": 1},
+        "api/tests/test_dead.py": {"unused-function": 1},
+    },
     "jactionlint": {
         ".github/workflows/ci.yml": {
             "concurrency-limits": 1,
@@ -116,6 +120,12 @@ def test_kit_patterns_read_recorded_output(tool: str):
     output = (OUTPUT / name).read_text()
     found = ratchet.parse(baseline.to_data(), output, "", ROOT, ROOT)
     assert ratchet.count(found) == EXPECTED[tool]
+
+
+def test_R3_a_kind_of_dead_code_a_kit_update_adds_joins():
+    grown = [("app.py", "unused-class", 2, 0), ("app.py", "unused-function", 2, 1)]
+    before = {"app.py": {"unused-function": 1}}
+    assert ratchet.held_growth("dead-code", grown, True, before) == grown[1:]
 
 
 def test_paths_normalize_to_root():

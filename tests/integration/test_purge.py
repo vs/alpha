@@ -108,7 +108,7 @@ def test_R18_purge_removes_alpha_in_one_commit(project: Path) -> None:
         p.startswith((*ALPHA_PATHS, ".claude/")) or p in KEPT_FILES_ALPHA_WROTE
         for p in changed
     ), changed
-    gone = "are gone: consistency, migrations, duplication, review-dates."
+    gone = "are gone: consistency, migrations, duplication, dead-code, review-dates."
     assert gone in done.stdout
     assert "review-dates" not in (project / "CONTRIBUTING.md").read_text()
     assert "xargs -0 -r betterleaks dir" in (project / "mise.toml").read_text()

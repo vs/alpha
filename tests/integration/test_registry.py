@@ -20,6 +20,7 @@ GENERATED = (
     "agnix",
     "squawk",
     "jscpd",
+    "vulture",
     "diff-cover",
     "uv",
 )
@@ -93,7 +94,7 @@ def test_incomplete_pin_names_the_field(tmp_path: Path):
         load_registry(source)
 
 
-BASELINED = ("typos", "rumdl", "lychee", "agnix", "jactionlint")
+BASELINED = ("typos", "rumdl", "lychee", "agnix", "jactionlint", "vulture")
 
 
 @pytest.mark.parametrize("tool_id", BASELINED)

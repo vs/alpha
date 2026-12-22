@@ -677,4 +677,10 @@ REPO_SEEDS: dict[str, tuple[str, str, Callable[[str | None], str], str]] = {
         _append(f"\n\n{total_function('one')}\n\n{total_function('two')}"),
         "duplication/new-clone",
     ),
+    "dead-code": (
+        "vulture",
+        "api/tests/test_setup.py",
+        _append("\n\ndef unused_total() -> int:\n    return 1\n"),
+        "dead-code/unused-function: unused function 'unused_total'",
+    ),
 }

@@ -12,7 +12,14 @@ from alpha.areas import INSTALL_AREAS
 from alpha.baseline import BASELINE_GLOB, ratchet_command
 from alpha.recipes import RecipeBook
 from alpha.registry import Registry, default_registry
-from alpha.repo_checks import PALETTE, Check, principles_entries, repo_checks
+from alpha.repo_checks import (
+    DEAD_CODE,
+    PALETTE,
+    Check,
+    has_python,
+    principles_entries,
+    repo_checks,
+)
 from alpha.toml_write import dumps
 from alpha.validate import fail, prefixed
 
@@ -315,6 +322,8 @@ def build_principles(
         visuals["exclude"] = _dedupe([*visuals["exclude"], *language.third_party])
         if language.palette_check == "enforce":
             by_id["design-language"]["checked_by"].append(f"ci:{PALETTE}")
+    if has_python(components):
+        by_id["no-dead-code"]["checked_by"].append(f"ci:{DEAD_CODE}")
     by_id["perf-budgets"]["component_params"].update(
         {name: {"budgets": b} for name, b in _budgets(a).items()}
     )

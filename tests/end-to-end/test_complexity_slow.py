@@ -1,6 +1,6 @@
-"""The complexity and duplication checks in a generated Python project, on its
-real toolchain (spec, R19 (edit-checks), R32 (no-new-clones) and
-R35 (not-code)): uv, mise and jscpd, with network access."""
+"""The complexity, duplication and dead-code checks in a generated Python project,
+on its real toolchain (spec, R19 (edit-checks), R32 (no-new-clones) and
+R35 (not-code)): uv, mise, jscpd and vulture, with network access."""
 
 import os
 import subprocess
@@ -88,3 +88,50 @@ def test_R32_a_generated_project_fails_on_a_clone(
     assert failed.returncode == 1, output
     assert "duplication/new-clone: lines 1-14 repeat billing.py:1-14" in output
     assert "examples/" not in output and "docs/" not in output, output
+
+
+# Framework code nothing calls by name, with a string that makes Python warn.
+ROUTE = """\
+import re
+
+from fastapi import FastAPI
+
+app = FastAPI()
+DIGITS = re.compile("\\d")
+
+
+@app.get("/")
+def read_root(verbose: bool) -> bool:
+    return DIGITS.match("1") is not None
+"""
+
+
+@pytest.mark.slow
+def test_R32_a_generated_project_fails_on_an_unused_function(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = generated_repo(tmp_path, "python-ml-single")
+    subprocess.run(["mise", "install", "uv", "pipx:vulture"], cwd=repo, check=True)
+
+    def check() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["mise", "run", "check:dead-code"], cwd=repo, capture_output=True, text=True
+        )
+
+    commit_code(repo, "feat: Serve", {"server.py": ROUTE})
+    passed = check()
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+
+    unused = "def old_total() -> int:\n    return 1\n"
+    commit_code(repo, "feat: Total", {"totals.py": unused})
+    failed = check()
+    output = failed.stdout + failed.stderr
+    assert failed.returncode == 1, output
+    assert "totals.py:1: dead-code/unused-function: unused function 'old_total'" in (
+        output
+    )
+
+    commit_code(repo, "feat: Break", {"totals.py": "def (\n"})
+    broken = check()
+    assert broken.returncode == 1
+    assert "vulture couldn't judge the code" in broken.stdout + broken.stderr

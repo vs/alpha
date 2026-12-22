@@ -43,6 +43,7 @@ RULE_CHECKS = frozenset(
         "actions",
         "agent-config",
         "consistency",
+        "dead-code",
         "markdown",
     }
 )

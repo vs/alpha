@@ -602,6 +602,7 @@ The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:
 | consistency | Exceptions rows, opt-outs, claimed enforcement, the docs map, citations, the glossary's words and requirement ids match the code | pull request, at Stop |
 | migrations | Committed migrations are not edited | pull request |
 | duplication | A pull request adds no copy of a block of code (jscpd) | pull request |
+| dead-code | No unused Python function, no code that never runs (vulture) | pull request |
 | review-dates | Scanner ignores past their review date | pull request, weekly |
 | toolchain | Pinned tools that have a newer release | weekly |
 
@@ -1213,7 +1214,7 @@ statement = "No commented-out code, no speculative options."
 rationale = "Unused code still has to be read and maintained, and version control already remembers what was removed."
 applies = ["always"]
 core = true
-checked_by = ["reviewer", "hook:stop_checks"]
+checked_by = ["reviewer", "hook:stop_checks", "ci:dead-code"]
 active = true
 components = ["api", "web"]
 override = ""
@@ -1693,6 +1694,12 @@ globs = []
 stop = false
 
 [[repo_checks]]
+id = "dead-code"
+command = "mise run check:dead-code"
+globs = []
+stop = false
+
+[[repo_checks]]
 id = "review-dates"
 command = "mise run check:review-dates"
 globs = []
@@ -1828,6 +1835,7 @@ rumdl = "0.4.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.66.1"
 "github:kucherenko/jscpd" = "5.4.4"
+"pipx:vulture" = "2.16"
 uv = "0.13.13"
 "pipx:diff-cover" = "11.0.1"
 
@@ -1866,6 +1874,9 @@ run = "python3 .claude/alpha/checks/diff_checks.py immutable-migrations"
 [tasks."check:duplication"]
 run = "python3 .claude/alpha/checks/diff_checks.py duplication"
 
+[tasks."check:dead-code"]
+run = "python3 .claude/alpha/checks/dead_code.py"
+
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
 
@@ -1882,7 +1893,7 @@ run = ["pnpm install", "pnpm biome format .", "pnpm biome lint --error-on-warnin
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:migrations", "check:duplication", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:migrations", "check:duplication", "check:dead-code", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"
