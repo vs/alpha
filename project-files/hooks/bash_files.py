@@ -12,7 +12,6 @@ sessions make that common."""
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -26,27 +25,10 @@ CLEAN = "clean"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def git_paths(root: Path, *args: str) -> list[str]:
-    """The NUL-separated entries of a git command's -z output, so a path
-    with a space or a quote comes through as it is."""
-    try:
-        proc = subprocess.run(
-            ["git", *args, "-z"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return []
-    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else []
-
-
 def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object]:
     """Each uncommitted file the project could commit, by its size and
     modification time, or None when it was deleted."""
-    entries = git_paths(
+    entries = stop_checks.git_paths(
         root, "status", "--porcelain=v1", "--no-renames", "--untracked-files=no"
     )
     rels = [entry[3:] for entry in entries if len(entry) > 3]
@@ -70,7 +52,9 @@ def committed_between(root: Path, before: object, after: str | None) -> list[str
     if after is None or before == after:
         return []
     old = before if isinstance(before, str) else EMPTY_TREE
-    return git_paths(root, "diff", "--name-only", "--no-renames", old, after)
+    return stop_checks.git_paths(
+        root, "diff", "--name-only", "--no-renames", old, after
+    )
 
 
 def others_since(root: Path, session: str, since: object) -> set[str]:

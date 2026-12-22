@@ -78,6 +78,79 @@ def test_secret_in_added_line_of_tracked_file(project: Project) -> None:
     assert "hunter2" not in text
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "false"),
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.dstPrefix", "new/"),
+        ("diff.external", "true"),
+        ("diff.masked.textconv", "sed s/AKIA/x/"),
+        ("diff.interHunkContext", "9"),
+        ("color.ui", "always"),
+        ("core.quotePath", "true"),
+        ("diff.renames", "false"),
+    ],
+)
+def test_R20_a_secret_is_found_under_any_diff_prefix(
+    project: Project, key: str, value: str
+) -> None:
+    project.write(".gitattributes", "*.txt diff=masked\n")
+    project.write("a.txt", "one\ntwo\n")
+    commit_all(project)
+    project.git("config", key, value)
+    project.write("a.txt", f"ONE\ntwo\n{AWS_KEY}\n")
+    assert "1. a.txt:3: looks like a secret" in reason(run(project))
+
+
+NAMES = ["a b.txt", "\u00e9.txt", "a\tb.txt", 'a "b".txt']
+
+
+@pytest.mark.parametrize("prefix", ["diff.noprefix", "diff.mnemonicPrefix", None])
+@pytest.mark.parametrize("name", NAMES)
+def test_R20_a_secret_is_found_in_a_file_of_any_name(
+    project: Project, name: str, prefix: str | None
+) -> None:
+    project.write(name, "one\n")
+    commit_all(project)
+    if prefix is not None:
+        project.git("config", prefix, "true")
+    project.write(name, f"one\n{AWS_KEY}\n")
+    project.write(f"new {name}", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert f"{name}:2: looks like a secret" in text
+    assert f"new {name}:1: looks like a secret" in text
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.renames", "1")],
+)
+def test_R20_a_secret_added_to_a_renamed_file_is_found(
+    project: Project, key: str, value: str
+) -> None:
+    kept = "".join(f"line {n}\n" for n in range(20))
+    project.write("old.txt", kept)
+    commit_all(project)
+    project.git("config", key, value)
+    project.git("mv", "old.txt", "new.txt")
+    project.write("new.txt", f"{kept}{AWS_KEY}\n")
+    assert "1. new.txt:21: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_copied_to_a_new_file_is_found(project: Project) -> None:
+    """Git's copy detection would show the copy without the lines it repeats."""
+    project.git("config", "diff.renames", "copies")
+    known = f"{AWS_KEY}\n" + "".join(f"line {n}\n" for n in range(20))
+    project.write("known.txt", known)
+    commit_all(project)
+    project.write("known.txt", f"{known}more\n")
+    project.write("copy.txt", known)
+    project.git("add", "copy.txt")
+    assert "1. copy.txt:1: looks like a secret" in reason(run(project))
+
+
 def test_secret_without_any_commit(project: Project) -> None:
     project.write("a.txt", f"x\n{AWS_KEY}\n")
     assert "a.txt:2" in reason(run(project))

@@ -59,6 +59,7 @@ def hook_files(target: Path) -> list[HookFile]:
     listed = git_output(
         target,
         "grep",
+        "--no-color",
         "--untracked",
         "-l",
         "-F",

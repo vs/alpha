@@ -400,7 +400,11 @@ def test_R23_the_brief_names_deleted_files_without_their_text(
     assert "viewerText" not in diff and "gone_text" not in diff
 
 
-def test_R23_a_bumped_submodule_is_changed_not_deleted(project: Project) -> None:
+@pytest.mark.parametrize("ignored", ["none", "all"])
+def test_R23_a_bumped_submodule_is_changed_not_deleted(
+    project: Project, ignored: str
+) -> None:
+    project.git("config", "diff.ignoreSubmodules", ignored)
     (project.root / "third_party/lib").mkdir(parents=True)
     project.write("README.md", "# Base\n")
     project.git("add", "README.md")
@@ -661,21 +665,51 @@ def test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts(
     ]
 
 
-def test_R28_shortcut_paths_hold_without_diff_prefixes(project: Project) -> None:
-    project.git("config", "diff.noprefix", "true")
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.dstPrefix", "new/"),
+        ("diff.external", "true"),
+        ("diff.interHunkContext", "9"),
+        ("color.ui", "always"),
+    ],
+)
+def test_R28_the_brief_holds_under_any_diff_settings(
+    project: Project, key: str, value: str
+) -> None:
+    commit(project, "mentalvm/src/run.rs", "one\ntwo\nthree\n")
     on_a_branch(project)
-    commit(project, "mentalvm/src/run.rs", "/// shortcut: not cryptographic\n")
+    project.git("config", key, value)
+    changed = "ONE\ntwo\n/// shortcut: not cryptographic\n"
+    commit(project, "mentalvm/src/run.rs", changed)
     text = review.brief(project.root)
     shortcuts = text.split("## Shortcuts added\n\n")[1].split("\n\n")[0]
     assert shortcuts.splitlines() == [
-        "- mentalvm/src/run.rs:1: shortcut: not cryptographic"
+        "- mentalvm/src/run.rs:3: shortcut: not cryptographic"
     ]
-    assert "diff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs" in text
+    assert "\ndiff --git a/mentalvm/src/run.rs b/mentalvm/src/run.rs\n" in text
+    assert "\n+/// shortcut: not cryptographic\n" in text
 
 
-def test_R28_a_cited_rule_is_found_at_gits_line(project: Project) -> None:
+def test_R28_a_shortcut_in_a_file_whose_name_git_quotes_is_named(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, 'src/a\t"b".rs', "/// shortcut: not cryptographic\n")
+    text = review.brief(project.root)
+    assert '- src/a\t"b".rs:1: shortcut: not cryptographic' in text
+
+
+@pytest.mark.parametrize("setting", [None, "color.ui=always", "grep.column=true"])
+def test_R28_a_cited_rule_is_found_at_gits_line(
+    project: Project, setting: str | None
+) -> None:
     """Python's splitlines also breaks at U+2028 and form feeds, which git
     counts as part of a line."""
+    if setting is not None:
+        project.git("config", *setting.split("="))
     data = project.principles()
     cited = next(
         p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]

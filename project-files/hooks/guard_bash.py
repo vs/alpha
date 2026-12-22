@@ -208,10 +208,10 @@ def touches_main(root: Path, raw_args: list[str]) -> bool:
 
 
 def on_main_remote(root: Path) -> list[str]:
-    out = git_output(root, "branch", "-r", "--contains", "HEAD") or ""
-    remotes = [line.strip() for line in out.splitlines() if "->" not in line]
+    names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
+    out = git_output(root, "for-each-ref", *names) or ""
     main = main_branches(root)
-    return [r for r in remotes if r and r.split("/", 1)[-1] in main]
+    return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 
 
 def git_folder(segment: list[str]) -> str | None:

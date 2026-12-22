@@ -6,6 +6,7 @@ are lazy), so that `check_python()` can print its guard message, not a SyntaxErr
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import fnmatch
 import json
@@ -291,6 +292,28 @@ def changed_files(root: Path) -> list[str]:
             continue
         files.append(path)
     return files
+
+
+# `git diff` as the hooks and checks parse it, whatever the user's git config.
+PATCH = (
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--inter-hunk-context=0",
+)
+
+
+def patched_path(line: str) -> str:
+    """The path a PATCH's `+++ ` line names: git quotes one that holds a quote,
+    a backslash or a control character, and ends one that holds a space with a
+    tab."""
+    name = line.removeprefix("+++ ").rstrip("\t")
+    if name.startswith('"'):
+        name = str(ast.literal_eval(name))
+    return name.removeprefix("b/")
 
 
 def _match_parts(path: list[str], pat: list[str]) -> bool:

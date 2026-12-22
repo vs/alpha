@@ -62,16 +62,13 @@ def _run(
 ) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(  # quotepath off: non-ASCII names as they are;
-            # showSignature off: no signature checks in log output; noprefix
-            # off: diffs name files as a/<path> and b/<path>
+            # showSignature off: no signature checks in log output
             [
                 "git",
                 "-c",
                 "core.quotepath=false",
                 "-c",
                 "log.showSignature=false",
-                "-c",
-                "diff.noprefix=false",
                 *args,
             ],
             cwd=root,
@@ -277,8 +274,13 @@ def render_blobs(root: Path) -> dict[str, str]:
     return {}
 
 
+# A review compares two trees whole: a moved file as deleted and added, and a
+# bumped submodule even where git's config ignores it.
+WHOLE = ("--no-renames", "--ignore-submodules=none")
+
+
 def _names(root: Path, old: str, new: str) -> list[str]:
-    out = _git(root, "diff", "--name-only", "-z", "--no-renames", old, new) or ""
+    out = _git(root, "diff", "--name-only", "-z", *WHOLE, old, new) or ""
     return [p for p in out.split("\0") if p]
 
 
@@ -542,7 +544,8 @@ def cited_rules(
     if not ids:
         return []
     pattern = f"^#{{1,6}}[[:space:]]+({'|'.join(ids)})([^[:alnum:]]|$)"
-    out = _git(root, "grep", "-z", "-n", "-E", pattern, "--", "*.md") or ""
+    plain = ("--no-color", "--no-column", "-z", "-n", "-E")
+    out = _git(root, "grep", *plain, pattern, "--", "*.md") or ""
     found: dict[str, list[tuple[str, int]]] = {}
     for hit in filter(None, out.split("\n")):
         rel, number, text = hit.split("\0", 2)
@@ -578,7 +581,7 @@ def _added_lines(
     if not files:
         return []
     only = [f":(literal){path}" for path in files]
-    out = _git(root, "diff", "--no-renames", "-U0", old, new, "--", *only) or ""
+    out = _git(root, *_common.PATCH, *WHOLE, "-U0", old, new, "--", *only) or ""
     found: list[tuple[str, int, str]] = []
     path, number, header = "", 0, False
     for line in out.split("\n"):
@@ -586,7 +589,7 @@ def _added_lines(
         if line.startswith("diff --git "):
             header = True
         elif header and line.startswith("+++ "):
-            path = line.removeprefix("+++ b/").rstrip("\t")
+            path = _common.patched_path(line)
         elif hunk:
             header, number = False, int(hunk.group(1))
         elif not header and line.startswith("+"):
@@ -628,7 +631,7 @@ def line_ranges(ranges: list[list[int]]) -> str:
 
 def _diff_lines(root: Path, old: str, new: str, paths: list[str]) -> list[str]:
     only = [f":(literal){path}" for path in paths]
-    out = _git(root, "diff", "--no-renames", old, new, "--", *only) or ""
+    out = _git(root, *_common.PATCH, *WHOLE, old, new, "--", *only) or ""
     return out.removesuffix("\n").split("\n") if out else []
 
 
@@ -847,7 +850,8 @@ def _changed_visuals(
         ]
 
     def touches_a_visual(path: str) -> bool:
-        diff = _git(root, "diff", "--no-renames", "-U15", old, new, "--", path) or ""
+        args = (*WHOLE, "-U15", old, new, "--", path)
+        diff = _git(root, *_common.PATCH, *args) or ""
         return any(
             _VISUAL_HINT.search(line)
             for line in diff.splitlines()

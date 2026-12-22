@@ -6,7 +6,6 @@ Stdlib only. ALPHA_BASE is the base ref (empty outside pull requests) and
 PR_BODY the pull request description.
 """
 
-import ast
 import fnmatch
 import json
 import os
@@ -252,9 +251,8 @@ def _clones(root: Path, start: str, timeout: int) -> list[Clone]:
 def _hunks(root: Path, start: str) -> dict[str, list[Hunk]]:
     """What the commits since `start` changed in each file; a moved file's lines
     are compared with the file it was."""
-    options = "--unified=0 --no-color --no-ext-diff --find-renames --dst-prefix=b/"
     quoting = ("-C", str(root), "-c", "core.quotePath=false")
-    diff = git(*quoting, "diff", *options.split(), start, "HEAD")
+    diff = git(*quoting, *_common.PATCH, "-U0", "--find-renames", start, "HEAD")
     if diff.returncode != 0:
         raise GitError(f"alpha: git diff {start} HEAD failed:\n{diff.stderr}")
     found: dict[str, list[Hunk]] = {}
@@ -264,10 +262,7 @@ def _hunks(root: Path, start: str) -> dict[str, list[Hunk]]:
         if line.startswith("diff --git "):
             header = True
         elif header and line.startswith("+++ "):
-            name = line.removeprefix("+++ ").rstrip("\t")
-            # git quotes a name that holds a quote, a backslash or a tab.
-            name = str(ast.literal_eval(name)) if name.startswith('"') else name
-            path = name.removeprefix("b/")
+            path = _common.patched_path(line)
         elif hunk:
             header = False
             replaced, first, size = hunk.groups(default="1")

@@ -53,6 +53,23 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
     return proc.stdout.splitlines() if proc.returncode == 0 else None
 
 
+def git_paths(root: Path, *args: str) -> list[str]:
+    """The NUL-separated entries of a git command's -z output, so a path
+    with a space or a quote comes through as it is."""
+    try:
+        proc = subprocess.run(
+            ["git", *args, "-z"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return []
+    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else []
+
+
 def is_scannable(path: Path) -> bool:
     try:
         if not path.is_file() or path.stat().st_size > MAX_SCAN_BYTES:
@@ -127,7 +144,7 @@ def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[s
     seen: dict[str, bool] = {}
     files: list[str] = []
     folders: list[str] = []
-    for rel in git_lines(root, "ls-files", "--others", "--exclude-standard") or []:
+    for rel in git_paths(root, "ls-files", "--others", "--exclude-standard"):
         if is_state(rel):
             continue
         folder = dependency_folder(root, rel, markers, seen)
@@ -157,7 +174,7 @@ def changed_since(
             for n in _common.changed_files(root)
             if not any(n.startswith(f"{f}/") for f in folders)
         ]
-    names = git_lines(root, "diff", "--name-only", "--no-renames", base) or []
+    names = git_paths(root, "diff", "--name-only", "--no-renames", base)
     return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)]
 
 
@@ -191,10 +208,8 @@ def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
         if line.startswith("diff --git "):
             current = None
         elif line.startswith("+++ "):
-            name = line[4:].split("\t")[0]
-            current = name[2:] if name.startswith("b/") else None
-            if current is not None and is_state(current):
-                current = None
+            path = _common.patched_path(line)
+            current = None if is_state(path) else path
         elif line.startswith("@@"):
             m = HUNK.match(line)
             if m:
@@ -212,7 +227,7 @@ def added_lines(
         for rel in changed:
             found.extend(whole_file_lines(root, rel))
         return found
-    diff = git_lines(root, "diff", base or "HEAD", "-U0", "--no-color", "--no-ext-diff")
+    diff = git_lines(root, *_common.PATCH, "-U0", "--find-renames", base or "HEAD")
     found = parse_added(diff or [])
     for rel in untracked(root, principles)[0]:
         found.extend(whole_file_lines(root, rel))
@@ -465,7 +480,7 @@ def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str,
     base = review.main_base(root)
     names = changed_since(root, base, principles)
     if base is None:
-        tracked = git_lines(root, "ls-files") or names
+        tracked = git_paths(root, "ls-files") or names
         names = sorted({*tracked, *names})
     by_comp: dict[str, list[str]] = {}
     found: dict[str, dict[str, Any]] = {}
@@ -723,7 +738,7 @@ def migration_problems(
     if not globs or ref is None:
         return []
     # Without renames, a moved migration counts as its old path deleted.
-    moved = git_lines(root, "diff", "--name-only", "--no-renames", ref) or []
+    moved = git_paths(root, "diff", "--name-only", "--no-renames", ref)
     problems: list[str] = []
     for rel in moved:
         if (

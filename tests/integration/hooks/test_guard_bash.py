@@ -176,10 +176,16 @@ def with_remote(project: Project, tmp_path: Path) -> None:
     project.git("fetch", "-q", "origin")
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("color.ui", "auto"), ("color.ui", "always"), ("column.ui", "always")],
+)
 def test_amend_blocked_when_on_the_remote_main(
-    project: Project, tmp_path: Path
+    project: Project, tmp_path: Path, key: str, value: str
 ) -> None:
     with_remote(project, tmp_path)
+    project.git("update-ref", "refs/remotes/origin/other", "HEAD")
+    project.git("config", key, value)
     result = bash(project, "git commit --amend --no-edit")
     assert result.returncode == 2
     assert "HEAD is already on origin/main;" in result.stderr
