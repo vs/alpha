@@ -1,6 +1,6 @@
 # alpha 3.0, stage 3c (behavior-rows): plan
 
-Status: started unattended on the user's instruction of 2026-12-22 ("Continue … 3a, 3b and 3c on autopilot, without stopping and asking me, I'll have a look tomorrow morning"), built with subagents, in a worktree. The user hasn't approved this plan: its open questions and unapproved rows wait for their yes.
+Status: started unattended on the user's instruction of 2026-12-22 ("Continue … 3a, 3b and 3c on autopilot, without stopping and asking me, I'll have a look tomorrow morning"), built with subagents, in a worktree. The user hasn't approved the plan itself, but answered Q40 to Q45 and approved C75 (requirement-tests) and C76 (consistency-record) on 2026-12-22.
 Spec: specification.md · Research: research.md · Built on: `overhaul/behavior-rows`, stacked locally on `overhaul/component-edges` (3b), not pushed
 
 Stage 3c builds what the change list still promises: the five defects of 2.x (F20 (defects-settled)), purge that keeps task folders, a linked requirements doc (F3 (one-spec)), named requirements with tests in every project (F11 (item-names)), the consistency reviewer (F14 (consistency-review)) and the model skill (F15 (model-skill)).
@@ -9,7 +9,7 @@ Tasks 1 to 8 are independent of each other. Task 10 needs Task 9's readers of te
 
 ## Global constraints
 
-- **Stage gate.** A pin changes only under an approved row. C63 (numbered-ids-named) covers requirement names; C75 (requirement-tests) and C76 (consistency-record) go in with an empty Approved cell unless the user has dated them, and then the tests that check the change list stay red until they do. No date is written that the user didn't give.
+- **Stage gate.** A pin changes only under an approved row. C63 (numbered-ids-named) covers requirement names; C75 (requirement-tests) and C76 (consistency-record) are approved, dated 2026-12-22. No date is written that the user didn't give.
 - **This repo stays on 2.14.1.** Never edit `.claude/skills`, `.claude/agents`, `.claude/alpha/hooks`, nor its own answers or `mise.toml`: the sources are `skills/`, `agents/`, `project-files/`.
 - **Specs.** Each task sets its Test cells in `docs/specification.md` in its own commit. Requirement text changes only as this plan's Spec changes say. The file stays under 9,000 words; make room by cutting what another rule states, never by raising the limit.
 - **Defects fail first.** The test of each defect is run red on the task's parent commit, and the report holds that output: the functions are unchanged since 2.14.1.
@@ -35,9 +35,9 @@ None.
 
 ## Open questions
 
-Each has a provisional answer the plan is written on.
+The user answered them on 2026-12-22, each as the provisional answer below says; specification.md's Decisions holds the answers.
 
-1. **Q40 (licence-rows).** Rows C75 (requirement-tests) and C76 (consistency-record) need the user's dated approval. Provisional: they go in unapproved, and nothing is merged.
+1. **Q40 (licence-rows).** Rows C75 (requirement-tests) and C76 (consistency-record) need the user's dated approval. Approved 2026-12-22.
 2. **Q41 (adoption-proposals).** C51 (commit-unmerged-proposal) says a commit is refused while a proposal is unmerged; R3 (repo-adoption) commits with proposals for the repo's own files. Provisional: refuse only for files alpha wrote. Alternative: refuse for every file, and change R3.
 3. **Q42 (model-skill-home).** The spec says a project skill, `/model`, which would replace Claude Code's own model picker. Provisional: a plugin skill, `/alpha:model`. Alternative: a copied skill under another name.
 4. **Q43 (requirement-test-cell).** Provisional: `requirements.items[]` gains a required `name` and an optional `test`, shown as `planned` when absent; a planned requirement is never reported as untested. Alternative: no Test column, so a project's requirement ids stay unchecked.
@@ -159,7 +159,7 @@ Each has a provisional answer the plan is written on.
   1. Write `test_R36_a_product_requirement_needs_a_name`: no name, one word, four words or a capital is refused, saying how to write it; an id that isn't `R<n>`, or one listed twice, is refused. Write `test_R6_the_requirements_table_names_tests`: columns ID, Requirement, Acceptance check, Test; the first cell is `R1 (share-links)`; an absent test shows `planned`. Write `test_R29_a_planned_requirement_needs_no_test`. In `test_install_slow.py`, `test_R1_a_new_projects_planned_requirements_pass`. Run them. Expected: fail.
   2. Parse, render, and let the check accept a bare `planned`. Correct CONTRIBUTING's Testing sentence and each guide that shows a requirement.
   3. Add C75 (requirement-tests) to the change list. Re-record the pins. Expected: only requirement tables and the Testing sentence change; list every changed file and compare it with this task's Files.
-  4. Run `uv run pytest`. Expected: all pass but the tests that wait for the row's approval. Commit with the trailer `Change-list: C75 (requirement-tests)`.
+  4. Run `uv run pytest`. Expected: all pass. Commit with the trailer `Change-list: C75 (requirement-tests)`.
 
 ## Task 11: Give glossary terms avoided words
 
@@ -183,7 +183,7 @@ Each has a provisional answer the plan is written on.
   2. Write the hook on SubagentStop: a first run's findings are kept as unconfirmed; a run with another `agent_id` confirms or rejects each. Move what it shares with `review_record.py` (the last turn, the json block, sending back with a retry limit) into one module both use; copy nothing.
   3. Write the agent: it reads the whole specification and glossary, reports only contradictions with two verbatim quotes, and edits nothing. The command guard holds it read-only as it does the principles reviewer.
   4. Add C76 (consistency-record) to the change list and re-record the pins. Expected: the settings entry and the two files in the three pin files, nothing else.
-  5. Run `uv run pytest`. Expected: all pass but the tests that wait for the row's approval. Commit with the trailer `Change-list: C76 (consistency-record)`.
+  5. Run `uv run pytest`. Expected: all pass. Commit with the trailer `Change-list: C76 (consistency-record)`.
 
 ## Task 13: Run the consistency review where it counts
 
