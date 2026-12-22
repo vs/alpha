@@ -886,10 +886,14 @@ _MISSING_PACKAGE = "Add it, correct the name, or take the package off the list"
 
 
 def _check_packages(
-    architecture: Architecture, comps: Sequence[Component], book: RecipeBook, base: Path
+    architecture: Architecture,
+    comps: Sequence[Component],
+    book: RecipeBook,
+    base: Path | None,
 ) -> None:
     """Each package is one its component's import contract can name: a missing
-    one stops import-linter, and dependency-cruiser passes it unread."""
+    one stops import-linter, and dependency-cruiser passes it unread. Without
+    `base`, only that the component's recipe has such a contract."""
     by_name = {c.name: c for c in comps}
     for i, entry in enumerate(architecture.components):
         if not entry.packages:
@@ -913,6 +917,8 @@ def _check_packages(
                 "component depends on, not the modules inside one",
                 'Make the part a component of its own, or remove "packages"',
             )
+        if base is None:
+            continue
         for j, package in enumerate(entry.packages):
             _check_package(package.name, f"{where}[{j}].name", component, recipe, base)
 
@@ -1328,8 +1334,8 @@ def parse_answers(
     proven: bool = True,
 ) -> Answers:
     """`proven`: a drafted recipe must be proven in this clone, and a listed
-    package be one its contract can check, as anything that renders and runs the
-    commands needs; purge, which runs none, doesn't."""
+    package be on disk where its contract can check it, as anything that renders
+    and runs the commands needs; purge, which runs none, doesn't."""
     _known_keys(top)
     for area in require_areas:
         if area not in AREAS:
@@ -1421,8 +1427,10 @@ def parse_answers(
         if active("architecture")
         else None
     )
-    if architecture is not None and comps and proven:
-        _check_packages(architecture, comps, RecipeBook(drafted), base)
+    if architecture is not None and comps:
+        _check_packages(
+            architecture, comps, RecipeBook(drafted), base if proven else None
+        )
     errors = (
         core_areas.errors(get(top, "errors", ""), comps_or_none)
         if active("errors")

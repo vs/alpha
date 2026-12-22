@@ -12,6 +12,7 @@ from helpers import (
     EXISTING,
     RETIRED_SKILL,
     TODAY,
+    add_packages,
     adoption_answers,
     clone_component,
     existing_repo,
@@ -557,6 +558,40 @@ def test_R18_a_purge_refused_by_the_answers_says_how_to_go_on(project: Path) -> 
         "Fix .claude/alpha/project.json, commit it, then rerun alpha purge: "
         "testing.components[0].levels: "
     )
+
+
+def test_R31_purge_names_packages_no_contract_can_check(
+    tmp_path: Path, git_env: None
+) -> None:
+    repo = existing_repo(tmp_path / "repo")
+    data = adoption_answers(repo)
+    install(repo)
+    add_packages(repo, data, "ml", {"billing": [], "utils": []})
+    (repo / ".claude/alpha/project.json").write_text(json.dumps(data))
+    commit(repo, load_project_principles(repo), [])
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 1
+    assert done.stderr.startswith(
+        "Fix .claude/alpha/project.json, commit it, then rerun alpha purge: "
+        "architecture.components[0].packages: is set, but alpha writes import "
+        "contracts only for its kit's recipes, and ml-python isn't one"
+    )
+
+
+def test_R31_purge_needs_no_listed_package_on_disk(
+    tmp_path: Path, git_env: None
+) -> None:
+    answers = place_python_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    data = json.loads(answers.read_text())
+    add_packages(tmp_path, data, "core", {"billing": [], "utils": []})
+    answers.write_text(json.dumps(data))
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [], "List packages.")
+    shutil.rmtree(tmp_path / "core/utils")
+    done = run_cli("purge", str(tmp_path))
+    assert done.returncode == 0, done.stderr
 
 
 def test_R18_purge_deletes_a_skill_the_kit_retired(

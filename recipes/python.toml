@@ -120,7 +120,7 @@ setup = "uv run --with ${import_linter} lint-imports --version"
 check = "PYTHONPATH=src uv run --with ${import_linter} lint-imports --no-logo importlinter.toml"
 
 [component_edges.why]
-import-linter = "Imports of a component the architecture doesn't let this one call"
+import-linter = "Imports between components or packages that the architecture doesn't list"
 
 [why]
 pytest = "Test runner"
