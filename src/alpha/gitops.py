@@ -10,7 +10,13 @@ from typing import Any, cast
 
 from alpha.baseline import BASELINE_DIR
 from alpha.generate import GenerateError
-from alpha.records import ADOPTION_JSON, INSTALLED_JSON, PROJECT_JSON, read_record
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+)
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
@@ -374,6 +380,36 @@ def _remove_proposal(target: Path, path: str) -> None:
         parent = parent.parent
 
 
+def _unmerged(target: Path, conflicts: Mapping[str, str]) -> list[str]:
+    """The files still as they were when alpha left the proposals beside them:
+    an edited or deleted file, or a deleted proposal, is the user's answer."""
+    return sorted(
+        path
+        for path, recorded in conflicts.items()
+        if (target / PROPOSALS / path).is_file()
+        and (target / path).is_file()
+        and digest((target / path).read_bytes()) == recorded
+    )
+
+
+def _refuse_unmerged(target: Path, unmerged: list[str]) -> None:
+    """Refuse to record alpha's change to a file alpha wrote as taken while it
+    isn't merged; a file the repo had before alpha never stops a commit."""
+    if not unmerged:
+        return
+    installed = read_installed(target)
+    theirs = installed.preexisting if installed else ()
+    waiting = [path for path in unmerged if path not in theirs]
+    if waiting:
+        listed = "\n".join(f"  {p} (proposal: {PROPOSALS}/{p})" for p in waiting)
+        raise GenerateError(
+            "Nothing was committed: alpha's change isn't merged into these files "
+            f"yet:\n{listed}\nEdit each file to take in alpha's change, or delete "
+            "its proposal to decline the change and keep the file as it is, then "
+            f'rerun "alpha commit {target}".'
+        )
+
+
 def commit(
     target: Path,
     principles: dict[str, Any],
@@ -408,6 +444,8 @@ def commit(
         raise GenerateError(
             "an update's commit needs --body '<why>': say why the change was made"
         )
+    unmerged = _unmerged(target, conflicts)
+    _refuse_unmerged(target, unmerged)
     _check_identity(target, "commit")
 
     def paths_of(group: str) -> list[str]:
@@ -490,11 +528,8 @@ def commit(
         groups = [(message, staged)]
     hashes = _commit_groups(target, [g for g in groups if g[1]], trailers, "commit")
 
-    for path, recorded in sorted(conflicts.items()):
-        file = target / path
-        now = digest(file.read_bytes()) if file.is_file() else None
-        unmerged = now is not None and recorded == now
-        if unmerged:
+    for path in sorted(conflicts):
+        if path in unmerged:
             notes.append(
                 f"{path}: alpha's change wasn't merged in (proposal: "
                 f"{PROPOSALS}/{path})."

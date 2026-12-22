@@ -1,6 +1,7 @@
 import hashlib
 import json
 import tomllib
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -728,11 +729,11 @@ def test_R11_a_kit_sync_is_one_commit(tmp_path: Path, git_env: None):
     assert git(tmp_path, "status", "--porcelain") == ""
 
 
-def test_R11_a_new_component_lands_while_the_principles_conflict(
+def test_R11_a_new_component_lands_with_its_principles_declined(
     tmp_path: Path, git_env: None
 ):
-    """With docs/alpha/principles.toml left unmerged, the principles on disk
-    don't list the new component; its files still go in the one commit."""
+    """With alpha's change to docs/alpha/principles.toml declined, the principles
+    on disk don't list the new component; its files still go in the one commit."""
     target = generated_repo(tmp_path, SCENARIO)
     principles = target / "docs/alpha/principles.toml"
     lines = principles.read_text().splitlines(keepends=True)
@@ -751,15 +752,13 @@ def test_R11_a_new_component_lands_while_the_principles_conflict(
     p = plan(target)
     assert kinds(p)["docs/alpha/principles.toml"] == "conflict"
     apply.write(target, p)
+    (target / PROPOSALS / "docs/alpha/principles.toml").unlink()
     hashes, notes = commit_the_update(target)
     assert len(hashes) == 1
     changed = git(target, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert "vm/pyproject.toml" in changed
     assert "- vm" in group_labels(message_of(target)[1])
-    assert notes == [
-        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
-        ".claude/alpha/state/update/docs/alpha/principles.toml)."
-    ]
+    assert notes == []
     assert git(target, "status", "--porcelain") == ""
 
 
@@ -828,24 +827,6 @@ def test_commit_update_without_an_update_is_explained(tmp_path: Path, git_env: N
         commit_the_update(target)
 
 
-def test_commit_update_notes_unmerged_conflicts(tmp_path: Path, git_env: None):
-    target = generated_repo(tmp_path, SCENARIO)
-    principles = target / "docs/alpha/principles.toml"
-    principles.write_text(
-        principles.read_text().replace("risk_paths = [", 'risk_paths = ["ops/**", ', 1)
-    )
-    commit(target, "docs: Review smaller batches")
-    data = answers(target)
-    data["agent_workflow"]["extra_risk_paths"].append("infra/**")
-    save(target, data)
-    apply.write(target, plan(target))
-    _, notes = commit_the_update(target)
-    assert notes == [
-        "docs/alpha/principles.toml: alpha's change wasn't merged in (proposal: "
-        ".claude/alpha/state/update/docs/alpha/principles.toml)."
-    ]
-
-
 def conflicting_update(target: Path) -> Path:
     principles = target / "docs/alpha/principles.toml"
     principles.write_text(
@@ -859,14 +840,54 @@ def conflicting_update(target: Path) -> Path:
     return principles
 
 
-def test_commit_update_keeps_proposals_of_unmerged_conflicts(
-    tmp_path: Path, git_env: None
+def merge_the_proposal(principles: Path, proposal: Path) -> None:
+    assert "infra/**" in proposal.read_text()
+    text = principles.read_text()
+    principles.write_text(text.replace('"ops/**", ', '"ops/**", "infra/**", ', 1))
+
+
+def decline_the_proposal(principles: Path, proposal: Path) -> None:
+    proposal.unlink()
+
+
+@pytest.mark.parametrize("resolve", [merge_the_proposal, decline_the_proposal])
+def test_R11_an_unmerged_proposal_refuses_the_commit(
+    tmp_path: Path, git_env: None, resolve: Callable[[Path, Path], None]
 ):
     target = generated_repo(tmp_path, SCENARIO)
-    conflicting_update(target)
-    commit_the_update(target)
-    assert (target / PROPOSALS / "docs/alpha/principles.toml").is_file()
-    assert not (target / UPDATE_STATE).exists()
+    principles = conflicting_update(target)
+    rel = "docs/alpha/principles.toml"
+    proposal = target / PROPOSALS / rel
+
+    def git_state() -> list[str]:
+        return [
+            git(target, "for-each-ref"),
+            git(target, "ls-files", "--stage"),
+            git(target, "status", "--porcelain"),
+        ]
+
+    before = git_state()
+    waiting = (target / UPDATE_STATE).read_bytes()
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert done.stderr.strip() == (
+        "Nothing was committed: alpha's change isn't merged into these files yet:\n"
+        f"  {rel} (proposal: {PROPOSALS}/{rel})\n"
+        "Edit each file to take in alpha's change, or delete its proposal to decline "
+        f'the change and keep the file as it is, then rerun "alpha commit {target}".'
+    )
+    assert git_state() == before
+    assert (target / UPDATE_STATE).read_bytes() == waiting
+    assert proposal.is_file()
+
+    resolve(principles, proposal)
+    kept = principles.read_text()
+    hashes, notes = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")]
+    assert notes == []
+    assert principles.read_text() == kept
+    assert not (target / PROPOSALS).exists()
+    assert plan(target).changes == ()
 
 
 def test_update_state_labels_conflict_digests(tmp_path: Path, git_env: None):
@@ -892,15 +913,20 @@ def test_commit_update_deletes_proposals_of_merged_conflicts(
     assert not (target / PROPOSALS).exists()
 
 
-def test_later_update_leaves_an_earlier_kept_proposal(tmp_path: Path, git_env: None):
+def test_R11_an_earlier_updates_proposal_doesnt_stop_the_commit(
+    tmp_path: Path, git_env: None
+):
     target = generated_repo(tmp_path, SCENARIO)
-    conflicting_update(target)
-    commit_the_update(target)
-    kept = (target / PROPOSALS / "docs/alpha/principles.toml").read_bytes()
+    left = target / PROPOSALS / "docs/alpha/principles.toml"
+    left.parent.mkdir(parents=True)
+    left.write_text("as an earlier kit's update left it\n")
     data = answers(target)
+    add_a_risk_path(data)
     save(target, data)
     apply.write(target, plan(target))
-    assert (target / PROPOSALS / "docs/alpha/principles.toml").read_bytes() == kept
+    hashes, notes = commit_the_update(target)
+    assert len(hashes) == 1 and notes == []
+    assert left.read_text() == "as an earlier kit's update left it\n"
 
 
 def test_commit_update_errors_name_commit_update(

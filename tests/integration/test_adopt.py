@@ -386,6 +386,57 @@ def test_R3_an_update_never_writes_a_file_the_repo_had(repo: Path):
     assert "Spot leaf diseases offline." in proposal
 
 
+def _unmerged_note(rel: str) -> str:
+    return f"{rel}: alpha's change wasn't merged in (proposal: {PROPOSALS}/{rel})."
+
+
+def test_R3_proposals_for_the_repos_own_files_dont_stop_the_commit(repo: Path):
+    apply.write(repo, _plan(repo))
+    hashes, notes = commit(repo, load_project_principles(repo), [])
+    assert len(hashes) == 5
+    assert notes == [
+        _unmerged_note(".github/workflows/ci.yml"),
+        _unmerged_note("README.md"),
+    ]
+    assert (repo / "README.md").read_text() == EXISTING["README.md"]
+    assert (repo / PROPOSALS / "README.md").is_file()
+    assert git(repo, "status", "--porcelain") == ""
+
+    _reword_purpose(repo)
+    apply.write(repo, _plan(repo))
+    (repo / PROPOSALS / "README.md").unlink()  # declined: nothing left to note
+    _, notes = commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert not [n for n in notes if n.startswith("README.md")]
+
+
+def test_R11_the_refusal_names_only_files_alpha_wrote(repo: Path):
+    _adopted(repo)
+    principles = repo / "docs/alpha/principles.toml"
+    principles.write_text(
+        principles.read_text().replace("risk_paths = [", 'risk_paths = ["ops/**", ', 1)
+    )
+    path = repo / ".claude/alpha/project.json"
+    data = json.loads(path.read_text())
+    data["agent_workflow"]["extra_risk_paths"].append("infra/**")
+    _answers(repo, data)
+    _reword_purpose(repo)
+    plan = _plan(repo)
+    conflicts = {c.path for c in plan.changes if c.kind == "conflict"}
+    assert conflicts == {"README.md", "docs/alpha/principles.toml"}
+    apply.write(repo, plan)
+    head = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(GenerateError, match="Nothing was committed") as refused:
+        commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert "docs/alpha/principles.toml" in str(refused.value)
+    assert "README.md" not in str(refused.value)
+    assert git(repo, "rev-parse", "HEAD") == head
+
+    (repo / PROPOSALS / "docs/alpha/principles.toml").unlink()
+    _, notes = commit(repo, load_project_principles(repo), [], "Reword the purpose.")
+    assert notes == [_unmerged_note("README.md")]
+    assert (repo / PROPOSALS / "README.md").is_file()
+
+
 def test_R3_an_update_skips_a_file_the_repo_had_and_deleted(repo: Path):
     _adopted(repo)
     git(repo, "rm", "-q", "README.md")
