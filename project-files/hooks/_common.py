@@ -250,6 +250,11 @@ def _wrong_type(principles: dict[str, Any]) -> str | None:
     components: list[dict[str, Any]] = principles.get("components", [])
     if not all(_text_table(c.get("commands", {})) for c in components):
         return "a component's commands isn't a table of strings"
+    docs_map: object = principles.get("docs_map", {})
+    if not isinstance(docs_map, dict) or not all(
+        _all(str, docs) for docs in cast("dict[str, object]", docs_map).values()
+    ):
+        return "docs_map isn't a table of lists of strings"
     for where, table, names in (
         ("", principles, ("not_code",)),
         ("protected.", principles.get("protected", {}), ("paths", "extra")),

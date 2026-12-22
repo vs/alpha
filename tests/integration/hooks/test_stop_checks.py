@@ -277,7 +277,7 @@ def test_R20_stop_says_when_git_cant_list_the_changes(
     project.write("a.txt", f"{AWS_KEY}\n")
     edited_by(project, "a1", "a.txt")
     (project.root / ".git/index").write_bytes(b"damaged")
-    idle = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s2"})
+    idle = session_stop(project, "s2")
     assert (idle.returncode, idle.stdout) == (0, "")
     assert subagent_stop(project, "a2").stdout == ""
 
@@ -291,9 +291,9 @@ def test_R20_stop_says_when_git_cant_list_the_changes(
     _common.record_files(_common.session_files_path(project.root, "s1"), ["a.txt"])
     command = f"git diff --name-only {head}" if known_base else "git status"
     for _ in range(3):
-        stop = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+        stop = session_stop(project, "s1")
         assert f"these files: a.txt. Run {command} to see" in reason(stop)
-    stop = project.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+    stop = session_stop(project, "s1")
     assert "decision" not in json.loads(stop.stdout)
 
 
@@ -363,7 +363,7 @@ def test_R20_stop_blocks_while_the_principles_cant_be_read(
 def test_R20_a_session_that_changed_nothing_stops_without_the_principles(
     unreadable: Project,
 ) -> None:
-    proc = unreadable.run_hook("stop_checks.py", {**PAYLOAD, "session_id": "s1"})
+    proc = session_stop(unreadable, "s1")
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
