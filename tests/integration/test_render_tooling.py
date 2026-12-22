@@ -917,6 +917,7 @@ def test_R31_package_calls_become_contracts(tmp_path: Path):
     }
     comment = core.split("\n\n")[0]
     assert "main.py" in comment and "does not exist" in comment
+    assert "correct the architecture's list" in " ".join(comment.split("\n# "))
     assert "/alpha:" not in comment
     # api may import its only sibling and has no packages.
     assert "api/importlinter.toml" not in out
@@ -1001,6 +1002,8 @@ def test_R31_typescript_packages_become_path_rules(tmp_path: Path):
     ]
     header = contract.partition("/**")[0]
     assert "src/index.ts" in header and "this component, its tests included" in header
+    assert "own dist/" in header and "folder is gone" not in header
+    assert 'const folders = ["src/order", "src/orders", "src/c++"];\nfor (' in contract
     # Purge can't clean a comment that names alpha's command.
     assert "/alpha:" not in header
     assert commands["ui"]["structure"] == EDGES_CHECK
@@ -1016,6 +1019,7 @@ def test_R31_typescript_packages_become_path_rules(tmp_path: Path):
     out, commands = packaged(tmp_path, path, "ui", calls)
     assert contracts(out) == {"packages/ui/.component-edges.cjs"}
     alone = out["packages/ui/.component-edges.cjs"]
+    assert "folders" not in out["packages/ui/.dependency-cruiser.cjs"]
     assert "ui-calls-web" not in alone and alone.count("severity") == 2
     assert "tests included" not in alone.partition("/**")[0]
     assert commands["ui"]["structure"] == EDGES_CHECK

@@ -327,7 +327,7 @@ def test_R31_packages_that_make_no_contract_are_refused(
         ("src/shop/my-utils", "'my-utils' can't be imported"),
         ("src/shop/v1.2", "'v1.2' can't be imported"),
         ("src/shop/utils.py", "'utils.py' can't be imported"),
-        ("src/shop/build/utils", "alpha's checks leave this folder out"),
+        ("src/shop/build/utils", "alpha's checks leave a folder of this name out"),
     ],
 )
 def test_R31_a_python_package_has_an_import_name(
@@ -345,7 +345,9 @@ def test_R31_a_typescript_package_may_have_any_folder_name(tmp_path: Path):
     d = packaged(tmp_path, {"src/my-utils": [], "src/v1.2": []}, "typescript")
     assert in_project(tmp_path, d).architecture
     d = packaged(tmp_path, {"src/a": [], "src/build": []}, "typescript")
-    with pytest.raises(AnswersError, match="alpha's checks leave this folder out"):
+    with pytest.raises(
+        AnswersError, match="alpha's checks leave a folder of this name out"
+    ):
         in_project(tmp_path, d)
 
 
@@ -365,6 +367,7 @@ def test_R31_a_listed_package_exists(tmp_path: Path):
     package.with_suffix(".py").touch()
     assert in_project(tmp_path, d).architecture
     (package.parent / "__init__.py").unlink()
+    d["architecture"]["components"][0]["packages"].reverse()  # the module first
     with pytest.raises(AnswersError, match=r"api/src/shop/__init__\.py doesn't exist"):
         in_project(tmp_path, d)
     # Purge and status run no check, so a package gone since stops neither.
@@ -386,6 +389,54 @@ def test_R31_a_listed_package_exists(tmp_path: Path):
     d["architecture"]["components"][0]["packages"][1]["name"] = "src/b.ts"
     with pytest.raises(AnswersError, match=r"api/src/b\.ts isn't a folder"):
         in_project(tmp_path, d)
+
+
+@pytest.mark.parametrize("name", ["a", "src/a"])
+def test_R31_a_python_module_outside_a_package_is_refused(tmp_path: Path, name: str):
+    """import-linter takes no module as a root package."""
+    d = packaged(tmp_path, {name: [], "src/b": []})
+    folder = tmp_path / "api" / name
+    folder.with_suffix(".py").touch()
+    # The import finds the package, not the module beside it.
+    assert in_project(tmp_path, d).architecture
+    (folder / "__init__.py").unlink()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        f"architecture.components[0].packages[0].name: api/{name}.py is a module in "
+        "no package, which import-linter can't check. Make it a folder with an "
+        "__init__.py, or take it off the list"
+    )
+
+
+def test_R31_a_package_imported_through_src_is_refused(tmp_path: Path):
+    d = packaged(tmp_path, {"billing": [], "src/shop/utils": []})
+    (tmp_path / "api/src/__init__.py").touch()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages[1].name: api/src/__init__.py makes src "
+        "a package, and an import of src.shop.utils would go unchecked. Import it as "
+        "shop.utils and delete that file, or take the package off the list"
+    )
+    # Beside src/, or src itself, is imported by the name its contract has.
+    d["architecture"]["components"][0]["packages"][1]["name"] = "src"
+    assert in_project(tmp_path, d).architecture
+
+
+def test_R31_a_folder_above_a_package_may_be_on_the_import_path(tmp_path: Path):
+    """With `app/` on it, code says `import billing`, which a contract on
+    `app.billing` passes, so app/__init__.py is no fix there."""
+    d = packaged(tmp_path, {"app/billing": [], "app/orders": []})
+    (tmp_path / "api/app/__init__.py").unlink()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages[0].name: api/app/__init__.py doesn't "
+        "exist. Add it if the code imports app.billing. If it imports billing, move "
+        "api/app/billing to api/src/billing, put api/src on the import path instead "
+        "of api/app, and list src/billing. Or take the package off the list"
+    )
 
 
 def test_R31_only_a_kit_recipe_with_a_contract_file_takes_packages(tmp_path: Path):

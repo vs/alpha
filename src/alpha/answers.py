@@ -882,6 +882,9 @@ def _check_protected(
                 )
 
 
+_MISSING_PACKAGE = "Add it, correct the name, or take the package off the list"
+
+
 def _check_packages(
     architecture: Architecture, comps: Sequence[Component], book: RecipeBook, base: Path
 ) -> None:
@@ -917,20 +920,27 @@ def _check_packages(
 def _check_package(
     name: str, where: str, component: Component, recipe: Recipe, base: Path
 ) -> None:
-    inside = f"{name}/x".split("/")
-    if any(match_parts(inside, g.split("/")) for g in recipe.exclude_globs):
+    if any(match_parts(name.split("/"), g.split("/")) for g in recipe.exclude_globs):
         raise fail(
             where,
-            f"{name!r} can't be checked: alpha's checks leave this folder out",
-            "Rename the folder, or take the package off the list",
+            f"{name!r} can't be checked: alpha's checks leave a folder of this name "
+            "out",
+            "Rename it, or take the package off the list",
         )
-    fix = "Add it, correct the name, or take the package off the list"
     folder = base / component.path
-    if not any(g.endswith(".py") for g in recipe.source_globs):
-        if not (folder / name).is_dir():
-            raise fail(where, f"{prefixed(component.path, name)} isn't a folder", fix)
-        return
+    if any(g.endswith(".py") for g in recipe.source_globs):
+        _check_python_package(name, where, component.path, folder)
+    elif not (folder / name).is_dir():
+        shown = prefixed(component.path, name)
+        raise fail(where, f"{shown} isn't a folder", _MISSING_PACKAGE)
+
+
+def _check_python_package(name: str, where: str, path: str, folder: Path) -> None:
+    """`folder` is the component's, at `path`. import-linter reads a package by
+    one import name, and passes code that imports it by another."""
     parts = name.removeprefix("src/").split("/")
+    source = name.removesuffix("/".join(parts))
+    module = ".".join(parts)
     for part in parts:
         if not part.isidentifier():
             raise fail(
@@ -939,15 +949,39 @@ def _check_package(
                 "Write the folder's or module's import name, with no .py; "
                 "rename one with a hyphen or a dot in it",
             )
-    source = name.removesuffix("/".join(parts))
-    needed = [
-        f"{source}{'/'.join(parts[: k + 1])}/__init__.py" for k in range(len(parts))
-    ]
-    if (folder / f"{name}.py").is_file():
-        needed.pop()
-    for path in needed:
-        if not (folder / path).is_file():
-            raise fail(where, f"{prefixed(component.path, path)} doesn't exist", fix)
+    if source and (folder / "src/__init__.py").is_file():
+        raise fail(
+            where,
+            f"{prefixed(path, 'src/__init__.py')} makes src a package, and an import "
+            f"of src.{module} would go unchecked",
+            f"Import it as {module} and delete that file, or take the package off "
+            "the list",
+        )
+    for k in range(1, len(parts)):
+        above = source + "/".join(parts[:k])
+        if not (folder / above / "__init__.py").is_file():
+            inner = "/".join(parts[k:])
+            raise fail(
+                where,
+                f"{prefixed(path, above)}/__init__.py doesn't exist",
+                f"Add it if the code imports {module}. If it imports "
+                f"{'.'.join(parts[k:])}, move {prefixed(path, name)} to "
+                f"{prefixed(path, f'src/{inner}')}, put {prefixed(path, 'src')} on "
+                f"the import path instead of {prefixed(path, above)}, and list "
+                f"src/{inner}. Or take the package off the list",
+            )
+    if (folder / name / "__init__.py").is_file():
+        return
+    if not (folder / f"{name}.py").is_file():
+        missing = prefixed(path, f"{name}/__init__.py")
+        raise fail(where, f"{missing} doesn't exist", _MISSING_PACKAGE)
+    if len(parts) == 1:
+        raise fail(
+            where,
+            f"{prefixed(path, name)}.py is a module in no package, which "
+            "import-linter can't check",
+            "Make it a folder with an __init__.py, or take it off the list",
+        )
 
 
 def _override(raw: object, i: int, names: set[str] | None) -> Override:

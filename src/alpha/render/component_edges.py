@@ -35,9 +35,10 @@ The structure check fails when a package listed for this component imports
 another it may not call. Not checked: a package the architecture doesn't list,
 code outside the listed ones (main.py, the __init__.py of the package around
 them), what they import through such code, a folder in one that has no
-__init__.py, and a package imported as src.<name>.
+__init__.py, and a package imported by another name than its contract's
+(src.<name>, or <name> without the folders above it).
 "Module '...' does not exist" or "Could not find package '...'": a listed
-package has no __init__.py, or is gone. Put it back, or take it off the
+package has no __init__.py, or is gone. Put it back, or correct the
 architecture's list.
 """
 _PYTHON_UNSEEN = """\
@@ -50,8 +51,9 @@ it may not call.
 _TYPESCRIPT_PACKAGES = """\
 The structure check fails when a package listed for this component, the tests in
 its folder included, imports another it may not call. Not checked: a package the
-architecture doesn't list, or whose folder is gone, code outside the listed
-ones, and what they import through such code (src/index.ts).
+architecture doesn't list, code outside the listed ones, what they import
+through such code (src/index.ts), and an import that resolves to a package's
+own dist/, build/ or coverage/.
 """
 _TYPESCRIPT_UNSEEN = """\
 Seen: import, export ... from, import() and require of a literal path.
@@ -65,6 +67,22 @@ _DEPCRUISE_HEAD = """\
 /** @type {import("dependency-cruiser").IConfiguration} */
 module.exports = {
   forbidden: [
+"""
+# Stops the check when a listed package is gone, a link, or written in another
+# case: its rules would match nothing, and pass.
+_DEPCRUISE_FOLDERS = """\
+for (const folder of folders) {
+  if (
+    !existsSync(folder) ||
+    realpathSync.native(folder) !== join(realpathSync.native("."), folder)
+  ) {
+    throw new Error(
+      `${folder} isn't a folder of this name: put it back, or correct \
+the architecture's list of packages.`,
+    );
+  }
+}
+
 """
 _DEPCRUISE_TAIL = r"""  ],
   options: {
@@ -161,6 +179,19 @@ def _path_rule(name: str, source: str, target: str) -> str:
     )
 
 
+def _folders(packages: _Unlisted) -> str:
+    """Biome breaks a list wider than 80 characters, one name a line."""
+    names = [json.dumps(name) for name in packages]
+    line = f"const folders = [{', '.join(names)}];"
+    if len(line) > 80:
+        line = "const folders = [\n" + "".join(f"  {n},\n" for n in names) + "];"
+    return (
+        'const { existsSync, realpathSync } = require("node:fs");\n'
+        'const { join } = require("node:path");\n\n'
+        f"{line}\n{_DEPCRUISE_FOLDERS}"
+    )
+
+
 def _dependency_cruiser(
     _slug: str, c: Component, siblings: Sequence[Component], packages: _Unlisted
 ) -> str:
@@ -187,7 +218,8 @@ def _dependency_cruiser(
         _TYPESCRIPT_PACKAGES if packages else "",
         _TYPESCRIPT_UNSEEN,
     )
-    return comment + _DEPCRUISE_HEAD + "".join(rules) + _DEPCRUISE_TAIL
+    folders = _folders(packages) if packages else ""
+    return comment + folders + _DEPCRUISE_HEAD + "".join(rules) + _DEPCRUISE_TAIL
 
 
 # Each contract file alpha writes, for a recipe whose check reads it.

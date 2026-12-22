@@ -1125,6 +1125,9 @@ def test_R31_an_unlisted_typescript_package_import_fails(tmp_path: Path, git_env
         entry["levels"] = ["unit"]
     answers.write_text(json.dumps(data))
     calls = {"src/order": ["src/orders"], "src/orders": ["src/c++"], "src/c++": []}
+    # Biome breaks the contract's list of folders, as it is wider than a line.
+    wide = "src/" + "x" * 60
+    calls[wide] = []
     principles = packages_added(tmp_path, answers, "ui", calls, "index.ts")
     ui = tmp_path / "packages/ui"
     (ui / "src/c++/index.ts").write_text('export const kit = "x";\n')
@@ -1137,7 +1140,8 @@ def test_R31_an_unlisted_typescript_package_import_fails(tmp_path: Path, git_env
     (ui / "src/index.ts").write_text('export { one } from "./order/index.js";\n')
     (ui / "tests/values.test.ts").write_text(
         'import { expect, test } from "vitest";\n'
-        'import { one } from "../src/index.js";\n\n'
+        'import { one } from "../src/index.js";\n'
+        f'import "../{wide}/index.js";\n\n'
         'test("values", () => {\n  expect(one).toBe("x");\n});\n'
     )
     done = mise_run(tmp_path, "check:component:ui")
@@ -1171,3 +1175,22 @@ def test_R31_an_unlisted_typescript_package_import_fails(tmp_path: Path, git_env
         for p in sorted(bad)
         if "through" not in p
     ]
+
+    # The rules of a folder that isn't there under its listed name match nothing.
+    for path in bad:
+        (ui / path).unlink()
+    assert _sh(structure, ui).returncode == 0
+    src = ui / "src"
+    (src / "orders").rename(src / "gone")
+    for change in ("gone", "link", "case"):
+        if change == "link":
+            (src / "orders").symlink_to("gone")
+        if change == "case":
+            (src / "orders").unlink()
+            (src / "gone").rename(src / "Orders")
+        done = _sh(structure, ui)
+        assert done.returncode != 0, change
+        assert (
+            "src/orders isn't a folder of this name: put it back, or correct the "
+            "architecture's list of packages."
+        ) in done.stdout + done.stderr
