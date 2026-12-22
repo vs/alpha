@@ -260,7 +260,29 @@ Tasks 2 and 3 are F16, Tasks 4 to 9 F8, Tasks 10 to 12 F11, Task 13 F12, Tasks 1
   2. Write `added_clones` on `changed_lines`, running the project's pinned `jscpd` command with `--reporters json --output <tmp>` through `_common.run_command`. Add the reviewer prompt's bullet: a clone added is judged under `lean-structure`.
   3. Run `uv run pytest`, then `uv run ruff check --select C901,PLR0911,PLR0912,PLR0913,PLR0915 --statistics src project-files`. Expected: all pass, and the count is at most 83. Commit by the commit skill.
 
+## As built
+
+Where the build differs from the tasks above; the rulings and their reasons are in the build log.
+
+- **Task 7.** A capture takes a new rule's findings freely only for a tool's rule and only when a kit update turned it on (Q18 (uncaptured-or-clean), Q19 (tool-rule-wording)).
+- **Task 8.** The check leaves out not-code folders (Q20 (not-code-clones)). `diff_checks.clones_since` judges the clones for the check and for Task 16's list.
+- **Task 9.** vulture isn't used: 48 of its 49 findings on framework code were false. `project-files/checks/dead_code.py` reports unused functions and unreachable code only.
+- **Task 13.** A ruling's full form is `Task 3 (pin-outputs): Ruling 1 (fnv-hash)`. An id counts as named when one of its own names stands anywhere in the message.
+- **Task 14.** `project-files/hooks/complexity.py` holds the sections. A recipe's `[complexity]` table is `command`, `pattern` and `config`, with no `stdin`: Biome prints no finding on stdin, so both sides are read from files.
+- **Tasks 15 and 16.** `project-files/hooks/additions.py` holds the opt-outs, new names and clones, called with `complexity.py` from `review._change_facts`, so the guard of every Bash call loads neither. New names are listed only where `one-vocabulary` is active.
+
+Spec wording the build needs and the user hasn't approved; the specs keep the approved text until then:
+
+- Q21 (dead-code-kinds): R32 (no-new-clones) and F8 (complexity-checks) name the kinds the dead-code check covers, and F8 no longer names vulture.
+- Q22 (dead-code-not-code): Rule 25 lists the dead-code check beside the duplication check.
+- Q23 (accept-with-name): the Commands table and R27 (risk-accept) say `accept F-<id>` works with or without the name; the Ledger lines table shows `fixed F-<id> (<name>)`.
+- Q24 (names-check-leniency): what the message check lets pass.
+- Q25 (complexity-limits): what the brief's complexity sections don't tell apart or measure.
+- Q26 (widen-complexity-row): C71 (complexity-checks) also covers `additions.py`.
+
 ## Left for later stages
 
 - **3b (component-edges).** F9, with its four questions: a uv workspace for Python monorepos, packages within a component, TypeScript workspaces, a Python member's import name.
 - **3c (behavior-rows).** F11's product requirements: a project's own requirements gain names, with F15 (model-skill), which writes them, and the scenario pins of their tables. The brief's `## New names` reaches a generated project once its glossary has code names (F15).
+- **Stage 4.** A 2.14.1 base has no `installed.json`, so `capture` refuses the new rules there: alpha and mental need Exceptions rows or fixes when they move to 3.0.
+- **Stage 5.** Opt-outs of a whole file (`# ruff: noqa`, `@ts-nocheck`) that no check reads; the slow patterns `TS_LEXER` and `TS_DEFINES` in `consistency.py`; the ledger line checks in `run_status.py`, which grew with each refusal.
