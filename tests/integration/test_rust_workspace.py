@@ -238,6 +238,23 @@ def test_R31_crates_leaving_the_workspace_say_what_to_do(tmp_path: Path, git_env
     assert "package" not in text and "rust-toolchain.toml holds" not in text
 
 
+def test_R31_the_workspace_s_first_crate_moves(tmp_path: Path, git_env: None):
+    answers = place_rust_monorepo(tmp_path)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    (tmp_path / "crates").mkdir()
+    git(tmp_path, "mv", "cli", "crates/cli")
+    git(tmp_path, "commit", "-q", "-m", "chore: Move cli")
+    data = json.loads(answers.read_text())
+    data["components"][0]["path"] = "crates/cli"
+    answers.write_text(json.dumps(data))
+    plan = apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY)
+    texts = {c.path: c.text for c in plan.changes}
+    root = tomllib.loads(texts["Cargo.toml"] or "")
+    assert root["workspace"]["members"] == ["crates/cli", "core"]
+    assert not {"clippy.toml", "rust-toolchain.toml"} & texts.keys()
+
+
 def test_update_moves_separate_crates_into_the_workspace(tmp_path: Path, git_env: None):
     answers = place_rust_monorepo(tmp_path, workspace=False)
     install(tmp_path)

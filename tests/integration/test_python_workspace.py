@@ -494,12 +494,15 @@ def test_R31_a_member_that_changes_stack_leaves_the_root_alone(
     edit(answers, add_tools)
     install(tmp_path)
     commit(tmp_path, load_project_principles(tmp_path), [])
+    save(tmp_path, "tools/src/leaf_lens_tools/orders.py", "TOTAL = 3\n")
     edit(answers, own_stack)
     prove(tmp_path)
     p = planned(tmp_path)
     assert p.left_workspace == ("tools",)
     assert 'members = ["api", "core"]' in text_of(p, "pyproject.toml")
     assert not [n for n in p.notes if "still joins" in n]
+    # alpha stops writing tools/pyproject.toml, so its [build-system] stays.
+    assert not [n for n in p.notes if "no longer built as a package" in n]
 
 
 def test_R31_a_renamed_member_names_both_packages(tmp_path: Path, git_env: None):
@@ -557,6 +560,28 @@ def test_R31_a_component_joins_and_moves_in_one_update(tmp_path: Path, git_env: 
     assert edit_notes(p) == [
         "libs/core/.python-version holds your edits: carry them into .python-version"
     ]
+
+
+def test_R31_the_workspace_s_first_member_moves(tmp_path: Path, git_env: None):
+    """The root's files are the first member's in the render, and stay put."""
+    answers = installed(tmp_path)
+    root = (tmp_path / "pyproject.toml").read_text()
+    save(tmp_path, "pyproject.toml", "[tool.black]\nline-length = 90\n\n" + root)
+    git(tmp_path, "rm", "-q", ".python-version")  # the user's to delete
+    git(tmp_path, "mv", "api", "backend")
+    git(tmp_path, "commit", "-q", "-m", "chore: Move api")
+
+    def move(data: dict[str, Any]) -> None:
+        data["components"][0]["path"] = "backend"
+
+    edit(answers, move)
+    p = planned(tmp_path)
+    changed = kinds(p)
+    assert changed["pyproject.toml"] == "merge"
+    merged = tomllib.loads(text_of(p, "pyproject.toml"))["tool"]
+    assert merged["uv"]["workspace"]["members"] == ["backend", "core"]
+    assert merged["black"] == {"line-length": 90}
+    assert not [path for path in changed if path.startswith("backend/")]
 
 
 CONTRACT_FILE = "core/importlinter.toml"

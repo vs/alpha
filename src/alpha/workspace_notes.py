@@ -94,8 +94,10 @@ def _code_notes(target: Path, m: Move) -> Iterator[str]:
         if m.old is None or m.old.name != m.new.name:
             kind = "renamed" if m.old else "joined"
             yield NOTES[kind].format(**names, module=m.new.name)
-    elif m.old is not None and any(
-        f.stat().st_size for f in (target / m.old).rglob("*.py")
+    elif (
+        m.old is not None
+        and m.was["stack"] == m.now["stack"]
+        and any(f.stat().st_size for f in (target / m.old).rglob("*.py"))
     ):
         yield NOTES["left"].format(**names)
 

@@ -207,7 +207,9 @@ def _moves(
         theirs = [
             p
             for p, n in after.component_of.items()
-            if n == name and _written_as(p, after, moved) in base_texts
+            if n == name
+            and (was := _written_as(p, after, moved)) != p
+            and was in base_texts
         ]
         there = (
             all((target / p).is_file() for p in theirs)
@@ -227,11 +229,14 @@ def _moves(
 def _written_as(
     path: str, after: Rendered, moves: Mapping[str, tuple[str, str]]
 ) -> str:
-    """Where alpha wrote `path` before: its old place when its component moved."""
+    """Where alpha wrote `path` before: its old place when its component moved.
+    A workspace's root files, its first member's in the render, stay put."""
     name = after.component_of.get(path)
     if name is None or name not in moves:
         return path
     old, new = moves[name]
+    if not PurePosixPath(path).is_relative_to(new):
+        return path
     return (PurePosixPath(old) / PurePosixPath(path).relative_to(new)).as_posix()
 
 
