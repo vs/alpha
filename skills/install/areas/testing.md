@@ -24,7 +24,7 @@ Run this with the `alpha:grilling` skill (invoke it with the Skill tool and foll
 
 - **Levels per component** - recommend `defaults.testing.levels[kind]` for each component, in one question, then adjust:
   - add `integration` when the component makes network calls or stores data (`traits.network_calls`, `traits.persisted_data`);
-  - add `contract` for each component that calls or is called by another (only when `components_talk` is true);
+  - add `contract` for each component that calls, or is called by, one of another stack (only when `components_talk` is true); components of one stack import each other and need none, unless the settled architecture area names a contract file for them;
   - keep `end-to-end` for the component users drive (UI, CLI), testing whole flows from the acceptance checks.
 
   Explain each level in a few words: `unit` (one piece, no I/O), `integration` (with its real database, files or services), `end-to-end` (a whole user flow), `contract` (both sides keep to the contract file). Restate the acceptance convention in one line.

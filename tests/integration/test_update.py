@@ -158,6 +158,26 @@ def test_invalid_answers_name_the_area_to_revisit(tmp_path: Path, git_env: None)
     assert str(err.value).startswith("Revisit the architecture area:")
 
 
+def test_R31_a_cycle_in_an_installed_project_names_the_area(
+    tmp_path: Path, git_env: None
+):
+    generated_repo(tmp_path, SCENARIO)
+    data = answers(tmp_path)
+    clone_component(data, "api", "core", "core")
+    for entry in data["architecture"]["components"]:
+        entry["calls"] = {"api": ["core"], "core": ["api"], "web": ["api"]}[
+            entry["name"]
+        ]
+    save(tmp_path, data)
+    with pytest.raises(GenerateError) as err:
+        plan(tmp_path)
+    assert str(err.value) == (
+        "Revisit the architecture area: architecture.components: api → core → api "
+        "is a cycle. Remove one of these calls, or move what both need into a "
+        "component of its own"
+    )
+
+
 def test_answers_that_still_hold_decisions_are_refused(tmp_path: Path, git_env: None):
     generated_repo(tmp_path, SCENARIO)
     data = answers(tmp_path)

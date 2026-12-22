@@ -11,6 +11,7 @@ from alpha.answers import (
     Documentation,
     Identity,
 )
+from alpha.core_areas import has_contracts
 from alpha.recipes import OPTIONAL_COMMANDS, component_checks
 from alpha.registry import Registry, default_registry
 from alpha.render import area_docs
@@ -615,11 +616,12 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         "|---|---|---|---|---|",
     ]
     lines += [row(c.name, c.path, c.kind, c.stack, _traits(c)) for c in a.components]
-    talk = (
-        "Components communicate with each other; keep their contract explicit."
-        if a.components_talk
-        else "Components do not communicate with each other."
-    )
+    if not a.components_talk:
+        talk = "Components do not communicate with each other."
+    elif has_contracts(a.architecture, a.components_talk):
+        talk = "Components communicate with each other; keep their contract explicit."
+    else:
+        talk = "Components of one stack communicate by importing each other."
     lines += ["", talk, "", *_not_code(a), "### Tool choices", ""]
     book = a.book()
     for stack in dict.fromkeys(c.stack for c in a.components):

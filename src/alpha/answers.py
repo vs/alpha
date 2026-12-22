@@ -1265,7 +1265,11 @@ def parse_answers(
         else None
     )
     testing = (
-        core_areas.testing(get(top, "testing", ""), comps_or_none, talk)
+        core_areas.testing(
+            get(top, "testing", ""),
+            comps_or_none,
+            core_areas.has_contracts(architecture, talk),
+        )
         if active("testing")
         else None
     )

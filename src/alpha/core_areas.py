@@ -1,6 +1,7 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from graphlib import CycleError, TopologicalSorter
+from typing import TYPE_CHECKING, Any
 
 from alpha.validate import (
     NAME,
@@ -225,11 +226,40 @@ class Accessibility:
     components: tuple[A11yCheck, ...]
 
 
-def architecture(
-    raw: object, comps: "Sequence[Component] | None", talk: bool, jargon: bool
-) -> Architecture:
+def same_stack_calls(
+    architecture: Architecture | None, stacks: Mapping[str, str]
+) -> dict[str, tuple[str, ...]]:
+    """Each component to the components of its own stack it calls, by the name
+    of the stack: an adopted or drafted recipe is a stack of its own."""
+    entries = architecture.components if architecture else ()
+    calls = {
+        e.name: tuple(c for c in e.calls if stacks[c] == stacks[e.name])
+        for e in entries
+    }
+    return {name: called for name, called in calls.items() if called}
+
+
+def find_cycle(calls: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
+    """The first cycle, from caller to callee and back to the first; empty
+    when there is none."""
+    try:
+        TopologicalSorter(calls).prepare()
+    except CycleError as e:
+        # graphlib lists it from callee to caller.
+        return tuple(reversed(e.args[1]))
+    return ()
+
+
+def has_contracts(architecture: Architecture | None, talk: bool) -> bool:
+    """Whether components keep to a contract; while the architecture is open,
+    whether they talk at all."""
+    return talk if architecture is None else architecture.contracts.format != "none"
+
+
+def _responsibilities(
+    d: Mapping[str, Any], comps: "Sequence[Component] | None", talk: bool
+) -> tuple[Responsibility, ...]:
     w = "architecture"
-    d = obj(raw, w)
     names = {c.name for c in comps or ()}
     entries: list[Responsibility] = []
     for i, e in enumerate(as_list(get(d, "components", w), f"{w}.components")):
@@ -263,27 +293,57 @@ def architecture(
             "Add each component's calls, or set components_talk to false in the "
             "components area",
         )
+    return tuple(entries)
 
-    cw = f"{w}.contracts"
-    co = obj(get(d, "contracts", w), cw)
-    fmt = choice(co, "format", cw, CONTRACT_FORMATS)
-    if talk:
-        if fmt == "none":
+
+def _contracts(
+    raw: object,
+    entries: Sequence[Responsibility],
+    stacks: Mapping[str, str],
+    talk: bool,
+) -> Contracts:
+    """`stacks` is empty while the components area is unfinished: then no call
+    is known to cross stacks."""
+    w = "architecture.contracts"
+    d = obj(raw, w)
+    fmt = choice(d, "format", w, CONTRACT_FORMATS)
+    if fmt != "none":
+        if not talk:
             raise fail(
-                f"{cw}.format",
-                "is none but the components call each other (components_talk is true)",
-                "Pick the format their interfaces are defined in, e.g. openapi, or "
-                "set components_talk to false in the components area",
-            )
-        contract_paths = paths(co, "paths", cw)
-    else:
-        if fmt != "none" or strings(co, "paths", cw):
-            raise fail(
-                f"{cw}.format",
+                f"{w}.format",
                 f"is {fmt!r} but the components don't call each other",
                 'Set format to "none" and paths to []',
             )
-        contract_paths = ()
+        return Contracts(fmt, paths(d, "paths", w))
+    if stacks:
+        for e in entries:
+            for call in e.calls:
+                if stacks[e.name] != stacks[call]:
+                    raise fail(
+                        f"{w}.format",
+                        f"is none but {e.name!r} ({stacks[e.name]}) calls {call!r} "
+                        f"({stacks[call]}), a component of another stack",
+                        "Pick the format their interface is defined in, e.g. "
+                        "openapi, or remove the call (with no call left, set "
+                        "components_talk to false in the components area)",
+                    )
+    if strings(d, "paths", w):
+        raise fail(
+            f"{w}.paths",
+            "lists files but format is none",
+            "Set paths to [], or format to the format of those files",
+        )
+    return Contracts(fmt, ())
+
+
+def architecture(
+    raw: object, comps: "Sequence[Component] | None", talk: bool, jargon: bool
+) -> Architecture:
+    w = "architecture"
+    d = obj(raw, w)
+    stacks = {c.name: c.stack for c in comps or ()}
+    entries = _responsibilities(d, comps, talk)
+    contracts = _contracts(get(d, "contracts", w), entries, stacks, talk)
 
     terms: list[Term] = []
     seen: set[str] = set()
@@ -301,7 +361,16 @@ def architecture(
             "is empty but the domain has its own vocabulary",
             'Add the domain\'s terms, e.g. {"term": "…", "meaning": "…"}',
         )
-    return Architecture(tuple(entries), Contracts(fmt, contract_paths), tuple(terms))
+    built = Architecture(entries, contracts, tuple(terms))
+    cycle = find_cycle(same_stack_calls(built, stacks)) if stacks else ()
+    if cycle:
+        raise fail(
+            f"{w}.components",
+            f"{' → '.join(cycle)} is a cycle",
+            "Remove one of these calls, or move what both need into a component "
+            "of its own",
+        )
+    return built
 
 
 def errors(raw: object, comps: "Sequence[Component] | None") -> Errors:
@@ -337,7 +406,9 @@ def errors(raw: object, comps: "Sequence[Component] | None") -> Errors:
     return Errors(tuple(entries), categories)
 
 
-def testing(raw: object, comps: "Sequence[Component] | None", talk: bool) -> Testing:
+def testing(
+    raw: object, comps: "Sequence[Component] | None", contracts: bool
+) -> Testing:
     w = "testing"
     d = obj(raw, w)
     entries: list[TestPlan] = []
@@ -358,10 +429,10 @@ def testing(raw: object, comps: "Sequence[Component] | None", talk: bool) -> Tes
                 f"{list(levels)} must include unit, each level once",
                 'Use e.g. ["unit", "integration"]',
             )
-        if "contract" in levels and not talk:
+        if "contract" in levels and not contracts:
             raise fail(
                 f"{ew}.levels",
-                "has contract tests but the components don't call each other",
+                "has contract tests but no component keeps to a contract",
                 "Remove contract",
             )
         entries.append(TestPlan(string(eo, "name", ew), levels))

@@ -6,14 +6,14 @@
 
 ## Purpose
 
-Keep the design as simple as the problem allows ("Simplest sufficient architecture"): one sentence of responsibility per component, and the calls between them. When components talk, their interface is defined once, in a contract file ("Contracts are the source of truth"); alpha treats changes there as risky for review. When there is more than one component, or the domain has its own jargon, a glossary keeps one name per idea across code, docs and UI ("One vocabulary").
+Keep the design as simple as the problem allows ("Simplest sufficient architecture"): one sentence of responsibility per component, and the calls between them. When a component calls one of another stack, their interface is defined once, in a contract file ("Contracts are the source of truth"); alpha treats changes there as risky for review. Components of one stack import each other and need no contract. When there is more than one component, or the domain has its own jargon, a glossary keeps one name per idea across code, docs and UI ("One vocabulary").
 
 ## Fields this area settles
 
 - `architecture.components[].name` - one entry per component, by name.
 - `architecture.components[].responsibility` - one sentence: what this component owns.
-- `architecture.components[].calls` - names of the components it calls; `[]` when none.
-- `architecture.contracts.format` - `openapi`, `json-schema`, `protobuf`, `graphql`, `other`, or `none` when components don't talk.
+- `architecture.components[].calls` - names of the components it calls or imports; `[]` when none. Calls between components of one stack may not form a cycle.
+- `architecture.contracts.format` - `openapi`, `json-schema`, `protobuf`, `graphql`, `other`, or `none` when no call crosses stacks. Two components are on one stack when their `components[].stack` is the same name, so a component on an adopted or drafted recipe is on another stack than one on the kit's.
 - `architecture.contracts.paths` - the contract files or globs, relative to the project root (e.g. `"api/openapi.yaml"`); `[]` with `none`.
 - `architecture.glossary[].term` - a term, unique regardless of case.
 - `architecture.glossary[].meaning` - what it means here, in one sentence.
@@ -26,11 +26,11 @@ Run these with the `alpha:grilling` skill (invoke it with the Skill tool and fol
 Round 1:
 
 - **Responsibility per component** - draft one sentence each from the requirements, and ask for all of them in one question. Push back on overlap: two components owning the same thing is a sign one is unneeded.
-- **Calls** - ask only when `components_talk` is true. Recommend from the kinds (a `frontend` calls the `backend`; a `worker` is called by the `backend` through a queue). With `components_talk` false, save `calls: []` for every component without asking.
+- **Calls** - ask only when `components_talk` is true. Recommend from the kinds (a `frontend` calls the `backend`; a `worker` is called by the `backend` through a queue; a `cli` imports a `library`). Within one stack, the check below refuses a cycle (`api` calls `core`, `core` calls `api`), naming its path: remove one of the calls, or move what both need into a component of its own. With `components_talk` false, save `calls: []` for every component without asking.
 
 Round 2 (needs the calls):
 
-- **Contract** - ask only when components talk. Recommend `defaults.architecture.contract_format`, with the file in the called component's folder (e.g. `api/openapi.yaml`). Explain in one line: the interface is written down once, and changes to it are reviewed as risky. When components don't talk, save `{"format": "none", "paths": []}` without asking. If the user now says no component calls another, `components_talk` was wrong: save `components_talk` as `false` (this is the components area's field), save `calls: []` for every component and the `none` contract, and tell the user in one line.
+- **Contract** - ask only when a call crosses stacks. Recommend `defaults.architecture.contract_format`, with the file in the called component's folder (e.g. `api/openapi.yaml`). Explain in one line: the interface is written down once, and changes to it are reviewed as risky. When no call crosses stacks, save `{"format": "none", "paths": []}` without asking, unless a contract is saved already (keep it, and ask before dropping it) or components of one stack talk over HTTP or messages and the user wants that interface in a contract file. With `none`, no component keeps `contract` in its testing levels: when the check says to remove it, tell the user in one line and do so. If the user now says no component calls another, `components_talk` was wrong: save `components_talk` as `false` (this is the components area's field), save `calls: []` for every component and the `none` contract, and tell the user in one line.
 - **Glossary** - ask when there is more than one component or `requirements.domain_jargon` is true. Propose 3 to 8 terms drawn from the requirements, each with a one-sentence meaning. With jargon, at least one term is required. Otherwise save `[]` without asking.
 
 When the contract format differs from `defaults.architecture.contract_format`, follow the grilling skill's override protocol (key `architecture.contract_format`). Responsibilities, calls and terms are per project, not kit defaults, so the override protocol doesn't apply to them.

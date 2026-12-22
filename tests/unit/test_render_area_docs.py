@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, TODAY, single_component
+from helpers import SCENARIOS, TODAY, clone_component, single_component
 
 from alpha.answers import Answers, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -75,6 +75,25 @@ def test_single_component_has_no_contracts(tmp_path: Path):
     assert "No contracts: components don't call each other." in section(
         doc, "Contracts"
     )
+
+
+def test_R31_no_contract_is_explained(tmp_path: Path):
+    def same_stack(data: dict[str, Any]) -> None:
+        clone_component(data, "api", "core", "core")
+        for entry in data["architecture"]["components"]:
+            entry["calls"] = ["core"] if entry["name"] == "api" else []
+        data["architecture"]["contracts"] = {"format": "none", "paths": []}
+        for entry in data["testing"]["components"]:
+            entry["levels"] = ["unit"]
+
+    out = render(load(tmp_path, mutate=same_stack))
+    assert section(spec(out), "Contracts").strip() == (
+        "No contracts: components of one stack import each other, and no call "
+        "crosses stacks."
+    )
+    components = section(contributing(out), "Components")
+    assert "Components of one stack communicate by importing each other." in components
+    assert "contract" not in components
 
 
 def test_glossary_written_when_terms_exist(tmp_path: Path):

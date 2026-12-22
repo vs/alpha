@@ -1,13 +1,14 @@
 import copy
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, single_component
+from helpers import SCENARIOS, clone_component, single_component
 
 from alpha import core_areas
-from alpha.answers import AnswersError, load_answers
+from alpha.answers import AnswersError, Component, Traits, load_answers
 from alpha.core_areas import DesignLanguage
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
@@ -80,6 +81,131 @@ def test_talking_components_need_a_contract(tmp_path: Path):
     d["architecture"]["contracts"] = {"format": "none", "paths": []}
     with pytest.raises(AnswersError, match=r"architecture\.contracts\.format: "):
         check(tmp_path, d)
+
+
+NO_CONTRACT: dict[str, Any] = {"format": "none", "paths": []}
+
+
+def calling(**calls: list[str]) -> dict[str, Any]:
+    """The Python components `api` and `core` and the TypeScript `web`, each
+    calling the components given for it, with no contract."""
+    d = valid()
+    clone_component(d, "api", "core", "core")
+    for entry in d["architecture"]["components"]:
+        entry["calls"] = calls.get(entry["name"], [])
+    for entry in d["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    d["architecture"]["contracts"] = NO_CONTRACT
+    return d
+
+
+def on_stacks(**stacks: str) -> tuple[Component, ...]:
+    return tuple(
+        Component(name, name, "library", stack, Traits(*[False] * 6))
+        for name, stack in stacks.items()
+    )
+
+
+def architecture_of(
+    calls: dict[str, list[str]], comps: tuple[Component, ...] | None
+) -> core_areas.Architecture:
+    entries = [
+        {"name": name, "responsibility": "Does the work.", "calls": called}
+        for name, called in calls.items()
+    ]
+    raw = {"components": entries, "contracts": NO_CONTRACT, "glossary": []}
+    return core_areas.architecture(raw, comps, talk=True, jargon=False)
+
+
+def test_R31_same_stack_calls_need_no_contract(tmp_path: Path):
+    d = calling(api=["core"])
+    a = check(tmp_path, d)
+    assert a.architecture and a.architecture.contracts.format == "none"
+    d["architecture"]["contracts"] = {"format": "openapi", "paths": ["core/api.yaml"]}
+    a = check(tmp_path, d)
+    assert a.architecture and a.architecture.contracts.paths == ("core/api.yaml",)
+    with pytest.raises(
+        AnswersError,
+        match=r"architecture\.contracts\.format: is none but 'web' \(typescript\) "
+        r"calls 'api' \(python\)",
+    ):
+        check(tmp_path, calling(api=["core"], web=["api"]))
+
+
+def test_R31_no_contract_lists_no_paths(tmp_path: Path):
+    d = calling(api=["core"])
+    d["architecture"]["contracts"] = {"format": "none", "paths": ["core/api.yaml"]}
+    with pytest.raises(
+        AnswersError, match=r"architecture\.contracts\.paths: .*Set paths to \[\]"
+    ):
+        check(tmp_path, d)
+
+
+def test_R31_a_cycle_is_refused(tmp_path: Path):
+    with pytest.raises(AnswersError) as e:
+        check(tmp_path, calling(api=["core"], core=["api"]))
+    assert str(e.value) == (
+        "architecture.components: api → core → api is a cycle. Remove one of these "
+        "calls, or move what both need into a component of its own"
+    )
+    d = calling(api=["web"], web=["api"])
+    d["architecture"]["contracts"] = {"format": "openapi", "paths": ["api/api.yaml"]}
+    assert check(tmp_path, d).architecture
+
+
+def test_R31_a_cycle_names_only_the_calls_in_it():
+    calls = {"cli": ["a"], "a": ["b", "d"], "b": ["c"], "c": ["a"], "d": []}
+    comps = on_stacks(**dict.fromkeys(calls, "python"))
+    with pytest.raises(AnswersError, match=r"components: a → b → c → a is a cycle"):
+        architecture_of(calls, comps)
+
+
+def test_R31_a_long_chain_is_searched_once():
+    """Each component calls the next two, so the paths through them outnumber
+    any search that walks a component twice."""
+    names = [f"c{i}" for i in range(200)]
+    calls = {name: names[i + 1 : i + 3] for i, name in enumerate(names)}
+    start = time.perf_counter()
+    built = architecture_of(calls, on_stacks(**dict.fromkeys(names, "python")))
+    assert time.perf_counter() - start < 2
+    assert len(built.components) == 200
+
+
+def test_R31_a_stack_is_the_same_by_its_name():
+    """An adopted or drafted recipe has a stack name of its own, so a call
+    between it and a kit component crosses stacks."""
+    stacks = {"api": "python", "core": "python", "old": "old-python", "bot": "elixir"}
+    comps = on_stacks(**stacks, **{"bot-core": "elixir"})
+    calls = {"api": ["core"], "core": [], "old": [], "bot": ["bot-core"]}
+    built = architecture_of({**calls, "bot-core": []}, comps)
+    assert core_areas.same_stack_calls(built, {c.name: c.stack for c in comps}) == {
+        "api": ("core",),
+        "bot": ("bot-core",),
+    }
+    with pytest.raises(AnswersError, match=r"'api' \(python\) calls 'old'"):
+        architecture_of({**calls, "api": ["old"], "bot-core": []}, comps)
+
+
+def test_R31_an_open_architecture_has_no_same_stack_calls():
+    assert core_areas.same_stack_calls(None, {"api": "python"}) == {}
+
+
+def test_R31_calls_wait_for_the_components_area():
+    """With the components area unfinished no call is known to cross stacks."""
+    assert architecture_of({"api": ["core"], "core": []}, None).components
+
+
+def test_R31_contract_tests_need_a_call_between_stacks(tmp_path: Path):
+    d = calling(api=["core"])
+    levels = d["testing"]["components"][0]["levels"]
+    levels.append("contract")
+    with pytest.raises(
+        AnswersError, match=r"testing\.components\[0\]\.levels: .*Remove contract"
+    ):
+        check(tmp_path, d)
+    d["areas"]["architecture"] = "open"
+    del d["architecture"]
+    assert check(tmp_path, d).testing
 
 
 def test_contract_paths_must_match_something(tmp_path: Path):

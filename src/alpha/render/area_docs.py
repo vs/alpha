@@ -101,7 +101,12 @@ def _responsibilities(architecture: Architecture) -> list[str]:
     lines += ["", "## Contracts", ""]
     contracts = architecture.contracts
     if contracts.format == "none":
-        lines.append("No contracts: components don't call each other.")
+        lines.append(
+            "No contracts: components of one stack import each other, and no call "
+            "crosses stacks."
+            if any(c.calls for c in architecture.components)
+            else "No contracts: components don't call each other."
+        )
     else:
         lines.append(
             f"Interfaces between components are defined once, as {contracts.format}, "

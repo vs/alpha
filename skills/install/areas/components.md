@@ -14,7 +14,7 @@ Any stack works. The kit has proven recipes for some (`"${CLAUDE_PLUGIN_ROOT}/bi
 
 - `layout` - `"single"` (one component at the project root) or `"monorepo"` (each component in its own folder).
 - `workspace` - optional `true` or `false`, for a monorepo: whether the components of a stack whose recipe has a workspace share it. Leave it out to take `defaults.components.workspace` (on). Today that is Rust: its components form one Cargo workspace at the repository root, with one `Cargo.lock`, toolchain and `target/`; `false` keeps each a crate of its own.
-- `components_talk` - `true` when components call each other (HTTP, messages, shared files).
+- `components_talk` - `true` when components call each other: over HTTP, by messages or shared files, or by importing each other's code.
 - `components[].name` - lowercase letters, digits and hyphens, e.g. `api`; also the commit scope.
 - `components[].path` - the component's folder relative to the root.
 - `components[].kind` - one of `backend`, `frontend`, `cli`, `mobile`, `ml`, `library`, `worker`.
@@ -41,7 +41,7 @@ Round 2 (needs the component list):
 
 - **Layout** - with one component, recommend `single`; with more, `monorepo` is required. Rule: `single` means exactly one component, at path `"."`.
 - **Stack per component** - recommend `defaults.stacks[kind]`. The user may pick any stack. Say which stacks the kit has proven recipes for (from `recipe list`); for any other, explain in one line that a recipe will be drafted and proven for this project, and that it's less proven.
-- **Talk to each other** - ask only when there is more than one component: "Do these components call each other?" Explain: once the architecture area is settled with `/alpha:update`, yes means the "Contracts are the source of truth" principle applies, so their interfaces are defined once (e.g. OpenAPI) and checked. With one component, set `components_talk` to `false` without asking.
+- **Talk to each other** - ask only when there is more than one component: "Do these components call each other, or import each other's code?" Explain: yes means the architecture area, once settled with `/alpha:update`, lists who calls whom. A call between components of different stacks (e.g. a TypeScript frontend and a Python API) then brings in the "Contracts are the source of truth" principle, so their interface is defined once (e.g. OpenAPI) and checked; components of one stack may import each other without a contract. With one component, set `components_talk` to `false` without asking.
 
 Round 3 (needs the layout):
 
