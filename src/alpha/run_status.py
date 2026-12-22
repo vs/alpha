@@ -258,9 +258,7 @@ def _number_problem(line: str, ledger_text: str) -> str | None:
     return f"Q{asks[1]} is taken: number it {free}" if asks[1] in used else None
 
 
-def _name_problem(
-    line: str, ledger_text: str, names: dict[str, str] | None
-) -> str | None:
+def _name_problem(line: str, names: dict[str, str] | None) -> str | None:
     """What keeps an item the line names from having its name, with the form
     to write. `names` are the plan's task names by number, None when the plan
     can't be read."""
@@ -297,7 +295,7 @@ def check_line(line: str, ledger_text: str, names: dict[str, str] | None) -> str
     number tell them apart."""
     refused = f"Nothing recorded: `{line}`"
     problem = (
-        _name_problem(line, ledger_text, names)
+        _name_problem(line, names)
         or _number_problem(line, ledger_text)
         or _covers_problem(line, ledger_text)
     )
