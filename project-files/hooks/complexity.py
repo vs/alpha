@@ -131,6 +131,17 @@ def _write_older(
                 shutil.copyfile(root / folder / name, to / folder / name)
 
 
+def _config_folder(comp: dict[str, Any], tree: Path) -> Path:
+    """The nearest folder of `tree`, from the component's up, that holds a
+    settings file of its linter, else the component's."""
+    own = Path(str(comp["path"]))
+    configs = [name for name in comp["complexity"]["config"] if name != ".gitignore"]
+    for folder in (own, *own.parents):
+        if any((tree / folder / name).is_file() for name in configs):
+            return tree / folder
+    return tree / own
+
+
 def _measure(comp: dict[str, Any], cwd: Path, tree: Path, paths: list[str]) -> Measured:
     """What the component's tool, run in its folder `cwd`, finds in the files
     under `tree`."""
@@ -138,7 +149,7 @@ def _measure(comp: dict[str, Any], cwd: Path, tree: Path, paths: list[str]) -> M
     if not paths:
         return measured
     table: dict[str, str] = comp["complexity"]
-    folder = shlex.quote(str(tree / str(comp["path"])))
+    folder = shlex.quote(str(_config_folder(comp, tree)))
     files = " ".join(shlex.quote(str(tree / path)) for path in paths)
     command = table["command"].replace("{folder}", folder).replace("{files}", files)
     name = _common.first_word(command)

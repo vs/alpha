@@ -503,6 +503,29 @@ def test_R28_a_file_moved_in_is_measured_by_its_components_settings(
     assert text.strip() == ""
 
 
+def test_R28_a_config_above_the_component_is_found(
+    project: Project, tmp_path: Path
+) -> None:
+    """The fake reads its config from the folder it is given; an ignore file in
+    the component's own folder is no config."""
+    measure_with_fake_biome(project, tmp_path)
+    tangled = "export function {}() {{ // complex\n}}\n"
+    text = listed(
+        project,
+        {
+            "biome.json": "{}",
+            "web/.gitignore": "dist\n",
+            "web/src/a.ts": tangled.format("before"),
+        },
+        {"web/src/a.ts": tangled.format("after")},
+    )
+    rule = "(noExcessiveCognitiveComplexity)"
+    assert section(text, "Complexity added") == [f"- web/src/a.ts: after {rule}"]
+    assert section(text, "Complexity removed") == [
+        f"- web/src/a.ts: before {rule}; functions the change adds there: after"
+    ]
+
+
 def test_R28_typescript_functions_are_named(project: Project, tmp_path: Path) -> None:
     measure_with_fake_biome(project, tmp_path)
     before = {
