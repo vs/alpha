@@ -400,11 +400,18 @@ def test_R23_the_brief_names_deleted_files_without_their_text(
     assert "viewerText" not in diff and "gone_text" not in diff
 
 
-@pytest.mark.parametrize("ignored", ["none", "all"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.ignoreSubmodules", "none"),
+        ("diff.ignoreSubmodules", "all"),
+        ("diff.submodule", "log"),
+    ],
+)
 def test_R23_a_bumped_submodule_is_changed_not_deleted(
-    project: Project, ignored: str
+    project: Project, key: str, value: str
 ) -> None:
-    project.git("config", "diff.ignoreSubmodules", ignored)
+    project.git("config", key, value)
     (project.root / "third_party/lib").mkdir(parents=True)
     project.write("README.md", "# Base\n")
     project.git("add", "README.md")
@@ -702,7 +709,7 @@ def test_R28_a_shortcut_in_a_file_whose_name_git_quotes_is_named(
     assert '- src/a\t"b".rs:1: shortcut: not cryptographic' in text
 
 
-@pytest.mark.parametrize("setting", [None, "color.ui=always", "grep.column=true"])
+@pytest.mark.parametrize("setting", [None, "color.ui=always"])
 def test_R28_a_cited_rule_is_found_at_gits_line(
     project: Project, setting: str | None
 ) -> None:

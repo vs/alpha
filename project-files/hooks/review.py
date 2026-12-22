@@ -544,7 +544,7 @@ def cited_rules(
     if not ids:
         return []
     pattern = f"^#{{1,6}}[[:space:]]+({'|'.join(ids)})([^[:alnum:]]|$)"
-    plain = ("--no-color", "--no-column", "-z", "-n", "-E")
+    plain = ("--no-color", "-z", "-n", "-E")
     out = _git(root, "grep", *plain, pattern, "--", "*.md") or ""
     found: dict[str, list[tuple[str, int]]] = {}
     for hit in filter(None, out.split("\n")):

@@ -44,13 +44,15 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
             ["git", "-c", "core.quotepath=false", *args],
             cwd=root,
             capture_output=True,
-            text=True,
-            errors="replace",
             check=False,
         )
     except OSError:
         return None
-    return proc.stdout.splitlines() if proc.returncode == 0 else None
+    if proc.returncode != 0:
+        return None
+    # Only \n ends a line for git; text mode and splitlines know more ends.
+    out = proc.stdout.decode(errors="replace").removesuffix("\n")
+    return out.split("\n") if out else []
 
 
 def git_paths(root: Path, *args: str) -> list[str]:
@@ -70,14 +72,22 @@ def git_paths(root: Path, *args: str) -> list[str]:
     return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else []
 
 
+def is_binary(path: Path) -> bool:
+    """Whether the file holds no text to read, or can't be read."""
+    try:
+        with path.open("rb") as f:
+            return b"\0" in f.read(SNIFF_BYTES)
+    except OSError:
+        return True
+
+
 def is_scannable(path: Path) -> bool:
     try:
-        if not path.is_file() or path.stat().st_size > MAX_SCAN_BYTES:
-            return False
-        with path.open("rb") as f:
-            return b"\0" not in f.read(SNIFF_BYTES)
+        small = path.is_file() and path.stat().st_size <= MAX_SCAN_BYTES
     except OSError:
         return False
+
+    return small and not is_binary(path)
 
 
 def whole_file_lines(root: Path, rel: str) -> list[tuple[str, int, str]]:
@@ -208,8 +218,7 @@ def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
         if line.startswith("diff --git "):
             current = None
         elif line.startswith("+++ "):
-            path = _common.patched_path(line)
-            current = None if is_state(path) else path
+            current = _common.patched_path(line)
         elif line.startswith("@@"):
             m = HUNK.match(line)
             if m:
@@ -227,7 +236,12 @@ def added_lines(
         for rel in changed:
             found.extend(whole_file_lines(root, rel))
         return found
-    diff = git_lines(root, *_common.PATCH, "-U0", "--find-renames", base or "HEAD")
+    # --text: .gitattributes can mark a text file as one git shows no diff of.
+    options = ("-U0", "--find-renames", "--text", "--diff-filter=d")
+    since = base or "HEAD"
+    kept = git_paths(root, "diff", "--name-only", "--diff-filter=d", since)
+    binary = [f":(exclude,literal){rel}" for rel in kept if is_binary(root / rel)]
+    diff = git_lines(root, *_common.PATCH, *options, since, "--", ".", *binary)
     found = parse_added(diff or [])
     for rel in untracked(root, principles)[0]:
         found.extend(whole_file_lines(root, rel))

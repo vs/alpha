@@ -357,6 +357,7 @@ PATCH = (
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--inter-hunk-context=0",
+    "--submodule=short",
 )
 
 

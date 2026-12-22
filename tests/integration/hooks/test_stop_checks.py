@@ -151,6 +151,47 @@ def test_R20_a_secret_copied_to_a_new_file_is_found(project: Project) -> None:
     assert "1. copy.txt:1: looks like a secret" in reason(run(project))
 
 
+@pytest.mark.parametrize("separator", ["\r", "\f", "\u2028", "\v", "\x85"])
+def test_R20_a_secret_after_a_character_python_splits_at_is_found(
+    project: Project, separator: str
+) -> None:
+    (project.root / "a.txt").write_bytes(b"one\n")
+    commit_all(project)
+    text = f"one\na{separator}{AWS_KEY}\nwindows\r\n{AWS_KEY}\n"
+    (project.root / "a.txt").write_bytes(text.encode())
+    found = reason(run(project))
+    assert "a.txt:2: looks like a secret" in found
+    assert "a.txt:4: looks like a secret" in found
+
+
+def test_R20_an_added_line_that_looks_like_a_header_is_content(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    project.write("b.txt", "one\n")
+    commit_all(project)
+    project.write("a.txt", 'one\na\f+b\n++ "x\n')
+    project.write("b.txt", f"one\n{AWS_KEY}\n")
+    assert "b.txt:2: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_is_found_in_a_file_git_shows_no_diff_of(
+    project: Project,
+) -> None:
+    """A real binary file isn't read, changed or deleted."""
+    project.write(".gitattributes", "*.lock -diff\n")
+    project.write("a.lock", "one\n")
+    for name in ("old.bin", "new.bin"):
+        (project.root / name).write_bytes(b"\0\xff\n")
+    commit_all(project)
+    project.write("a.lock", f"one\n{AWS_KEY}\n")
+    (project.root / "old.bin").unlink()
+    (project.root / "new.bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    text = reason(run(project))
+    assert "1. a.lock:2: looks like a secret" in text
+    assert ".bin" not in text
+
+
 def test_secret_without_any_commit(project: Project) -> None:
     project.write("a.txt", f"x\n{AWS_KEY}\n")
     assert "a.txt:2" in reason(run(project))
