@@ -271,14 +271,7 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 - **Task 14.** `project-files/hooks/complexity.py` holds the sections. A recipe's `[complexity]` table is `command`, `pattern` and `config`, with no `stdin`: Biome prints no finding on stdin, so both sides are read from files.
 - **Tasks 15 and 16.** `project-files/hooks/additions.py` holds the opt-outs, new names and clones, called with `complexity.py` from `review._change_facts`, so the guard of every Bash call loads neither. New names are listed only where `one-vocabulary` is active.
 
-Spec wording the build needs and the user hasn't approved; the specs keep the approved text until then:
-
-- Q21 (dead-code-kinds): R32 (no-new-clones) and F8 (complexity-checks) name the kinds the dead-code check covers.
-- Q22 (dead-code-not-code): Rule 25 lists the dead-code check beside the duplication check.
-- Q23 (accept-with-name): the Commands table and R27 (risk-accept) say `accept F-<id>` works with or without the name; the Ledger lines table shows `fixed F-<id> (<name>)`.
-- Q24 (names-check-leniency): what the message check lets pass.
-- Q25 (complexity-limits): what the brief's complexity sections don't tell apart or measure.
-- Q26 (widen-complexity-row): C71 (complexity-checks) also covers `additions.py`.
+The user approved the wording for Q21 (dead-code-kinds) to Q26 (widen-complexity-row) on 2026-12-22; it went into the specs with stage 3b's docs.
 
 ## Left for later stages
 

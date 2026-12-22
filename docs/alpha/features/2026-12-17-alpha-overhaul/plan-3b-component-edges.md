@@ -14,7 +14,7 @@ Task 2 needs Task 1's calls that skip the contract. Tasks 3 to 5 share Task 3's 
 - **Kit recipes only.** A component on an adopted or drafted recipe gets no contract: alpha doesn't write its tool configs.
 - **Same-stack only.** Calls between stacks stay with the `contracts` area.
 - **Versions.** import-linter 2.18; `uv_build>=0.13.13,<0.14`, from the registry's uv pin.
-- **Fix in every message.** An unlisted edge says: "The architecture doesn't list this call: remove the import, or add the call with /alpha:update architecture."
+- **Fix in every message.** An unlisted edge says: "The architecture doesn't list this call: remove the import, or add the call with /alpha:update architecture (it refuses a cycle)." Rust's says "remove the dependency".
 - **Complexity only falls** (Rule 26). `uv run ruff check --select C901,PLR0911,PLR0912,PLR0913,PLR0915 --statistics src project-files` reports 82 at 2f12f8e (run at the end of 3a, 2026-12-22); no task raises it above 3a's final count.
 - **This repo stays on 2.14.1 until stage 4.** This plan and its ledger use the 2.14.1 forms the installed CLI checks: `## Task <N>: <title>` and `Q<n>: … (<slug>) …`.
 - **Spec wording waits.** A change to a requirement's or rule's approved text in `docs/specification.md` or the overhaul spec is written as a Delta and a `Q<n>` line, not into the file, until the user says yes; Test cells are filled as built.
@@ -50,7 +50,7 @@ No tool is missing (verified 2026-12-22: `uv` 0.13.15, `pnpm` 12.30.1, `cargo` 1
 
 ## Open questions
 
-Each has a provisional answer the plan is written on.
+Each has a provisional answer the plan is written on. The user answered them on 2026-12-22, under the ledger's own numbers, Q27 (import-or-wire) to Q37 (glob-folders): "go with your recommendations on all of them".
 
 1. **Q1 (import-or-wire).** The answers don't say whether a same-stack call is an import or goes over HTTP or a queue. Provisional: it is an import; a project whose components only talk over the wire sets `"workspace": false`, and a wire contract stays allowed. Alternative: a `by: import | wire` field on each call.
 2. **Q2 (no-call-stacks).** Two Rust or TypeScript components with no listed call between them aren't checked. Provisional: yes, so an update never fails a project that didn't list its calls. Alternative: check them once the architecture is settled, which is F9 to the letter.
@@ -160,8 +160,19 @@ Each has a provisional answer the plan is written on.
   6. Re-record the pins. Expected: only the rule's lines change, in the three files.
   7. Run `uv run pytest`, `uv run pytest -m slow -k R31` and the complexity count of Global constraints. Expected: all pass but the two tests that wait for C73's approval, the count no higher. Commit with the trailer `Change-list: C73 (component-edges)`.
 
+## As built
+
+Where the build differs from the tasks above; the rulings and their reasons are in the build log.
+
+- **Task 1.** `"workspace": false` on any stack says the components are separate services, and lifts the cycle refusal.
+- **Task 2.** One listed call joins every kit Python component. Members run `uv sync --inexact`, since they share one `.venv`. `src/alpha/workspace_notes.py` holds what an update tells the user when a component joins, leaves, moves or is renamed, and `/alpha:update` asks before the first join.
+- **Task 3.** `[component_edges]` has the keys `setup`, `check` and `why`: the check runs before the recipe's own structure command, after any ratchet, and setup fetches its tool.
+- **Task 4.** `.component-edges.cjs` stands alone, with no `extends`. The duplication check skips clones between two files alpha wrote, which `installed.json` lists under `generated`; a component folder with a glob character is refused.
+- **Task 5.** C73 (component-edges) went in approved on 2026-12-22, for the new check file alone. Purge takes the Rust check away and says so.
+- **Task 6.** The answers accept only packages a contract can read: on disk, in no excluded folder, importable by one name. The Python rule's rewording waits for a row of its own, C74 (package-rule).
+
 ## Known limits
 
 - A package nobody listed isn't checked, nor are dynamic imports, nor a Python test's import of a sibling (Q8 (python-tests)).
-- Claude can edit `importlinter.toml` or `.component-edges.cjs`, as it can `.dependency-cruiser.cjs` today; the next update proposes alpha's version, and the review reads the edit.
+- Claude can edit `importlinter.toml` or `.component-edges.cjs`, as it can `.dependency-cruiser.cjs` today; an update keeps the edit until alpha's own version changes, and the review reads it.
 - A container build of one Python member needs the root `uv.lock` and its siblings' folders.
