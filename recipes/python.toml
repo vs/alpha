@@ -79,6 +79,11 @@ command = "uv run ruff check --output-format concise --extend-exclude .claude"
 [adopt.baseline.structure]
 command = "uv run deptry . --extend-exclude .claude"
 
+# alpha renders no import contracts into an adopted repo.
+[[adopt.rules]]
+id = "import-contracts"
+rule = "Once a component has more than one package, add import-linter contracts for the layers the architecture in `docs/alpha/specification.md` names, and add `lint-imports` to its `structure` command."
+
 [files]
 "pyproject.toml" = "pyproject.toml.tmpl"
 "tests/test_setup.py" = "test_setup.py.tmpl"

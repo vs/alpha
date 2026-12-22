@@ -924,7 +924,6 @@ _INHERITED = (
     "allow",
     "ci",
     "dependabot",
-    "rules",
 )
 
 
@@ -937,8 +936,11 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
     merged: dict[str, Any] = {k: kit[k] for k in _INHERITED if k in kit}
     merged.update({"bootstrap": [], "why": {}, "templates": {}})
     # The kit's [adopt] variants: commands that keep alpha's own folder out
-    # of a repo whose tool configs don't exclude it.
+    # of a repo whose tool configs don't exclude it, and rules for what alpha
+    # doesn't write there.
     adopt = cast("dict[str, Any]", kit.get("adopt", {}))
+    rules = {rule["id"]: rule for rule in adopt.get("rules", [])}
+    merged["rules"] = [rules.get(rule["id"], rule) for rule in kit.get("rules", [])]
     kit_commands = {
         **cast("dict[str, str]", kit.get("commands", {})),
         **cast("dict[str, str]", adopt.get("commands", {})),

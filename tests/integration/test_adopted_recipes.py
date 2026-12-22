@@ -74,7 +74,8 @@ def test_extends_fills_from_the_kit():
     assert recipe.commands["lint"].endswith("--extend-exclude .claude")
     assert recipe.baselines["lint"].command.endswith("--extend-exclude .claude")
     assert recipe.baselines["lint"].file_command == kit.baselines["lint"].file_command
-    assert recipe.rules == kit.rules and recipe.ignores == kit.ignores
+    assert [r.id for r in recipe.rules] == [r.id for r in kit.rules]
+    assert recipe.ignores == kit.ignores
     assert recipe.lockfiles == kit.lockfiles and recipe.ci == kit.ci
     assert set(recipe.baselines) == set(kit.baselines)
     # Nothing that installs or writes into the repo comes along.

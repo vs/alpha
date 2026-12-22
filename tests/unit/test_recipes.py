@@ -869,6 +869,19 @@ def test_R31_only_a_kit_recipe_has_component_edges():
     assert "component_edges" not in adopted
 
 
+def test_an_adopted_recipe_has_the_kit_s_rules_for_adopted_repos():
+    """alpha renders no import contracts there, so nobody is sent to the
+    architecture for them; a kit component is."""
+    kit = RecipeBook().data("python")
+    rules = {r["id"]: r["rule"] for r in kit["rules"]}
+    adopted = adopted_data({"adopted": True, "extends": "python"}, kit)
+    changed = {r["id"]: r["rule"] for r in adopted["rules"]}
+    assert "/alpha:update architecture" in rules["import-contracts"]
+    assert "add import-linter contracts" in changed["import-contracts"]
+    assert list(changed) == list(rules)
+    assert {**changed, "import-contracts": rules["import-contracts"]} == rules
+
+
 def test_adopted_recipe_inherits_the_kit_s_vars():
     kit = RecipeBook().data("rust")
     merged = adopted_data({"adopted": True, "extends": "rust"}, kit)
