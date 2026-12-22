@@ -1024,7 +1024,8 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             "the file when findings are fixed, and you commit it. To keep a new "
             "finding, add a row to CONTRIBUTING.md's Exceptions table naming the "
             "check and why, then run alpha baseline capture <project> --check <id>; "
-            "a rule an alpha update turned on needs no row until the update is merged."
+            "findings of a rule an alpha update turned on need no row until the update "
+            "is merged, but fix every other new finding first."
         )
     protected = principles.get("protected", {})
     if glob in [str(g) for g in protected.get("extra", [])]:

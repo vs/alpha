@@ -29,6 +29,7 @@ import _common
 
 BASELINES = ".claude/alpha/baselines"
 TAIL_LINES = 40
+GIT_TIMEOUT = 60
 SHOWN = 20
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 NONE = "-"
@@ -241,17 +242,45 @@ def held_growth(
     return [entry for entry in grown if entry[1] in held | {NONE}]
 
 
+def _git(root: Path, *args: str) -> str | None:
+    """git's output, or None when it fails or can't run."""
+    try:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def branch_point(root: Path) -> str | None:
+    """Where HEAD left the default branch (origin's, else main or master)."""
+    for ref in ("origin/HEAD", "main", "master"):
+        point = _git(root, "merge-base", ref, "HEAD")
+        if point is not None:
+            return point.strip()
+    return None
+
+
 def _capture_hint(
-    check: str, grown: list[tuple[str, str, int, int]], before: Counts
+    root: Path, check: str, grown: list[tuple[str, str, int, int]], before: Counts
 ) -> list[str]:
-    """How the findings of rules an update may have turned on are captured."""
-    held = held_growth(check, grown, True, before)
-    rules = sorted({entry[1] for entry in grown if entry not in held})
-    if not rules:
+    """How to capture the findings, when a kit update may have turned on every
+    rule they name."""
+    point = branch_point(root)
+    started = point and _git(root, "show", f"{point}:{_common.INSTALL_RECORD}")
+    if held_growth(check, grown, kit_updated(root, started or ""), before):
         return []
+    rules = ", ".join(sorted({entry[1] for entry in grown}))
     return [
-        f"If an alpha update turned on {', '.join(rules)} and isn't merged yet, alpha "
-        f"baseline capture <project> --check {check} takes the findings without a row."
+        f"This change updates alpha. If that turned on {rules}, alpha baseline "
+        f"capture <project> --check {check} takes these findings without a row. First "
+        "fix the findings of any rule it didn't turn on."
     ]
 
 
@@ -490,7 +519,7 @@ def main() -> None:
             f"files, `{check}` and why, then run alpha baseline capture <project> "
             f"--check {check}."
         )
-        lines += _capture_hint(check, grown, before)
+        lines += _capture_hint(root, check, grown, before)
         _fail(1, "\n".join(lines))
     if not shrunk:
         return

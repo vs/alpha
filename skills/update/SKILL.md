@@ -97,7 +97,11 @@ For each new component the update lists, and each component whose `path` differs
 
 ## 8. Commit
 
-In an adopted repo with baselines (project.json's `adoption` has `baselines`), when step 5's list named an upgrade, first run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" baseline tighten <target>`: it runs every baselined check and names its new findings. For each check with findings of a rule the upgrade turned on, tell the user the rule and its count, then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" baseline capture <target> --check <id>`, which takes them as legacy. It does so only until the update is merged, or on main until it is committed; afterwards they need an Exceptions row. Fix any other new finding with the user. The commit below takes the baselines too.
+In an adopted repo with baselines (project.json's `adoption` has `baselines`), first settle what an upgrade's new rules find, when `kit_version` in `.claude/alpha/installed.json` differs from the one in `git show HEAD:.claude/alpha/installed.json`:
+
+1. Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" baseline tighten <target>`: it runs every baselined check and names its new findings.
+2. Fix every new finding of a rule the upgrade didn't turn on, with the user, and run it again until only rules the upgrade turned on are left: `git diff HEAD` shows the tools' settings and versions it changed. A capture takes every finding there is, so a bug left here would pass as legacy.
+3. For each check with findings left, tell the user the rules and their counts, then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" baseline capture <target> --check <id>`. It takes them only until the update is merged, or on main until it is committed; afterwards they need an Exceptions row. The commit below takes the baselines too.
 
 Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --body "<why>" --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits. Never invent co-author lines. The update is one commit, so every file it changes lands together and the commit builds; alpha names what it adds in the subject and lists the files under the body. `<why>` is why the change was made, in the user's terms (the request, or the kit upgrade for a sync), in one or two short paragraphs; without it the commit is refused. Relay its notes: a file whose "alpha's change wasn't merged in (proposal: …)" still needs the merge (the proposal is kept until you delete it), and a root component's bootstrap files must be committed by hand.
 

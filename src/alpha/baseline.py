@@ -13,7 +13,7 @@ from types import ModuleType
 from typing import Any, cast
 
 from alpha.records import INSTALLED_JSON
-from alpha.shell import Ran, git, git_output, run_command
+from alpha.shell import Ran, git, run_command
 
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
 # Where projects keep the ratchet and the baselines.
@@ -370,20 +370,11 @@ def excepted_on_branch(target: Path, check: str) -> bool:
 
 def _at_branch_point(target: Path, path: str) -> str:
     """The file's text where the branch started, "" where it had none."""
-    point = _branch_point(target)
+    point = ratchet().branch_point(target)
     if point is None:
         return ""
     shown = git(target, "show", f"{point}:{path}")
     return shown.stdout if shown.returncode == 0 else ""
-
-
-def _branch_point(target: Path) -> str | None:
-    """Where HEAD left the default branch (origin's, else main or master)."""
-    for ref in ("origin/HEAD", "main", "master"):
-        point = git_output(target, "merge-base", ref, "HEAD")
-        if point is not None:
-            return point
-    return None
 
 
 def _counts_at_branch_point(target: Path, check: str) -> dict[str, dict[str, int]]:

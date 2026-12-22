@@ -9,6 +9,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from helpers import git
 
 from alpha.baseline import Baseline
 from alpha.recipes import RecipeBook
@@ -271,19 +272,45 @@ def test_capture_writes_counts(tmp_path: Path):
     assert path.read_text().index('"api/a.py"') < path.read_text().index('"api/b.py"')
 
 
-@pytest.mark.parametrize(
-    ("check", "held", "hinted"),
-    [("lint:api", "E2", True), ("lint:api", "E1", False), ("test:api", "E2", False)],
+HINT = (
+    "This change updates alpha. If that turned on C9, alpha baseline capture "
+    "<project> --check lint:api takes these findings without a row. First fix the "
+    "findings of any rule it didn't turn on."
 )
-def test_a_new_finding_names_capture_for_a_rule_an_update_turns_on(
-    tmp_path: Path, check: str, held: str, hinted: bool
+
+
+@pytest.mark.parametrize(
+    ("check", "found", "version", "hinted"),
+    [
+        ("lint:api", "b.py:1: C9 x\n", "1.1.0", True),
+        ("lint:api", "b.py:1: C9 x\n", "1.0.0", False),  # no update under way
+        ("lint:api", "b.py:1: C9 x\nb.py:2: E1 y\n", "1.1.0", False),  # E1 grew too
+        ("test:api", "b.py:1: C9 x\n", "1.1.0", False),
+    ],
+)
+def test_a_new_finding_names_capture_only_where_it_would_be_taken(
+    tmp_path: Path,
+    git_env: None,
+    check: str,
+    found: str,
+    version: str,
+    hinted: bool,
 ):
-    root = _project(tmp_path, [{**_entry("a.py:1: E1 x\n"), "id": check}])
-    path = _set_baseline(root, {"api/b.py": {held: 1}})
+    root = _project(tmp_path, [{**_entry("a.py:1: E1 x\n" + found), "id": check}])
+    path = _set_baseline(root, {"api/a.py": {"E1": 1}})
     path.rename(path.with_name(check.replace(":", ".") + ".json"))
+    record = root / ".claude/alpha/installed.json"
+    record.write_text('{"kit_version": "1.0.0"}')
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Start")
+    git(root, "switch", "-q", "-c", "feature")
+    record.write_text(json.dumps({"kit_version": version}))
+    git(root, "commit", "-q", "-a", "-m", "chore: Update", "--allow-empty")
     done = _run(root, check)
     assert done.returncode == 1
-    assert ("If an alpha update turned on E1" in done.stderr) == hinted
+    assert (HINT in done.stderr) == hinted
+    assert ("without a row" in done.stderr) == hinted
 
 
 def test_missing_baseline_names_capture(tmp_path: Path):
