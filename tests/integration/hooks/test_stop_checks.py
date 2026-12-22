@@ -15,6 +15,7 @@ import pytest
 import review
 import stop_checks
 import waiver
+from helpers import track_latin1_name
 
 from .conftest import HOOKS, PRINCIPLES, STUB, Project
 
@@ -422,6 +423,47 @@ def test_the_tests_command_fails_without_readable_principles(
     assert proc.returncode == 1 and proc.stdout == ""
     assert f"alpha can't read {PRINCIPLES}" in proc.stderr
     assert RESTORE in proc.stderr
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_R20_stop_names_a_new_file_git_cant_name(
+    project: Project, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    """Its name isn't UTF-8, so Stop can't open it to look for secrets."""
+    if committed:
+        commit_all(project)
+    odd = "caf\ufffd.env"
+    listed: tuple[list[str], list[str]] = ([odd], [])
+
+    def untracked(root: Path, principles: dict[str, Any]) -> Any:
+        return listed
+
+    monkeypatch.setattr(stop_checks, "untracked", untracked)
+    principles = _common.load_principles(project.root)
+    assert principles is not None
+    found = stop_checks.secret_problems(project.root, principles, [odd], None)
+    assert found[0] == [] and len(found[1]) == 1
+    assert odd in found[1][0] and "aren't UTF-8" in found[1][0]
+    assert "Rename" in found[1][0]
+
+
+def test_R22_a_test_pass_covers_a_file_whose_name_isnt_utf8(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate's remembered pass hashes the file itself, not a name no file
+    has, whose content could change unseen."""
+    commit_all(project)
+    track_latin1_name(project.root, "a.py")
+    asked: list[str] = []
+    real = stop_checks.files_hash
+
+    def files_hash(root: Path, files: list[str]) -> str:
+        asked.extend(files)
+        return real(root, files)
+
+    monkeypatch.setattr(stop_checks, "files_hash", files_hash)
+    assert stop_checks.tree_hash(project.root, {"path": "."}, {})
+    assert b"caf\xe9-a.py" in [os.fsencode(rel) for rel in asked]
 
 
 def test_secret_without_any_commit(project: Project) -> None:

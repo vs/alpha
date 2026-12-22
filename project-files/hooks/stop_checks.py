@@ -267,12 +267,13 @@ def added_lines(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
 ) -> tuple[list[tuple[str, int, str]], list[str]]:
     """The lines added to the changed files, and the files among them whose
-    lines git couldn't show."""
+    lines couldn't be read: git couldn't show them, or it names a new file in
+    bytes that aren't UTF-8."""
     if head_sha(root) is None:
         found: list[tuple[str, int, str]] = []
         for rel in changed:
             found.extend(whole_file_lines(root, rel))
-        return found, []
+        return found, [rel for rel in changed if _common.REPLACED in rel]
     # --text: .gitattributes can mark a text file as one git shows no diff of.
     since = base or "HEAD"
     options = ("-U0", "--find-renames", "--diff-filter=d", since)
@@ -291,6 +292,7 @@ def added_lines(
         for rel in (changed if diff is None else [])
         if rel not in new and (is_closed(root / rel) or not is_binary(root / rel))
     ]
+    unread += [rel for rel in changed if rel in new and _common.REPLACED in rel]
     return [line for line in found if line[0] in wanted], unread
 
 
@@ -302,8 +304,8 @@ def component_name(rel: str, principles: dict[str, Any]) -> str | None:
 def secret_problems(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
 ) -> tuple[list[str], list[str]]:
-    """The secrets in the changed files' added lines, and a problem naming the
-    files whose added lines git couldn't show."""
+    """The secrets in the changed files' added lines, and the problems naming
+    the files whose added lines couldn't be read."""
 
     def applies(rel: str) -> bool:
         name = component_name(rel, principles)
@@ -322,13 +324,21 @@ def secret_problems(
                 "and reference it by name."
             )
     unread = [rel for rel in unread if applies(rel)]
-    if not unread:
-        return problems, []
-    return problems, [
-        "git can't show what changed, so nothing checked these files for secrets: "
-        f"{', '.join(unread)}. Run git diff {base or 'HEAD'} to see git's error "
-        "(often a file nobody may read), fix it, then stop again."
-    ]
+    unnamed = [rel for rel in unread if _common.REPLACED in rel]
+    unshown = [rel for rel in unread if rel not in unnamed]
+    unchecked: list[str] = []
+    if unshown:
+        unchecked.append(
+            "git can't show what changed, so nothing checked these files for "
+            f"secrets: {', '.join(unshown)}. Run git diff {base or 'HEAD'} to see "
+            "git's error (often a file nobody may read), fix it, then stop again."
+        )
+    if unnamed:
+        unchecked.append(
+            "nothing checked these files for secrets, since their names aren't "
+            f"UTF-8: {', '.join(unnamed)}. Rename them, then stop again."
+        )
+    return problems, unchecked
 
 
 def slot_problem(command: str) -> str:
@@ -384,7 +394,7 @@ def tree_hash(
         return None
     if proc.returncode != 0:
         return None
-    tracked = proc.stdout.decode(errors="replace").split("\0")
+    tracked = os.fsdecode(proc.stdout).split("\0")
     loose = [
         f
         for f in untracked(root, principles)[0]
@@ -687,7 +697,7 @@ def files_hash(root: Path, files: list[str]) -> str:
     """Hash of the given files' paths and contents."""
     digest = hashlib.sha256()
     for rel in sorted(files):
-        digest.update(rel.encode() + b"\0")
+        digest.update(os.fsencode(rel) + b"\0")
         path = root / rel
         try:
             info = path.stat()

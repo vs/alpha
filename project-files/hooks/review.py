@@ -750,6 +750,17 @@ def _scope(
     )
 
 
+def _refuse_unnamed(scope: Scope) -> None:
+    """A file git names in bytes that aren't UTF-8 has no diff here: a review of
+    the rest would pass its change unseen. A deleted one has nothing to show."""
+    unnamed = [p for p in scope.shown if _common.REPLACED in p and p in scope.present]
+    if unnamed:
+        raise ReviewError(
+            f"the name of {', '.join(unnamed)} isn't UTF-8, so its change can't be "
+            "shown. Rename it, commit, then run this again."
+        )
+
+
 def parts(root: Path) -> list[list[str]]:
     """The files of each part of the next review, in brief order."""
     principles = _common.load_principles(root) or {}
@@ -779,6 +790,7 @@ def parts_status(root: Path) -> str:
     if entry is None:
         principles = _common.load_principles(root) or {}
         scope = _scope(root, principles, last_review(root))
+        _refuse_unnamed(scope)
         if not scope.shown:
             return f"Tree: {head}\nNothing to review: all parts recorded\n"
         packed, diffs = scope.parts, scope.diffs
@@ -939,6 +951,7 @@ def brief(root: Path, part: int | None = None) -> str:
         )
     principles = _common.load_principles(root) or {}
     scope = _scope(root, principles, last_review(root))
+    _refuse_unnamed(scope)
     count = len(scope.parts)
     if part is None and count > 1:
         raise ReviewError(

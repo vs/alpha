@@ -347,6 +347,9 @@ def components_for(rel_path: str, principles: dict[str, Any]) -> list[dict[str, 
     return found
 
 
+REPLACED = "\ufffd"  # what a byte of a path that isn't UTF-8 is read as
+
+
 def changed_files(root: Path) -> list[str] | None:
     """The uncommitted files, or None, with git's error on stderr, when git
     can't list them."""

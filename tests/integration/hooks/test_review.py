@@ -5,8 +5,10 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
+import _common
 import pytest
 import review
 import waiver
@@ -17,6 +19,7 @@ from helpers import (
     jscpd_option,
     show_signatures,
     total_function,
+    track_latin1_name,
 )
 
 from .conftest import HOOKS, Project, measure_with_ruff, put_first_on_path, section
@@ -93,6 +96,32 @@ def test_R28_a_change_that_isnt_utf8_is_briefed(project: Project) -> None:
     (project.root / "menu.txt").write_bytes(b"caf\xe9\n")
     commit(project, "api/src/a.py")
     assert "menu.txt" in review.brief(project.root)
+
+
+@pytest.mark.parametrize("show", [review.brief, review.parts_status])
+def test_R28_a_file_git_cant_name_stops_the_brief(
+    project: Project, monkeypatch: pytest.MonkeyPatch, show: Any
+) -> None:
+    """Its diff can't be asked for, so a review of the rest would open the
+    merge gate on a change nobody was shown. Deleting it is shown."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    # macOS stores no such name, so the file is in the index only.
+    clean: list[str] = []
+
+    def dirty(root: Path) -> list[str]:
+        return clean
+
+    monkeypatch.setattr(review, "dirty", dirty)
+    track_latin1_name(project.root, "b.py")
+    project.git("commit", "-q", "-m", "feat: Add b")
+    with pytest.raises(review.ReviewError, match=r"caf\ufffd-b\.py.*isn't UTF-8"):
+        show(project.root)
+    principles = _common.load_principles(project.root)
+    assert principles and "unreviewed" in str(review.gate(project.root, principles))
+    project.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    commit(project, "api/src/a.py", "x = 2\n")
+    assert "api/src/a.py" in show(project.root)
 
 
 def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None:
