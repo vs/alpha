@@ -1110,6 +1110,13 @@ fn test_r70_totals() {}
 #[cfg(test)]
 fn test_r8_helper() {}
 
+/* Off. /* Slow. */ #[test] fn test_r8_totals() {} */
+#[quickcheck]
+fn test_r12_totals(n: u8) -> bool { n >= 0 }
+
+#[test]
+fn test_R13_totals() {}
+
 #[test]
 fn r9_totals() {}
 """
@@ -1122,7 +1129,7 @@ mod tests {
 }
 """
     files = {"core/tests/totals.rs": tests, "core/src/lib.rs": source}
-    assert untested(tmp_path, 11, files) == {4, 5, 6, 7, 8, 9, 11}
+    assert untested(tmp_path, 13, files) == {4, 5, 6, 7, 8, 9, 11}
 
 
 def test_R29_a_typescript_title_names_its_requirement(
@@ -1146,6 +1153,13 @@ test.each<{ sum: number; of: () => void }>`
   sum  | of
   ${1} | ${`one (`}
 `("R6 adds $sum", ({ sum }) => {});
+it.each`
+  a    | b
+  ${1} | ${{ a: { b: { c: 1 } } }}
+  ${`x ${`y ${`z`}`}`} | ${2}
+`("R12 adds", () => {});
+const r = a/b; it("R13 adds", () => {}); const q = c/d;
+fit("R14 adds", () => {}); xtest("R15 adds", () => {}); suite("R16 adds", () => {});
 test.describe.serial("R7 totals", () => {});
 describe.skipIf(isWindows()).each(rows)('R8 "totals"', () => {});
 expect(path).toMatch(/\/\/|["'`]/); it("R9 is on the same line", () => {});
@@ -1153,34 +1167,37 @@ test.concurrent.for([1])("R10 adds", () => {});
 const half = total / 2; it("R11 adds", () => {}); const one = half / 2;
 """
     ignored = r"""
-// it("R12 adds", () => {});
-/* it("R12 adds", () => {}); */
-const code = 'it("R13 adds", () => {})';
+// it("R17 adds", () => {});
+/* it("R17 adds", () => {}); */
+const code = 'it("R18 adds", () => {})';
 const more = `
-  it("R13 adds", () => {});
-  ${`it("R13 adds")`}
+  it("R18 adds", () => {});
+  ${`it("R18 adds")`}
 `;
-it("R140 adds", () => {});
-it("R14: adds", () => {});
-it("adds R14 too", () => {});
-it.todo("R15 adds");
-const found = /x/.test("R16 adds") || commit("R16 adds") || limit("R16 adds");
-it("adds", () => { log("R17 adds"); });
+it("R190 adds", () => {});
+it("R19: adds", () => {});
+it("adds R19 too", () => {});
+it.todo("R20 adds");
+const found = /x/.test("R21 adds") || commit("R21 adds") || limit("R21 adds");
+const others = itemsOf("R21 adds") || testId("R21 adds") || $it("R21 adds");
+it("adds", () => { log("R22 adds"); });
+test("adds", () => { test.step("R22 adds"); test.info().attach("R22 shot"); });
 """
     page = """
-it("R18 shows the page", () => {
+it("R23 shows the page", () => {
   render(<p title="it's">Don't // `go` <b>it's</b></p>);
   render(<p>Hold it "up</p>);
 });
-test("R19 shows the rest", () => { render(<br />); });
+test("R24 shows the rest", () => { render(<br />); });
+const a = <p>a <br /> b</p>; it("R25 shows", () => {}); const b = <p>a <br /> b</p>;
 """
     files = {
         "web/src/a.test.ts": counted,
         "web/b.test.ts": ignored,
         "web/src/page.test.tsx": page,
-        "web/src/page.tsx": 'it("R12 is no test file", () => {});\n',
+        "web/src/page.tsx": 'it("R17 is no test file", () => {});\n',
     }
-    assert untested(tmp_path, 19, files) == set(range(12, 18))
+    assert untested(tmp_path, 25, files) == set(range(17, 23))
 
 
 def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
@@ -1202,18 +1219,39 @@ def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
     assert "`test_R3_" in finding and "`test_r3_" in finding and "`R3 " in finding
 
 
+def test_R29_names_after_nested_templates_are_defined() -> None:
+    text = r"""const page = html`<ul>${items.map((i) => {
+  return html`<li><a href=https://example.com>${i.on ? html`
+    <b>on</b>` : ""}</a></li>`; })}</ul>`;
+function footer() {}
+const more = html`<p></p>`;
+"""
+    names = [(1, "page"), (4, "footer"), (5, "more")]
+    assert checks.defined_names("a.ts", text) == names
+
+
+@pytest.mark.parametrize("text", ["/* " * 20000, 'r##"x" ' * 20000])
+def test_R29_a_rust_file_with_an_open_literal_is_read_within_a_second(
+    text: str,
+) -> None:
+    start = time.monotonic()
+    assert checks.defined_names("a.rs", f"fn f() {{}}\n{text}") == [(1, "f")]
+    assert time.monotonic() - start < 1
+
+
 @pytest.mark.parametrize(
-    "line",
+    "text",
     [
-        '  it("R1 adds", () => { expect(add(1, (2))).toBe(`3 ${x}`); });\n',
-        "it.each([(\n",
-        "it.each<\n",
-        "`${ `\n",
-        "x = y / '\n",
+        '  it("R1 adds", () => { expect(add(1, (2))).toBe(`3 ${x}`); });\n' * 5000,
+        "it.each([(\n" * 5000,
+        "it.each<\n" * 5000,
+        "`${ `\n" * 5000,
+        "`${{ `${{ " * 5000,
+        "x = y / '\n" * 5000,
+        " /[" * 20000,
     ],
 )
-def test_R29_a_long_test_file_is_read_within_a_second(line: str) -> None:
-    text = line * 5000
+def test_R29_a_long_test_file_is_read_within_a_second(text: str) -> None:
     start = time.monotonic()
     checks.named_tests("a.test.tsx", text)
     assert time.monotonic() - start < 1

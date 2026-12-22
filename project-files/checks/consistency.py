@@ -64,8 +64,10 @@ TITLE_OF = re.compile(r"R(\d+) ")
 RUST_TEST = re.compile(r"#\[\s*[\w:]*(?:test|quickcheck)|\bfn\s+(\$?\w+)")
 # A TypeScript test call, and what follows its name up to a call or a table:
 # `.only(`, `.each<Row>(`, `.each` and a template.
-TS_TEST = re.compile(r"(?<![\w$.])(?:it|test|describe)(?![\w$])")
-TS_CALL = re.compile(r"(?:\s*\.\s*(?!todo\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S)
+TS_TEST = re.compile(r"(?<![\w$.])(?:[xf]?(?:it|describe)|x?test|suite)(?![\w$])")
+TS_CALL = re.compile(
+    r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
+)
 TS_TITLE = re.compile(r"\s*\"")
 NOT_TESTED_YET = ("planned: stage", "Checked by: review")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
@@ -74,14 +76,26 @@ PROSE_WORD = re.compile(r"[a-z0-9]+")
 NAME_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 UPPER_ASSIGNED = re.compile(r"[A-Z][A-Z0-9_]*(?=\s*(?::[^=\n]*)?=(?!=))")
 COMMENTS = ("//", "/*", "#")
+
+
+def _template(depth: int) -> str:
+    """A TypeScript template literal whose `${...}` holds braces and templates
+    nested up to `depth` deep."""
+    inside, template = r"(?!)", r"`(?:\\.|[^`\\])*`"
+    for _ in range(depth):
+        inside = rf"(?:[^`{{}}]|\{{{inside}*\}}|{template})"
+        template = rf"`(?:\\.|\$\{{{inside}*\}}|\$(?!\{{)|[^`\\$])*`"
+    return template
+
+
 # Per suffix, its comments, string literals and TypeScript's regex literals, a
 # comment being a match that starts with one of COMMENTS, and the statements
-# that define a name. A template's `${...}` may hold templates.
+# that define a name. A template nested too deep ends at its next backtick, and
+# a character class in a regex literal is read up to 200 characters.
 TS_LEXER = re.compile(
     r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
-    r"|`(?:\\.|\$\{(?:[^`{}]|\{[^{}]*\}|`(?:\\.|[^`\\])*`)*\}|\$(?!\{)|[^`\\$])*`"
-    r"|`(?:\\.|[^`\\])*`"
-    r"|(?<=[\s(,=:\[!&|?{;])/(?![*/\s>])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/",
+    rf"|{_template(4)}|{_template(0)}"
+    r"|(?<=[\s(,=:\[!&|?{;])/(?![*/\s>])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\\[\n])+/",
     re.S,
 )
 TS_DEFINES = re.compile(
@@ -97,7 +111,8 @@ LEXERS = {
     ".cts": (TS_LEXER, TS_DEFINES),
     ".rs": (
         re.compile(
-            r"//[^\n]*|/\*.*?\*/|(?<!\w)b?r(#*)\".*?\"\1|b?\"(?:\\.|[^\"\\])*\""
+            r"//[^\n]*|/\*(?:[^*/]|\*(?!/)|/(?!\*)|/\*(?:[^*]|\*(?!/))*\*/)*\*/"
+            r"|/\*.*?(?:\*/|\Z)|(?<!\w)b?r(#*)\".*?(?:\"\1|\Z)|b?\"(?:\\.|[^\"\\])*\""
             r"|b?'(?:\\.|[^'\\\n])'",
             re.S,
         ),
