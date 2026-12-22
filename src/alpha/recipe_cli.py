@@ -1,6 +1,5 @@
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -102,26 +101,16 @@ def _baseline_problem(
 ) -> str | None:
     """On the clean skeleton, a baseline's command must read as no findings:
     a failure it can't read, or a finding, means the reader is wrong."""
-    print(f"alpha: try: {baseline.command}", file=sys.stderr, flush=True)
     again = f'save it, and run "alpha recipe try {target} {stack}" again.'
-    try:
-        done = subprocess.run(
-            baseline.command,
-            shell=True,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+    ran = _run(baseline.command, root, merge=False)
+    if ran is None:
         return (
             f'"{baseline.command}" took longer than {_TIMEOUT_SECONDS:g}s. Fix the '
             f"recipe's baseline.{step} command, {again}"
         )
-    tail = "\n".join((done.stdout + done.stderr).splitlines()[-_TAIL_LINES:])
+    tail = "\n".join((ran.out + ran.err).splitlines()[-_TAIL_LINES:])
     try:
-        found = findings(baseline, done.stdout, done.stderr, root, root)
+        found = findings(baseline, ran.out, ran.err, root, root)
     except ValueError as e:
         return (
             f'"{baseline.command}" printed output its baseline.{step} reader can\'t '
@@ -135,9 +124,9 @@ def _baseline_problem(
             "The checks pass there, so its pattern matches lines that aren't "
             f"findings (such as a summary). Narrow it, {again}"
         )
-    if done.returncode != 0:
+    if ran.code != 0:
         return (
-            f'"{baseline.command}" failed (exit {done.returncode}) on the clean '
+            f'"{baseline.command}" failed (exit {ran.code}) on the clean '
             f"skeleton, though the {step} check passed. Last lines:\n{tail}\n"
             f"Fix the recipe's baseline.{step} command, {again}"
         )
@@ -243,7 +232,16 @@ def _try_adopted(
         )
     with tempfile.TemporaryDirectory(prefix="alpha-try-") as scratch:
         tree = Path(scratch) / "repo"
-        added = git(target, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+        added = git(
+            target,
+            "worktree",
+            "add",
+            "--detach",
+            "--quiet",
+            str(tree),
+            "HEAD",
+            errors="replace",
+        )
         if added.returncode != 0:
             return (
                 f"git couldn't make a worktree of {target} to prove the recipe on "

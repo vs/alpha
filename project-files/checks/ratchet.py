@@ -471,7 +471,14 @@ def main() -> None:
             _fail(2, f"{rel} can't be read ({e}). Restore it: git checkout {rel}")
     # No time limit here: whoever runs the ratchet (a hook, CI or alpha's CLI)
     # bounds it, and stops its whole process group.
-    done = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True)
+    done = subprocess.run(
+        command,
+        shell=True,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
     try:
         findings = parse(entry, done.stdout, done.stderr, root, cwd)
     except Unreadable as e:

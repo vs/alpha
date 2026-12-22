@@ -708,3 +708,16 @@ def test_try_refuses_unreadable_json(
     target = project(tmp_path, recipe)
     assert cli.main(["recipe", "try", str(target), "shell"]) == 1
     assert "isn't JSON" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("step", ["lint", "baseline"])
+def test_R44_try_reads_output_that_isnt_utf8(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], step: str
+):
+    bad = "sh -c 'printf \"caf\\351\\n\"; exit 1'"
+    recipe = _baselined(bad)
+    if step == "lint":
+        recipe["commands"]["lint"] = bad
+    target = project(tmp_path, recipe)
+    assert cli.main(["recipe", "try", str(target), "shell"]) == 1
+    assert "caf\ufffd" in capsys.readouterr().err

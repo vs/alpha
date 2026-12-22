@@ -19,9 +19,12 @@ def git(
     *args: str,
     stdin: str | None = None,
     env: Mapping[str, str] | None = None,
+    errors: str = "strict",
 ) -> subprocess.CompletedProcess[str]:
     """git `args` in `target`, under GIT_TIMEOUT, with paths in its output
-    left unquoted and no signature checks mixed into log or show output."""
+    left unquoted and no signature checks mixed into log or show output.
+    `errors="replace"` is for a command that runs the repo's hooks, whose
+    output may not be UTF-8."""
     try:
         return subprocess.run(
             [
@@ -36,6 +39,7 @@ def git(
             input=stdin,
             capture_output=True,
             encoding="utf-8",
+            errors=errors,
             timeout=GIT_TIMEOUT,
             env={**os.environ, **env} if env else None,
         )
@@ -74,7 +78,9 @@ def run_command(
 ) -> Ran | None:
     """Run `command` (a shell line, or an argv list) with no stdin, so a prompt
     fails instead of waiting. After `timeout` seconds its whole process group
-    is killed and the result is None. Raises OSError when it can't start."""
+    is killed and the result is None. Output that isn't text in the locale's
+    encoding reads with replacement characters. Raises OSError when it can't
+    start."""
     proc = subprocess.Popen(
         command,
         shell=isinstance(command, str),
@@ -84,6 +90,7 @@ def run_command(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if merge else subprocess.PIPE,
         text=True,
+        errors="replace",
         start_new_session=True,
     )
     try:

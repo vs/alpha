@@ -244,6 +244,15 @@ def test_unparsed_failure_fails_closed(tmp_path: Path):
     assert "can't be judged" in done.stderr and "tool crashed" in done.stderr
 
 
+def test_output_that_isnt_utf8_is_read(tmp_path: Path):
+    entry = {**_entry(""), "command": "printf 'a.py:1: E1 caf\\351\\n'; exit 1"}
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {})
+    done = _run(root, "lint:api")
+    assert done.returncode == 1
+    assert "a.py:1: E1 caf\ufffd" in done.stderr
+
+
 def test_unreadable_json_fails_closed(tmp_path: Path):
     entry = _entry("not json", exit_code=0)
     del entry["pattern"]
