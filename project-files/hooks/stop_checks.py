@@ -82,6 +82,11 @@ def is_binary(path: Path) -> bool:
         return True
 
 
+def is_closed(path: Path) -> bool:
+    """Whether the file is there but may not be read."""
+    return path.is_file() and not os.access(path, os.R_OK)
+
+
 def is_scannable(path: Path) -> bool:
     try:
         small = path.is_file() and path.stat().st_size <= MAX_SCAN_BYTES
@@ -270,11 +275,11 @@ def added_lines(
     for rel in new:
         found.extend(whole_file_lines(root, rel))
     wanted = set(changed)
-    unread = (
-        [rel for rel in changed if rel not in new and not is_binary(root / rel)]
-        if diff is None
-        else []
-    )
+    unread = [
+        rel
+        for rel in (changed if diff is None else [])
+        if rel not in new and (is_closed(root / rel) or not is_binary(root / rel))
+    ]
     return [line for line in found if line[0] in wanted], unread
 
 

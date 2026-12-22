@@ -237,7 +237,10 @@ def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
     changed = ["a.txt", "closed.txt"]
     found, unread = stop_checks.secret_problems(project.root, {}, changed, None)
     assert found == []
-    assert len(unread) == 1 and "for secrets: a.txt." in unread[0]
+    assert len(unread) == 1 and "for secrets: a.txt, closed.txt." in unread[0]
+    quiet = {"principles": [{"id": "no-secrets", "active": False}]}
+    nothing = stop_checks.secret_problems(project.root, quiet, changed, None)
+    assert nothing == ([], [])
 
 
 def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
@@ -249,6 +252,9 @@ def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
     (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
     project.write("a.txt", f"one\n{AWS_KEY}\n")
     project.write("new.txt", "one\n")
+    edited_by(project, "a1", "a.txt")
+    text = reason(subagent_stop(project, "a1"))
+    assert "for secrets: a.txt. Run git diff HEAD" in text
     for _ in range(3):
         text = reason(run(project))
         assert "for secrets: a.txt. Run git diff HEAD" in text
