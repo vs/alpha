@@ -265,6 +265,7 @@ def test_R30_the_ledger_takes_the_consistency_lines() -> None:
 
 def test_R52_adoption_names_the_model_skill() -> None:
     assert "${CLAUDE_PLUGIN_ROOT}/skills/model/SKILL.md" in _text("install/adopt.md")
+    assert "`consistency-reviewer`" in _text("model/SKILL.md")
     for guide in ("requirements", "architecture"):
         assert "`/alpha:model`" in _text(f"install/areas/{guide}.md"), guide
 

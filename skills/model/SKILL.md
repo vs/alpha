@@ -6,7 +6,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/alpha" *)
 
 # Model
 
-Draft what a project's docs, code and tests already say about it: its requirements, its component map and its glossary. You draft, the user confirms or corrects, and only what they confirm is saved. It settles the same two areas as `/alpha:update requirements` and `/alpha:update architecture`; here the recommendations come from evidence.
+Draft what a project's docs, code and tests already say about it: its requirements, its component map and its glossary. You draft, the user confirms or corrects. It settles the same two areas as `/alpha:update requirements` and `/alpha:update architecture`; here the recommendations come from evidence.
 
 Request: `$ARGUMENTS`: empty for all three parts, else the ones it names.
 
@@ -30,7 +30,7 @@ When that is more than you can read in full (about 200 code files, or 40,000 wor
 
 Every item shows its source, `<file>:<line>`. Open that line before you show the item: when it doesn't say what the item says, fix the item or drop it. Where the docs and the code disagree, show both lines and ask. Leave out what a doc marks as planned, later or an idea, unless the user wants it as a planned requirement. A part the project says too little about stays short: say what is missing, never fill it in.
 
-**What is saved stays.** Keep every saved item as it is, its id, name, test and wording included. Draft only new items, and a change to a saved one only where a source contradicts it, shown as before and after. Name in one line each saved item you found no source for; it stays unless the user drops it.
+**What is saved stays.** Keep every saved item as it is, its id, name, test and wording included. Change one only to fill a field it leaves empty (`test`, `packages`, `avoid`, `code`, a missing `name`) or where a source contradicts it, and show the change as before and after. Name in one line each saved item you found no source for; it stays unless the user drops it.
 
 **Requirements.**
 
@@ -60,17 +60,17 @@ Every item shows its source, `<file>:<line>`. Open that line before you show the
 
 Go part by part: requirements, components, glossary. Show the draft in groups of at most ten items, each with its source and `new` or `changed`, as the `alpha:grilling` skill's plain-text draft; then ask what the part's guide still needs (target users, domain jargon, packages, contract). Save after each area, as its guide's "Writing the answers" says, and run its check.
 
-Save only what the user confirmed, beside everything already saved. An item they pass over isn't saved; name it in the report. When the check asks for something they didn't confirm, such as a responsibility for each component when they took only terms, save the confirmed items and set the area back to `open`: the docs don't show them yet, and the next run starts from them. Never leave an area `in_progress`: no update runs while one is.
+Save only what the user confirmed, beside everything already saved. An item they pass over isn't saved; name it in the report. When the check asks for something they didn't confirm, such as a responsibility for each component when they took only terms, save the confirmed items and set the area back to `open`, unless it was `done` before: the docs don't show them yet, and the next run starts from them. That one stays `done`, since reopening it takes its settled text out of the docs and switches its principles off: leave out what the check refuses, and name it in the report. Never leave an area `in_progress`: no update runs while one is.
 
-In an adoption, change no code and no doc: each agreed rename, and each edit to the project's own doc, becomes a P6 step in `adopt.md`'s section 5. When a term has `avoid` or `code`, recommend adding `consistency` to `adoption.baselines`, so the uses the repo has today pass.
+In an adoption, change no code and no doc: each agreed rename, and each edit to the project's own doc, becomes a P6 step in the form `adopt.md`'s section 5 gives, saved in `adoption.steps` when it is agreed, with the steps already there. When a term has `avoid` or `code`, recommend adding `consistency` to `adoption.baselines`, so the uses the repo has today pass.
 
 ## 5. Update the project
 
-1. Do the update skill's steps 5 and 6. When the dry run prints nothing to change though the user confirmed something (items of an area left `open`, edits to the project's own doc), don't take its way back: go on here, and at point 4 commit `.claude/alpha/project.json` with the edits by hand: step 8's command has nothing to commit.
-2. Make the edits the user agreed to outside alpha's files: rename the tests, replace the avoided words, edit the project's own doc. Run the tests you renamed.
-3. Run `python3 .claude/alpha/checks/consistency.py` from the project's root. Fix each finding it prints: in the project's file, or, when the draft was wrong, in the answer and in the same cell of the doc by hand, since the next update waits for this one's commit.
-4. Do the update skill's steps 7 and 8, and commit the edits of point 2 as it commits stale files. Before its switch back to another branch, do point 5.
-5. When your agent list has `consistency-reviewer`, have two of them look for contradictions, as section 2 of the project's `.claude/skills/audit/SKILL.md` says, and settle each confirmed finding with the user, in the doc or through the answers. Otherwise the agent is new here: say that a new session can run it, when the user asks for a consistency review.
+1. Do the update skill's step 5. When the dry run prints nothing to change though the user confirmed something (items of an area left `open`, edits to the project's own doc), don't take its way back: go on, leaving out step 6's update and step 8's commit command, which have nothing to do, and commit a changed `.claude/alpha/project.json` by hand with point 2's edits.
+2. After the user's yes, make the edits they agreed to outside alpha's files: rename the tests, replace the avoided words, edit the project's own doc. Run the tests you renamed, and commit the edits as step 6 there commits stale files.
+3. Do its step 6, then run `python3 .claude/alpha/checks/consistency.py` from the project's root. Fix each finding it prints: in the project's file, committed after point 4, or, when the draft was wrong, in the answer and in the same cell of the doc by hand, since the next update waits for this one's commit.
+4. Do its steps 7 and 8, but do point 5 before the switch back to another branch.
+5. When your agent list has `consistency-reviewer`, have two of them look for contradictions, as section 2 of the project's `.claude/skills/audit/SKILL.md` says. Settle each confirmed finding with the user, in the doc or through the answers, do points 1 to 4 once more for what changed, and only then switch back. When the list lacks it, the agent is new here: say that a new session can run it, when the user asks for a consistency review.
 
 ## 6. Report
 
