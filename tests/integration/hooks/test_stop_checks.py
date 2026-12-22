@@ -23,6 +23,10 @@ PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
 AWS_KEY = "AKIA" + "A" * 16
 PASSWORD = "hunter2" * 2
 MIGRATION = "api/migrations/versions/0001_init.sql"
+RESTORE = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side."
+)
 
 
 EVERY_STEP = tuple(stop_checks.COMMAND_PRINCIPLES)
@@ -233,7 +237,7 @@ def test_R20_stop_blocks_while_the_principles_cant_be_read(
     for _ in range(3):
         text = reason(run(unreadable))
         assert f"alpha can't read {PRINCIPLES}" in text
-        assert f"git checkout HEAD -- {PRINCIPLES}" in text
+        assert RESTORE in text
     given_up = run(unreadable)
     assert "decision" not in json.loads(given_up.stdout)
     assert "decision" not in json.loads(run(unreadable).stdout)
@@ -267,7 +271,7 @@ def test_the_tests_command_fails_without_readable_principles(
     proc = unreadable.run_tests()
     assert proc.returncode == 1 and proc.stdout == ""
     assert f"alpha can't read {PRINCIPLES}" in proc.stderr
-    assert f"git checkout HEAD -- {PRINCIPLES}" in proc.stderr
+    assert RESTORE in proc.stderr
 
 
 def test_secret_without_any_commit(project: Project) -> None:

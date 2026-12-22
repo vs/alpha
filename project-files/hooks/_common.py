@@ -278,10 +278,10 @@ def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
 def unreadable_message(root: Path, problem: str, so: str) -> str:
     """What a hook that needs the principles says without them."""
     return (
-        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. Restore it "
-        f"with git checkout HEAD -- {PRINCIPLES}. If HEAD's is missing or broken "
-        "too, fix it with an edit and commit it, or, on a branch from before alpha, "
-        "merge main in."
+        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. Fix it "
+        f"with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, which "
+        "drops uncommitted edits to it and, in a merge, the other branch's side. On "
+        "a branch from before alpha, merge main in."
     )
 
 
