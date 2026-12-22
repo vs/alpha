@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -465,6 +466,13 @@ def _moved(d: Mapping[str, Any], where: str, keys: tuple[str, ...], why: str) ->
             raise fail(f"{where}.{key}", why, "Remove it")
 
 
+def _links_out(path: Path, base: Path) -> bool:
+    """Whether `path` is, or is under, a symlink that leaves `base`: git keeps
+    the link, not what it points to."""
+    real = Path(os.path.realpath(path))
+    return not real.is_relative_to(os.path.realpath(base))
+
+
 def _identity(raw: object, base: Path) -> Identity:
     where = "identity"
     d = obj(raw, where)
@@ -487,14 +495,18 @@ def _identity(raw: object, base: Path) -> Identity:
     license_ = string(d, "license", where)
     if license_file is not None:
         relative = PurePosixPath(license_file)
-        if relative.is_absolute() or ".." in relative.parts:
+        resolved = base / license_file
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or _links_out(resolved, base)
+        ):
             raise fail(
                 "identity.license_file",
                 f"{license_file!r} is outside the project",
                 "Copy the license text into the project (e.g. LICENSE) and give "
                 "its path relative to the project root",
             )
-        resolved = base / license_file
         if not resolved.is_file():
             raise fail(
                 "identity.license_file",
@@ -778,6 +790,12 @@ def _existing_docs(raw: object, base: Path) -> dict[str, str]:
                 f"{where}.{key}",
                 f"{value} doesn't exist",
                 "Name a file the repo has, or leave the area out",
+            )
+        if _links_out(base / value, base):
+            raise fail(
+                f"{where}.{key}",
+                f"{value} is a link to a file outside the project",
+                "Copy the doc into the project, or leave the area out",
             )
         if value in RENDERED_DOCS and _alpha_wrote(value, base):
             raise fail(

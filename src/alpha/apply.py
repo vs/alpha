@@ -10,6 +10,7 @@ agents and skills) are always replaced, never proposed for a hand merge.
 
 import difflib
 import re
+import shlex
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -619,6 +620,28 @@ def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
     return [path] if mode == "new" else status_paths(target, path, command="apply")
 
 
+def _refuse_what_a_clone_lacks(target: Path, a: Answers) -> None:
+    """Refuse a file the answers name that git ignores, and a linked doc the
+    last commit doesn't hold: it may be half written, so the user commits it."""
+    licence = a.identity.license_file if a.identity else None
+    docs = a.documentation.existing.values() if a.documentation else ()
+    for path in [*([licence] if licence else []), *docs]:
+        if git(target, "check-ignore", "-q", "--", path).returncode == 0:
+            raise GenerateError(
+                f"git ignores {path}, which the answers name, so a clone wouldn't "
+                "have it. Narrow the rule that ignores it, or move the file and "
+                "save its new path, then retry."
+            )
+    for doc in docs:
+        if git(target, "cat-file", "-e", f"HEAD:./{doc}").returncode != 0:
+            raise GenerateError(
+                f"The answers name {doc}, which the last commit doesn't hold under "
+                "that name, so a clone couldn't read them. Commit it first, then "
+                f"retry: git add {shlex.quote(doc)} && git commit -m "
+                "'docs: Add the linked doc'"
+            )
+
+
 def full_render(
     after: Rendered, copies: Mapping[str, Path]
 ) -> tuple[Rendered, frozenset[str]]:
@@ -715,6 +738,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     new_components = tuple(c.name for c in a.components if c.name in fresh)
     if mode != "new":
         _refuse_uncommitted(target, touched, a, new_components)
+        _refuse_what_a_clone_lacks(target, a)
     shifted = component_moves(
         before_comps, after.principles["components"], base_texts, texts
     )

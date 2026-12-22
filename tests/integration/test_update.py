@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import tomllib
 from collections.abc import Callable
 from dataclasses import replace
@@ -244,6 +245,69 @@ def test_R1_a_licence_named_like_a_pattern_commits_no_other_file(
     apply.write(target, plan(target))
     gitops.commit(target, load_project_principles(target), [], body="Our licence.")
     assert git(target, "status", "--porcelain") == "?? Eother.txt"
+
+
+def test_R1_an_update_leaves_an_edited_licence_no_answer_names(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    licence = target / "LICENSE"
+    licence.write_text(licence.read_text() + "A clause we still discuss.\n")
+    data = answers(target)
+    add_a_risk_path(data)
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our risks.")
+    assert git(target, "status", "--porcelain") == "M LICENSE"
+
+
+def link_requirements(target: Path, doc: str) -> None:
+    data = answers(target)
+    data["documentation"]["existing"] = {"requirements": doc}
+    save(target, data)
+
+
+def test_R6_an_update_waits_for_the_linked_docs_commit(tmp_path: Path, git_env: None):
+    """A clone without the doc couldn't read its answers. An edit to a
+    committed doc stays the user's and stops nothing."""
+    target = generated_repo(tmp_path, SCENARIO)
+    old, new = target / "docs/reqs.md", target / "docs/our needs.md"
+    old.write_text("# Ours\n")
+    link_requirements(target, "docs/reqs.md")
+    with pytest.raises(GenerateError, match=r"docs/reqs\.md, which the last commit"):
+        plan(target)
+    commit(target, "docs: Write our requirements")
+
+    git(target, "mv", str(old), str(new))
+    link_requirements(target, "docs/our needs.md")
+    with pytest.raises(GenerateError) as refused:
+        plan(target)
+    shown = "git add 'docs/our needs.md' && git commit -m 'docs: Add the linked doc'"
+    assert shown in str(refused.value)
+    assert subprocess.run(shown, shell=True, cwd=target).returncode == 0
+    new.write_text("# Ours, half edited\n")
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our doc moved.")
+    assert git(target, "status", "--porcelain") == 'M "docs/our needs.md"'
+
+
+@pytest.mark.parametrize("named", ["licence", "doc"])
+def test_R1_an_update_refuses_an_ignored_file_the_answers_name(
+    tmp_path: Path, git_env: None, named: str
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    ignore = target / ".gitignore"
+    ignore.write_text(ignore.read_text() + "ours.*\n")
+    commit(target, "chore: Ignore our files")
+    (target / "ours.md").write_text("Ours.\n")
+    if named == "doc":
+        link_requirements(target, "ours.md")
+    else:
+        data = answers(target)
+        data["identity"]["license_file"] = "ours.md"
+        save(target, data)
+    with pytest.raises(GenerateError, match=r"git ignores ours\.md.*Narrow the rule"):
+        plan(target)
 
 
 def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):

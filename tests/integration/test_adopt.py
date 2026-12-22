@@ -68,6 +68,17 @@ def test_R3_a_licence_with_windows_line_ends_gets_no_proposal(repo: Path):
     assert "LICENSE" not in _kinds(repo)
 
 
+def test_R3_an_edited_linked_doc_stops_no_update_of_an_adoption(repo: Path):
+    data = json.loads((repo / ".claude/alpha/project.json").read_text())
+    data["documentation"]["existing"] = {"requirements": "README.md"}
+    _answers(repo, data)
+    apply.write(repo, _plan(repo))
+    commit(repo, load_project_principles(repo), [])
+    readme = repo / "README.md"
+    readme.write_text(readme.read_text() + "Half edited.\n")
+    assert _plan(repo).changes == ()
+
+
 def test_R3_root_files_get_proposals(repo: Path):
     apply.write(repo, _plan(repo))
     settings = json.loads((repo / ".claude/settings.json").read_text())

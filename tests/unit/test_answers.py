@@ -425,6 +425,25 @@ def test_license_file_must_be_relative_to_project_root(
         check(tmp_path, d)
 
 
+def test_a_named_file_must_not_link_out_of_the_project(tmp_path: Path):
+    """git keeps the link, not the text, so a clone couldn't read it."""
+    root = tmp_path / "project"
+    (tmp_path / "theirs.md").write_text("Theirs.\n")
+    root.mkdir()
+    (root / "ours.md").symlink_to(tmp_path / "theirs.md")
+    licence, linked = valid(), valid()
+    licence["identity"]["license_file"] = "ours.md"
+    linked["documentation"]["existing"] = {"requirements": "ours.md"}
+    for d in (licence, linked):
+        with pytest.raises(AnswersError, match=r"ours\.md'? .*outside the project"):
+            check(root, d)
+    (root / "ours.md").unlink()
+    (root / "kept.md").write_text("Ours.\n")
+    (root / "ours.md").symlink_to("kept.md")
+    for d in (licence, linked):
+        check(root, d)
+
+
 def test_a_license_file_must_be_utf8_text(tmp_path: Path):
     d = valid()
     d["identity"]["license_file"] = "LICENSE"
