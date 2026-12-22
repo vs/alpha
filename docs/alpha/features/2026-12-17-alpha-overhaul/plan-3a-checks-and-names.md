@@ -266,14 +266,14 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 
 - **Task 7.** A capture takes a new rule's findings freely only for a tool's rule and only when a kit update turned it on (Q18 (uncaptured-or-clean), Q19 (tool-rule-wording)).
 - **Task 8.** The check leaves out not-code folders (Q20 (not-code-clones)). `diff_checks.clones_since` judges the clones for the check and for Task 16's list.
-- **Task 9.** vulture isn't used: 48 of its 49 findings on framework code were false. `project-files/checks/dead_code.py` reports unused functions and unreachable code only.
+- **Task 9.** The check runs vulture through `project-files/checks/dead_code.py`, which keeps only unused functions and unreachable code: 48 of vulture's 49 findings on framework code were false.
 - **Task 13.** A ruling's full form is `Task 3 (pin-outputs): Ruling 1 (fnv-hash)`. An id counts as named when one of its own names stands anywhere in the message.
 - **Task 14.** `project-files/hooks/complexity.py` holds the sections. A recipe's `[complexity]` table is `command`, `pattern` and `config`, with no `stdin`: Biome prints no finding on stdin, so both sides are read from files.
 - **Tasks 15 and 16.** `project-files/hooks/additions.py` holds the opt-outs, new names and clones, called with `complexity.py` from `review._change_facts`, so the guard of every Bash call loads neither. New names are listed only where `one-vocabulary` is active.
 
 Spec wording the build needs and the user hasn't approved; the specs keep the approved text until then:
 
-- Q21 (dead-code-kinds): R32 (no-new-clones) and F8 (complexity-checks) name the kinds the dead-code check covers, and F8 no longer names vulture.
+- Q21 (dead-code-kinds): R32 (no-new-clones) and F8 (complexity-checks) name the kinds the dead-code check covers.
 - Q22 (dead-code-not-code): Rule 25 lists the dead-code check beside the duplication check.
 - Q23 (accept-with-name): the Commands table and R27 (risk-accept) say `accept F-<id>` works with or without the name; the Ledger lines table shows `fixed F-<id> (<name>)`.
 - Q24 (names-check-leniency): what the message check lets pass.
