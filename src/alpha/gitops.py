@@ -21,7 +21,7 @@ from alpha.records import (
 from alpha.render.ci import DEPENDABOT, JACTIONLINT, SCHEDULED, WORKFLOW
 from alpha.render.tooling import BETTERLEAKS, LYCHEE, MISE, RUMDL, TYPOS
 from alpha.rendered import record
-from alpha.shell import git, git_output
+from alpha.shell import git, git_output, literal
 from alpha.status import HOOKS_PATH, UPDATE_BRANCH
 
 _TOOLING = [MISE, TYPOS, RUMDL, LYCHEE, BETTERLEAKS]
@@ -196,7 +196,7 @@ def status_paths(
         "-z",
         f"-u{untracked}",
         "--",
-        *paths,
+        *map(literal, paths),
     )
     if done.returncode != 0:
         raise GenerateError(
@@ -276,16 +276,15 @@ def _commit_groups(
         present = [p for p in paths if (target / p).exists() or _tracked(target, p)]
         if not present:
             continue
-        _check(target, "add", "-A", "--", *present, command=command)
-        staged = git(target, "diff", "--cached", "--quiet", "--", *present)
+        only = [literal(p) for p in present]
+        _check(target, "add", "-A", "--", *only, command=command)
+        staged = git(target, "diff", "--cached", "--quiet", "--", *only)
         if staged.returncode == 0:
             continue
         if staged.returncode != 1:
-            _check(
-                target, "diff", "--cached", "--quiet", "--", *present, command=command
-            )
+            _check(target, "diff", "--cached", "--quiet", "--", *only, command=command)
         full = message + ("\n\n" + "\n".join(trailers) if trailers else "")
-        _check(target, "commit", "-q", "-m", full, "--", *present, command=command)
+        _check(target, "commit", "-q", "-m", full, "--", *only, command=command)
         hashes.append(_check(target, "rev-parse", "HEAD", command=command))
     return hashes
 
@@ -570,13 +569,15 @@ def commit(
 
 def _new(target: Path, path: str) -> bool:
     """Whether `path` is a file git neither tracks nor ignores."""
-    found = git(target, "ls-files", "--others", "--exclude-standard", "--", path)
+    found = git(
+        target, "ls-files", "--others", "--exclude-standard", "--", literal(path)
+    )
     return bool(found.stdout.strip())
 
 
 def _tracked(target: Path, path: str) -> bool:
     """Whether git tracks `path` (a file alpha deleted is staged by it)."""
-    return bool(git(target, "ls-files", "--", path).stdout.strip())
+    return bool(git(target, "ls-files", "--", literal(path)).stdout.strip())
 
 
 def digest(data: bytes) -> str:

@@ -16,7 +16,7 @@ from alpha.plan_check import (
     task_names,
     task_numbers,
 )
-from alpha.shell import git, git_output
+from alpha.shell import git, git_output, literal
 
 NOTES = ".claude/alpha/notes"
 HEARTBEAT = f"{NOTES}/heartbeat"
@@ -493,7 +493,7 @@ def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | 
         task, head = heads[-1]
         label, args = f"{task} completed", (head, "--")
     elif plan:
-        label, args = "the plan was committed", ("--", plan)
+        label, args = "the plan was committed", ("--", literal(plan))
     else:
         return None
     when = git_output(tree, "log", "-1", "--format=%ct", *args)

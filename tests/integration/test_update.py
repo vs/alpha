@@ -232,6 +232,20 @@ def test_R1_an_update_commits_the_licence_the_answers_name(
     assert "- docs: LICENSE, legal/EULA.txt" in git(target, "log", "-1", "--format=%b")
 
 
+def test_R1_a_licence_named_like_a_pattern_commits_no_other_file(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    for name in ("E*.txt", "Eother.txt"):
+        (target / name).write_text("Ours.\n")
+    data = answers(target)
+    data["identity"]["license_file"] = "E*.txt"
+    save(target, data)
+    apply.write(target, plan(target))
+    gitops.commit(target, load_project_principles(target), [], body="Our licence.")
+    assert git(target, "status", "--porcelain") == "?? Eother.txt"
+
+
 def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):
     """An area left open at setup is applied once it is settled."""
     path = place_answers(tmp_path, SCENARIO)

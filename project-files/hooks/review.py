@@ -850,7 +850,7 @@ def _changed_visuals(
         ]
 
     def touches_a_visual(path: str) -> bool:
-        args = (*WHOLE, "-U15", old, new, "--", path)
+        args = (*WHOLE, "-U15", old, new, "--", f":(literal){path}")
         diff = _git(root, *_common.PATCH, *args) or ""
         return any(
             _VISUAL_HINT.search(line)

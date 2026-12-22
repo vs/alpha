@@ -361,7 +361,7 @@ def tree_hash(
     base = str(comp.get("path", ".")).strip("/")
     args = ["git", "ls-files", "-z", "--cached"]
     if base not in ("", "."):
-        args += ["--", base]
+        args += ["--", f":(literal){base}"]
     try:
         proc = subprocess.run(args, cwd=root, capture_output=True, check=False)
     except OSError:

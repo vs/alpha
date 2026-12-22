@@ -57,7 +57,7 @@ from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END
 from alpha.repo_checks import repo_checks
-from alpha.shell import git
+from alpha.shell import git, literal
 from alpha.status import CHAIN_STATE, SETTINGS
 from alpha.validate import AnswersError
 
@@ -822,7 +822,7 @@ def purge(
     args = ["commit", "-q", "-m", p.subject]
     for trailer in trailers:
         args += ["--trailer", trailer]
-    done = git(target, *args, "--", *paths)
+    done = git(target, *args, "--", *map(literal, paths))
     if done.returncode != 0:
         raise GenerateError(
             f"git commit failed in {target}: {(done.stderr or done.stdout).strip()}\n"

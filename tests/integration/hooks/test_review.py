@@ -1032,3 +1032,15 @@ def test_R25_F13_a_partial_review_keeps_the_merge_blocked(project: Project) -> N
     assert review.parts_status(project.root).endswith("all parts recorded\n")
     passed = push_to_main(project)
     assert passed.returncode == 0, passed.stderr
+
+
+def test_R28_a_visual_named_like_a_pattern_is_judged_by_its_own_diff(
+    project: Project,
+) -> None:
+    on_a_branch(project)
+    commit(project, "web/src/[id]/page.tsx", "export const id = 1;\n")
+    commit(project, "web/src/i/page.tsx", 'export const blue = "#0b5fff";\n')
+    text = review.brief(project.root)
+    changed = text.partition("## Changed visuals (")[2].partition("\n## ")[0]
+    assert "- web/src/i/page.tsx" in changed
+    assert "[id]" not in changed

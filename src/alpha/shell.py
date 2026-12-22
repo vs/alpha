@@ -52,6 +52,11 @@ def git(
         ) from None
 
 
+def literal(path: str) -> str:
+    """The git pathspec of `path` alone, whatever pattern characters it holds."""
+    return f":(literal){path}"
+
+
 def git_output(target: Path, *args: str) -> str | None:
     """git's stripped output, or None when it fails or can't run."""
     try:

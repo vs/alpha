@@ -2001,6 +2001,16 @@ def test_R20_a_remembered_result_is_void_after_its_files_or_command_change(
     assert runs() == 3
 
 
+def test_R20_a_component_folder_named_like_a_pattern_is_hashed(
+    project: Project,
+) -> None:
+    project.write(":api/a.py", "x = 1\n")
+    commit_all(project)
+    before = stop_checks.tree_hash(project.root, {"path": ":api"}, {})
+    project.write(":api/a.py", "x = 2\n")
+    assert stop_checks.tree_hash(project.root, {"path": ":api"}, {}) != before
+
+
 def test_R20_an_old_stop_cache_is_not_read(project: Project) -> None:
     project.set_commands("api", typecheck=marker_cmd("../t.marker"))
     commit_all(project)
