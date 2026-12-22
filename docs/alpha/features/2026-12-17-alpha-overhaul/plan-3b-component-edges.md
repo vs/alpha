@@ -36,7 +36,7 @@ None: 6 tasks or fewer.
 
 - **C73 (component-edges).** One new change-list row, `changed`. Old: Python's `import-contracts` rule telling Claude to write import-linter contracts by hand, `components_talk` always asking for a wire contract, no `crate_edges.py`. New: R31 (component-edges).
   - Tasks: 5, 6. Cost: one row. Instead: none; F5 (pin licences) refuses the pin changes without it.
-  - Answer: approved by the user on 2026-12-22 for the new check file: "yes, approve C73". The Python rule's rewording waits for C74 (package-rule).
+  - Answer: approved by the user on 2026-12-22 for the new check file: "yes, approve C73". The Python rule's rewording got a row of its own, C74 (package-rule), approved on 2026-12-22 and built in stage 3c.
 - **F9 (component-edges), R31 (component-edges) and R12 (new-component).** F9's text says "in one workspace"; TypeScript gets none, and Rust is checked with or without one. R31 gains packages and cycles, as Task 1 writes it.
   - Tasks: 1. Cost: two rows. Instead: build F9 without packages (drop Task 6).
   - Answer: approved by the user on 2026-12-22, as Q30 (edges-wording): "go with your recommendations on all of them"
