@@ -450,6 +450,8 @@ RECORDED = (
     "a — b — c\n"
     "Task 3 (page-fetch): Ruling 2 (rest-states) [product high]: d — e — f\n"
     "Task 4 (app-cli): Ruling 1 (old-flag) [product none]: g — h — i\n"
+    "Q2 (log-lines): Task 3 (page-fetch): decision: log it? — provisional: yes — "
+    "affects: Task 3 (page-fetch)\n"
 )
 QUESTION = (
     "Q5 (idle-dash): Task 3 (page-fetch): confirmation: a dash? — provisional: "
@@ -457,9 +459,11 @@ QUESTION = (
 )
 
 
-def refusal(line: str, names: dict[str, str] | None = NAMES) -> str:
+def refusal(
+    line: str, names: dict[str, str] | None = NAMES, ledger: str = RECORDED
+) -> str:
     with pytest.raises(RunError) as refused:
-        check_line(line, RECORDED, names)
+        check_line(line, ledger, names)
     said = str(refused.value)
     assert said.startswith(f"Nothing recorded: `{line}`"), said
     return said
@@ -494,8 +498,8 @@ def test_R40_build_record_refuses_a_line_of_no_known_form():
         "Task 4 (app-cli) ruling 1 (old-flag)",
         "Q6 (source-format): the conversion: decision: x? — provisional: y — "
         "affects: every task",
-        "Q5 amended: Task 3 (page-fetch): decision: retry twice? — provisional: once",
-        "Q5 amended: a dash? — covers: Task 3 (page-fetch) ruling 2 (rest-states)",
+        "Q2 amended: Task 3 (page-fetch): decision: retry twice? — provisional: once",
+        "Q2 amended: a dash? — covers: Task 3 (page-fetch) ruling 2 (rest-states)",
         "Q5: answered — Retry twice — rework",
         "Checkpoint after Task 6: review — 3 findings",
         "Checkpoint review after Task 6: complete",
@@ -573,22 +577,89 @@ def test_R36_a_plan_that_cant_be_read_checks_only_the_names_form():
     assert "a task needs its name: Task 9 (<two-or-three-words>): …" in said
 
 
-@pytest.mark.parametrize("start", ["Q5 (idle-dash)", "Q5 amended"])
+@pytest.mark.parametrize("start", ["Q5 (idle-dash)", "Q2 amended"])
 def test_R36_a_question_names_its_task_and_rulings(start: str):
     said = refusal(f"{start}: Task 3: decision: x? — provisional: y — affects: z")
     assert f"a task needs its name: {start}: Task 3 (page-fetch): …" in said
     ask = f"{start}: Task 3 (page-fetch): decision: x? — provisional: y — affects: z"
     second = "Task 3 (page-fetch) ruling 2 (rest-states)"
-    for covers in (
-        "Task 3 ruling 2",
-        "Task 3 (page-fetch) ruling 2 (old-flag)",
-        f"Task 4 (app-cli) ruling 1 (old-flag), {second} and more",
+    fourth = "Task 4 (app-cli) ruling 1 (old-flag)"
+    for covers, rulings in (
+        ("Task 3 ruling 2", second),
+        ("Task 3 (page-fetch) ruling 2 (old-flag)", second),
+        ("Task 4 ruling 1", fourth),
+        (f"{fourth} and {second}", f"{fourth}, {second}"),
+        (f"{fourth}, Task 3 ruling 2", f"{fourth}, {second}"),
+        (
+            "Task 3 (page-fetch) rulings 1 and 2",
+            f"Task 3 (page-fetch) ruling 1 (old-flag), {second}",
+        ),
     ):
         said = refusal(f"{ask} — covers: {covers}")
-        assert f"write {second}" in said, said
-    said = refusal(f"{ask} — covers: Task 3 (page-fetch) ruling 7 (rest-states)")
-    assert "the ledger has no such ruling" in said
-    assert "Task <N> (<name>) ruling <k> (<name>)" in said
+        assert said.endswith(f"write — covers: {rulings}"), said
+    for covers in (
+        "Task 3 (page-fetch) ruling 7 (rest-states)",
+        f"{second} and Task 3 ruling 7",
+        "every ruling",
+    ):
+        said = refusal(f"{ask} — covers: {covers}")
+        assert "names a ruling the ledger doesn't have" in said
+        assert "Task <N> (<name>) ruling <k> (<name>)" in said
+
+
+@pytest.mark.parametrize("start", ["Q5 (idle-dash)", "Q2 amended"])
+@pytest.mark.parametrize(
+    ("field", "named"),
+    [
+        ("Tasks 3 and 4", "Task 3 (page-fetch) and Task 4 (app-cli)"),
+        ("Task 3 (page-fetch) and Task 4", "Task 3 (page-fetch) and Task 4 (app-cli)"),
+        ("task 3", "Task 3 (page-fetch)"),
+        ("Task 3 (app-cli)", "Task 3 (page-fetch)"),
+        ("the end of Task R1", "Task R1 (retry-503)"),
+    ],
+)
+def test_R36_a_question_names_every_task_it_is_about(
+    start: str, field: str, named: str
+):
+    rest = "decision: x? — provisional: y — affects: z"
+    said = refusal(f"{start}: {field}: {rest}")
+    assert f"a task needs its name: {start}: {named}: …" in said
+    line = f"{start}: {named}: {rest}"
+    assert check_line(line, RECORDED, NAMES) == line
+
+
+def test_R36_a_question_number_is_used_once():
+    """One answer closes every question of its number, so a second question
+    under a used number would be closed, or never shown."""
+    ask = "Task 3 (page-fetch): decision: x? — provisional: y — affects: z"
+    ledger = RECORDED + "Q7: answered — Skip Task 4 — rework\n"
+    for line, why in (
+        (f"Q2 (retry-503): {ask}", "Q2 is taken: number it Q8"),
+        (f"Q7 (retry-503): {ask}", "Q7 is taken: number it Q8"),
+        (f"Q9 amended: {ask}", "no open question Q9 to amend: ask it as Q8 ("),
+        (f"Q7 amended: {ask}", "no open question Q7 to amend: ask it as Q8 ("),
+    ):
+        assert why in refusal(line, ledger=ledger)
+    answered = "Q2: answered — Yes — kept\n"
+    assert "no open question Q2" in refusal(
+        f"Q2 amended: {ask}", ledger=RECORDED + answered
+    )
+    free = f"Q8 (retry-503): {ask}"
+    assert check_line(free, ledger, NAMES) == free
+    first = f"Q1 (retry-503): {ask}"
+    assert check_line(first, "# Ledger: plan.md\n", NAMES) == first
+
+
+def test_R36_a_ruling_without_its_tag_is_shown_the_whole_form():
+    said = refusal("Task 3 (page-fetch): Ruling: a — b — c")
+    form = "Task 3 (page-fetch): Ruling (<two-or-three-words>) [<scope> <class>]: …"
+    assert f"a ruling needs its name: {form}" in said
+
+
+def test_R36_a_plan_with_no_task_takes_no_task_line():
+    said = refusal("Task 3 (page-fetch): blocked — x", {})
+    assert "the plan has no heading `## Task 3 (<name>): <title>`" in said
+    assert "it has none" in said
 
 
 @pytest.mark.parametrize(

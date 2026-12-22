@@ -406,7 +406,7 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     (notes / "2026-12-09-parser").rename(notes / "2026-12-13-parser")
     ledger = notes / "2026-12-13-parser/progress.md"
     ledger.write_text(
-        "# Ledger: p\nTask 3 (pin-outputs): Ruling 1 (old-flag) [build "
+        "# Ledger: docs/p/plan.md\nTask 3 (pin-outputs): Ruling 1 (old-flag) [build "
         "low]: a — b — c\n"
     )
     heartbeat = notes / "heartbeat"
@@ -429,7 +429,7 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
     assert stored.match(out.stdout.rstrip("\n")), out.stdout
     lines = ledger.read_text().splitlines()
     assert lines[:2] == [
-        "# Ledger: p",
+        "# Ledger: docs/p/plan.md",
         "Task 3 (pin-outputs): Ruling 1 (old-flag) [build low]: a — b — c",
     ]
     assert len(lines) == 3 and stored.match(lines[2]), lines
@@ -463,14 +463,16 @@ def test_R40_build_record_stamps_numbers_and_beats(tmp_path: Path, git_env: None
 
     other = notes / "2026-12-12-json-parser/progress.md"
     other.parent.mkdir()
-    other.write_text("# Ledger: q")  # no final newline, as an editor may leave it
+    other.write_text(
+        "# Ledger: docs/q/plan.md"
+    )  # no final newline, as an editor may leave it
     out = record(repo, "parser", "Build: resumed\n")
     assert out.returncode == 1 and "full folder name of the run" in out.stderr
     assert ledger.read_text() == before
     heartbeat.unlink()
     out = record(repo, "2026-12-12-json-parser", "Build: resumed\n")
     assert out.returncode == 0, out.stderr
-    assert other.read_text() == f"# Ledger: q\n{out.stdout}"
+    assert other.read_text() == f"# Ledger: docs/q/plan.md\n{out.stdout}"
     assert out.stdout.endswith("Z Build: resumed\n")
     assert not heartbeat.exists()
 
@@ -561,3 +563,43 @@ def test_R36_rulings_and_questions_have_names(tmp_path: Path, git_env: None):
     assert f"  Task 3 (pin-outputs): Ruling 1 (fnv-hash) {ruling}" in lines
     assert f"  Q2 (allow-fnv): Task 3 (pin-outputs): {question}" in lines
     assert "  Task 3 (pin-outputs): no fixture" in lines
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        f"# Ledger {PLAN}",
+        f"# Ledger: `{PLAN}`",
+        f"# Ledger: {PLAN.removesuffix('/plan.md')}",
+        f"# Ledger: {PLAN} (approved)",
+        f"# ledger: {PLAN}",
+        "# Ledger: ",
+        "",
+    ],
+)
+def test_R40_a_ledger_must_name_its_plan(tmp_path: Path, git_env: None, first: str):
+    """With no plan to read, every task number and name would be stored."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    ledger.write_text(f"{first}\n")
+    out = record(repo, "parser", "Build: resumed\n")
+    assert out.returncode == 1 and out.stdout == "", out.stdout
+    assert f"the first line of {ledger.resolve()}" in out.stderr
+    assert "# Ledger: <plan path>" in out.stderr
+    assert ledger.read_text() == f"{first}\n"
+
+
+def test_R40_a_task_completes_only_against_a_plan_it_can_read(
+    tmp_path: Path, git_env: None
+):
+    """A conversion rules before its plan.md exists, but completes nothing."""
+    repo, tree = build_in_a_worktree(tmp_path)
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    ledger.write_text("# Ledger: docs/pln.md\n")
+    out = record(repo, "parser", "Task 9 (no-such): complete (commits a..b)\n")
+    assert out.returncode == 1 and out.stdout == "", out.stdout
+    assert f"can't read the plan {tree.resolve()}/docs/pln.md" in out.stderr
+    assert f"the first line of {ledger.resolve()}" in out.stderr
+    ruling = "Task 1 (token-kinds): Ruling (one-plan) [build low]: a — b — c\n"
+    out = record(repo, "parser", ruling)
+    assert out.returncode == 0, out.stderr

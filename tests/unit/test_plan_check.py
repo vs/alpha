@@ -110,6 +110,14 @@ def test_R36_a_malformed_task_heading_is_reported_and_its_task_checked(heading: 
     ]
 
 
+def test_R36_a_lowercase_rework_heading_is_reported_as_its_task():
+    heading = "## task r1 (pin-outputs): B"
+    assert problems(f"# Pins: plan\n\n{heading}\n") == [
+        f"Task R1's heading `{heading}` isn't of its form: write "
+        "## Task R1 (<name>): <title>, the name two or three kebab-case words"
+    ]
+
+
 def test_R36_a_reference_with_another_tasks_name_is_a_problem():
     assert task_names(PLAN) == {
         "1": "text-parser",

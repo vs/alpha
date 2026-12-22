@@ -92,6 +92,11 @@ def task_names(plan: str) -> dict[str, str]:
     return {head["number"]: head["name"] for head in TASK_HEADING.finditer(plan)}
 
 
+def task_numbers(text: str) -> list[str]:
+    """The number of each task `text` names."""
+    return [i for ref in _REFS.findall(text) for i in _ID.findall(ref)]
+
+
 def _heading_problems(section: _Section) -> list[str]:
     if not _is_malformed(section.heading):
         return []
@@ -263,10 +268,9 @@ def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
         problems += _wrong_names(section, names)
         problems += paths.get(section.where, [])
         if section.where != "Checkpoints":
-            named = [i for r in _REFS.findall(section.text) for i in _ID.findall(r)]
             problems += [
                 f"{section.where} names Task {i}, which the plan doesn't have."
-                for i in dict.fromkeys(named)
+                for i in dict.fromkeys(task_numbers(section.text))
                 if i not in order
             ]
         if section.task is not None:

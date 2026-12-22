@@ -9,7 +9,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.plan_check import ITEM_NAME, TASK_HEADING, malformed_headings, task_names
+from alpha.plan_check import (
+    ITEM_NAME,
+    TASK_HEADING,
+    malformed_headings,
+    task_names,
+    task_numbers,
+)
 from alpha.shell import git, git_output
 
 NOTES = ".claude/alpha/notes"
@@ -49,16 +55,17 @@ CLASSES = ("high", "medium", "low", "none")
 _BUILD = re.compile(rf"^(?:- )?{_STAMP}Build: (interrupted|resumed)(?: — (.*))?$", re.M)
 
 _GAP = "<two-or-three-words>"
-# The task a line starts with, after its `Q<n>` in a question
-_TASK_REF = re.compile(
-    r"(Q\d+(?: \([^()]*\)| amended)?: )?(Task (R?\d+)(?: \([^()]*\))?): "
+# What a line is about: a question's text up to its kind, or a line's own task
+_SUBJECT = re.compile(
+    r"(?:(Q\d+(?: \([^()]*\)| amended)?: )([^:—]*)|(Task R?\d+(?: \([^()]*\))?)): "
 )
 _UNNAMED_RULING = re.compile(
     rf"Task R?\d+(?: \([^()]*\))?: Ruling\b(?! (?:\d+ )?{_NAME})"
 )
 _TAG = r"\[(?:product|principle|build) (?:none|low|medium|high)\]"
 _UNNAMED_QUESTION = re.compile(rf"(Q\d+)(?! {_NAME})(?: \([^()]*\))?: (?!answered\b)")
-_COVERED_IDS = re.compile(r"Task (R?\d+)\b.*? ruling (\d+)\b")
+_ASKS = re.compile(rf"Q(\d+) (?:{_NAME}|(amended)): ")
+_LEDGER_HEAD = re.compile(r"# Ledger: [^`\s][^`]*\.md")
 _RULING_START = re.compile(rf"{_TASK}: Ruling\b")
 _RULING_IN = re.compile(
     rf"({_TASK}): Ruling "
@@ -198,8 +205,9 @@ def stamp(now: float) -> str:
 
 
 def _covers_problem(line: str, ledger_text: str) -> str | None:
-    """The first ruling the line's `covers:` clause doesn't name as the ledger
-    does: it would wait for the user as if no question asked about it."""
+    """What keeps the line's `covers:` clause from naming its rulings as the
+    ledger does: one it misses would wait for the user as if no question
+    asked about it."""
     covers = _COVERS.match(line)
     if covers is None:
         return None
@@ -208,17 +216,46 @@ def _covers_problem(line: str, ledger_text: str) -> str | None:
         f"{ruling['name']}"
         for ruling in _RULING.finditer(ledger_text)
     }
-    for item in covers[1].split(", "):
-        if item in rulings.values():
-            continue
-        ids = _COVERED_IDS.match(item)
-        if ids and (ids[1], ids[2]) in rulings:
-            return f"its covers: clause says `{item}`: write {rulings[ids[1], ids[2]]}"
+    if set(covers[1].split(", ")) <= set(rulings.values()):
+        return None
+    named: list[str | None] = []
+    task = ""
+    bare = re.sub(r"\([^()]*\)", "", covers[1])
+    for ref in re.finditer(r"Task (R?\d+)\b|\b(\d+)\b", bare):
+        if ref[1]:
+            task = ref[1]
+        else:
+            named.append(rulings.get((task, ref[2])))
+    known = [ruling for ruling in named if ruling]
+    if known and len(known) == len(named):
         return (
-            f"its covers: clause says `{item}` and the ledger has no such ruling: "
-            "write each one as Task <N> (<name>) ruling <k> (<name>), comma-separated"
+            "its covers: clause must name each ruling: write — covers: "
+            f"{', '.join(known)}"
         )
-    return None
+    return (
+        f"its covers: clause, `{covers[1]}`, names a ruling the ledger doesn't have: "
+        "write each one as Task <N> (<name>) ruling <k> (<name>), comma-separated"
+    )
+
+
+def _number_problem(line: str, ledger_text: str) -> str | None:
+    """Why a question can't take its number, or an amendment find its
+    question: an answer closes every question of its number."""
+    asks = _ASKS.match(line)
+    if asks is None:
+        return None
+    asked = {n for *_, n in _QUESTION.findall(ledger_text)}
+    answered = set(_ANSWERED.findall(ledger_text))
+    used = asked | answered
+    free = f"Q{max(map(int, used), default=0) + 1}"
+    if asks[2]:
+        if asks[1] in asked - answered:
+            return None
+        return (
+            f"the ledger has no open question Q{asks[1]} to amend: ask it as {free} "
+            f"({_GAP}): …"
+        )
+    return f"Q{asks[1]} is taken: number it {free}" if asks[1] in used else None
 
 
 def _name_problem(
@@ -227,26 +264,30 @@ def _name_problem(
     """What keeps an item the line names from having its name, with the form
     to write. `names` are the plan's task names by number, None when the plan
     can't be read."""
-    ref = _TASK_REF.match(line)
-    task = f"Task {ref[3]} ({(names or {}).get(ref[3], _GAP)})" if ref else ""
+    subject = _SUBJECT.match(line)
+    asked, field, own = subject.groups("") if subject else ("", "", "")
+    about = re.sub(r"\btask", "Task", field) + own
+    tasks = {n: f"Task {n} ({(names or {}).get(n, _GAP)})" for n in task_numbers(about)}
+    about_task = f"{' and '.join(tasks.values())}: " if tasks else ""
     if _UNNAMED_RULING.match(line):
         tag = re.search(_TAG, line)
         return (
-            f"a ruling needs its name: {task}: Ruling ({_GAP}) "
+            f"a ruling needs its name: {about_task}Ruling ({_GAP}) "
             f"{tag[0] if tag else '[<scope> <class>]'}: …"
         )
     if question := _UNNAMED_QUESTION.match(line):
-        body = f"{task}: …" if ref else "…"
-        return f"a question needs its name: {question[1]} ({_GAP}): {body}"
-    if ref and names is not None and ref[3] not in names:
-        known = ", ".join(f"Task {n} ({name})" for n, name in names.items())
+        return f"a question needs its name: {question[1]} ({_GAP}): {about_task}…"
+    missing = [n for n in tasks if names is not None and n not in names]
+    if missing:
+        known = ", ".join(f"Task {n} ({name})" for n, name in (names or {}).items())
         return (
-            f"the plan has no heading `## Task {ref[3]} (<name>): <title>`: write one "
-            f"of its tasks ({known or 'it has none'}), or fix the plan first"
+            f"the plan has no heading `## Task {missing[0]} (<name>): <title>`: write "
+            f"one of its tasks ({known or 'it has none'}), or fix the plan first"
         )
-    if ref and (ref[2] != task if names else not re.fullmatch(_TASK, ref[2])):
-        return f"a task needs its name: {ref[1] or ''}{task}: …"
-    return _covers_problem(line, ledger_text)
+    named = "|".join(map(re.escape, tasks.values())) if names else _TASK
+    if tasks and task_numbers(re.sub(named, "", about)):
+        return f"a task needs its name: {asked}{about_task}…"
+    return None
 
 
 def check_line(line: str, ledger_text: str, names: dict[str, str] | None) -> str:
@@ -255,7 +296,12 @@ def check_line(line: str, ledger_text: str, names: dict[str, str] | None) -> str
     last in `ledger_text`. Two rulings may share a name: the task and the
     number tell them apart."""
     refused = f"Nothing recorded: `{line}`"
-    if problem := _name_problem(line, ledger_text, names):
+    problem = (
+        _name_problem(line, ledger_text, names)
+        or _number_problem(line, ledger_text)
+        or _covers_problem(line, ledger_text)
+    )
+    if problem:
         raise RunError(f"{refused}, since {problem}")
     if _RULING_START.match(line):
         ruling = _RULING_IN.fullmatch(line)
@@ -550,13 +596,35 @@ def _one_ledger(target: Path, slug: str) -> tuple[Path, Path]:
     return ledger, tree
 
 
+def _plan_names(
+    ledger: Path, tree: Path, text: str, line: str
+) -> dict[str, str] | None:
+    """The plan's task names by number, None while it can't be read, as before
+    a conversion writes it: `line` may rule then, but complete no task."""
+    first = text.split("\n", 1)[0]
+    fix = f"fix the first line of {ledger}, then record the line again"
+    if not _LEDGER_HEAD.fullmatch(first.rstrip()):
+        raise RunError(
+            f"Nothing recorded: `{first}` isn't `# Ledger: <plan path>`, the path from "
+            f"the worktree's root, as in # Ledger: docs/alpha/features/<name>/plan.md: "
+            f"{fix}."
+        )
+    path = tree / read_ledger(text).plan
+    plan = _read(path)
+    if plan is None and _COMPLETE.match(line):
+        raise RunError(
+            f"Nothing recorded: `{line}` completes a task, and alpha can't read the "
+            f"plan {path}: {fix}."
+        )
+    return None if plan is None else task_names(plan)
+
+
 def record_line(target: Path, slug: str, line: str, now: float) -> str:
     """Append `line`, checked and stamped, to the ledger of the run `slug`
     names, and move the heartbeat as the hooks do: its time, never its text."""
     ledger, tree = _one_ledger(target, slug)
     text = _ledger_text(ledger)
-    plan = _read(tree / read_ledger(text).plan)
-    names = None if plan is None else task_names(plan)
+    names = _plan_names(ledger, tree, text, line)
     stored = f"{stamp(now)} {check_line(line, text, names)}"
     try:
         with ledger.open("a", encoding="utf-8") as out:
