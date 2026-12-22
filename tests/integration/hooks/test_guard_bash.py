@@ -546,6 +546,7 @@ def test_open_findings_block_the_push(project: Project) -> None:
     commit_change(project)
     finding = {
         "id": "F-abc123",
+        "name": "unused-import",
         "principle": "p",
         "file": "f",
         "line": 1,
@@ -560,7 +561,7 @@ def test_open_findings_block_the_push(project: Project) -> None:
     )
     proc = bash(project, "git push")
     assert proc.returncode == 2
-    assert "F-abc123" in proc.stderr
+    assert "F-abc123 (unused-import)" in proc.stderr
 
 
 def test_other_git_commands_ignore_review_debt(project: Project) -> None:

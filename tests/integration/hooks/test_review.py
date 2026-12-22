@@ -15,6 +15,7 @@ from helpers import show_signatures
 from .conftest import HOOKS, Project
 
 FINDING = {
+    "name": "swallowed-error",
     "principle": "fail-helpfully",
     "file": "api/src/a.py",
     "line": 1,
@@ -87,7 +88,9 @@ def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None
     other = {**FINDING, "file": "api/src/b.py", "problem": "It reads too much."}
     reviewed(project, [FINDING, other])
     blocked = gate(project)
-    assert blocked is not None and "F-000000, F-000001" in blocked
+    assert blocked is not None and (
+        "F-000000 (swallowed-error), F-000001 (swallowed-error)" in blocked
+    )
     commit(project, "api/src/a.py", "x = 2\n")  # the fix
     project.git(
         "commit",
@@ -100,7 +103,7 @@ def test_R24_a_follow_up_review_reviews_only_whats_new(project: Project) -> None
     text = review.brief(project.root)
     assert "Kind: follow-up" in text
     assert "## Findings to check (a follow-up review: " in text
-    assert "- F-000000 fail-helpfully api/src/a.py:1" in text
+    assert "- F-000000 (swallowed-error) fail-helpfully api/src/a.py:1" in text
     assert "Accepts: F-000001 Reads are bounded." in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/c.py"]
@@ -195,7 +198,7 @@ def test_R24_an_open_checkpoint_finding_carries_into_the_final_review(
     commit(project, "api/src/b.py")
     text = review.brief(project.root)
     assert "Kind: follow-up" in text
-    assert "- F-000000 fail-helpfully api/src/a.py:1" in text
+    assert "- F-000000 (swallowed-error) fail-helpfully api/src/a.py:1" in text
     fresh = text.split("## Review afresh\n\n")[1].split("\n\n")[0]
     assert fresh.splitlines() == ["- api/src/b.py"]
 
@@ -227,7 +230,8 @@ def test_a_risk_path_finding_isnt_accepted_by_the_follow_up_review(
     recorded = review.read_note(project.root, tree)
     assert recorded is not None and recorded["findings"][0]["status"] == "open"
     blocked = gate(project)
-    assert blocked is not None and 'replying "accept F-000000"' in blocked
+    assert blocked is not None
+    assert 'replying "accept F-000000 (swallowed-error)"' in blocked
 
 
 def test_accepts_stop_at_the_reviewed_tree_when_git_shows_signatures(
@@ -285,8 +289,29 @@ def test_R23_a_rewritten_review_is_found_before_an_older_one(
     last = review.last_review(project.root)
     assert last is not None and last[0] == later
     blocked = gate(project)
-    assert blocked is not None and "open review findings (F-000000)" in blocked
+    assert blocked is not None and (
+        "open review findings (F-000000 (swallowed-error))" in blocked
+    )
     assert "Kind: follow-up" in review.brief(project.root)
+
+
+def test_R36_a_review_with_an_unnamed_open_finding_is_run_again(
+    project: Project,
+) -> None:
+    """A 2.x note: its open finding can't be shown by name, so the branch is
+    reviewed afresh; one with nothing open still counts."""
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    unnamed = {k: v for k, v in FINDING.items() if k != "name"}
+    tree = reviewed(project, [unnamed])
+    assert review.last_review(project.root) is None
+    blocked = gate(project)
+    assert blocked is not None and "Nothing reaches main unreviewed" in blocked
+    assert "1 waiting" in review.parts_status(project.root)
+    assert "Kind: review" in review.brief(project.root)
+    settled = {"id": "F-000000", **unnamed, "status": "fixed"}
+    review.write_note(project.root, tree, {"branch": "feature", "findings": [settled]})
+    assert gate(project) is None
 
 
 def test_R23_a_note_on_main_carries_nothing_into_a_branch(project: Project) -> None:

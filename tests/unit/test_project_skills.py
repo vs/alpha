@@ -1,10 +1,12 @@
 import re
 from pathlib import Path
 
+import _common
 import review
 from helpers import git
 
 from alpha.cli import PLUGIN_ROOT
+from alpha.plan_check import ITEM_NAME
 from alpha.render.docs import EXCEPTIONS_SECTION
 
 DECISION = PLUGIN_ROOT / "project-files" / "skills" / "decision" / "SKILL.md"
@@ -25,8 +27,9 @@ def test_decision_skill_contract(tmp_path: Path, git_env: None):
     table it names is the one alpha renders into CONTRIBUTING.md."""
     text = DECISION.read_text()
     assert f"`{EXCEPTIONS_SECTION[0]}`" in text
-    (form,) = re.findall(r"`([^`]*F-x{6} <[^`]*>)`", text)
-    trailer = re.sub(r"<[^>]*>", "Reads are bounded.", form.replace("x" * 6, "0000aa"))
+    (form,) = re.findall(r"`([^`]*F-x{6} \(<name>\) <[^`]*>)`", text)
+    named = form.replace("x" * 6, "0000aa").replace("<name>", "unbounded-reads")
+    trailer = re.sub(r"<[^>]*>", "Reads are bounded.", named)
     git(tmp_path, "init", "-q", "-b", "main")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "chore: Start")
     git(tmp_path, "switch", "-q", "-c", "fix/reads")
@@ -69,6 +72,7 @@ def test_reviewer_agent_contract():
         '"checked"',
         '"findings"',
         "`Kind: follow-up`",
+        '"name"',
         '"principle"',
         '"file"',
         '"line"',
@@ -79,3 +83,7 @@ def test_reviewer_agent_contract():
     ):
         assert piece in text, piece
     assert len(text.splitlines()) <= 100
+
+
+def test_R36_hooks_and_cli_name_items_alike():
+    assert _common.ITEM_NAME == ITEM_NAME

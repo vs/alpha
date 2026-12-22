@@ -27,7 +27,7 @@ A choice that only one change needs, and that no later change must follow, needs
 
 **An exception.** Add a row under the header of CONTRIBUTING.md's `## Exceptions` table: the path in backticks, the check or rule in backticks (a lint code, the type checker's ignore comment, a baseline id such as `typecheck:api`), and the reason it doesn't hold there. The hooks and the pull request check look for a row naming the path or the check. An opt-out that names rules (an ignore or disable comment, Rust's `#[allow]` or `#[expect]`) needs a row whose path covers the file (the file, its folder or a glob) and that names each rule, one rule per backticked token or in a lint's form (`clippy::print_stdout`, `PLC0415`), or the comment itself when it names none; a skipped test or loosened strictness needs a row whose path is the file. A row already there before the branch doesn't count for a new baseline growth.
 
-**A finding.** Add a trailer to the commit that settles it, or to an empty commit (`git commit --allow-empty`): `Accepts: F-xxxxxx <why it stands or why it's wrong>`, one line per finding. The principles reviewer judges each one at the next review before main; a finding on a risk path is accepted only by the user replying `accept F-xxxxxx`.
+**A finding.** Add a trailer to the commit that settles it, or to an empty commit (`git commit --allow-empty`): `Accepts: F-xxxxxx (<name>) <why it stands or why it's wrong>`, one line per finding. The principles reviewer judges each one at the next review before main; a finding on a risk path is accepted only by the user replying `accept F-xxxxxx`.
 
 ## 3. Changing an earlier choice
 

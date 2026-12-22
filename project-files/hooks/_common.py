@@ -36,6 +36,7 @@ INSTALL_RECORD = ".claude/alpha/installed.json"
 FULL_TRACK_FOLDERS = tuple(
     f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
 )
+ITEM_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"  # an item's two or three words
 NOT_FOUND = 127
 TAIL_LINES = 60
 

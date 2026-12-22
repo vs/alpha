@@ -77,6 +77,7 @@ A change too large for one reviewer is reviewed in parts, one reviewer each. Whe
 
 For each problem, one finding:
 
+- `name`: two or three kebab-case words that say what it is about (e.g. rule2-unquoted), which the user sees beside its id.
 - `principle`: the principle id from the brief (e.g. `fail-helpfully`), a stack rule's id (e.g. `python:typed-boundaries`), or `spec` for a product change without the user's agreement. For a problem from the list above, name the principle it breaks when one fits (a missing test is `tests-first-class`, a lean problem is often `smallest-change` or `lean-structure`); otherwise name its lens: `lens:bug`, `lens:risk`, `lens:scale`, `lens:speed` or `lens:lean`.
 - `file`: the path from the project root.
 - `line`: the line number in the current file.
@@ -90,10 +91,10 @@ Write a short summary for the reader, then end your reply with exactly one fence
   "tree": "<the Tree line of the brief>",
   "checked": [{"id": "F-1a2b3c", "status": "fixed"}],
   "findings": [
-    {"principle": "fail-helpfully", "file": "api/app/upload.py", "line": 12,
-     "problem": "…", "fix": "…"}
+    {"name": "upload-size-error", "principle": "fail-helpfully",
+     "file": "api/app/upload.py", "line": 12, "problem": "…", "fix": "…"}
   ]
 }
 ```
 
-Use `"findings": []` when the changes comply. With `Kind: review`, `checked` is `[]`; with `Kind: follow-up`, it holds one entry per finding under "Findings to check", with its id and `fixed`, `accepted` or `open`. The `tree` must be the brief's `Tree:` value, or the review isn't recorded. If you hand your report back to the agent that started you instead of replying, the report you hand back ends with that same json block.
+Use `"findings": []` when the changes comply. With `Kind: review`, `checked` is `[]`; with `Kind: follow-up`, it holds one entry per finding under "Findings to check", with its id, without the name, and `fixed`, `accepted` or `open`. The `tree` must be the brief's `Tree:` value, or the review isn't recorded. If you hand your report back to the agent that started you instead of replying, the report you hand back ends with that same json block.

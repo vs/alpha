@@ -16,16 +16,17 @@ import review
 AGENT = "principles-reviewer"
 CONTRACT = (
     'End your report with one fenced json block: {"tree": …, "checked": '
-    '[{"id", "status"}], "findings": [{"principle", "file", "line", "problem", '
-    '"fix"}]}, the tree being the Tree line of `python3 '
+    '[{"id", "status"}], "findings": [{"name", "principle", "file", "line", '
+    '"problem", "fix"}]}, the tree being the Tree line of `python3 '
     ".claude/alpha/hooks/review.py brief`, each checked finding's status "
-    '"fixed", "accepted" or "open", line a number, the other fields non-empty '
-    'text. Use "findings": [] when the changes comply. When the brief has a '
-    '`Part: <k> of <n>` line, add "part": <k>.'
+    '"fixed", "accepted" or "open", name two or three kebab-case words that say '
+    "what the finding is about, like rule2-unquoted, line a number, the other "
+    'fields non-empty text. Use "findings": [] when the changes comply. When the '
+    'brief has a `Part: <k> of <n>` line, add "part": <k>.'
 )
 _BLOCK = re.compile(r"```json[ \t]*\n(.*?)```", re.S)
 _TREE = re.compile(r"[0-9a-f]{40}")
-_TEXT_KEYS = ("principle", "file", "problem", "fix")
+_TEXT_KEYS = ("name", "principle", "file", "problem", "fix")
 # Claude Code may still be appending the reviewer's last entry to its
 # transcript when the hook starts, so a report not there yet is looked for
 # again this many times, this many seconds apart.
@@ -109,6 +110,34 @@ def latest_turn(path: object) -> str:
     return "\n".join(said)
 
 
+def _finding(i: int, item: object, brief: dict[str, Any]) -> dict[str, Any]:
+    """The report's finding `i`, one the review the brief asked for covers."""
+    if not isinstance(item, dict):
+        send_back(f"findings[{i}] must be an object.")
+    f = cast("dict[str, Any]", item)
+    line = f.get("line")
+    texts_ok = all(isinstance(f.get(k), str) and f[k].strip() for k in _TEXT_KEYS)
+    if not texts_ok or not isinstance(line, int) or isinstance(line, bool):
+        send_back(f"findings[{i}] is incomplete.")
+    if not re.fullmatch(_common.ITEM_NAME, f["name"]):
+        send_back(
+            f"findings[{i}]'s name {f['name']!r} isn't two or three kebab-case words."
+        )
+    fresh = {str(p) for p in brief.get("fresh", [])}
+    since = cast("dict[str, list[list[int]]]", brief.get("changed_lines", {}))
+    changed = any(a <= line <= b for a, b in since.get(f["file"], []))
+    if brief.get("kind") == "follow-up" and f["file"] not in fresh and not changed:
+        files = ", ".join(sorted(fresh)) or "none"
+        ranges = "; ".join(f"{p}: {review.line_ranges(r)}" for p, r in since.items())
+        send_back(
+            f"findings[{i}] is on {f['file']}:{line}, which this follow-up "
+            "review doesn't cover: report on its findings in checked, and raise "
+            f"new findings only on the files it reviews afresh ({files}) and the "
+            f"lines the commits since changed ({ranges or 'none'})."
+        )
+    return {k: f[k] for k in (*_TEXT_KEYS, "line")}
+
+
 def parse(root: Path, message: str) -> dict[str, Any]:
     blocks = _BLOCK.findall(message)
     if not blocks:
@@ -139,30 +168,9 @@ def parse(root: Path, message: str) -> dict[str, Any]:
     raw = report.get("findings")
     if not isinstance(raw, list):
         send_back('"findings" must be a list.')
-    findings: list[dict[str, Any]] = []
-    fresh = {str(f) for f in brief.get("fresh", [])}
-    since = cast("dict[str, list[list[int]]]", brief.get("changed_lines", {}))
-    for i, item in enumerate(cast("list[Any]", raw)):
-        if not isinstance(item, dict):
-            send_back(f"findings[{i}] must be an object.")
-        f = cast("dict[str, Any]", item)
-        line = f.get("line")
-        texts_ok = all(isinstance(f.get(k), str) and f[k].strip() for k in _TEXT_KEYS)
-        if not texts_ok or not isinstance(line, int) or isinstance(line, bool):
-            send_back(f"findings[{i}] is incomplete.")
-        changed = any(a <= line <= b for a, b in since.get(f["file"], []))
-        if brief.get("kind") == "follow-up" and f["file"] not in fresh and not changed:
-            files = ", ".join(sorted(fresh)) or "none"
-            ranges = "; ".join(
-                f"{p}: {review.line_ranges(r)}" for p, r in since.items()
-            )
-            send_back(
-                f"findings[{i}] is on {f['file']}:{line}, which this follow-up "
-                "review doesn't cover: report on its findings in checked, and raise "
-                f"new findings only on the files it reviews afresh ({files}) and the "
-                f"lines the commits since changed ({ranges or 'none'})."
-            )
-        findings.append({k: f[k] for k in (*_TEXT_KEYS[:2], "line", *_TEXT_KEYS[2:])})
+    findings = [
+        _finding(i, item, brief) for i, item in enumerate(cast("list[object]", raw))
+    ]
     checked: dict[str, str] = {}
     for i, item in enumerate(cast("list[Any]", report.get("checked", []) or [])):
         c = cast("dict[str, Any]", item) if isinstance(item, dict) else {}
@@ -170,7 +178,8 @@ def parse(root: Path, message: str) -> dict[str, Any]:
             send_back(
                 f'checked[{i}] needs an id and a status: "fixed", "accepted" or "open".'
             )
-        checked[str(c["id"])] = str(c["status"])
+        id_without_name = str(c["id"]).partition(" ")[0]
+        checked[id_without_name] = str(c["status"])
     return {
         "tree": tree,
         "brief": brief,

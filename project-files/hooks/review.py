@@ -121,6 +121,8 @@ def _noted(root: Path, ref: str) -> dict[str, str]:
 
 
 def read_note(root: Path, obj: str) -> dict[str, Any] | None:
+    """The object's note, unless an open finding in it has no name, as before
+    alpha 3.0: that review is run again."""
     out = _git(root, "notes", f"--ref={NOTES_REF}", "show", obj)
     if not out:
         return None
@@ -128,7 +130,8 @@ def read_note(root: Path, obj: str) -> dict[str, Any] | None:
         data: object = json.loads(out)
     except ValueError:
         return None
-    return cast("dict[str, Any]", data) if isinstance(data, dict) else None
+    note = cast("dict[str, Any]", data) if isinstance(data, dict) else None
+    return note if all("name" in f for f in open_findings(note)) else None
 
 
 def write_note(root: Path, tree: str, note: dict[str, Any]) -> None:
@@ -219,6 +222,10 @@ def open_findings(note: dict[str, Any] | None) -> list[dict[str, Any]]:
         for f in items
         if isinstance(f, dict) and cast("dict[str, Any]", f).get("status") == "open"
     ]
+
+
+def finding_label(f: dict[str, Any]) -> str:
+    return f"{f['id']} ({f['name']})"
 
 
 def _blobs(root: Path, treeish: str) -> dict[str, str]:
@@ -846,7 +853,8 @@ def _changed_visuals(
 
 
 def _finding_line(f: dict[str, Any]) -> str:
-    return f"- {f['id']} {f['principle']} {f['file']}:{f['line']}: {f['problem']}"
+    place = f"{f['file']}:{f['line']}"
+    return f"- {finding_label(f)} {f['principle']} {place}: {f['problem']}"
 
 
 def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
@@ -1024,9 +1032,11 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
     last = last_review(root)
     previous = open_findings(last[1]) if last else []
     if previous:
-        ids = ", ".join(str(f["id"]) for f in previous)
+        named = ", ".join(map(finding_label, previous))
         risky = [
-            str(f["id"]) for f in previous if on_risk_path(principles, str(f["file"]))
+            finding_label(f)
+            for f in previous
+            if on_risk_path(principles, str(f["file"]))
         ]
         users = (
             f" {', '.join(risky)} touch risk paths: only the user accepts those, by "
@@ -1035,9 +1045,9 @@ def gate(root: Path, principles: dict[str, Any]) -> str | None:
             else ""
         )
         return (
-            f"Nothing reaches main with open review findings ({ids}). Fix them, or "
-            "commit why one stands as a trailer, `Accepts: <id> <reason>`, then run "
-            f"the principles-reviewer to check them.{users}"
+            f"Nothing reaches main with open review findings ({named}). Fix them, "
+            "or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, "
+            f"then run the principles-reviewer to check them.{users}"
         )
     if last is not None and last[0] == head:
         return None
