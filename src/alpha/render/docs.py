@@ -1,4 +1,5 @@
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from string import Template
@@ -105,6 +106,15 @@ _BRANCHING = {
     "with --force-with-lease; the hooks block a plain --force and any rewrite "
     "of main.",
 }
+
+
+@dataclass(frozen=True)
+class _Toolchain:
+    """A component's tools, each with why it has it, and its commands without
+    a baseline's ratchet."""
+
+    why: dict[str, str]
+    commands: dict[str, str]
 
 
 def _identity(a: Answers) -> Identity:
@@ -442,7 +452,7 @@ def _contributing(
     a: Answers,
     principles: dict[str, Any],
     checks: list[Check],
-    tools: Mapping[str, Mapping[str, str]],
+    toolchains: Mapping[str, _Toolchain],
 ) -> str:
     assert a.git is not None
     git = principles["git"]
@@ -467,7 +477,7 @@ def _contributing(
         f"- `{c['name']}`: `cd {c['path']} && {c['commands']['setup']}`"
         for c in principles["components"]
     ]
-    lines += ["", *_components_section(a, principles, tools)]
+    lines += ["", *_components_section(a, principles, toolchains)]
     lines += [
         "",
         "## Checks",
@@ -606,25 +616,26 @@ def _specification(a: Answers) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _tools(
+def _toolchains(
     a: Answers, principles: dict[str, Any], contracted: Collection[str]
-) -> dict[str, dict[str, str]]:
-    """Each component's tools, with why it has them; `contracted` are the
-    components with an import contract."""
-    out: dict[str, dict[str, str]] = {}
+) -> dict[str, _Toolchain]:
+    """By component; `contracted` are those with an import contract."""
+    out: dict[str, _Toolchain] = {}
     for c in principles["components"]:
         recipe = a.book().get(c["stack"])
-        tools = dict(recipe.why)
+        why, commands = dict(recipe.why), dict(recipe.commands)
         if c.get("workspace") and recipe.workspace is not None:
-            tools.update(recipe.workspace.why)
+            why.update(recipe.workspace.why)
+            commands.update(recipe.workspace.commands)
         if c["name"] in contracted and recipe.component_edges is not None:
-            tools.update(recipe.component_edges.why)
-        out[c["name"]] = tools
+            why.update(recipe.component_edges.why)
+            commands = recipe.component_edges.added_to(commands)
+        out[c["name"]] = _Toolchain(why, commands)
     return out
 
 
 def _components_section(
-    a: Answers, principles: dict[str, Any], tools: Mapping[str, Mapping[str, str]]
+    a: Answers, principles: dict[str, Any], toolchains: Mapping[str, _Toolchain]
 ) -> list[str]:
     members = [c for c in principles["components"] if c.get("workspace")]
     lines = [
@@ -648,18 +659,20 @@ def _components_section(
     book = a.book()
     for stack in dict.fromkeys(c.stack for c in a.components):
         recipe = book.get(stack)
-        used = [
-            tool for c in a.components if c.stack == stack for tool in tools[c.name]
-        ]
-        names = ", ".join(dict.fromkeys(used)) or "the stack's own toolchain"
+        used = [toolchains[c.name] for c in a.components if c.stack == stack]
+        names = ", ".join(dict.fromkeys(tool for u in used for tool in u.why))
+        names = names or "the stack's own toolchain"
         shared = [
             f"`{f}`" for c in members if c["stack"] == stack for f in c["workspace"]
         ]
-        steps = dict(recipe.commands)
-        if shared and recipe.workspace is not None:
-            steps.update(recipe.workspace.commands)
-        commands = [steps[s] for s in _STEPS if steps.get(s)]
-        line = f"- {stack}: {names}. Commands: " + ", ".join(f"`{c}`" for c in commands)
+        commands = [
+            command
+            for s in _STEPS
+            for command in dict.fromkeys(u.commands.get(s) for u in used)
+            if command
+        ]
+        line = f"- {stack}: {names}. Commands: "
+        line += ", ".join(f"`{c}`" for c in commands)
         if shared:
             line += (
                 ". Its components form one workspace at the repository root "
@@ -677,7 +690,7 @@ def _dependencies(
     today: date,
     logged: Mapping[tuple[str, str], date],
     locked: Mapping[str, Mapping[str, str]],
-    tools: Mapping[str, Mapping[str, str]],
+    toolchains: Mapping[str, _Toolchain],
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
     if theirs is not None:
@@ -705,7 +718,7 @@ def _dependencies(
         }
         lines += [
             row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
-            for tool, why in tools[c.name].items()
+            for tool, why in toolchains[c.name].why.items()
             if tool not in unlocked
         ]
     return "\n".join(lines) + "\n"
@@ -750,15 +763,15 @@ def render_docs(
     contracted: Collection[str] = (),
 ) -> dict[str, str]:
     checks = repo_checks(a, principles, registry or default_registry())
-    tools = _tools(a, principles, contracted)
+    toolchains = _toolchains(a, principles, contracted)
     out = {
         "README.md": _readme(a, principles),
         "LICENSE": _license(a, year, root),
-        "CONTRIBUTING.md": _contributing(a, principles, checks, tools),
+        "CONTRIBUTING.md": _contributing(a, principles, checks, toolchains),
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
         "docs/alpha/dependencies.md": _dependencies(
-            a, today, logged or {}, locked or {}, tools
+            a, today, logged or {}, locked or {}, toolchains
         ),
     }
     optional = {

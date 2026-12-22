@@ -69,11 +69,21 @@ class Workspace:
 @dataclass(frozen=True)
 class ComponentEdges:
     """The import contracts of a component that may not import every sibling
-    of its stack: `structure` replaces the recipe's structure command, and
-    `why` names the tools only it runs, each with its reason."""
+    of its stack: `check` runs before the recipe's structure command, `setup`
+    after its setup command ("" when the check needs nothing more), and `why`
+    names the tools only they run, each with its reason."""
 
-    structure: str
+    setup: str
+    check: str
     why: dict[str, str]
+
+    def added_to(self, commands: Mapping[str, str]) -> dict[str, str]:
+        structure = [self.check, commands.get("structure", "")]
+        return {
+            **commands,
+            "setup": " && ".join(filter(None, [commands["setup"], self.setup])),
+            "structure": " && ".join(filter(None, structure)),
+        }
 
 
 @dataclass(frozen=True)
@@ -495,18 +505,19 @@ def _component_edges(value: object, where: str, kit: bool) -> ComponentEdges | N
             "Remove it; alpha doesn't write this recipe's tool configs",
         )
     if not isinstance(value, dict):
-        raise _fail(where, "must be a table", "Give structure and why")
+        raise _fail(where, "must be a table", "Give check and why")
     data = cast("dict[str, object]", value)
-    _unknown(data, ("structure", "why"), where)
-    structure = data.get("structure")
-    if not isinstance(structure, str) or not structure.strip():
+    _unknown(data, ("setup", "check", "why"), where)
+    texts = _mapping({k: data.get(k, "") for k in ("setup", "check")}, where)
+    for key, text in texts.items():
+        _one_line(text, f"{where}.{key}")
+    if not texts["check"].strip():
         raise _fail(
-            f"{where}.structure",
+            f"{where}.check",
             "is missing",
-            "Write the structure command of a component with a contract",
+            "Write the command that checks a component's import contract",
         )
-    _one_line(structure, f"{where}.structure")
-    return ComponentEdges(structure, _reasons(data.get("why", {}), f"{where}.why"))
+    return ComponentEdges(**texts, why=_reasons(data.get("why", {}), f"{where}.why"))
 
 
 def _member_commands(value: object, where: str) -> dict[str, str]:

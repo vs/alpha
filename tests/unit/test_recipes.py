@@ -840,11 +840,13 @@ def test_R31_a_malformed_workspace_is_refused(field: str, value: object, problem
     ("table", "problem"),
     [
         ("lint-imports", ": must be a table"),
-        ({"why": {}}, ".structure: is missing"),
-        ({"structure": " ", "why": {}}, ".structure: is missing"),
-        ({"structure": "a\nb"}, ".structure: 'a\\nb' has a line break"),
-        ({"structure": "uv run deptry .", "whys": {}}, ": unknown key whys"),
-        ({"structure": "uv run deptry .", "why": {"a": "b\nc"}}, ".why.a: 'b\\nc' has"),
+        ({"why": {}}, ".check: is missing"),
+        ({"check": " ", "why": {}}, ".check: is missing"),
+        ({"check": "a\nb"}, ".check: 'a\\nb' has a line break"),
+        ({"check": "a", "setup": "a\nb"}, ".setup: 'a\\nb' has a line break"),
+        ({"check": "a", "setup": 1}, ": must map text to text"),
+        ({"check": "a", "whys": {}}, ": unknown key whys"),
+        ({"check": "a", "why": {"a": "b\nc"}}, ".why.a: 'b\\nc' has"),
     ],
 )
 def test_R31_a_malformed_component_edges_table_is_refused(table: object, problem: str):
@@ -858,7 +860,7 @@ def test_R31_a_malformed_component_edges_table_is_refused(table: object, problem
 def test_R31_only_a_kit_recipe_has_component_edges():
     """alpha doesn't write the tool configs of an adopted or drafted recipe."""
     raw = shell_recipe()
-    raw["component_edges"] = {"structure": "make edges", "why": {}}
+    raw["component_edges"] = {"check": "make edges", "why": {}}
     with pytest.raises(RecipeError, match="only a kit recipe has import contracts"):
         recipe_from_data("shellish", raw, "recipes.shellish", None, generated=True)
     adopted = adopted_data(

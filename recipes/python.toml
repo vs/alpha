@@ -15,6 +15,10 @@ test_globs = ["tests/**/*.py", "**/test_*.py", "**/*_test.py", "**/conftest.py"]
 exclude_globs = ["**/.*/**", "**/__pycache__/**", "**/build/**", "**/dist/**"]
 allow = ["Bash(uv run:*)", "Bash(uv sync:*)", "Bash(uv add:*)"]
 
+# import-linter's version, written here and nowhere else.
+[vars]
+import_linter = "import-linter==2.18"
+
 # The files whose folder `alpha adopt survey` lists as a candidate component.
 [detect]
 markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile"]
@@ -109,9 +113,11 @@ uv_build = "Builds the component as a package its siblings can import"
 # A component the architecture doesn't let import every sibling checks that
 # first: deptry fails on the same import while it's undeclared, and says neither
 # that the call isn't listed nor what to do. uv runs import-linter from its
-# cache, so an update needs no new dev dependency in a component.
+# cache, so an update needs no new dev dependency in a component; setup fills
+# that cache, so the check runs offline.
 [component_edges]
-structure = "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo importlinter.toml && uv run deptry ."
+setup = "uv run --with ${import_linter} lint-imports --version"
+check = "PYTHONPATH=src uv run --with ${import_linter} lint-imports --no-logo importlinter.toml"
 
 [component_edges.why]
 import-linter = "Imports of a component the architecture doesn't let this one call"

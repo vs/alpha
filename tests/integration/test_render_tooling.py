@@ -26,9 +26,16 @@ from alpha.apply import locked_versions
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.generate import GenerateError, render_project
-from alpha.recipes import component_checks
+from alpha.recipes import (
+    ComponentEdges,
+    Recipe,
+    RecipeBook,
+    component_checks,
+    load_recipe,
+)
 from alpha.registry import load_registry
 from alpha.render.ci import WORKFLOW
+from alpha.render.component_edges import unlisted_calls
 from alpha.render.tooling import render_tooling
 from alpha.repo_checks import repo_checks
 
@@ -509,6 +516,9 @@ CONTRACT = (
     "PYTHONPATH=src uv run --with import-linter==2.18 lint-imports --no-logo "
     "importlinter.toml && uv run deptry ."
 )
+CONTRACT_SETUP = (
+    "uv sync --inexact && uv run --with import-linter==2.18 lint-imports --version"
+)
 
 
 def python_monorepo(
@@ -560,7 +570,7 @@ def test_R31_component_calls_become_contracts(tmp_path: Path):
                 "allow_indirect_imports": True,
                 "broken_contract_guidance": "The architecture doesn't list this "
                 "call: remove the import, or add the call with /alpha:update "
-                "architecture.",
+                "architecture (it refuses a cycle).",
             }
         ],
     }
@@ -589,6 +599,11 @@ def test_R31_component_calls_become_contracts(tmp_path: Path):
         if line.startswith("- python: ")
     )
     assert "deptry, uv_build, import-linter. Commands:" in choices
+    # api runs the plain commands, core and tools those of a contract.
+    for command in ("uv sync --inexact", CONTRACT_SETUP, "uv run deptry .", CONTRACT):
+        assert choices.count(f"`{command}`") == 1
+    comment = out["core/importlinter.toml"].split("\n\n")[0]
+    assert "importlib" in comment and "__import__" in comment
 
 
 @pytest.mark.parametrize(
@@ -617,3 +632,58 @@ def test_R31_a_baselined_structure_check_keeps_its_contract(tmp_path: Path):
     ratchet = "python3 ../.claude/alpha/checks/ratchet.py structure:core"
     core = tomllib.loads(out["docs/alpha/principles.toml"])["components"][1]
     assert core["commands"]["structure"] == CONTRACT.replace("uv run deptry .", ratchet)
+
+
+@pytest.mark.parametrize(
+    ("calls", "workspace", "rust_edges", "unlisted"),
+    [
+        (
+            {"cli": ["core"], "api": ["worker"]},
+            True,
+            True,
+            {"core": ("cli",), "worker": ("api",)},
+        ),
+        # A stack with no listed call, and one whose recipe has no contracts.
+        ({"api": ["worker"]}, True, True, {"worker": ("api",)}),
+        (
+            {"cli": ["core"], "api": ["worker"]},
+            True,
+            False,
+            {"worker": ("api",)},
+        ),
+        # Separate crates still depend on each other by path.
+        ({"cli": ["core"], "api": ["worker"]}, False, True, {"core": ("cli",)}),
+    ],
+)
+def test_R31_each_stack_has_its_own_contracts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    calls: dict[str, list[str]],
+    workspace: bool,
+    rust_edges: bool,
+    unlisted: dict[str, tuple[str, ...]],
+):
+    path = place_rust_monorepo(tmp_path, workspace)
+    data = json.loads(path.read_text())
+    clone_component(data, "api", "worker", "worker")
+    set_calls(data, calls)
+    path.write_text(json.dumps(data))
+    a = load_answers(path)
+    edges = ComponentEdges(setup="", check="crate-edges", why={})
+    rust = replace(load_recipe("rust"), component_edges=edges if rust_edges else None)
+    get = RecipeBook.get
+
+    def patched(book: RecipeBook, stack: str) -> Recipe:
+        return rust if stack == rust.stack else get(book, stack)
+
+    monkeypatch.setattr(RecipeBook, "get", patched)
+    assert unlisted_calls(a, D) == unlisted
+    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    commands = {c["name"]: c["commands"] for c in rendered.principles["components"]}
+    assert commands["core"]["structure"] == (
+        "crate-edges && cargo machete" if "core" in unlisted else "cargo machete"
+    )
+    assert commands["core"]["setup"] == commands["cli"]["setup"]
+    # A recipe whose check reads no contract file gets none.
+    files = [path for path in rendered.texts if path.endswith("importlinter.toml")]
+    assert files == [f"{c}/importlinter.toml" for c in unlisted if c == "worker"]

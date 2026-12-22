@@ -882,7 +882,7 @@ def test_R31_python_members_import_each_other(
         git(tmp_path, "clone", "-q", str(tmp_path), str(clone))
         git(clone, "branch", "main", "origin/main")
         steps = _ci_steps(clone, name)
-        assert steps["setup"] == "uv sync --inexact"
+        assert steps["setup"].startswith("uv sync --inexact")
         for step, command in steps.items():
             done = _sh(command, clone / name, env)
             assert done.returncode == 0, f"{name} {step}: {done.stdout}{done.stderr}"
@@ -893,7 +893,7 @@ def test_R31_python_members_import_each_other(
 
 @pytest.mark.slow
 def test_R31_a_generated_project_fails_on_an_unlisted_import(
-    tmp_path: Path, git_env: None
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
 ):
     """`api` calls `core`, and `core` starts to import `api`, which its own CI
     job doesn't install."""
@@ -907,6 +907,14 @@ def test_R31_a_generated_project_fails_on_an_unlisted_import(
     assert done.returncode == 0, done.stderr
     assert _sh("uv run python -c 'import leaf_lens_api'", core).returncode != 0
 
+    # A fresh machine has uv's cache empty: setup fetches what the check needs.
+    commands = principles["components"][1]["commands"]
+    fresh = {**os.environ, "UV_CACHE_DIR": str(tmp_path_factory.mktemp("cache"))}
+    done = _sh(commands["setup"], core, fresh)
+    assert done.returncode == 0, done.stderr
+    done = _sh(commands["structure"], core, {**fresh, "UV_OFFLINE": "1"})
+    assert done.returncode == 0, done.stdout + done.stderr
+
     done = mise_run(tmp_path, "check:component:core")
     assert done.returncode == 0, done.stdout + done.stderr
     # The passing check says which folder it read.
@@ -915,20 +923,19 @@ def test_R31_a_generated_project_fails_on_an_unlisted_import(
 
     report = core / "src/leaf_lens_core/report.py"
     report.write_text("from leaf_lens_api.orders import total\n\nprint(total)\n")
-    structure = principles["components"][1]["commands"]["structure"]
     for installed in (False, True):
         if installed:  # declared, so deptry passes and only the contract is left
             done = _sh("uv add ../api", core)
             assert done.returncode == 0, done.stderr
             assert _sh("uv run deptry .", core).returncode == 0
-        done = _sh(structure, core)
+        done = _sh(commands["structure"], core)
         assert done.returncode == 1, done.stdout + done.stderr
         output = " ".join(done.stdout.split())  # the tool wraps the text
         assert "leaf_lens_core is not allowed to import leaf_lens_api:" in output
         assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in output
         assert (
             "The architecture doesn't list this call: remove the import, or add the "
-            "call with /alpha:update architecture."
+            "call with /alpha:update architecture (it refuses a cycle)."
         ) in output
     # mise stops at the first failing step: pyright, while total doesn't exist.
     (tmp_path / "api/src/leaf_lens_api/orders.py").write_text("total = 3\n")

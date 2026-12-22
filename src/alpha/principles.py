@@ -230,7 +230,6 @@ def build_principles(
     protected = list(defaults["protected"]["paths"])
     book = a.book()
     members = workspace_members(a, defaults)
-    unlisted = unlisted_calls(a, defaults)
     for c in a.components:
         recipe = book.get(c.stack)
         member = c.name in members
@@ -247,9 +246,6 @@ def build_principles(
             rules.update({r.id: r.rule for r in recipe.workspace.rules})
             commands.update(recipe.workspace.commands)
             shared = sorted(recipe.workspace.root_templates)
-        if c.name in unlisted:
-            assert recipe.component_edges is not None  # unlisted_calls checked it
-            commands["structure"] = recipe.component_edges.structure
         protected += lockfiles
         components.append(
             {
@@ -418,6 +414,12 @@ def build_principles(
     out["repo_checks"] = principles_entries(checks)
     if a.baselines:
         out["baselines"] = _baselines(a, out, book, checks)
+    unlisted = unlisted_calls(a, defaults)
+    for c in components:
+        edges = book.get(c["stack"]).component_edges
+        if c["name"] in unlisted and edges is not None:
+            # After the ratchet, which reads the recipe's own findings only.
+            c["commands"] = edges.added_to(c["commands"])
     return out
 
 
@@ -442,12 +444,7 @@ def _baselines(
             comp = by_name[name]
             baseline = book.get(stacks[name]).baselines[step]
             commands = comp["commands"]
-            # In place of the recipe's own command: an import contract before
-            # it in the structure command has no findings a baseline reads.
-            commands[step] = commands[step].replace(
-                book.get(stacks[name]).commands[step],
-                ratchet_command(check, comp["path"]),
-            )
+            commands[step] = ratchet_command(check, comp["path"])
             if step == "lint" and commands.get("lint_file"):
                 commands["lint_file"] = (
                     ratchet_command(check, comp["path"]) + " --file {file}"

@@ -31,6 +31,7 @@ from alpha.recipes import Recipe, RecipeBook, load_recipe, render_template
 SOURCE = Source(PLUGIN_ROOT, True)
 SINGLE = load_recipe("python").templates
 WORKSPACE_FILES = {"pyproject.toml", ".python-version"}
+FETCH = " && uv run --with import-linter==2.18 lint-imports --version"
 Edit = Callable[[dict[str, Any]], None]
 
 
@@ -156,9 +157,13 @@ def test_R31_calling_python_components_form_a_workspace(tmp_path: Path):
         assert c["workspace"] == sorted(WORKSPACE_FILES)
         # The members share one .venv, and `mise run check` runs their checks
         # side by side: a plain `uv sync` removes what only a sibling needs.
-        assert c["commands"]["setup"] == "uv sync --inexact"
+        # Only core has a contract, whose tool its setup fetches.
+        setup = "uv sync --inexact"
+        if name == "core":
+            setup += FETCH
+        assert c["commands"]["setup"] == setup
         runs = [step.get("run") for step in jobs[name]["steps"]]
-        assert "uv sync --inexact" in runs and "uv sync" not in runs
+        assert setup in runs and "uv sync" not in runs
         globs = [
             s.get("with", {}).get("cache-dependency-glob") for s in jobs[name]["steps"]
         ]
@@ -257,7 +262,8 @@ def test_R31_a_first_call_joins_the_components(tmp_path: Path, git_env: None):
     text = describe(p, tmp_path)
     assert (
         "stale     core/uv.lock (core now locks its dependencies in uv.lock: delete "
-        "core/uv.lock and core/.venv, then run `uv sync --inexact` in core/)"
+        "core/uv.lock and core/.venv, then run `uv sync --inexact"
+        f"{FETCH}` in core/)"
     ) in text
     for name in ("api", "core"):
         assert (
@@ -370,14 +376,23 @@ def test_R31_a_sibling_by_path_joins_by_uv_s_command(tmp_path: Path, git_env: No
     commit(tmp_path, load_project_principles(tmp_path), [])
     # tools stays out of the workspace, so its path source stays right.
     depend(tmp_path, "tools", {"leaf-lens-core": '{ path = "../core" }'})
-    depend(tmp_path, "api", {"leaf-lens-core": '{ path = "../core" }'})
+    # An optional dependency, beside one whose name only begins the same.
+    depend(tmp_path, "api", {"leaf-lens-core-extra": '{ path = "../../extra" }'})
+    manifest = (tmp_path / "api/pyproject.toml").read_text()
+    save(
+        tmp_path,
+        "api/pyproject.toml",
+        manifest
+        + 'leaf-lens-core = { path = "../core" }\n\n'
+        + '[project.optional-dependencies]\nfast = ["leaf-lens-core"]\n\n'
+        + '[tool.uv.sources.other]\npath = "../../other"\n',
+    )
     depend(tmp_path, "core", {"leaf-lens-api": '{ path = "../api" }'}, "dev")
-    depend(tmp_path, "api", {"other": '{ path = "../../other" }'}, "dev")
     edit(answers, join)
     p = planned(tmp_path)
     assert [n for n in p.notes if "depends on" in n] == [
         "api depends on ../core, now in its workspace: in api/, run "
-        "`uv add --frozen ../core`",
+        "`uv add --frozen --optional fast ../core`",
         "core depends on ../api, now in its workspace: in core/, run "
         "`uv add --frozen --group dev ../api`",
     ]
@@ -444,10 +459,12 @@ def test_R31_a_member_added_to_a_workspace_moves_no_code(tmp_path: Path, git_env
     answers = installed(tmp_path)
     assert "is now a package" not in describe(planned(tmp_path), tmp_path)
     save(tmp_path, "api/.python-version", "3.13\n")  # uv reads the root's
+    save(tmp_path, "uv.lock", "version = 1\n")
     edit(answers, add_tools)
     p = planned(tmp_path)
     assert edit_notes(p) == [] and p.left_workspace == ()
     assert '"tools"' in text_of(p, "pyproject.toml")
+    assert notes_of(p, "stale") == []  # every member still uses uv.lock
     assert p.new_components == ("tools",)
     assert "package" not in describe(p, tmp_path)
 
@@ -463,6 +480,7 @@ def test_R31_a_member_removed_leaves_the_others_joined(tmp_path: Path, git_env: 
         set_calls(data, {"api": ["tools"]})
 
     depend(tmp_path, "api", {"leaf-lens-core": "{ workspace = true }"})
+    depend(tmp_path, "tools", {"leaf-lens-api": "{ workspace = true }"})  # stays
     edit(answers, without_core)
     p = planned(tmp_path)
     assert 'members = ["api", "tools"]' in text_of(p, "pyproject.toml")
@@ -475,8 +493,32 @@ def test_R31_a_member_removed_leaves_the_others_joined(tmp_path: Path, git_env: 
     ]
 
 
+def test_R31_a_member_that_changes_stack_leaves_the_root_alone(
+    tmp_path: Path, git_env: None
+):
+    answers = place_python_monorepo(tmp_path)
+    edit(answers, add_tools)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+
+    def own_stack(data: dict[str, Any]) -> None:
+        data["components"][2]["stack"] = "own-python"
+        data["recipes"] = {"own-python": {"adopted": True, "extends": "python"}}
+
+    edit(answers, own_stack)
+    prove(tmp_path)
+    p = planned(tmp_path)
+    assert p.left_workspace == ("tools",)
+    assert 'members = ["api", "core"]' in text_of(p, "pyproject.toml")
+    assert not [n for n in p.notes if "still joins" in n]
+
+
 def test_R31_a_renamed_member_names_both_packages(tmp_path: Path, git_env: None):
-    answers = installed(tmp_path)
+    answers = place_python_monorepo(tmp_path)
+    edit(answers, add_tools)
+    install(tmp_path)
+    commit(tmp_path, load_project_principles(tmp_path), [])
+    depend(tmp_path, "tools", {"leaf-lens-api": "{ workspace = true }"})  # stays
     save(tmp_path, "core/src/leaf_lens_core/prices.py", "PRICE = 3\n")
     save(tmp_path, "uv.lock", "version = 1\n")
     depend(tmp_path, "api", {"leaf-lens-core": "{ workspace = true }"})
