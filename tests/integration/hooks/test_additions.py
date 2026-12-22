@@ -2,9 +2,11 @@
 (spec, R28 (brief-facts))."""
 
 import additions
+import complexity
 import pytest
+from helpers import fake_jscpd, total_function
 
-from .conftest import Project, add_rust, section
+from .conftest import Project, add_rust, put_first_on_path, section
 
 GLOSSARY = (
     "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n| kept | Old. | | `Kept` |\n"
@@ -337,3 +339,81 @@ def test_R28_additions_say_when_git_fails(project: Project) -> None:
     lines = additions.sections(project.root, "0" * 40, files, project.principles())
     assert lines[1] == "## Opt-outs and names not read"
     assert lines[3].startswith("- not read: git diff failed (exit ")
+
+
+ORDERS = "def one() -> int:\n    return 1\n"
+COPIED: dict[str, str | bytes | None] = {
+    "src/orders.py": f"{ORDERS}\n\n{total_function('order_total')}"
+}
+
+
+def clones_listed(project: Project, files: list[str]) -> str:
+    before: dict[str, str | bytes | None] = {
+        "src/billing.py": total_function("invoice_total"),
+        "src/orders.py": ORDERS,
+    }
+    return listed(project, before, COPIED, files)
+
+
+@pytest.mark.parametrize(
+    ("files", "count"), [(["src/orders.py"], 1), (["src/billing.py"], 0)]
+)
+def test_R28_a_clone_is_listed_with_the_file_that_holds_the_copy(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    files: list[str],
+    count: int,
+) -> None:
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, "new-clone.json"))
+    assert clones_listed(project, files).count("## Clones added") == count
+
+
+def test_R28_without_jscpd_clones_are_not_measured(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    text = clones_listed(project, ["src/orders.py"])
+    assert section(text, "Clones not measured") == [
+        "- not measured: jscpd isn't installed; run: mise install"
+    ]
+
+
+def test_R28_without_a_duplication_check_clones_are_not_measured(
+    project: Project,
+) -> None:
+    data = project.principles()
+    data["repo_checks"] = [c for c in data["repo_checks"] if c["id"] != "duplication"]
+    project.write_principles(data)
+    text = clones_listed(project, ["src/orders.py"])
+    assert section(text, "Clones not measured") == [
+        "- not measured: the project has no duplication check"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("does", "says"),
+    [
+        (
+            ["echo 'bad key' >&2", "exit 1"],
+            "jscpd gave no answer: it exited 1: bad key",
+        ),
+        (["sleep 60"], "jscpd gave no answer: it didn't finish in 5 s"),
+        (["printf '\\351'"], "'utf-8' codec can't decode"),
+    ],
+    ids=["fails", "hangs", "not UTF-8"],
+)
+def test_R28_a_failing_jscpd_says_why(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    does: list[str],
+    says: str,
+) -> None:
+    monkeypatch.setattr(complexity, "TOOL_TIMEOUT", 5)
+    folder = tmp_path_factory.mktemp("clones")
+    put_first_on_path(monkeypatch, fake_jscpd(folder, does=does))
+    text = clones_listed(project, ["src/orders.py"])
+    [line] = section(text, "Clones not measured")
+    assert line.startswith(f"- not measured: {says}")

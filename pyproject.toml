@@ -41,6 +41,7 @@ known_first_party = [
     "additions",
     "complexity",
     "consistency",
+    "diff_checks",
     "review",
     "ratchet",
     "stop_checks",

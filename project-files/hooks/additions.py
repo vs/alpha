@@ -1,5 +1,6 @@
-"""The opt-outs, exceptions and public names a change adds, which the review
-brief lists as facts for the reviewer to judge (alpha's spec, R28 (brief-facts)).
+"""The opt-outs, exceptions, public names and clones a change adds, which the
+review brief lists as facts for the reviewer to judge (alpha's spec,
+R28 (brief-facts)).
 
 What only moved, within a file or between two files of the change, isn't new.
 """
@@ -7,6 +8,7 @@ What only moved, within a file or between two files of the change, isn't new.
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 import tempfile
 from collections import Counter
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "checks"))
 import _common
 import complexity
 import consistency
+import diff_checks
 
 
 class Compared(NamedTuple):
@@ -192,6 +195,36 @@ def new_names(
     return found
 
 
+def added_clones(
+    root: Path, base: str, files: list[str], principles: dict[str, Any]
+) -> list[str]:
+    """The clones the change adds whose copy is in `files`, as the project's
+    duplication check judges them, each with the place it repeats."""
+    if all(c["id"] != "duplication" for c in principles.get("repo_checks", [])):
+        raise complexity.NotMeasuredError("the project has no duplication check")
+    if shutil.which("jscpd") is None:
+        raise complexity.NotMeasuredError("jscpd isn't installed; run: mise install")
+    # jscpd compares with a commit, and a rebase may leave the base tree none.
+    identity = ("-c", "user.name=alpha", "-c", "user.email=alpha@localhost")
+    start = diff_checks.git(
+        "-C", str(root), *identity, "commit-tree", base, "-m", "alpha review base"
+    )
+    if start.returncode != 0:
+        raise diff_checks.GitError(f"git commit-tree failed: {start.stderr}")
+    try:
+        clones = diff_checks.clones_since(
+            root, start.stdout.strip(), complexity.TOOL_TIMEOUT
+        )
+    except diff_checks.ScanError as e:
+        raise complexity.NotMeasuredError(f"jscpd gave no answer: {e}") from None
+    return [
+        f"{here.file}:{here.first}: lines {here.first}-{here.last} repeat "
+        f"{there.file}:{there.first}-{there.last}"
+        for here, there in clones
+        if here.file in files
+    ]
+
+
 def sections(
     root: Path, base: str, files: list[str], principles: dict[str, Any]
 ) -> list[str]:
@@ -206,11 +239,24 @@ def sections(
         failed = [f"{p}: not read: {why}" for p, why in unread.items() if p in files]
     except (complexity.NotMeasuredError, consistency.ConsistencyError, OSError) as e:
         added, names, failed = [], [], [f"not read: {e}"]
+    clones: list[str] = []
+    unmeasured: list[str] = []
+    try:
+        clones = added_clones(root, base, files, principles)
+    except (
+        complexity.NotMeasuredError,
+        diff_checks.GitError,
+        OSError,
+        UnicodeDecodeError,
+    ) as e:
+        unmeasured = [f"not measured: {' '.join(str(e).split())[:300]}"]
     lines: list[str] = []
     for heading, listed in (
         ("Opt-outs added", added),
         ("New names", names),
         ("Opt-outs and names not read", failed),
+        ("Clones added", clones),
+        ("Clones not measured", unmeasured),
     ):
         if listed:
             lines += ["", f"## {heading}", "", *(f"- {fact}" for fact in listed)]

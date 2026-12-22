@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import fake_jscpd
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -152,6 +153,19 @@ def project(tmp_path: Path) -> Project:
         check["stop"] = False
     p.write_principles(data)
     return p
+
+
+def put_first_on_path(monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
+    monkeypatch.setenv("PATH", folder + os.pathsep + os.environ["PATH"])
+
+
+@pytest.fixture(autouse=True)
+def no_clones(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `jscpd` that finds none, whether or not the machine has the real one."""
+    folder = fake_jscpd(tmp_path_factory.mktemp("jscpd"), "no-clone.json")
+    put_first_on_path(monkeypatch, folder)
 
 
 @pytest.fixture(autouse=True)

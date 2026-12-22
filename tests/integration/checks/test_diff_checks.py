@@ -5,11 +5,11 @@ import shutil
 import stat
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from helpers import git, total_function
+from helpers import fake_jscpd, git, jscpd_option, total_function
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "diff_checks.py"
 PRINCIPLES = (
@@ -525,10 +525,6 @@ def test_a_branch_behind_the_base_is_compared_where_it_started(baselined: Path):
 
 # --- duplication: the clones a change adds ---
 
-# What jscpd 5.4.4 wrote for a branch that appends `order_total`, a copy of
-# `invoice_total`, and for one whose only clone is in Markdown.
-JSCPD = Path(__file__).parents[2] / "fixtures" / "jscpd"
-
 
 @pytest.fixture
 def billing(repo: Path) -> Path:
@@ -550,30 +546,6 @@ def write_files(repo: Path, files: Mapping[str, str | None]) -> None:
         path.parent.mkdir(exist_ok=True)
         path.write_text(text)
     commit(repo)
-
-
-def fake_jscpd(
-    tmp_path: Path, report: str | None = None, does: Sequence[str] = ()
-) -> str:
-    """A folder whose `jscpd` logs its arguments, then writes the report it is
-    given, or does what the shell lines `does` say with `$out` as the report."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    lines = ["#!/bin/sh", f'printf "%s\\n" "$@" > "{tmp_path / "jscpd.log"}"']
-    lines += [
-        'while [ "$1" != --output ]; do shift; done',
-        'out="$2/jscpd-report.json"',
-        *([f'cp "{JSCPD / report}" "$out"'] if report else does),
-    ]
-    exe = bindir / "jscpd"
-    exe.write_text("\n".join([*lines, ""]))
-    exe.chmod(0o755)
-    return str(bindir)
-
-
-def jscpd_option(tmp_path: Path, name: str) -> str:
-    args = (tmp_path / "jscpd.log").read_text().splitlines()
-    return args[args.index(name) + 1]
 
 
 def test_R32_a_new_clone_fails(billing: Path, tmp_path: Path):

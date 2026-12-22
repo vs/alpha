@@ -189,32 +189,30 @@ def _place(end: dict[str, Any]) -> Place:
     return Place(str(end["name"]), int(end["start"]), int(end["end"]))
 
 
-def _unscanned() -> list[str]:
+def _unscanned(root: Path) -> list[str]:
     """The globs jscpd leaves out: alpha's own files, whose copies repeat each
     other, and the not-code folders. Its `*` also matches `/`, so theirs is
     expanded here."""
-    principles = _common.load_principles(Path.cwd(), fail_code=1) or {}
+    principles = _common.load_principles(root, fail_code=1) or {}
     folders = [
-        path.as_posix()
+        path.relative_to(root).as_posix()
         for folder in _common.not_code_folders(principles)
-        for path in sorted(Path().glob(folder))
+        for path in sorted(root.glob(folder))
     ]
     return [f"./{folder}/**" for folder in (".claude", *folders)]
 
 
-def _clones(start: str) -> list[Clone]:
+def _clones(root: Path, start: str, timeout: int) -> list[Clone]:
     """The clones in the code, each new or already in `start`'s tree."""
     with tempfile.TemporaryDirectory() as out:
         command = ["jscpd", "--baseline-from-ref", start, "--format", CODE_FORMATS]
         command += ["--min-lines", str(MIN_LINES)]
-        command += ["--ignore", ",".join(_unscanned())]
+        command += ["--ignore", ",".join(_unscanned(root))]
         command += ["--reporters", "json", "--output", out, "."]
         try:
-            code, output = _common.run_command(
-                shlex.join(command), Path.cwd(), TOOL_TIMEOUT
-            )
+            code, output = _common.run_command(shlex.join(command), root, timeout)
         except _common.TimedOut:
-            raise ScanError(f"it didn't finish in {TOOL_TIMEOUT} s") from None
+            raise ScanError(f"it didn't finish in {timeout} s") from None
         if code != 0:
             raise ScanError(f"it exited {code}:\n{_common.tail(output)}")
         try:
@@ -227,13 +225,14 @@ def _clones(start: str) -> list[Clone]:
             raise ScanError(f"its JSON report can't be read ({err!r})") from err
 
 
-def _hunks(base: str) -> dict[str, list[Hunk]]:
-    """What the branch changed in each file; a moved file's lines are compared
-    with the file it was."""
+def _hunks(root: Path, start: str) -> dict[str, list[Hunk]]:
+    """What the commits since `start` changed in each file; a moved file's lines
+    are compared with the file it was."""
     options = "--unified=0 --no-color --no-ext-diff --find-renames --dst-prefix=b/"
-    diff = git("-c", "core.quotePath=false", "diff", *options.split(), f"{base}...HEAD")
+    quoting = ("-C", str(root), "-c", "core.quotePath=false")
+    diff = git(*quoting, "diff", *options.split(), start, "HEAD")
     if diff.returncode != 0:
-        raise GitError(f"alpha: git diff {base}...HEAD failed:\n{diff.stderr}")
+        raise GitError(f"alpha: git diff {start} HEAD failed:\n{diff.stderr}")
     found: dict[str, list[Hunk]] = {}
     path, header = "", False
     for line in diff.stdout.split("\n"):
@@ -294,6 +293,12 @@ def added_clones(
     return added
 
 
+def clones_since(root: Path, start: str, timeout: int) -> list[tuple[Place, Place]]:
+    """The clones the commits since the commit `start` add, as `added_clones`
+    gives them. The review brief lists them too (additions.py)."""
+    return added_clones(_clones(root, start, timeout), _hunks(root, start))
+
+
 def duplication() -> int:
     base = resolve_base("duplication")
     if base is None or not changes(base):
@@ -302,7 +307,7 @@ def duplication() -> int:
         print("alpha: jscpd is not installed; run: mise install")
         return 1
     try:
-        clones = _clones(_merge_base(base))
+        added = clones_since(Path.cwd(), _merge_base(base), TOOL_TIMEOUT)
     except ScanError as err:
         print(
             f"alpha: jscpd couldn't compare this branch with {base}: {err}\n"
@@ -310,7 +315,6 @@ def duplication() -> int:
             "has one), then run the check again."
         )
         return 1
-    added = added_clones(clones, _hunks(base))
     for here, there in added:
         print(
             f"{here.file}:{here.first}: duplication/new-clone: lines "

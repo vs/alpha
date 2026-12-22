@@ -10,9 +10,16 @@ from typing import Any
 import pytest
 import review
 import waiver
-from helpers import complex_function, show_signatures
+from helpers import (
+    JSCPD,
+    complex_function,
+    fake_jscpd,
+    jscpd_option,
+    show_signatures,
+    total_function,
+)
 
-from .conftest import HOOKS, Project, measure_with_ruff, section
+from .conftest import HOOKS, Project, measure_with_ruff, put_first_on_path, section
 
 FINDING = {
     "name": "swallowed-error",
@@ -735,6 +742,40 @@ def test_R28_the_brief_lists_added_opt_outs(project: Project) -> None:
         "- CONTRIBUTING.md: a row for `api/src/a.py`: ruff `E501`",
     ]
     assert text.split("\n## Diff\n")[0].count("A long link.") == 1
+
+
+def test_R28_the_brief_lists_added_clones(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = tmp_path_factory.mktemp("clones")
+    # What jscpd finds in the project once orders.py has its copy.
+    does = [f'[ ! -f src/orders.py ] || cp "{JSCPD}/new-clone.json" "$out"']
+    put_first_on_path(monkeypatch, fake_jscpd(folder, does=does))
+    project.set_not_code("examples")
+    project.write("examples/a.py")
+    commit(project, "src/billing.py", total_function("invoice_total"))
+    one = "def one() -> int:\n    return 1\n"
+    commit(project, "src/orders.py", one)
+    on_a_branch(project)
+    copy = f"{one}\n\n{total_function('order_total')}"
+    commit(project, "src/orders.py", copy)
+    text = review.brief(project.root)
+    assert section(text, "Clones added") == [
+        "- src/orders.py:5: lines 5-18 repeat src/billing.py:1-14"
+    ]
+    assert "## Clones not measured" not in text
+    base = jscpd_option(folder, "--baseline-from-ref")
+    old = project.git("rev-parse", "main^{tree}").stdout.strip()
+    # jscpd takes a commit only, and git no commit without an author.
+    made = project.git("show", "-s", "--format=%an %T", base).stdout.strip()
+    assert made == f"alpha {old}"
+    assert jscpd_option(folder, "--ignore") == "./.claude/**,./examples/**"
+
+    reviewed(project)
+    commit(project, "src/orders.py", copy.replace("return 1", "return 2"))
+    assert "## Clones" not in review.brief(project.root)
 
 
 @pytest.mark.parametrize("edit", ["reword", "squash", "rebase onto a new main"])

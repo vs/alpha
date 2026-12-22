@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -545,6 +545,35 @@ def {name}(lines: list[dict[str, int]], discount: int) -> int:
         raise ValueError("negative total")
     return total
 """
+
+
+# What jscpd 5.4.4 wrote for a branch that appends `order_total`, a copy of
+# `invoice_total`, and for one whose only clone is in Markdown.
+JSCPD = Path(__file__).parent / "fixtures" / "jscpd"
+
+
+def fake_jscpd(
+    tmp_path: Path, report: str | None = None, does: Sequence[str] = ()
+) -> str:
+    """A folder whose `jscpd` logs its arguments, then writes the report it is
+    given, or does what the shell lines `does` say with `$out` as the report."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    lines = ["#!/bin/sh", f'printf "%s\\n" "$@" > "{tmp_path / "jscpd.log"}"']
+    lines += [
+        'while [ "$1" != --output ]; do shift; done',
+        'out="$2/jscpd-report.json"',
+        *([f'cp "{JSCPD / report}" "$out"'] if report else does),
+    ]
+    exe = bindir / "jscpd"
+    exe.write_text("\n".join([*lines, ""]))
+    exe.chmod(0o755)
+    return str(bindir)
+
+
+def jscpd_option(tmp_path: Path, name: str) -> str:
+    args = (tmp_path / "jscpd.log").read_text().splitlines()
+    return args[args.index(name) + 1]
 
 
 def kit_ruff(folder: Path) -> str:
