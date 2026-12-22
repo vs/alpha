@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.plan_check import TASK_HEADING
+from alpha.plan_check import TASK_HEADING, malformed_headings
 from alpha.shell import git, git_output
 
 NOTES = ".claude/alpha/notes"
@@ -115,8 +115,8 @@ class Run:
     worktree: Path
     branch: str
     ledger: Ledger
-    # each one's number, name and title; None: the plan can't be read
-    tasks: list[tuple[str, str, str]] | None
+    # each one's number, name and title, or why they can't be counted
+    tasks: list[tuple[str, str, str]] | str
     last_commit: Commit | None
     heartbeat: float | None
     orchestrator: str | None
@@ -207,9 +207,18 @@ def check_line(line: str, ledger_text: str) -> str:
     )
 
 
-def plan_tasks(text: str) -> list[tuple[str, str, str]]:
-    """Each named task's number, name and title, in plan order."""
-    return [(n, name, title.strip()) for n, name, title in TASK_HEADING.findall(text)]
+def plan_tasks(text: str | None) -> list[tuple[str, str, str]] | str:
+    """Each task's number, name and title in plan order, or why they can't be
+    counted: a task left out would make an unfinished build look finished."""
+    if text is None:
+        return "the plan can't be read"
+    if malformed := malformed_headings(text):
+        return (
+            f"the plan's heading `{malformed[0]}` isn't of its form: write "
+            "## Task <N> (<name>): <title>"
+        )
+    tasks = [(n, name, title.strip()) for n, name, title in TASK_HEADING.findall(text)]
+    return tasks or "the plan has no task"
 
 
 def _age(seconds: float) -> str:
@@ -253,11 +262,8 @@ def describe(run: Run, now: float) -> str:
         _disk(run),
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
-    if not run.tasks:
-        lines += [
-            "Tasks: unknown, the plan can't be read or names no task",
-            "Current: unknown",
-        ]
+    if isinstance(run.tasks, str):
+        lines += [f"Tasks: unknown, {run.tasks}", "Current: unknown"]
     else:
         planned = [t for t in run.tasks if not t[0].startswith("R")]
         rework = [t for t in run.tasks if t[0].startswith("R")]
@@ -440,7 +446,7 @@ def find_run(target: Path, slug: str | None) -> Run:
         worktree=tree,
         branch=branch,
         ledger=ledger,
-        tasks=plan_tasks(plan_text) if plan_text is not None else None,
+        tasks=plan_tasks(plan_text),
         last_commit=commit,
         heartbeat=beat,
         orchestrator=agent,

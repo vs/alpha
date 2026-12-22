@@ -483,12 +483,29 @@ def test_R40_build_record_refuses_a_line_of_no_known_form():
         assert form in str(refused.value), str(refused.value)
 
 
-@pytest.mark.parametrize("tasks", [None, plan_tasks("## Task 1: Tokens\n")])
-def test_R40_a_plan_with_no_tasks_to_read_still_reports_the_rest(
-    tasks: list[tuple[str, str, str]] | None,
-):
-    """A plan whose headings lack names must not read as a finished build."""
-    lines = describe(replace(RUN, tasks=tasks, last_commit=None), NOW).splitlines()
-    assert "Tasks: unknown, the plan can't be read or names no task" in lines
+@pytest.mark.parametrize(
+    ("plan", "why"),
+    [
+        (None, "the plan can't be read"),
+        ("# Parser: plan\n", "the plan has no task"),
+        *(
+            (
+                f"## Task 1 (token-kinds): Tokens\n\n{heading}\n",
+                f"the plan's heading `{heading}` isn't of its form: write "
+                "## Task <N> (<name>): <title>",
+            )
+            for heading in (
+                "## Task 2: Errors",
+                "## Task 2 (parse-errors) Errors",
+                "## Task R1: Retry on 503",
+            )
+        ),
+    ],
+)
+def test_R36_a_plan_it_cant_count_is_no_finished_build(plan: str | None, why: str):
+    """Task 1 is complete, so a task left out would read as none left."""
+    run = replace(RUN, tasks=plan_tasks(plan), last_commit=None)
+    lines = describe(run, NOW).splitlines()
+    assert f"Tasks: unknown, {why}" in lines
     assert "Last commit: none" in lines
     assert "Current: unknown" in lines

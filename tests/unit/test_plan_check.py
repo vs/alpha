@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from helpers import place_commit_hook
 
-from alpha.plan_check import check_plan, plan_tasks, subject_problems
+from alpha.plan_check import check_plan, plan_tasks, subject_problems, task_names
 
 TREE = {"src/app.py", "tests/test_app.py", "README.md", "docs/guide.md"}
 
@@ -71,13 +71,70 @@ def test_R36_a_task_needs_a_name(task: str):
     assert problems(f"# Pins: plan\n\n## Task {task}: Pin outputs\n") == [
         f"Task {task} has no name: {write}"
     ]
-    for name in ("pin", "Pin-Outputs", "pin outputs", "pin-all-the-outputs", ""):
-        assert problems(f"# Pins: plan\n\n## Task {task} ({name}): Pin outputs\n") == [
-            f"Task {task}'s name isn't two or three kebab-case words: {write}"
-        ]
     for name in ("pin-outputs", "pin-all-outputs", "sha-256"):
         plan = f"# Pins: plan\n\n## Task {task} ({name}): Pin outputs\n"
         assert problems(plan) == []
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Task 3 (pin): B",
+        "## Task 3 (Pin-Outputs): B",
+        "## Task 3 (pin outputs): B",
+        "## Task 3 (pin-all-the-outputs): B",
+        "## Task 3 (): B",
+        "## Task 3 (pin-outputs) B",
+        "## Task 3 (pin-outputs):B",
+        "## Task 3 (pin-outputs) : B",
+        "## Task 3(pin-outputs): B",
+        "## Task 3  (pin-outputs): B",
+        "## Task 3 (pin-outputs)",
+        "## Task 3 (pin-outputs):",
+        "## Task 3 [pin-outputs]: B",
+        "## Task 3 B",
+        "## Task 3 - B",
+        "## Task 3:B",
+        "## Task 3",
+        "## task 3 (pin-outputs): B",
+        "##  Task 3 (pin-outputs): B",
+    ],
+)
+def test_R36_a_malformed_task_heading_is_reported_and_its_task_checked(heading: str):
+    plan = f"# Pins: plan\n\n{heading}\n\n- Files: change `src/gone.py`.\n"
+    assert problems(plan) == [
+        f"Task 3's heading `{heading}` isn't of its form: write "
+        "## Task 3 (<name>): <title>, the name two or three kebab-case words",
+        "Task 3 changes `src/gone.py`, which doesn't exist and no earlier task "
+        "creates; fix the path, or list it under create.",
+    ]
+
+
+def test_R36_a_reference_with_another_tasks_name_is_a_problem():
+    assert task_names(PLAN) == {
+        "1": "text-parser",
+        "2": "parse-errors",
+        "3": "app-cli",
+    }
+
+    def wrong(where: str, number: int, name: str, right: str) -> str:
+        return (
+            f"{where} names Task {number} ({name}), but Task {number} is "
+            f"({right}); fix the number or the name."
+        )
+
+    listed = PLAN.replace(
+        "(Tasks 1 and 2)", "(Tasks 1 (text-parser) and 2 (text-parser))"
+    )
+    assert problems(listed) == [wrong("Task 3", 2, "text-parser", "parse-errors")]
+    first = listed.replace("1 (text-parser) and 2 (text-parser)", "1 (app-cli) and 2")
+    assert problems(first) == [wrong("Task 3", 1, "app-cli", "text-parser")]
+    possessive = PLAN.replace("on Task 1's", "on Task 1 (app-cli)'s")
+    assert problems(possessive) == [
+        wrong("The plan's introduction", 1, "app-cli", "text-parser")
+    ]
+    checkpoint = PLAN.replace("After Task 2:", "After Task 2 (app-cli):")
+    assert problems(checkpoint) == [wrong("Checkpoints", 2, "app-cli", "parse-errors")]
 
 
 def test_R36_a_reference_may_carry_the_tasks_name():
@@ -91,6 +148,7 @@ def test_R36_a_reference_may_carry_the_tasks_name():
     )
     assert problems(named) == []
     assert problems(named.replace("text-parser", "utf-8-parser")) == []
+    assert problems(named.replace("Task 1 (text-parser)'s", "Task 1 (done)'s")) == []
     assert problems(named.replace("and 2 (parse-errors))", "and 9 (page-fetch))")) == [
         "Task 3 names Task 9, which the plan doesn't have.",
         "Task 3 consumes `ParseError` from Task 1, which doesn't produce it; "
