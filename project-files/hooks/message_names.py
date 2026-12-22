@@ -23,7 +23,7 @@ import consistency
 import review
 
 SPECS = ("docs/specification.md", "docs/alpha/specification.md")
-_LINKED = re.compile(r"\[([^\n]+)\]\(\.\./\.\./\1\)")
+_LINKED = re.compile(r"\[([^\n]+)\]\(<?\.\./\.\./\1>?\)")
 _LETTER_ID = r"[A-Z]\d+"
 _NUMBERED = rf"Task R?\d+|F-[0-9a-f]{{6}}|{_LETTER_ID}"
 _START = r"(?<![\w./#-])"

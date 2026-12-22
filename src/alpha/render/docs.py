@@ -587,7 +587,7 @@ def _specification(a: Answers) -> str:
                 continue
             theirs = area_docs.existing_doc(a, area)
             documented = (
-                f" (the project documents it so far in [{theirs}](../../{theirs}))"
+                f" (the project documents it so far in {area_docs.link(theirs)})"
                 if theirs
                 else ""
             )
@@ -691,7 +691,7 @@ def _dependencies(
     if theirs is not None:
         return (
             "# Dependencies\n\nThis project logs each dependency it adds, with the "
-            f"reason, in [{theirs}](../../{theirs}).\n"
+            f"reason, in {area_docs.link(theirs)}.\n"
         )
     lines = [
         "# Dependencies",

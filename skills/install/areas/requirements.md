@@ -44,7 +44,7 @@ Each top-level key you send replaces that key in project.json; the others stay a
 
 1. Read `<target>/.claude/alpha/project.json`.
 2. When you start asking, save `areas` with `requirements` set to `"in_progress"`.
-3. When the user confirms the area, save the `requirements` object `{"target_users", "items": [{"id", "text", "acceptance"}], "domain_jargon"}`, every requirement already saved kept. Keep the exact field names. For a project's own requirements doc, `items` is `[]`, and the same call saves the whole `documentation` object with `existing.requirements` set to the doc's path from the project root. The file has to exist: when it moves, save its new path.
+3. When the user confirms the area, save the `requirements` object `{"target_users", "items": [{"id", "text", "acceptance"}], "domain_jargon"}`, every requirement already saved kept. Keep the exact field names. For a project's own requirements doc, first copy into it, with the user's yes, each saved requirement it lacks; then `items` is `[]`, and the same call saves the whole `documentation` object with `existing.requirements` set to the doc's path from the project root. The file has to exist, committed: when it moves, commit it and save its new path.
 4. In the same call, save `areas` with `requirements` set to `"done"`.
 
 ## Check

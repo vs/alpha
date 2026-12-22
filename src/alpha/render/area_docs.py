@@ -46,9 +46,15 @@ def linked_doc(a: Answers, area: str) -> str | None:
     return existing_doc(a, area) if a.areas[area] == "done" else None
 
 
+def link(path: str) -> str:
+    """A link from a doc in docs/alpha/ to the repo's own doc at `path`.
+    Markdown reads a target with a space only in angle brackets."""
+    target = f"../../{path}"
+    return f"[{path}](<{target}>)" if " " in path else f"[{path}]({target})"
+
+
 def see(path: str) -> str:
-    """A link from a doc in docs/alpha/ to the repo's own doc at `path`."""
-    return f"See [{path}](../../{path})."
+    return f"See {link(path)}."
 
 
 def could_apply(area: str, a: Answers) -> bool:
@@ -149,7 +155,7 @@ def glossary(a: Answers, principles: dict[str, Any]) -> str | None:
         return None
     theirs = existing_doc(a, "glossary")
     if theirs is not None:
-        return f"# Glossary\n\nThis project keeps its glossary in {see(theirs)[4:]}\n"
+        return f"# Glossary\n\nThis project keeps its glossary in {link(theirs)}.\n"
     terms = sorted(a.architecture.glossary, key=lambda t: t.term.casefold())
     if not terms and not _active(principles, "one-vocabulary"):
         return None

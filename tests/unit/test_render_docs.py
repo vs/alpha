@@ -711,6 +711,24 @@ def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
     assert principles["dependency_log"] == "docs/deps.md"
 
 
+def test_R6_a_link_to_a_doc_with_a_space_in_its_name_works(tmp_path: Path):
+    doc = "docs/our own.md"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / doc).write_text("# Theirs\n")
+
+    def existing(data: dict[str, Any]) -> None:
+        keys = ("requirements", "glossary", "dependencies", "ui")
+        data["documentation"]["existing"] = dict.fromkeys(keys, doc)
+        data["areas"]["ui"] = "open"
+        del data["ui"]
+
+    out = render(load(tmp_path, existing))
+    link = f"[{doc}](<../../{doc}>)"
+    assert out["docs/alpha/specification.md"].count(link) == 2
+    assert link in out["docs/alpha/glossary.md"]
+    assert link in out["docs/alpha/dependencies.md"]
+
+
 @pytest.mark.parametrize("items", ["none", "saved"])
 def test_R6_linked_requirements_render_as_a_link(tmp_path: Path, items: str):
     (tmp_path / "docs").mkdir()

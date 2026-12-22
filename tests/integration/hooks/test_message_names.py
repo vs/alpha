@@ -143,13 +143,16 @@ def test_R37_known_ids_come_from_the_docs_the_build_and_the_review(
     }
 
 
-def test_R37_known_ids_come_from_the_linked_requirements(build: Project) -> None:
+@pytest.mark.parametrize("link", ["[{0}](../../{0})", "[{0}](<../../{0}>)"])
+def test_R37_known_ids_come_from_the_linked_requirements(
+    build: Project, link: str
+) -> None:
     build.write("docs/our reqs (v2).md", "| R12 (own-doc) | Ours. |\n")
     build.write("docs/other.md", "| R13 (not-linked) | Theirs. |\n")
     path = "docs/our reqs (v2).md"
     build.write(
         "docs/alpha/specification.md",
-        f"# Demo\n\n## Requirements\n\nSee [{path}](../../{path}).\n\n"
+        f"# Demo\n\n## Requirements\n\nSee {link.format(path)}.\n\n"
         "## Errors\n\nSee [docs/other.md](../../docs/other.md).\n",
     )
     assert "R12 (own-doc)" in ask(build, "Drop R12?").stderr
