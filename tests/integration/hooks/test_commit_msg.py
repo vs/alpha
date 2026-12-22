@@ -138,7 +138,7 @@ def test_malformed_principles_rejects_the_commit(project: Project) -> None:
     result = run_msg(project, "feat: Add x\n")
     assert result.returncode == 1
     assert "not valid TOML" in result.stderr
-    assert "git checkout docs/alpha/principles.toml" in result.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in result.stderr
 
 
 def test_runs_from_a_subdirectory_using_toplevel_principles(project: Project) -> None:

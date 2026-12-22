@@ -52,6 +52,7 @@ from alpha.owners import ROWS, Row, alpha_files, row_of
 from alpha.records import (
     ADOPTION_JSON,
     PROJECT_JSON,
+    RESTORE_PRINCIPLES,
     Installed,
     read_installed,
     read_record,
@@ -549,8 +550,8 @@ def _new_component_notes(
         except tomllib.TOMLDecodeError as e:
             notes.append(
                 f"{PRINCIPLES_TOML} isn't valid TOML ({e}), so alpha can't name the "
-                f"principles {', '.join(new)} may need: fix it, then run alpha "
-                "update --dry-run again."
+                f"principles {', '.join(new)} may need. {RESTORE_PRINCIPLES} Then "
+                "run alpha update --dry-run again."
             )
         else:
             for name in new:

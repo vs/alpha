@@ -35,7 +35,12 @@ from alpha.defaults import Source
 from alpha.generate import GenerateError, load_project_principles
 from alpha.gitops import commit_group
 from alpha.merge import Change
-from alpha.records import INSTALLED_JSON, PROJECT_JSON, read_installed
+from alpha.records import (
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    RESTORE_PRINCIPLES,
+    read_installed,
+)
 from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.rendered import find_base
 
@@ -1569,8 +1574,8 @@ def test_R12_an_unreadable_principles_file_is_named_not_fatal(
     [note] = notes_about(lines, "can't name the principles")
     assert note.startswith("docs/alpha/principles.toml isn't valid TOML (")
     assert note.endswith(
-        "), so alpha can't name the principles vm may need: fix it, then run "
-        "alpha update --dry-run again."
+        f"), so alpha can't name the principles vm may need. {RESTORE_PRINCIPLES} "
+        "Then run alpha update --dry-run again."
     )
 
 

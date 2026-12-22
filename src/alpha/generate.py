@@ -20,7 +20,7 @@ from alpha.recipes import (
     render_component,
     render_workspace,
 )
-from alpha.records import PROJECT_JSON, read_record
+from alpha.records import PROJECT_JSON, RESTORE_PRINCIPLES, read_record
 from alpha.registry import Registry, default_registry
 from alpha.render.ci import (
     coverage_run,
@@ -249,15 +249,11 @@ def load_project_principles(target: Path) -> dict[str, Any]:
         ) from None
     except tomllib.TOMLDecodeError as e:
         raise GenerateError(
-            f"{path} is not valid TOML ({e}). Fix the syntax, then retry."
+            f"{path} is not valid TOML ({e}). {RESTORE_PRINCIPLES} Then retry."
         ) from None
     problem = _principles_problem(data)
     if problem:
-        raise GenerateError(
-            f"{path}: {problem}. Fix it by hand, or restore it with "
-            f'"git checkout {PRINCIPLES_TOML}" (or "alpha update {target}"), then '
-            "retry."
-        )
+        raise GenerateError(f"{path}: {problem}. {RESTORE_PRINCIPLES} Then retry.")
     return data
 
 

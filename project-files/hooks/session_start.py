@@ -29,13 +29,9 @@ def principles_problem(path: Path) -> str | None:
         with path.open("rb") as f:
             tomllib.load(f)
     except ValueError as e:
-        return (
-            f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
-            "the single source of truth for alpha's checks), or restore it with "
-            '"git checkout docs/alpha/principles.toml".'
-        )
+        return _common.not_toml(e)
     except OSError as e:
-        return f"docs/alpha/principles.toml is unreadable: {e}. Check its permissions."
+        return f"{_common.PRINCIPLES} can't be read: {e}. {_common.RESTORE_PRINCIPLES}"
     return None
 
 

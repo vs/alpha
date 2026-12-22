@@ -15,6 +15,12 @@ from alpha.validate import AnswersError, string, strings
 PROJECT_JSON = ".claude/alpha/project.json"
 INSTALLED_JSON = ".claude/alpha/installed.json"
 ADOPTION_JSON = ".claude/alpha/adoption.json"
+# As the hooks' `_common.RESTORE_PRINCIPLES` says it.
+RESTORE_PRINCIPLES = (
+    "Fix it with an edit, or restore it with git checkout HEAD -- "
+    "docs/alpha/principles.toml, which drops uncommitted edits to it and, in a "
+    "merge, the other branch's side."
+)
 _READ_AS = {
     PROJECT_JSON: "the interview answers",
     INSTALLED_JSON: "alpha's install record",

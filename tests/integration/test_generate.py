@@ -847,7 +847,7 @@ def test_cli_bootstrap_explains_missing_principles_key(
     assert_explained(
         out,
         'docs/alpha/principles.toml: components[0] ("ml").commands.setup is missing',
-        "git checkout docs/alpha/principles.toml",
+        "git checkout HEAD -- docs/alpha/principles.toml",
     )
 
 
@@ -969,7 +969,7 @@ def test_bootstrap_rejects_malformed_principles_with_component_and_fix(
     assert done.returncode == 1
     path = tmp_path / "docs/alpha/principles.toml"
     assert done.stderr.startswith(f"{path}: {problem}"), done.stderr
-    assert "git checkout docs/alpha/principles.toml" in done.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stderr
     assert "Traceback" not in done.stderr
 
 

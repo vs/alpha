@@ -172,8 +172,7 @@ def main() -> int:
             visuals: dict[str, Any] = tomllib.load(f).get("visuals", {})
     except (OSError, tomllib.TOMLDecodeError) as e:
         print(
-            f"palette: {PRINCIPLES} can't be read ({e}). Fix it, or restore it "
-            f"with git checkout {PRINCIPLES}."
+            f"palette: {PRINCIPLES} can't be read ({e}). {_common.RESTORE_PRINCIPLES}"
         )
         return 2
     if visuals.get("palette_check", "off") == "off":

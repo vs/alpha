@@ -195,6 +195,17 @@ def read_toml(path: Path) -> dict[str, Any]:
         return tomllib.load(f)
 
 
+RESTORE_PRINCIPLES = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side."
+)
+
+
+def not_toml(error: ValueError) -> str:
+    """What a hook says about a principles file that doesn't parse."""
+    return f"{PRINCIPLES} is not valid TOML: {error}. {RESTORE_PRINCIPLES}"
+
+
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     path = root / "docs" / "alpha" / "principles.toml"
     if not path.is_file():
@@ -202,12 +213,7 @@ def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     try:
         return read_toml(path)
     except ValueError as e:
-        print(
-            f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
-            "the single source of truth for alpha's checks), or restore it with "
-            '"git checkout docs/alpha/principles.toml".',
-            file=sys.stderr,
-        )
+        print(not_toml(e), file=sys.stderr)
         sys.exit(fail_code)
 
 
@@ -282,11 +288,10 @@ def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
 def unreadable_message(root: Path, problem: str, so: str) -> str:
     """What a hook that needs the principles says without them."""
     return (
-        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. Fix it "
-        f"with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, which "
-        "drops uncommitted edits to it and, in a merge, the other branch's side. If "
-        "HEAD has none, write it back from the last commit that had it (git log -- "
-        f"{PRINCIPLES}). On a branch from before alpha, merge main in."
+        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. "
+        f"{RESTORE_PRINCIPLES} If HEAD has none, write it back from the last commit "
+        f"that had it (git log -- {PRINCIPLES}). On a branch from before alpha, "
+        "merge main in."
     )
 
 

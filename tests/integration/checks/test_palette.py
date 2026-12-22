@@ -200,4 +200,4 @@ def test_an_unreadable_principles_file_stops_with_a_fix(tmp_path: Path) -> None:
     done = run(root)
     assert done.returncode == 2
     assert "docs/alpha/principles.toml can't be read" in done.stdout
-    assert "git checkout docs/alpha/principles.toml" in done.stdout
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stdout

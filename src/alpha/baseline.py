@@ -12,7 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
 
-from alpha.records import INSTALLED_JSON
+from alpha.records import INSTALLED_JSON, RESTORE_PRINCIPLES
 from alpha.shell import Ran, git, run_command
 
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
@@ -264,7 +264,7 @@ def baselined(target: Path) -> list[str]:
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise BaselineError(
             f"{path} can't be read ({e}). Run this in a project alpha generated or "
-            "adopted, or restore the file with git checkout docs/alpha/principles.toml."
+            f"adopted. {RESTORE_PRINCIPLES}"
         ) from None
     entries = cast("list[object]", data.get("baselines", []))
     return [

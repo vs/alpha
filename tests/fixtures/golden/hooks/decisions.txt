@@ -78,7 +78,7 @@ commit-msg: "Added" is not imperative; write "Add", not "Adds", "Added", "Adding
 exit 1
 stdout:
 stderr:
-docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix the file (it is the single source of truth for alpha's checks), or restore it with "git checkout docs/alpha/principles.toml".
+docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
 
 ==> commit-msg type-unknown <==
 exit 1
@@ -499,7 +499,7 @@ stderr:
 ==> session_start.py principles-not-toml <==
 exit 0
 stdout:
-{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix the file (it is the single source of truth for alpha's checks), or restore it with \"git checkout docs/alpha/principles.toml\"."}}
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side."}}
 stderr:
 
 ==> session_start.py project-context <==
@@ -589,7 +589,7 @@ The run's worktree changed leaf_lens/model.py. Fix them; you are this run's main
 exit 0
 stdout:
 stderr:
-docs/alpha/principles.toml is not valid TOML: Unclosed array (at end of document). Fix the file (it is the single source of truth for alpha's checks), or restore it with "git checkout docs/alpha/principles.toml".
+docs/alpha/principles.toml is not valid TOML: Unclosed array (at end of document). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
 
 ==> stop_checks.py repo-check-fails <==
 exit 0

@@ -17,6 +17,7 @@ from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import RESTORE_PRINCIPLES
 
 from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
 
@@ -26,7 +27,11 @@ def test_malformed_principles_explains_and_exits_zero(project: Project):
     r = project.run_hook("subagent_start.py", {})
     assert r.returncode == 0
     assert "not valid TOML" in r.stderr
-    assert "git checkout docs/alpha/principles.toml" in r.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in r.stderr
+
+
+def test_the_cli_and_the_hooks_restore_the_principles_alike():
+    assert RESTORE_PRINCIPLES == _common.RESTORE_PRINCIPLES
 
 
 def test_missing_principles_is_silent(project: Project):
