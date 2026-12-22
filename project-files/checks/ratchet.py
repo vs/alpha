@@ -203,12 +203,39 @@ def compare(
     return grown, shrunk
 
 
+def _kit_version(record: str) -> str | None:
+    """The kit version in an install record's text; None when it names none."""
+    try:
+        data: object = json.loads(record)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    version = cast("dict[str, object]", data).get("kit_version")
+    return version if isinstance(version, str) else None
+
+
+def kit_updated(root: Path, started: str) -> bool:
+    """Whether the project's kit version differs from the one in `started`, the
+    install record where the change started; False when either can't be told."""
+    try:
+        now = _kit_version((root / _common.INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    before = _kit_version(started)
+    return None not in (now, before) and now != before
+
+
 def held_growth(
-    check: str, grown: list[tuple[str, str, int, int]], *baselines: Counts
+    check: str,
+    grown: list[tuple[str, str, int, int]],
+    updated: bool,
+    *baselines: Counts,
 ) -> list[tuple[str, str, int, int]]:
-    """The grown entries that need an Exceptions row: all but those of a tool's
-    rule that none of the `baselines` holds, whose findings join once."""
-    if check.split(":")[0] not in RULE_CHECKS:
+    """The grown entries that need an Exceptions row: all, but in a change that
+    has `updated` the kit those of a tool's rule that none of the `baselines`
+    holds, which the update turned on."""
+    if not updated or check.split(":")[0] not in RULE_CHECKS:
         return grown
     held = {rule for counts in baselines for per in counts.values() for rule in per}
     return [entry for entry in grown if entry[1] in held | {NONE}]

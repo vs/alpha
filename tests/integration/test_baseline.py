@@ -24,6 +24,7 @@ from alpha.baseline import ratchet
 from alpha.generate import GenerateError, bootstrap
 from alpha.principles import render_principles
 from alpha.recipes import load_recipe
+from alpha.records import INSTALLED_JSON
 
 FAKE = """\
 import pathlib, re, sys
@@ -137,21 +138,106 @@ def _findings(root: Path, **rules: int) -> None:
     )
 
 
-def test_R3_capture_takes_a_rule_the_baseline_lacks(tmp_path: Path):
-    # The kit turned on C901: its legacy findings join the baseline once.
+def _installed(root: Path, version: str) -> None:
+    """The install record of a project on that kit version."""
+    (root / INSTALLED_JSON).write_text(json.dumps({"kit_version": version}))
+
+
+def _commit(root: Path) -> None:
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Change")
+
+
+def _captured(root: Path, check: str = CHECK) -> None:
+    """The check's baseline and kit 1.0.0 on main, with a branch off it."""
+    done = run_cli("baseline", "capture", str(root), "--check", check)
+    assert done.returncode == 0, done.stderr
+    _installed(root, "1.0.0")
+    _commit(root)
+    git(root, "switch", "-q", "-c", "feature")
+
+
+def test_R3_capture_takes_a_rule_a_kit_update_turns_on(tmp_path: Path, git_env: None):
     root = _project(tmp_path)
     _findings(root, E501=2)
-    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _captured(root)
+    _installed(root, "1.1.0")
     _findings(root, E501=2, C901=3)
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 0, done.stderr
     assert _counts(root) == {"api/src/app.py": {"C901": 3, "E501": 2}}
 
 
-def test_R3_capture_still_refuses_growth_of_a_baselined_rule(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("start", "now"),
+    [
+        ('{"kit_version": "1.0.0"}', '{"kit_version": "1.0.0"}'),
+        (None, '{"kit_version": "1.0.0"}'),  # an adoption's own branch
+        ("not json", '{"kit_version": "1.0.0"}'),
+        ("[]", '{"kit_version": "1.0.0"}'),
+        ('{"kit_version": 1}', '{"kit_version": "1.0.0"}'),
+        ('{"kit_version": "1.0.0"}', None),
+        ('{"kit_version": "1.0.0"}', "not json"),
+        ('{"kit_version": "1.0.0"}', "{}"),
+    ],
+)
+def test_R3_capture_refuses_a_clean_rules_finding_without_an_update(
+    tmp_path: Path, git_env: None, start: str | None, now: str | None
+):
     root = _project(tmp_path)
+    record = root / INSTALLED_JSON
     _findings(root, E501=2)
     assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    if start is not None:
+        record.write_text(start)
+    _commit(root)
+    git(root, "switch", "-q", "-c", "feature")
+    record.unlink(missing_ok=True)
+    if now is not None:
+        record.write_text(now)
+    _findings(root, E501=2, C901=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "api/src/app.py C901: 1 now, 0 in the baseline" in done.stderr
+    assert _counts(root) == {"api/src/app.py": {"E501": 2}}
+
+
+def test_R3_capture_refuses_a_clean_rules_finding_before_any_commit(tmp_path: Path):
+    root = _project(tmp_path)
+    _installed(root, "1.0.0")
+    _findings(root, E501=2)
+    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _findings(root, E501=2, C901=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "C901: 1 now, 0 in the baseline" in done.stderr
+
+
+def test_R3_capture_on_main_takes_a_rule_until_the_update_is_committed(
+    tmp_path: Path, git_env: None
+):
+    root = _project(tmp_path)
+    _findings(root, E501=2)
+    _captured(root)
+    git(root, "switch", "-q", "main")
+    _installed(root, "1.1.0")
+    _findings(root, E501=2, C901=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 0, done.stderr
+    _commit(root)
+    _findings(root, E501=2, C901=1, F821=1)
+    done = run_cli("baseline", "capture", str(root), "--check", CHECK)
+    assert done.returncode == 1
+    assert "F821: 1 now, 0 in the baseline" in done.stderr
+
+
+def test_R3_capture_still_refuses_growth_of_a_baselined_rule(
+    tmp_path: Path, git_env: None
+):
+    root = _project(tmp_path)
+    _findings(root, E501=2)
+    _captured(root)
+    _installed(root, "1.1.0")
     _findings(root, E501=3, C901=3)
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 1
@@ -184,7 +270,7 @@ def test_R3_capture_still_refuses_growth_of_a_baselined_rule(tmp_path: Path):
     ],
 )
 def test_R3_capture_refuses_a_new_finding_that_names_no_rule(
-    tmp_path: Path, check: str, output: str, pattern: str
+    tmp_path: Path, git_env: None, check: str, output: str, pattern: str
 ):
     root = _project(tmp_path)
     entry = {"id": check, "dir": ".", "command": "cat found.txt", "pattern": pattern}
@@ -192,40 +278,45 @@ def test_R3_capture_refuses_a_new_finding_that_names_no_rule(
         render_principles({"components": [], "baselines": [entry]})
     )
 
-    def capture(*found: str) -> subprocess.CompletedProcess[str]:
-        lines = [output.format(file=f"{name}.py", found=name) for name in found]
+    def found(*names: str) -> None:
+        lines = [output.format(file=f"{name}.py", found=name) for name in names]
         (root / "found.txt").write_text("\n".join(lines))
-        return run_cli("baseline", "capture", str(root), "--check", check)
 
-    done = capture("test_old")
-    assert done.returncode == 0, done.stderr  # the first capture takes everything
-    done = capture("test_old", "test_new")
+    found("test_old")
+    _captured(root, check)  # the first capture takes everything
+    _installed(root, "1.1.0")
+    found("test_old", "test_new")
+    done = run_cli("baseline", "capture", str(root), "--check", check)
     assert done.returncode == 1
     assert "would grow its baseline" in done.stderr
     assert "test_new.py" in done.stderr
 
 
-def test_R3_capture_refuses_a_linters_finding_without_a_rule(tmp_path: Path):
+def test_R3_capture_refuses_a_linters_finding_without_a_rule(
+    tmp_path: Path, git_env: None
+):
     root = _project(tmp_path)
     data = _principles(root)
     data["baselines"][0]["pattern"] = PATTERN + "?"
     (root / "docs/alpha/principles.toml").write_text(render_principles(data))
     _findings(root, E501=2)
-    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
+    _captured(root)
+    _installed(root, "1.1.0")
     _findings(root, E501=2, nameless=1)
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 1
     assert "api/src/app.py -: 1 now, 0 in the baseline" in done.stderr
 
 
-def test_R3_capture_refuses_a_rule_fixed_on_the_branch(tmp_path: Path, git_env: None):
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0"])
+def test_R3_capture_refuses_a_rule_fixed_on_the_branch(
+    tmp_path: Path, git_env: None, version: str
+):
     # The pull request check compares with where the branch started.
     root = _project(tmp_path)
     _findings(root, E501=2)
-    assert run_cli("baseline", "capture", str(root), "--check", CHECK).returncode == 0
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "chore: Start")
-    git(root, "switch", "-q", "-c", "feature")
+    _captured(root)
+    _installed(root, version)
     _findings(root)
     assert run_cli("baseline", "tighten", str(root)).returncode == 0
     assert _counts(root) == {}
@@ -233,7 +324,7 @@ def test_R3_capture_refuses_a_rule_fixed_on_the_branch(tmp_path: Path, git_env: 
     done = run_cli("baseline", "capture", str(root), "--check", CHECK)
     assert done.returncode == 1
     assert "api/src/app.py E501: 4 now, 0 in the baseline" in done.stderr
-    assert "C901" not in done.stderr
+    assert ("C901" in done.stderr) == (version == "1.0.0")
     assert _counts(root) == {}
 
 

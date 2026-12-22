@@ -340,15 +340,21 @@ def _counts_at(ref: str, path: str) -> ratchet.Counts | None:
     return ratchet.parse_baseline(shown.stdout) if shown.returncode == 0 else None
 
 
+def _check_of(path: str) -> str:
+    return Path(path).stem.replace(".", ":")
+
+
 def _held_growth(
-    path: str, check: str, now: ratchet.Counts, before: ratchet.Counts | None
+    ref: str, path: str, now: ratchet.Counts, before: ratchet.Counts | None
 ) -> list[tuple[str, str, int, int]]:
     """The growth that needs a newly listed check or an Exceptions row: all of a
     new baseline's, else what `ratchet.held_growth` keeps."""
     grown, _ = ratchet.compare(now, before or {})
     if before is None:
         return grown
-    held = ratchet.held_growth(check, grown, before)
+    started = git("show", f"{ref}:{_common.INSTALL_RECORD}").stdout
+    updated = ratchet.kit_updated(Path.cwd(), started)
+    held = ratchet.held_growth(_check_of(path), grown, updated, before)
     joined = sorted({entry[1] for entry in grown if entry not in held})
     if joined:
         print(f"alpha: {path} takes the findings of new rules: {', '.join(joined)}.")
@@ -398,7 +404,7 @@ def baselines() -> int:
     failed = False
     for path in sorted(paths):
         now_path = Path(path)
-        check = now_path.stem.replace(".", ":")
+        check = _check_of(path)
         try:
             now: dict[str, dict[str, int]] = (
                 ratchet.read_baseline(now_path) if now_path.is_file() else {}
@@ -408,7 +414,7 @@ def baselines() -> int:
             print(f"alpha: {path} can't be read ({e}). Restore it from {base}.")
             failed = True
             continue
-        grown = _held_growth(path, check, now, before)
+        grown = _held_growth(ref, path, now, before)
         if not grown:
             continue
         if check in listed_now and check not in listed_before:

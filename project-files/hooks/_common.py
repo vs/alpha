@@ -32,6 +32,7 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 HOOKS_OFF = "/alpha:hooks-off"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+INSTALL_RECORD = ".claude/alpha/installed.json"
 FULL_TRACK_FOLDERS = tuple(
     f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
 )

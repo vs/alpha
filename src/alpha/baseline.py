@@ -12,6 +12,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
 
+from alpha.records import INSTALLED_JSON
 from alpha.shell import Ran, git, git_output, run_command
 
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
@@ -400,7 +401,8 @@ def _counts_at_branch_point(target: Path, check: str) -> dict[str, dict[str, int
 def capture(target: Path, check: str) -> str:
     """Record the check's findings as its baseline. A baseline that already
     exists grows only with a new Exceptions row naming the check, but for the
-    findings of a tool's rule that neither it nor the branch's start holds."""
+    findings of a tool's rule that a kit update on this branch turned on: one
+    that neither it nor the branch's start holds."""
     _known(target, check)
     before = counts(target, check)
     started = _counts_at_branch_point(target, check)
@@ -414,7 +416,9 @@ def capture(target: Path, check: str) -> str:
     now = counts(target, check) or {}
     module = ratchet()
     grown, _ = module.compare(now, before)
-    grown = module.held_growth(check, grown, before, started)
+    record = _at_branch_point(target, INSTALLED_JSON)
+    updated = module.kit_updated(target, record)
+    grown = module.held_growth(check, grown, updated, before, started)
     if grown and not excepted_on_branch(target, check):
         assert old is not None
         path.write_bytes(old)

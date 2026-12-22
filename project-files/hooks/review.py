@@ -251,7 +251,6 @@ def _names(root: Path, old: str, new: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
-INSTALL_RECORD = ".claude/alpha/installed.json"
 COMPLIANCE_PLAN = ".claude/alpha/adoption.json"
 # execute copies a build's ledger lines into it word for word, after the review.
 BUILD_LOG = re.compile(
@@ -311,7 +310,7 @@ def files_to_review(root: Path, last_tree: str | None) -> list[str]:
     files = [
         f
         for f in _names(root, base, head)
-        if f != INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
+        if f != _common.INSTALL_RECORD and not BUILD_LOG.fullmatch(f)
     ]
     if last_tree is not None:
         since = set(_names(root, last_tree, head))

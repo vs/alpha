@@ -348,20 +348,71 @@ def test_an_exception_needs_a_row_in_contributing(baselined: Path):
     assert "accepted by an Exceptions row" in result.stdout
 
 
-def test_R3_a_rule_the_baseline_lacks_joins_it(baselined: Path):
-    # The kit turned on E2, and `alpha baseline capture` took its findings.
-    _baseline(baselined, {"api/a.py": {"E1": 2, "E2": 3}, "api/b.py": {"E2": 1}})
+def _installed(repo: Path, record: str | None) -> None:
+    path = repo / ".claude/alpha/installed.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)
+    if record is not None:
+        path.write_text(record)
+
+
+OLD_KIT, NEW_KIT = '{"kit_version": "1.0.0"}', '{"kit_version": "1.1.0"}'
+
+
+@pytest.fixture
+def updated(baselined: Path) -> Path:
+    """The branch updates the kit of a baselined project."""
+    git(baselined, "checkout", "-q", "main")
+    _installed(baselined, OLD_KIT)
+    commit(baselined)
+    git(baselined, "checkout", "-q", "-B", "feature")
+    _installed(baselined, NEW_KIT)
+    return baselined
+
+
+@pytest.mark.parametrize(
+    ("start", "now"),
+    [
+        (OLD_KIT, OLD_KIT),
+        (None, OLD_KIT),
+        ("not json", NEW_KIT),
+        (OLD_KIT, None),
+        (OLD_KIT, "not json"),
+    ],
+)
+def test_R3_a_clean_rules_finding_without_an_update_is_growth(
+    baselined: Path, start: str | None, now: str | None
+):
+    git(baselined, "checkout", "-q", "main")
+    _installed(baselined, start)
+    (baselined / "README.md").write_text("start\n")
+    commit(baselined)
+    git(baselined, "checkout", "-q", "-B", "feature")
+    _installed(baselined, now)
+    _baseline(baselined, {"api/a.py": {"E1": 2, "E2": 1}})
     commit(baselined)
     result = run(baselined, "baselines")
+    assert result.returncode == 1
+    assert "api/a.py E2: 1 findings, 0 before" in result.stdout
+    assert "new rules" not in result.stdout
+
+
+def test_R3_a_rule_a_kit_update_turns_on_joins(updated: Path):
+    _baseline(updated, {"api/a.py": {"E1": 2, "E2": 3}, "api/b.py": {"E2": 1}})
+    commit(updated)
+    result = run(updated, "baselines")
     assert result.returncode == 0, result.stdout
     assert "takes the findings of new rules: E2." in result.stdout
 
 
-def test_R3_a_rule_joins_an_empty_baseline(repo: Path):
+def test_R3_a_rule_joins_an_empty_baseline(updated: Path):
+    repo = updated
     git(repo, "checkout", "-q", "main")
     _baseline(repo, {})
+    _installed(repo, OLD_KIT)
     commit(repo)
     git(repo, "checkout", "-q", "-B", "feature")
+    _installed(repo, NEW_KIT)
     _baseline(repo, {"api/a.py": {"E2": 1}})
     commit(repo)
     result = run(repo, "baselines")
@@ -369,10 +420,10 @@ def test_R3_a_rule_joins_an_empty_baseline(repo: Path):
     assert "takes the findings of new rules: E2." in result.stdout
 
 
-def test_R3_only_the_new_rule_joins_beside_growth(baselined: Path):
-    _baseline(baselined, {"api/a.py": {"E1": 3, "E2": 1}})
-    commit(baselined)
-    result = run(baselined, "baselines")
+def test_R3_only_the_new_rule_joins_beside_growth(updated: Path):
+    _baseline(updated, {"api/a.py": {"E1": 3, "E2": 1}})
+    commit(updated)
+    result = run(updated, "baselines")
     assert result.returncode == 1
     assert "takes the findings of new rules: E2." in result.stdout
     assert "api/a.py E1: 3 findings, 2 before" in result.stdout
@@ -387,10 +438,10 @@ def test_R3_only_the_new_rule_joins_beside_growth(baselined: Path):
     ],
 )
 def test_R3_a_new_finding_that_names_no_rule_is_growth(
-    repo: Path, check: str, old: str, new: str
+    updated: Path, check: str, old: str, new: str
 ):
+    repo = updated
     path = (repo / BASELINE).with_name(check.replace(":", ".") + ".json")
-    path.parent.mkdir(parents=True)
 
     def commit_counts(*names: str) -> None:
         counts = {"a": dict.fromkeys(names, 1)}
@@ -398,8 +449,10 @@ def test_R3_a_new_finding_that_names_no_rule_is_growth(
         commit(repo)
 
     git(repo, "checkout", "-q", "main")
+    _installed(repo, OLD_KIT)
     commit_counts(old)
     git(repo, "checkout", "-q", "-B", "feature")
+    _installed(repo, NEW_KIT)
     commit_counts(old, new)
     result = run(repo, "baselines")
     assert result.returncode == 1

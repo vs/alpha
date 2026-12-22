@@ -110,7 +110,7 @@ Each rule holds everywhere alpha acts; the tables and requirements don't repeat 
 23. **Errors say what to do.** Every refusal and error names what is wrong and how to proceed. A refusal changes nothing; a cleanup that can't finish names what is left.
 24. **Outside calls are bounded.** Every call outside the process has a timeout, and an answer alpha can't get counts as a refusal, never a pass, except at the plugin's session start, which only advises and stays silent.
 25. **Not code isn't checked as code.** Not-code folders are left out of component checks, waivers, review, the consistency check and the duplication check, never out of the secrets scan or the other repository checks.
-26. **Complexity only falls.** New code stays under each function measure its recipe sets; a file's legacy findings, under its baseline, may only fall; a rule the baseline has no entry for yet is captured as legacy once.
+26. **Complexity only falls.** New code stays under each function measure its recipe sets; a file's legacy findings, under its baseline, may only fall; a tool's rule the baseline has no entry for yet is captured as legacy once, when a kit update turns it on.
 27. **Prompts own procedure.** A skill or agent prompt holds how a job is worked; the product specification holds what a user observes. A test checks that a prompt names only what exists, never its wording.
 
 ## Families
