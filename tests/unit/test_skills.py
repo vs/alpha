@@ -5,6 +5,7 @@ credits of ported prompts and the kit defaults the guides recommend from
 (spec, R40 (build-record) and R43 (named-agents))."""
 
 import re
+import shlex
 import tomllib
 import types
 import typing
@@ -217,6 +218,49 @@ def test_R43_read_only_agents_cannot_edit() -> None:
         assert "\nmodel: inherit\n" in front, agent
         assert "\ndisallowedTools: Edit, Write, NotebookEdit\n" in front, agent
         assert "\ntools:" not in front, agent
+
+
+CONSISTENCY_CALLERS = [
+    SKILLS / "execute" / "reviews.md",
+    PLUGIN_ROOT / "project-files" / "skills" / "audit" / "SKILL.md",
+]
+
+
+@pytest.mark.parametrize("path", CONSISTENCY_CALLERS, ids=["reviews", "audit"])
+def test_R30_reviews_and_audit_name_the_consistency_reviewer(
+    tmp_path: Path, git_env: None, path: Path
+) -> None:
+    text = path.read_text()
+    assert "`consistency-reviewer`" in text
+    assert "`Judge the waiting findings.`" in text
+    assert "`.claude/alpha/state/consistency.json`" in text and "`waiting`" in text
+
+    [asks] = re.findall(r"`(git diff [^`]*docs/alpha/glossary\.md)`", text)
+    spec = tmp_path / "docs/alpha/specification.md"
+    spec.parent.mkdir(parents=True)
+
+    def commit(file: Path, content: str) -> str:
+        file.write_text(content)
+        git(tmp_path, "add", "-A")
+        git(tmp_path, "commit", "-qm", "test: Save")
+        return git(tmp_path, "rev-parse", "HEAD^{tree}").strip()
+
+    git(tmp_path, "init", "-q")
+    tree = commit(spec, "One.\n")
+    words = shlex.split(asks.replace("<tree>", tree))[1:]
+    commit(tmp_path / "code.py", "x = 1\n")
+    assert git(tmp_path, *words) == ""
+    commit(spec, "Two.\n")
+    assert git(tmp_path, *words).split() == ["docs/alpha/specification.md"]
+
+
+def test_R30_the_ledger_takes_the_consistency_lines() -> None:
+    text = CONSISTENCY_CALLERS[0].read_text()
+    lines = re.findall(r"`((?:Checkpoint after|Final:)[^`]*consistency[^`]*)`", text)
+    assert len(lines) == 4
+    for line in lines:
+        said = line.replace("<N>", "3")
+        assert run_status.check_line(said, "", None) == said
 
 
 REMOVED_DOCS = re.compile(

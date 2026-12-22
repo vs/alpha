@@ -94,10 +94,11 @@ accept the finding with an `Accepts:` line. A finding on a risky path needs
 you instead: you reply `accept F-…`. The hooks block the usual ways of
 switching them off. The only way is `/alpha:hooks-off`.
 
-Each project also gets a consistency reviewer, which Claude runs when you ask
-for it. It reads the whole specification and glossary for passages that
-contradict each other. A finding counts only with a quote from both places and
-a second reviewer's yes, and it never blocks a merge.
+Each project also gets a consistency reviewer. It reads the whole specification
+and glossary for passages that contradict each other. Claude runs it in a
+full-track build and in `/audit`, when either document changed since its last
+run, or when you ask for it. A finding counts only with a quote from both places
+and a second reviewer's yes, and it never blocks a merge.
 
 ## Set up a project
 
