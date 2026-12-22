@@ -1,6 +1,7 @@
 """purge's removers, one per kind of kept file (spec, R18
 (purge-removes-alpha))."""
 
+import dataclasses
 import re
 import subprocess
 from pathlib import Path
@@ -210,3 +211,27 @@ def test_R31_a_rule_comment_goes_from_a_file_with_windows_line_ends() -> None:
     text = '{\n  comment:\n    "Run /alpha:update.",\n  from: {},\n}\n'
     cleaned = clean_rule_comments(text.replace("\n", "\r\n"), REMOVED)
     assert cleaned == "{\r\n  from: {},\r\n}\r\n"
+
+
+def test_R18_a_line_naming_what_stays_in_docs_alpha_stays() -> None:
+    task = "docs/alpha/features/2026-12-22-principles-reviewer"
+    removed = dataclasses.replace(
+        REMOVED,
+        paths=frozenset({"docs/alpha/specification.md"}),
+        kept=(f"{task}/commit/plan.md", f"{task}/commit", task, "docs/alpha/features"),
+    )
+    for text in (
+        f"See {task}/commit/plan.md.",
+        f"See `{task}/commit/`.",
+        "Tasks live in docs/alpha/features.",
+        r"(?:^|/)docs/alpha/features/2026-12-22-principles\-reviewer/",
+    ):
+        assert not removed.named_in(text), text
+    for text in (
+        f"See {task}-two/plan.md.",
+        "See docs/alpha/features.md.",
+        "alpha's docs live in `docs/alpha/`.",
+        f"See {task}/commit/plan.md and docs/alpha/specification.md.",
+        f"See {task}/commit/plan.md, by /alpha:plan.",
+    ):
+        assert removed.named_in(text), text

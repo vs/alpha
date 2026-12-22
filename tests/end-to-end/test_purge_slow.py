@@ -24,9 +24,15 @@ def test_R18_a_purged_project_builds_and_tests(tmp_path: Path, git_env: None) ->
         assert done.returncode == 0, f"alpha {step}: {done.stdout}{done.stderr}"
     principles = tomllib.loads((target / "docs/alpha/principles.toml").read_text())
     names = [c["name"] for c in principles["components"]]
+    task = target / "docs/alpha/features/2026-12-22-search/plan.md"
+    task.parent.mkdir(parents=True)
+    task.write_text("# Search\n\nMade by /alpha:plan from [this](plan.md).\n")
+    git(target, "add", "docs/alpha/features")
+    git(target, "commit", "-q", "-m", "docs: Plan the search")
     done = run_cli("purge", str(target))
     assert done.returncode == 0, done.stdout + done.stderr
     assert not (target / ".claude/alpha").exists()
+    assert git(target, "ls-files", "docs/alpha") == task.relative_to(target).as_posix()
     assert git(target, "status", "--porcelain") == ""
     for name in names:
         done = mise_run(target, f"check:component:{name}")

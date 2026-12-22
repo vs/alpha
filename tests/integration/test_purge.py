@@ -11,6 +11,7 @@ import pytest
 from helpers import (
     EXISTING,
     RETIRED_SKILL,
+    SCENARIOS,
     TODAY,
     add_packages,
     adoption_answers,
@@ -25,6 +26,7 @@ from helpers import (
     repo_with_a_retired_copy,
     run_cli,
     set_calls,
+    set_kit_version,
 )
 
 from alpha.cli import PLUGIN_ROOT
@@ -34,6 +36,7 @@ from alpha.gitops import commit
 from alpha.owners import row_of
 from alpha.purge import plan
 from alpha.records import read_installed
+from alpha.rendered import find_base, record, write_tree
 from alpha.status import status
 
 ALPHA_PATHS = (".claude/alpha/", "docs/alpha/")
@@ -290,11 +293,184 @@ def test_R18_purge_deletes_what_the_table_deletes(
     assert {".claude/agents/committer.md", ".claude/settings.json"} <= preexisting
     copies = copied_files(PLUGIN_ROOT)
     tracked = git(repo, "ls-files").splitlines()
-    deleted = [p for p in tracked if row_of(p, copies, preexisting).purge == "delete"]
+    ways = {p: row_of(p, copies, preexisting).purge for p in tracked}
+    assert ways["docs/alpha/specification.md"] == "rendered"
+    deleted = [p for p in tracked if ways[p] in ("delete", "rendered")]
     p = plan(repo, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
     assert list(p.deletions) == sorted(deleted)
     assert ".claude/agents/principles-reviewer.md" in p.deletions
     assert not preexisting & set(p.deletions)
+
+
+TASK = "docs/alpha/features/2026-12-22-search"
+TASK_TEXT = (
+    "# Search\n\nMade by /alpha:brainstorm; `bin/alpha plan check` passes.\n"
+    "Its ledger is under .claude/alpha/notes/, and docs/alpha/specification.md "
+    "holds R1.\n\nSee [the plan](plan.md) and [R1](../../specification.md).\n"
+)
+
+
+def add(repo: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    git(repo, "add", "--", *files)
+    git(repo, "commit", "-q", "-m", "docs: Add our own files")
+
+
+def empty_folders(repo: Path) -> list[Path]:
+    return [
+        p
+        for top in (repo / ".claude", repo / "docs")
+        for p in top.rglob("*")
+        if p.is_dir() and not any(p.iterdir())
+    ]
+
+
+@pytest.mark.parametrize("hooks", ["on", "off"])
+@pytest.mark.parametrize("clone", [False, True])
+def test_R18_purge_keeps_task_folders(
+    project: Path, tmp_path: Path, clone: bool, hooks: str
+) -> None:
+    """In a clone too, which has no render of alpha's to compare with."""
+    kinds = ("features", "bug-fixes", "refactorings", "perf")
+    tasks = {
+        f"docs/alpha/{kind}/2026-12-22-search/{name}": TASK_TEXT
+        for kind in kinds
+        for name in ("specification.md", "plan.md")
+    }
+    rule = f"- Search works as {TASK}/plan.md says.\n"
+    typos = (project / "_typos.toml").read_text()
+    shown = typos.replace("extend-exclude = [", f'extend-exclude = ["{TASK}/", ', 1)
+    claude = (project / "CLAUDE.md").read_text()
+    add(project, {**tasks, "CLAUDE.md": claude + rule, "_typos.toml": shown})
+    repo = project
+    if clone:
+        repo = tmp_path / "clone"
+        git(tmp_path, "clone", "-q", str(project), str(repo))
+        assert "alpha" not in refs(repo)
+    (repo / "docs/alpha/features/dropped").mkdir()
+    if hooks == "off":
+        assert run_cli("hooks", "off", str(repo)).returncode == 0
+
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 0, done.stderr
+    assert "didn't write them: bug-fixes/, features/, perf/, refactor" in done.stdout
+    left = git(repo, "ls-files", "docs/alpha", ".claude").splitlines()
+    assert left == sorted(tasks)
+    assert {rel: (repo / rel).read_text() for rel in tasks} == tasks
+    assert (repo / "CLAUDE.md").read_text().endswith(rule)
+    assert f"{TASK}/" in (repo / "_typos.toml").read_text()
+    assert empty_folders(repo) == []
+    assert git(repo, "status", "--porcelain") == ""
+
+    adoption_answers(repo)
+    data = json.loads((SCENARIOS / "web-ts-plus-python-api.json").read_text())
+    data["adoption"] = {"git_hooks": "alpha"}
+    (repo / ".claude/alpha/project.json").write_text(json.dumps(data))
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
+    commit(repo, load_project_principles(repo), [])
+    assert (repo / "docs/alpha/specification.md").is_file()
+    assert {rel: (repo / rel).read_text() for rel in tasks} == tasks
+    assert status(repo).name == "installed"
+
+
+def test_R18_purge_keeps_what_alpha_did_not_render(project: Path) -> None:
+    """What alpha's last render held goes, edited or not, though this kit has
+    retired it; a file it didn't hold is the user's, though a newer kit writes
+    one of that name."""
+    spec = "docs/alpha/specification.md"
+    edited = (project / spec).read_text() + "\nOurs.\n"
+    retired = "docs/alpha/retired.md"
+    own = {"docs/alpha/our notes.md": "Ours.\n", "docs/alpha/deep/er.txt": "Ours.\n"}
+    add(project, {spec: edited, retired: "alpha's\n", **own})
+    set_kit_version(project, "2.0.0")
+    git(project, "commit", "-qam", "chore: Install with an older kit")
+    newer = ("docs/alpha/glossary.md", ".claude/agents/committer.md")
+    base = find_base(project)
+    assert base is not None
+    texts = {p: t for p, t in base.texts.items() if p not in newer}
+    texts[retired] = "alpha's\n"
+    record(project, write_tree(project, texts, set()))
+    draft = project / "docs/alpha/draft.md"
+    draft.write_text("Not committed.\n")
+
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert (
+        "alpha didn't write them: deep/, draft.md, glossary.md, our notes.md."
+        in done.stdout
+    )
+    left = git(project, "ls-files", "-z", "docs", ".claude").split("\0")[:-1]
+    assert left == sorted([*own, *newer])
+    assert draft.read_text() == "Not committed.\n"
+    assert git(project, "status", "--porcelain") == "?? docs/alpha/draft.md"
+
+
+def test_R18_purge_deletes_what_a_squash_merge_hid(project: Path) -> None:
+    """alpha's note stays on the squashed branch's commit, so the last render
+    found is older than the files."""
+    newer = {"docs/alpha/glossary.md", ".claude/agents/committer.md"}
+    base = find_base(project)
+    assert base is not None
+    texts = {p: t for p, t in base.texts.items() if p not in newer}
+    record(project, write_tree(project, texts, set()))
+    p = plan(project, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
+    assert newer <= set(p.deletions)
+
+
+def test_R18_purge_keeps_a_doc_the_repo_had_under_docs_alpha(
+    tmp_path: Path, git_env: None
+) -> None:
+    spec = "docs/alpha/specification.md"
+    repo = existing_repo(tmp_path / "repo", {**EXISTING, spec: "# Ours\n"})
+    adoption_answers(repo)
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
+    commit(repo, load_project_principles(repo), [])
+    done = run_cli("purge", str(repo))
+    assert done.returncode == 0, done.stderr
+    assert git(repo, "ls-files", "docs/alpha") == spec
+    assert (repo / spec).read_text() == "# Ours\n"
+
+
+def test_R18_purge_names_the_links_it_breaks(project: Path) -> None:
+    guide = (
+        "# Guide\n\n[Spec](alpha/specification.md#requirements), "
+        f"[plan](../{TASK}/plan.md)\nand [the folder](alpha/).\n\n"
+        "```md\n[Spec](alpha/specification.md)\n```\n\n[terms]: alpha/glossary.md\n"
+        "[gone]: alpha/never.md\n"
+    )
+    add(project, {f"{TASK}/plan.md": TASK_TEXT, "docs/guide.md": guide})
+    assert (project / "docs/alpha/glossary.md").is_file()
+    done = run_cli("purge", str(project))
+    assert done.returncode == 0, done.stderr
+    assert (project / "docs/guide.md").read_text() == guide
+    assert (
+        "link to files purge removed, so fix or drop those links: "
+        f"{TASK}/plan.md:6, docs/guide.md:3, docs/guide.md:10.\n"
+    ) in done.stdout
+
+
+def test_R18_an_uncommitted_file_in_alphas_folder_stops_purge(project: Path) -> None:
+    """Purge deletes the folder whole, and git has no copy of this one; alpha's
+    own working data there doesn't stop it, ignored by git or not."""
+    ignore = project / ".gitignore"
+    add(project, {".gitignore": ignore.read_text().replace(".claude/alpha/", "x/")})
+    (project / ".claude/alpha/notes").mkdir()
+    (project / ".claude/alpha/notes/own.md").write_text("alpha's\n")
+    mine = project / ".claude/alpha/mine.md"
+    mine.write_text("Ours.\n")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert ".claude/alpha/mine.md has uncommitted changes" in done.stderr
+    assert "notes/" not in done.stderr
+    assert mine.read_text() == "Ours.\n"
+    assert hooks_path(project) == ".claude/alpha/githooks"
+    mine.unlink()
+    assert run_cli("purge", str(project)).returncode == 0
 
 
 def test_R18_purge_keeps_the_users_own_skill(project: Path) -> None:

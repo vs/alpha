@@ -10,16 +10,18 @@ git refs and commits exactly the paths it changed.
 
 import dataclasses
 import json
+import os
 import re
 import shutil
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, cast
+from urllib.parse import unquote
 
-from alpha import rendered, toml_write
+from alpha import VERSION, rendered, toml_write
 from alpha.answers import Answers, parse_answers
 from alpha.apply import full_render
 from alpha.defaults import Source, load_defaults
@@ -59,7 +61,10 @@ from alpha.shell import git
 from alpha.status import CHAIN_STATE, SETTINGS
 from alpha.validate import AnswersError
 
-DELETED_FOLDERS = tuple(row.pattern for row in ROWS if row.purge == "delete")
+DOCS = "docs/alpha/"
+DELETED_FOLDERS = tuple(
+    row.pattern for row in ROWS if row.purge in ("delete", "rendered")
+)
 REVIEW_NOTES = "refs/notes/alpha-review"
 RATCHET = re.compile(
     r"python3 (?:\.\./)*\.claude/alpha/checks/ratchet\.py ([\w:.-]+)"
@@ -70,18 +75,24 @@ CRATE_EDGES = re.compile(
 )
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _HEADING = re.compile(r"^(#{1,6}) ")
+_LINK = re.compile(r"\]\(<?([^)\s>#]+)|^\[[^\]]+\]:\s*<?([^\s>#]+)")
 
 
 @dataclass(frozen=True)
 class Removed:
-    """What purge takes away, for telling which lines point at it."""
+    """What purge takes away, for telling which lines point at it, and the
+    files and folders it keeps in `docs/alpha/`, which a line may name."""
 
     paths: frozenset[str]
     skills: tuple[str, ...]
     agents: tuple[str, ...]
+    kept: tuple[str, ...] = ()
 
     def named_in(self, text: str) -> bool:
         flat = text.replace("\\", "")  # a regex in a tool config escapes its dots
+        for path in self.kept:
+            if path in flat:
+                flat = re.sub(rf"{re.escape(path)}(?![\w-]|\.\w)", "kept", flat)
         if "/alpha:" in flat or any(d in flat for d in DELETED_FOLDERS):
             return True
         if text.strip() in (CHAIN_BEGIN, CHAIN_END):
@@ -390,7 +401,7 @@ def clean_settings(
 
 def leftovers(rel: str, text: str, removed: Removed) -> list[str]:
     """`file:line` of each line in a kept file that names a removed path."""
-    flat = Removed(removed.paths, (), ())
+    flat = dataclasses.replace(removed, skills=(), agents=())
     return [
         f"{rel}:{n}"
         for n, line in enumerate(text.splitlines(), 1)
@@ -407,6 +418,7 @@ class Purge:
     edits: Mapping[str, str]
     gone_checks: tuple[str, ...]  # mise tasks removed, as check ids, and crate checks
     plain_checks: tuple[str, ...]  # checks that ran through the ratchet
+    kept_docs: tuple[str, ...]  # the names left in docs/alpha/
     subject: str
 
 
@@ -418,6 +430,42 @@ def _tracked(target: Path) -> list[str]:
             "then rerun alpha purge."
         )
     return [p for p in done.stdout.split("\0") if p]
+
+
+def _kept_docs(target: Path, deletions: Collection[str]) -> tuple[str, ...]:
+    """What stays in `docs/alpha/`, files and folders: the task folders and
+    whatever else alpha didn't render."""
+    files = [
+        p.relative_to(target).as_posix()
+        for p in (target / DOCS).rglob("*")
+        if p.is_symlink() or not p.is_dir()
+    ]
+    kept = {
+        up.as_posix()
+        for rel in files
+        if rel not in deletions
+        for up in (PurePosixPath(rel), *PurePosixPath(rel).parents)
+    }
+    # A longer path comes before the folders it is in.
+    return tuple(sorted((p for p in kept if p.startswith(DOCS)), reverse=True))
+
+
+def broken_links(target: Path, deletions: Collection[str]) -> list[str]:
+    """`file:line` of each link in the project's Markdown to a file or folder
+    purge has deleted."""
+    gone = {*deletions, *(up.as_posix() for p in deletions for up in Path(p).parents)}
+    found: list[str] = []
+    for rel in _tracked(target):
+        if not rel.endswith(".md") or not (target / rel).is_file():
+            continue
+        text = (target / rel).read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        for n, (line, fenced) in enumerate(zip(lines, _fenced(lines), strict=True), 1):
+            links = [] if fenced else [a or b for a, b in _LINK.findall(line)]
+            to = [os.path.normpath(Path(rel).parent / unquote(x)) for x in links]
+            if any(x in gone and not (target / x).exists() for x in to):
+                found.append(f"{rel}:{n}")
+    return found
 
 
 def _plain_commands(a: Answers, source: Source) -> dict[str, str]:
@@ -481,9 +529,17 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     )
     preexisting = set(installed.preexisting)
     base = rendered.find_base(target)
-    alphas = alpha_files(copies, base.texts if base else ())
+    ours = set(base.texts) if base else set[str]()
+    if base is None or installed.kit_version == VERSION:
+        # A fresh clone has no last render, and a squash merge can hide one.
+        ours |= rendered_paths
+    alphas = alpha_files((), ours)
     rows = {p: row_of(p, alphas, preexisting) for p in _tracked(target)}
-    deletions = [p for p, row in rows.items() if row.purge == "delete"]
+    deletions = [
+        p
+        for p, row in rows.items()
+        if row.purge == "delete" or (row.purge == "rendered" and p in ours)
+    ]
     removed = Removed(
         frozenset(deletions),
         tuple(
@@ -494,6 +550,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         tuple(
             sorted({Path(p).stem for p in deletions if p.startswith(".claude/agents/")})
         ),
+        _kept_docs(target, deletions),
     )
     plain = _plain_commands(a, source)
     principles = load_project_principles(target)
@@ -529,6 +586,11 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
         edits,
         checks,
         tuple(sorted(check for check in plain if " " not in check)),
+        tuple(
+            f"{p.removeprefix(DOCS)}{'/' if (target / p).is_dir() else ''}"
+            for p in sorted(removed.kept)
+            if p.count("/") == DOCS.count("/")
+        ),
         "chore: Remove alpha" if conventional else "Remove alpha",
     )
 
@@ -552,7 +614,10 @@ def _cleaned(
         cleaner = row.purge
         if cleaner == "workflow" and not rel.endswith((".yml", ".yaml")):
             cleaner = "keep"
-        if cleaner in ("delete", "keep") or (text := read_text(target / rel)) is None:
+        if (
+            cleaner in ("delete", "rendered", "keep")
+            or (text := read_text(target / rel)) is None
+        ):
             continue
         text = without_crate_edges(text)
         match cleaner:
@@ -699,6 +764,23 @@ def _without_own_rules(
     }
 
 
+def _unsaved(target: Path) -> list[str]:
+    """The files under `.claude/alpha/` git has no copy of, less alpha's working
+    data: purge deletes that folder whole."""
+    return [
+        p
+        for p in status_paths(target, ".claude/alpha", command="purge")
+        if row_of(p, (), ()).owner != "working" and "__pycache__" not in p
+    ]
+
+
+def _remove_empty(folder: Path, target: Path) -> None:
+    """Remove `folder` and each folder above it that this leaves empty."""
+    while folder != target and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+        folder = folder.parent
+
+
 def purge(
     target: Path, plugin_root: Path, source: Source, today: date, trailers: list[str]
 ) -> tuple[str, list[str]]:
@@ -711,7 +793,10 @@ def purge(
     try:
         p = plan(target, plugin_root, source, today)
         paths = [*p.deletions, *p.edits]
-        dirty = status_paths(target, *paths, command="purge", untracked="no")
+        dirty = {
+            *status_paths(target, *paths, command="purge", untracked="no"),
+            *_unsaved(target),
+        }
         if dirty:
             raise GenerateError(
                 f"{', '.join(sorted(dirty))} has uncommitted changes, and purge "
@@ -727,14 +812,11 @@ def purge(
         (target / rel).write_text(text, encoding="utf-8")
     for rel in p.deletions:
         (target / rel).unlink(missing_ok=True)
-        parent = (target / rel).parent
-        while parent != target and parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-            parent = parent.parent
+    docs = [d for d in (target / DOCS).rglob("*") if d.is_dir() and not d.is_symlink()]
+    for folder in [*((target / rel).parent for rel in p.deletions), *docs]:
+        _remove_empty(folder, target)
     shutil.rmtree(target / ".claude/alpha", ignore_errors=True)  # its local state
-    claude = target / ".claude"
-    if claude.is_dir() and not any(claude.iterdir()):
-        claude.rmdir()
+    _remove_empty(target / ".claude", target)
     rendered.forget(target)
     git(target, "update-ref", "-d", REVIEW_NOTES)
     args = ["commit", "-q", "-m", p.subject]
@@ -757,5 +839,16 @@ def purge(
         notes.append(
             "These repository checks ran alpha's scripts and are gone: "
             f"{', '.join(p.gone_checks)}."
+        )
+    if p.kept_docs:
+        notes.append(
+            f"These stay in {DOCS}, since alpha didn't write them: "
+            f"{', '.join(p.kept_docs)}."
+        )
+    broken = broken_links(target, p.deletions)
+    if broken:
+        notes.append(
+            "These lines link to files purge removed, so fix or drop those links: "
+            f"{', '.join(broken)}."
         )
     return head, notes

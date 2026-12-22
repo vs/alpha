@@ -11,6 +11,7 @@ Owner = Literal["alpha", "shared", "record", "working", "user"]
 Sync = Literal["replace", "merge", "settings", "lines", "write", "never"]
 PurgeAs = Literal[
     "delete",
+    "rendered",
     "markdown",
     "toml-arrays",
     "mise",
@@ -25,7 +26,8 @@ PurgeAs = Literal[
 @dataclass(frozen=True)
 class Row:
     """One row of the table: `pattern` is a path, a folder when it ends in `/`,
-    or a file name in any folder after `**/`."""
+    or a file name in any folder after `**/`. Purge deletes a `rendered` path
+    only when alpha rendered it."""
 
     pattern: str
     owner: Owner
@@ -50,7 +52,7 @@ ROWS: tuple[Row, ...] = (
     Row(".github/workflows/", "shared", "merge", "workflow"),
     Row("**/importlinter.toml", "shared", "merge", "lines"),
     Row("**/.component-edges.cjs", "shared", "merge", "rule-comments"),
-    Row("docs/alpha/", "shared", "merge", "delete"),
+    Row("docs/alpha/", "shared", "merge", "rendered"),
     Row(".claude/alpha/", "record", "write", "delete"),
     Row(".claude/alpha/state/", "working", "never", "delete"),
     Row(".claude/alpha/notes/", "working", "never", "delete"),
@@ -96,7 +98,7 @@ def row_of(path: str, alphas: Collection[str], preexisting: Collection[str]) -> 
         path,
         "user",
         row.sync if row.sync in _KEEPS_THE_USERS else "never",
-        "keep" if row.purge == "delete" else row.purge,
+        "keep" if row.purge in ("delete", "rendered") else row.purge,
     )
 
 

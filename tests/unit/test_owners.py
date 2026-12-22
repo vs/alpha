@@ -63,3 +63,9 @@ def test_R31_an_import_contract_merges_and_outlives_alpha():
     for path in ("packages/ui/.component-edges.cjs", ".component-edges.cjs"):
         row = row_of(path, (), ())
         assert (row.owner, row.sync, row.purge) == ("shared", "merge", "rule-comments")
+
+
+def test_R18_purge_deletes_only_what_alpha_rendered_of_its_docs():
+    spec = "docs/alpha/specification.md"
+    assert row_of(spec, (), ()).purge == "rendered"
+    assert row_of(spec, (), (spec,)).purge == "keep"

@@ -162,8 +162,8 @@ projects.
 
 `/alpha:hooks-off` switches alpha's hooks off and deletes nothing.
 `/alpha:install` switches them back on. `/alpha:purge` removes alpha in one
-commit, and the project still builds and tests afterwards. Claude runs these
-two only when you ask.
+commit: the project still builds and tests afterwards, and the task folders in
+`docs/alpha/` stay. Claude runs these two only when you ask.
 
 ## Develop
 
