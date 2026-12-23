@@ -192,7 +192,7 @@ def current_branch(root: Path) -> str:
 
 
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
-PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches"}
+PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches", ":", "+:"}
 
 
 def pushed_to(root: Path, raw_args: list[str]) -> set[str] | None:

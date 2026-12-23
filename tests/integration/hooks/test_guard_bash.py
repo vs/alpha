@@ -1191,3 +1191,37 @@ def test_R21_a_wildcard_that_misses_main_passes(project: Project, refspec: str) 
     for command in ("git push", "git push --force-with-lease"):
         proc = bash(project, f"{command} origin '{refspec}'")
         assert proc.returncode == 0, proc.stderr
+
+
+def test_R21_a_matching_push_is_a_push_of_every_branch(project: Project) -> None:
+    """A bare `:` sends each branch both sides have, main included."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "topic")
+    commit_change(project)
+    for command in ("git push origin :", "git push origin topic :"):
+        proc = bash(project, command)
+        assert proc.returncode == 2, command
+        assert "git push sends main to main" in proc.stderr
+    forced = bash(project, "git push origin +:")
+    assert forced.returncode == 2
+    assert "git push +: overwrites the remote branch" in forced.stderr
+    assert guard_bash.pushed_to(project.root, ["origin", "+:"]) is None
+    assert guard_bash.main_sources(project.root, ["origin", "+:"]) == ["main"]
+    lease = bash(project, "git push --force-with-lease origin :")
+    assert lease.returncode == 2
+    assert "would rewrite the main branch" in lease.stderr
+    assert bash(project, "git push origin :feat/x").returncode == 0
+    assert bash(project, "git push -o : origin topic").returncode == 0
+
+
+def test_R21_a_reviewed_main_may_go_with_every_matching_branch(
+    project: Project,
+) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    assert project.run_tests().returncode == 0
+    project.git("branch", "topic")
+    proc = bash(project, "git push origin :")
+    assert proc.returncode == 0, proc.stderr
