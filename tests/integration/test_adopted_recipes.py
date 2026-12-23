@@ -2,6 +2,8 @@
 
 import copy
 import json
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -256,3 +258,64 @@ def test_try_adopted_removes_its_worktree(
     problem = _try(slow)
     assert problem is not None and "took longer than" in problem
     assert _worktrees(slow) == 1
+
+
+@pytest.fixture
+def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "scratch"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, OSError])
+@pytest.mark.parametrize("during", ["run_command", "git"])
+def test_a_stopped_try_adopted_removes_its_worktree(
+    tmp_path: Path,
+    git_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+    scratch: Path,
+    during: str,
+    stop: type[BaseException],
+):
+    root = _repo_with(tmp_path, {})
+    real = getattr(recipe_cli, during)
+
+    def stopped(*args: Any, **options: Any) -> Any:
+        done = real(*args, **options)
+        if during == "run_command" or "add" in args:
+            assert _worktrees(root) == 2
+            raise stop
+        return done
+
+    monkeypatch.setattr(recipe_cli, during, stopped)
+    with pytest.raises(stop):
+        _try(root)
+    assert _worktrees(root) == 1 and not list(scratch.iterdir())
+
+
+def test_try_adopted_removes_the_worktree_a_checkout_hook_refuses(
+    tmp_path: Path, git_env: None, scratch: Path
+):
+    root = _repo_with(tmp_path, {})
+    hook = root / ".git/hooks/post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho no checkout today >&2\nexit 1\n")
+    hook.chmod(0o755)
+    problem = _try(root)
+    assert problem is not None and "git couldn't make a worktree" in problem
+    assert "(no checkout today)" in problem
+    assert _worktrees(root) == 1 and not list(scratch.iterdir())
+
+
+def test_try_adopted_removes_only_its_own_worktree(
+    tmp_path: Path, git_env: None, scratch: Path
+):
+    root = _repo_with(tmp_path, {"lint": "git worktree lock .. && rm ../.git"})
+    kept, away = tmp_path / "kept/repo", tmp_path / "away/repo"
+    git(root, "worktree", "add", "-q", "--detach", str(kept))
+    git(root, "worktree", "add", "-q", "--detach", str(away))
+    shutil.move(away, tmp_path / "unmounted")
+    assert _try(root) is None
+    assert _worktrees(root) == 3 and not list(scratch.iterdir())
+    assert (kept / "svc/app.txt").read_text() == "committed\n"

@@ -164,6 +164,19 @@ class Recipe:
     component_edges: ComponentEdges | None = None
 
 
+@dataclass(frozen=True)
+class Origin:
+    """Where a recipe comes from, which decides what it may hold.
+    `template_dir` is the folder of a kit's or the user's recipe, None for a
+    drafted one. `generated`: its project is already generated, maybe before
+    actions had to be pinned to a commit SHA. `checkout` is an alpha checkout
+    older than the plugin, whose recipe replaces the plugin's."""
+
+    template_dir: Path | None
+    generated: bool = False
+    checkout: Path | None = None
+
+
 class RecipeError(AnswersError):
     pass
 
@@ -347,6 +360,19 @@ def _writable(value: object) -> bool:
     return True
 
 
+def _required(data: Mapping[str, Any], key: str, where: str) -> object:
+    if key not in data:
+        raise _fail(f"{where}.{key}", "is missing", f'Add "{key}"')
+    return data[key]
+
+
+def _flag(data: Mapping[str, Any], key: str, where: str) -> bool:
+    value = data.get(key, False)
+    if not isinstance(value, bool):
+        raise _fail(f"{where}.{key}", "must be true or false", "Use true or false")
+    return value
+
+
 def _mapping(value: object, where: str) -> dict[str, str]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object of text values", 'Write e.g. {"a": "b"}')
@@ -469,10 +495,47 @@ def _template_paths(templates: Mapping[str, str], where: str) -> None:
             )
 
 
-def _workspace(
-    value: object, where: str, stack: str, template_dir: Path | None
-) -> Workspace:
-    if template_dir is None:
+def _template_files(value: object, where: str, folder: Path) -> dict[str, str]:
+    """The text of each template a kit recipe names, by the path it renders to."""
+    names = _mapping(value, where)
+    return {rel: (folder / name).read_text() for rel, name in names.items()}
+
+
+def _templates(
+    data: Mapping[str, Any], where: str, folder: Path | None, adopted: bool
+) -> dict[str, str]:
+    """`folder` holds a kit recipe's template files; a drafted recipe has the
+    text itself."""
+    if folder is not None and "files" in data:
+        templates = _template_files(data["files"], f"{where}.files", folder)
+    else:
+        raw = (
+            data.get("templates", {})
+            if adopted
+            else _required(data, "templates", where)
+        )
+        templates = _mapping(raw, f"{where}.templates")
+    if not templates and not adopted:
+        raise _fail(
+            f"{where}.templates", "is empty", "Give the manifest and a setup test"
+        )
+    _template_paths(templates, f"{where}.templates")
+    return templates
+
+
+def _needs_setup_test(
+    templates: Mapping[str, str], test_globs: list[str], where: str
+) -> None:
+    if not any(matches(rel, test_globs) for rel in templates):
+        raise _fail(
+            where,
+            "has no setup test (no template matches test_globs)",
+            "Add a test that checks the toolchain itself, e.g. tests/setup.<ext>",
+        )
+
+
+def _workspace(value: object, where: str, folder: Path | None) -> Workspace:
+    if folder is None:
         raise _fail(
             where,
             "is set, but only a kit recipe shares a workspace",
@@ -491,20 +554,11 @@ def _workspace(
         "why",
     )
     _unknown(data, keys, where)
-    only_with_calls = data.get("only_with_calls", False)
-    if not isinstance(only_with_calls, bool):
-        raise _fail(
-            f"{where}.only_with_calls", "must be true or false", "Use true or false"
-        )
+    only_with_calls = _flag(data, "only_with_calls", where)
     read: dict[str, dict[str, str]] = {}
     for key in ("files", "member_files"):
-        if key not in data:
-            raise _fail(f"{where}.{key}", "is missing", f'Add "{key}"')
-        names = _mapping(data[key], f"{where}.{key}")
-        read[key] = {
-            rel: (template_dir / stack / name).read_text()
-            for rel, name in names.items()
-        }
+        names = _required(data, key, where)
+        read[key] = _template_files(names, f"{where}.{key}", folder)
         if not read[key]:
             raise _fail(f"{where}.{key}", "is empty", "Name its templates")
         _template_paths(read[key], f"{where}.{key}")
@@ -640,16 +694,159 @@ def _dependency_tools(
     return out
 
 
-def recipe_from_data(
-    stack: str,
-    data: Mapping[str, Any],
-    where: str,
-    template_dir: Path | None,
-    *,
-    generated: bool = False,
-    checkout: Path | None = None,
-) -> Recipe:
+def _commands(value: object, where: str, adopted: bool) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", "List each step's command")
+    data = cast("dict[str, object]", value)
+    _unknown(data, COMMAND_KEYS, where)
+    # An adopted repo may have no tests: a step of the compliance plan adds them.
+    needed = ("setup",) if adopted else ("setup", "test")
+    commands: dict[str, str] = {}
+    for key in COMMAND_KEYS:
+        here = f"{where}.{key}"
+        if key not in data and key in OPTIONAL_COMMANDS:
+            commands[key] = ""
+            continue
+        if key not in data:
+            raise _fail(here, "is missing", 'Add it; use "" when the stack has none')
+        command = data[key]
+        if not isinstance(command, str):
+            raise _fail(here, "must be text", "Write the shell command")
+        _one_line(command, here)
+        if key in needed and not command.strip():
+            raise _fail(
+                here, "is empty", "Every stack needs a setup and a test command"
+            )
+        if key in ("format_file", "lint_file") and command and "{file}" not in command:
+            raise _fail(here, "doesn't say where the file goes", "Put {file} in it")
+        commands[key] = command
+    return commands
 
+
+def _pinned(uses: object, where: str, stack: str, origin: Origin) -> None:
+    """Refuses an action that isn't pinned to a full commit SHA; one a project
+    was generated with may still name a release tag."""
+    pin = _ACTION if origin.generated else _SHA_ACTION
+    if isinstance(uses, str) and pin.fullmatch(uses):
+        return
+    problem = f"uses {uses!r}, which isn't pinned to a full commit SHA"
+    if origin.checkout is not None:
+        raise _fail(
+            where,
+            problem,
+            f"The alpha checkout at {origin.checkout} is older than the plugin, and "
+            f"its {stack} recipe replaces the plugin's. Update it (git -C "
+            f"{origin.checkout} pull) or unset ALPHA_SOURCE, then retry",
+        )
+    raise _fail(
+        where,
+        problem,
+        "Pin it to the commit SHA of the latest release tag "
+        "(`git ls-remote https://github.com/<owner>/<repo> "
+        "refs/tags/<tag>`, the peeled `^{}` line for an annotated tag) "
+        "as owner/repo@<40 hex digits>, and put the tag in `version`",
+    )
+
+
+def _ci_step(value: object, where: str, stack: str, origin: Origin) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", 'Write {"uses": "owner/repo@v1"}')
+    step = cast("dict[str, Any]", value)
+    _unknown(step, _STEP_KEYS, where)
+    if not _plain(step):
+        raise _fail(
+            where,
+            "has a value that isn't text, a whole number or true/false",
+            "Write every value as text (quote numbers like versions)",
+        )
+    _pinned(step.get("uses"), where, stack, origin)
+    version = step.get("version")
+    if version is None and not origin.generated:
+        raise _fail(
+            where,
+            "has no `version`",
+            'Add the release tag the SHA belongs to, e.g. "version": "v4.2.1"',
+        )
+    if version is not None:
+        if not isinstance(version, str):
+            raise _fail(where, "`version` must be text", "Write the release tag")
+        _one_line(version, f"{where}.version")
+    return step
+
+
+def _ci(value: object, where: str, stack: str, origin: Origin) -> CiSetup:
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", 'Write {"steps": [], "env": {}}')
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("steps", "env"), where)
+    steps = data.get("steps", [])
+    if not isinstance(steps, list):
+        raise _fail(f"{where}.steps", "must be a list", "List GitHub Actions steps")
+    return CiSetup(
+        steps=[
+            _ci_step(step, f"{where}.steps[{i}]", stack, origin)
+            for i, step in enumerate(cast("list[object]", steps))
+        ],
+        env=_mapping(data.get("env", {}), f"{where}.env"),
+    )
+
+
+def _dependabot(value: object, where: str) -> str:
+    if not isinstance(value, str):
+        raise _fail(where, "must be text", 'Name the ecosystem, or ""')
+    if value and value not in DEPENDABOT_ECOSYSTEMS:
+        raise _fail(
+            where,
+            f"{value!r} isn't a Dependabot ecosystem",
+            f'Use one of: {", ".join(sorted(DEPENDABOT_ECOSYSTEMS))}, or ""',
+        )
+    return value
+
+
+def _coverage(data: Mapping[str, Any], where: str) -> tuple[str, str]:
+    """The command that writes the coverage report, and the report's path:
+    both, or neither."""
+    command = data.get("coverage", "")
+    report = data.get("coverage_report", "")
+    for key, value in (("coverage", command), ("coverage_report", report)):
+        if not isinstance(value, str):
+            raise _fail(f"{where}.{key}", "must be text", 'Write it, or "" for none')
+        _one_line(value, f"{where}.{key}")
+    if bool(command) != bool(report):
+        missing = "coverage_report" if command else "coverage"
+        raise _fail(
+            f"{where}.{missing}",
+            "is empty but its pair is set",
+            "Give both the coverage command and the report path it writes, or neither",
+        )
+    if report and unmatchable(report):
+        raise _fail(
+            f"{where}.coverage_report",
+            f"{report!r} must be relative to the component folder",
+            'Write e.g. "coverage.xml"',
+        )
+    return command, report
+
+
+def _allow(rules: list[str], where: str, commands: Sequence[str]) -> None:
+    """Refuses a permission rule that isn't narrow, or that names a tool none
+    of the recipe's commands run."""
+    tools = {_first_word(c) for c in commands if c}
+    for i, rule in enumerate(rules):
+        found = _ALLOW.fullmatch(rule)
+        if found is None or found.group(1) not in tools:
+            raise _fail(
+                f"{where}[{i}]",
+                f"{rule!r} isn't a narrow rule for one of the recipe's own tools",
+                f"Write Bash(<tool> <args>:*) for a tool its commands use "
+                f"({', '.join(sorted(tools))}), e.g. Bash({sorted(tools)[0]} test:*)",
+            )
+
+
+def recipe_from_data(
+    stack: str, data: Mapping[str, Any], where: str, origin: Origin
+) -> Recipe:
+    """The recipe, its sections read in the order their problems are reported."""
     _unknown(data, _RECIPE_KEYS, where)
     for key, value in data.items():
         if not _writable(value):
@@ -658,22 +855,14 @@ def recipe_from_data(
                 "holds a character no file can hold (NUL, or half of an emoji)",
                 "Remove it",
             )
-    if "adopt" in data and template_dir is None:
+    if "adopt" in data and origin.template_dir is None:
         raise _fail(
             f"{where}.adopt",
             "is set, but only a kit recipe has commands for the repos that adopt it",
             "Remove it",
         )
     data = _expanded(data, where)
-
-    def get(key: str) -> object:
-        if key not in data:
-            raise _fail(f"{where}.{key}", "is missing", f'Add "{key}"')
-        return data[key]
-
-    adopted = data.get("adopted", False)
-    if not isinstance(adopted, bool):
-        raise _fail(f"{where}.adopted", "must be true or false", "Use true or false")
+    adopted = _flag(data, "adopted", where)
     if "extends" in data and not adopted:
         raise _fail(
             f"{where}.extends",
@@ -681,7 +870,7 @@ def recipe_from_data(
             'Only an adopted recipe extends a kit one: add "adopted": true, or '
             "remove extends",
         )
-    bootstrap = _texts(get("bootstrap"), f"{where}.bootstrap")
+    bootstrap = _texts(_required(data, "bootstrap", where), f"{where}.bootstrap")
     if adopted and bootstrap:
         raise _fail(
             f"{where}.bootstrap",
@@ -690,38 +879,11 @@ def recipe_from_data(
             "Remove the commands; adding a missing tool is a step of the "
             "compliance plan",
         )
-    raw = get("commands")
-    if not isinstance(raw, dict):
-        raise _fail(
-            f"{where}.commands", "must be an object", "List each step's command"
-        )
-    commands_in = cast("dict[str, object]", raw)
-    _unknown(commands_in, COMMAND_KEYS, f"{where}.commands")
-    commands: dict[str, str] = {}
-    for key in COMMAND_KEYS:
-        here = f"{where}.commands.{key}"
-        if key not in commands_in and key in OPTIONAL_COMMANDS:
-            commands[key] = ""
-            continue
-        if key not in commands_in:
-            raise _fail(here, "is missing", 'Add it; use "" when the stack has none')
-        value = commands_in[key]
-        if not isinstance(value, str):
-            raise _fail(here, "must be text", "Write the shell command")
-        _one_line(value, here)
-        if key in ("setup", "test") and not value.strip():
-            if key == "test" and adopted:
-                # a repo without tests: a compliance step adds them
-                commands[key] = value
-                continue
-            raise _fail(
-                here, "is empty", "Every stack needs a setup and a test command"
-            )
-        if key in ("format_file", "lint_file") and value and "{file}" not in value:
-            raise _fail(here, "doesn't say where the file goes", "Put {file} in it")
-        commands[key] = value
+    commands = _commands(
+        _required(data, "commands", where), f"{where}.commands", adopted
+    )
     lists = {
-        key: _texts(get(key), f"{where}.{key}", globs=key != "allow")
+        key: _texts(_required(data, key, where), f"{where}.{key}", globs=key != "allow")
         for key in (
             "lockfiles",
             "manifests",
@@ -731,147 +893,30 @@ def recipe_from_data(
             "allow",
         )
     }
-    ignores = _texts(get("ignores"), f"{where}.ignores")
-    why = _reasons(get("why"), f"{where}.why")
-    ci_raw = get("ci")
-    if not isinstance(ci_raw, dict):
-        raise _fail(
-            f"{where}.ci", "must be an object", 'Write {"steps": [], "env": {}}'
-        )
-    ci_data = cast("dict[str, object]", ci_raw)
-    _unknown(ci_data, ("steps", "env"), f"{where}.ci")
-    steps_raw = ci_data.get("steps", [])
-    if not isinstance(steps_raw, list):
-        raise _fail(f"{where}.ci.steps", "must be a list", "List GitHub Actions steps")
-    steps: list[dict[str, Any]] = []
-    for i, step in enumerate(cast("list[object]", steps_raw)):
-        here = f"{where}.ci.steps[{i}]"
-        if not isinstance(step, dict):
-            raise _fail(here, "must be an object", 'Write {"uses": "owner/repo@v1"}')
-        step_data = cast("dict[str, Any]", step)
-        _unknown(step_data, _STEP_KEYS, here)
-        if not _plain(step_data):
-            raise _fail(
-                here,
-                "has a value that isn't text, a whole number or true/false",
-                "Write every value as text (quote numbers like versions)",
-            )
-        uses = step_data.get("uses")
-        if generated:
-            pinned = isinstance(uses, str) and _ACTION.fullmatch(uses)
-        else:
-            pinned = isinstance(uses, str) and _SHA_ACTION.fullmatch(uses)
-        if not pinned and checkout is not None:
-            raise _fail(
-                here,
-                f"uses {uses!r}, which isn't pinned to a full commit SHA",
-                f"The alpha checkout at {checkout} is older than the plugin, and "
-                f"its {stack} recipe replaces the plugin's. Update it (git -C "
-                f"{checkout} pull) or unset ALPHA_SOURCE, then retry",
-            )
-        if not pinned:
-            raise _fail(
-                here,
-                f"uses {uses!r}, which isn't pinned to a full commit SHA",
-                "Pin it to the commit SHA of the latest release tag "
-                "(`git ls-remote https://github.com/<owner>/<repo> "
-                "refs/tags/<tag>`, the peeled `^{}` line for an annotated tag) "
-                "as owner/repo@<40 hex digits>, and put the tag in `version`",
-            )
-        version = step_data.get("version")
-        if version is None and not generated:
-            raise _fail(
-                here,
-                "has no `version`",
-                'Add the release tag the SHA belongs to, e.g. "version": "v4.2.1"',
-            )
-        if version is not None:
-            if not isinstance(version, str):
-                raise _fail(here, "`version` must be text", "Write the release tag")
-            _one_line(version, f"{here}.version")
-        steps.append(step_data)
-    env = _mapping(ci_data.get("env", {}), f"{where}.ci.env")
-    dependabot = get("dependabot")
-    if not isinstance(dependabot, str):
-        raise _fail(f"{where}.dependabot", "must be text", 'Name the ecosystem, or ""')
-    if dependabot and dependabot not in DEPENDABOT_ECOSYSTEMS:
-        raise _fail(
-            f"{where}.dependabot",
-            f"{dependabot!r} isn't a Dependabot ecosystem",
-            f'Use one of: {", ".join(sorted(DEPENDABOT_ECOSYSTEMS))}, or ""',
-        )
-    coverage = data.get("coverage", "")
-    coverage_report = data.get("coverage_report", "")
-    for key, value in (
-        ("coverage", coverage),
-        ("coverage_report", coverage_report),
-    ):
-        if not isinstance(value, str):
-            raise _fail(f"{where}.{key}", "must be text", 'Write it, or "" for none')
-        _one_line(value, f"{where}.{key}")
-    if bool(coverage) != bool(coverage_report):
-        missing = "coverage_report" if coverage else "coverage"
-        raise _fail(
-            f"{where}.{missing}",
-            "is empty but its pair is set",
-            "Give both the coverage command and the report path it writes, or neither",
-        )
-    if coverage_report and unmatchable(coverage_report):
-        raise _fail(
-            f"{where}.coverage_report",
-            f"{coverage_report!r} must be relative to the component folder",
-            'Write e.g. "coverage.xml"',
-        )
-    proven = data.get("proven", False)
-    if not isinstance(proven, bool):
-        raise _fail(f"{where}.proven", "must be true or false", "Use true or false")
-    if template_dir is not None and "files" in data:
-        names = _mapping(data["files"], f"{where}.files")
-        templates = {
-            rel: (template_dir / stack / name).read_text()
-            for rel, name in names.items()
-        }
-    else:
-        templates = _mapping(
-            data.get("templates", {}) if adopted else get("templates"),
-            f"{where}.templates",
-        )
-    if not templates and not adopted:
-        raise _fail(
-            f"{where}.templates", "is empty", "Give the manifest and a setup test"
-        )
-    _template_paths(templates, f"{where}.templates")
+    ignores = _texts(_required(data, "ignores", where), f"{where}.ignores")
+    why = _reasons(_required(data, "why", where), f"{where}.why")
+    ci = _ci(_required(data, "ci", where), f"{where}.ci", stack, origin)
+    dependabot = _dependabot(
+        _required(data, "dependabot", where), f"{where}.dependabot"
+    )
+    coverage, coverage_report = _coverage(data, where)
+    proven = _flag(data, "proven", where)
+    folder = None if origin.template_dir is None else origin.template_dir / stack
+    templates = _templates(data, where, folder, adopted)
     workspace = (
-        _workspace(data["workspace"], f"{where}.workspace", stack, template_dir)
+        _workspace(data["workspace"], f"{where}.workspace", folder)
         if "workspace" in data
         else None
     )
-    if workspace is not None and not any(
-        matches(rel, lists["test_globs"]) for rel in workspace.member_templates
-    ):
-        raise _fail(
+    if workspace is not None:
+        _needs_setup_test(
+            workspace.member_templates,
+            lists["test_globs"],
             f"{where}.workspace.member_files",
-            "has no setup test (no template matches test_globs)",
-            "Add a test that checks the toolchain itself, e.g. tests/setup.<ext>",
         )
-    if not adopted and not any(matches(rel, lists["test_globs"]) for rel in templates):
-        raise _fail(
-            f"{where}.templates",
-            "has no setup test (no template matches test_globs)",
-            "Add a test that checks the toolchain itself, e.g. tests/setup.<ext>",
-        )
-    tools = {_first_word(c) for c in [*bootstrap, *commands.values()] if c}
-    for i, rule in enumerate(lists["allow"]):
-        found = _ALLOW.fullmatch(rule)
-        if found is None or found.group(1) not in tools:
-            raise _fail(
-                f"{where}.allow[{i}]",
-                f"{rule!r} isn't a narrow rule for one of the recipe's own tools",
-                f"Write Bash(<tool> <args>:*) for a tool its commands use "
-                f"({', '.join(sorted(tools))}), e.g. Bash({sorted(tools)[0]} test:*)"
-                if tools
-                else "Remove it",
-            )
+    if not adopted:
+        _needs_setup_test(templates, lists["test_globs"], f"{where}.templates")
+    _allow(lists["allow"], f"{where}.allow", [*bootstrap, *commands.values()])
     return Recipe(
         stack=stack,
         bootstrap=bootstrap,
@@ -886,7 +931,7 @@ def recipe_from_data(
         ignores=ignores,
         dependabot=dependabot,
         why=why,
-        ci=CiSetup(steps=steps, env=env),
+        ci=ci,
         proven=proven,
         rules=_rules(data.get("rules", []), f"{where}.rules"),
         coverage=coverage,
@@ -905,7 +950,7 @@ def recipe_from_data(
         component_edges=_component_edges(
             data.get("component_edges"),
             f"{where}.component_edges",
-            kit=template_dir is not None,
+            kit=folder is not None,
         ),
     )
 
@@ -977,7 +1022,7 @@ def _check_adopt(stack: str, kit: Mapping[str, Any], where: str) -> None:
     _rules(adopt.get("rules", []), f"{where}.rules")
     for step, reader in obj(adopt.get("baseline", {}), f"{where}.baseline").items():
         obj(reader, f"{where}.baseline.{step}")
-    recipe_from_data(stack, adopted_data({"adopted": True}, kit), where, None)
+    recipe_from_data(stack, adopted_data({"adopted": True}, kit), where, Origin(None))
 
 
 def kit_dirs() -> list[Path]:
@@ -1008,13 +1053,8 @@ def _kit_recipe(stack: str) -> tuple[dict[str, Any], Recipe] | None:
                 data = tomllib.loads(path.read_text())
                 bundled = (RECIPES_DIR / f"{stack}.toml").is_file()
                 older = bundled and folder.resolve() != RECIPES_DIR.resolve()
-                recipe = recipe_from_data(
-                    stack,
-                    data,
-                    str(path),
-                    folder,
-                    checkout=folder.parent if older else None,
-                )
+                origin = Origin(folder, checkout=folder.parent if older else None)
+                recipe = recipe_from_data(stack, data, str(path), origin)
                 if "adopt" in data:
                     _check_adopt(stack, data, f"{path}.adopt")
             except AnswersError as e:

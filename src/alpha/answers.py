@@ -26,6 +26,7 @@ from alpha.plan_check import ITEM_NAME
 from alpha.recipes import (
     BASELINABLE,
     COMPONENT_STEPS,
+    Origin,
     Recipe,
     RecipeBook,
     merged_recipe,
@@ -423,7 +424,7 @@ def _drafted_recipe(
             'Remove "proven"; alpha marks drafted recipes itself',
         )
     resolved = _extended(fields, where, kit)
-    return recipe_from_data(stack, resolved, where, None, generated=generated)
+    return recipe_from_data(stack, resolved, where, Origin(None, generated))
 
 
 def drafted_recipes(
