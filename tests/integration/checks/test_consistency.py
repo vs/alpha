@@ -889,7 +889,7 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
 
 def rendered_glossary(tmp_path: Path, *terms: dict[str, object]) -> str:
     """The glossary alpha writes from answers holding `terms`."""
-    data = json.loads((REPO / "tests/fixtures/answers_valid.json").read_text())
+    data = json.loads((REPO / "tests/fixtures/answers/valid/project.json").read_text())
     data["architecture"]["glossary"] = terms
     path = tmp_path / "answers.json"
     path.write_text(json.dumps(data))

@@ -9,7 +9,7 @@ from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
 from alpha.render.claude_settings import alpha_hooks, render_settings
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 HOOKS_DIR = Path(__file__).resolve().parents[2] / "project-files" / "hooks"
 PRINCIPLES = build_principles(
     load_defaults(Source(PLUGIN_ROOT, True)), load_answers(FIXTURE), "0.0.0"

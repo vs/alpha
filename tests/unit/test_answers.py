@@ -21,7 +21,7 @@ from alpha.areas import AREAS, INSTALL_AREAS, PRODUCT_AREAS
 from alpha.records import write_json
 from alpha.validate import fail
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 
 
 def write(tmp_path: Path, data: dict[str, Any], proven: bool = True) -> Path:

@@ -19,7 +19,7 @@ from alpha.answers import (
 from alpha.core_areas import DesignLanguage
 from alpha.recipes import record_proof
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 
 
 def valid() -> dict[str, Any]:

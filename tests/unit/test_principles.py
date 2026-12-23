@@ -23,7 +23,7 @@ from alpha.principles import (
     render_principles,
 )
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 D = load_defaults(Source(PLUGIN_ROOT, True))
 A = load_answers(FIXTURE)
 
