@@ -410,28 +410,15 @@ def _unjudged(command: str, done: subprocess.CompletedProcess[str], why: str) ->
     )
 
 
-def main() -> None:
-    _common.check_python(2)  # a check that can't run must fail, not skip
-    check, file_arg, capture, coverage = _usage()
-    root = project_root(Path.cwd().resolve())
-    if root is None:
-        _fail(
-            2,
-            f"ratchet.py: {Path.cwd()} isn't in an alpha project (no "
-            "docs/alpha/principles.toml here or above). Run it inside the project.",
-        )
-    principles = _common.load_principles(root, fail_code=2) or {}
-    entry = _entry(principles, check)
-    if entry is None:
-        ids = [str(e.get("id")) for e in principles.get("baselines", [])]
-        _fail(
-            2,
-            f"ratchet.py: {check!r} isn't a baselined check in "
-            f"docs/alpha/principles.toml (baselined: {', '.join(ids) or 'none'}). "
-            "Use one of those ids.",
-        )
+def _cwd_of(root: Path, entry: dict[str, Any]) -> Path:
+    """The folder the check runs in."""
     folder = str(entry.get("dir", "."))
-    cwd = root if folder in ("", ".") else root / folder
+    return root if folder in ("", ".") else root / folder
+
+
+def _command_for(entry: dict[str, Any], file: str | None, coverage: bool) -> str:
+    """The command that runs the check: whole, with coverage or on one file."""
+    check = entry["id"]
     command = str(entry["command"])
     if coverage:
         # CI runs the tests with coverage on a pull request instead of plain.
@@ -442,8 +429,7 @@ def main() -> None:
                 f"ratchet.py: {check} has no coverage_command. Run it without "
                 "--coverage.",
             )
-    only_file: str | None = None
-    if file_arg is not None:
+    if file is not None:
         template = str(entry.get("file_command", ""))
         if not template:
             _fail(
@@ -451,24 +437,32 @@ def main() -> None:
                 f"ratchet.py: {check} has no file_command, so it can't check one "
                 "file. Run it without --file.",
             )
-        command = template.replace("{file}", shlex.quote(file_arg))
-        only_file = normalize_file(file_arg, root, cwd)
-    if capture and only_file is not None:
-        _fail(2, "ratchet.py: --capture records the whole check; drop --file.")
+        command = template.replace("{file}", shlex.quote(file))
+    return command
+
+
+def _baseline_of(root: Path, check: str) -> Counts:
+    """The check's baseline. Exits 2 when it is missing or can't be read."""
     path = baseline_path(root, check)
     rel = path.relative_to(root).as_posix()
-    before: Counts = {}
-    if not capture:
-        if not path.is_file():
-            _fail(
-                2,
-                f"No baseline for {check} ({rel} is missing). Capture it with: "
-                f"alpha baseline capture {root} --check {check}",
-            )
-        try:
-            before = read_baseline(path)
-        except (OSError, ValueError) as e:
-            _fail(2, f"{rel} can't be read ({e}). Restore it: git checkout {rel}")
+    if not path.is_file():
+        _fail(
+            2,
+            f"No baseline for {check} ({rel} is missing). Capture it with: "
+            f"alpha baseline capture {root} --check {check}",
+        )
+    try:
+        return read_baseline(path)
+    except (OSError, ValueError) as e:
+        _fail(2, f"{rel} can't be read ({e}). Restore it: git checkout {rel}")
+
+
+def _run_findings(
+    command: str, entry: dict[str, Any], root: Path, principles: dict[str, Any]
+) -> list[Finding]:
+    """The findings the command prints. Exits 2 when it didn't run, or when
+    what it printed can't be read."""
+    cwd = _cwd_of(root, entry)
     # No time limit here: whoever runs the ratchet (a hook, CI or alpha's CLI)
     # bounds it, and stops its whole process group.
     done = subprocess.run(
@@ -487,7 +481,8 @@ def main() -> None:
         _fail(
             2,
             f"\"{command}\" couldn't run: {_common.first_word(command)} isn't "
-            f"installed (exit {NOT_FOUND}). {_setup_hint(principles, folder)}",
+            f"installed (exit {NOT_FOUND}). "
+            f"{_setup_hint(principles, str(entry.get('dir', '.')))}",
         )
     if done.returncode != 0 and not findings:
         _fail(
@@ -499,16 +494,23 @@ def main() -> None:
                 "a finding",
             )
             + f"\nFix what it reports in {cwd}. If its output format changed, "
-            f"update the {check} pattern in the recipe or registry.",
+            f"update the {entry['id']} pattern in the recipe or registry.",
         )
-    if only_file is not None:
-        findings = [f for f in findings if f[0] == only_file]
+    return findings
+
+
+def _judge(
+    root: Path,
+    check: str,
+    findings: list[Finding],
+    before: Counts,
+    only_file: str | None,
+) -> None:
+    """Exits 1 on findings the baseline `before` doesn't hold; writes it lower
+    when some are fixed, or in CI exits 1."""
+    path = baseline_path(root, check)
+    rel = path.relative_to(root).as_posix()
     now = count(findings)
-    if capture:
-        write_baseline(path, check, now)
-        total = sum(n for rules in now.values() for n in rules.values())
-        print(f"{check}: captured {total} findings in {len(now)} files into {rel}")
-        return
     grown, shrunk = compare(now, before, only_file)
     if grown:
         lines = [f"{check}: new findings the baseline ({rel}) doesn't hold:"]
@@ -535,6 +537,47 @@ def main() -> None:
         )
     write_baseline(path, check, tightened(now, before, only_file))
     print(f"{check}: {len(shrunk)} baselined findings are fixed. Commit {rel}.")
+
+
+def main() -> None:
+    _common.check_python(2)  # a check that can't run must fail, not skip
+    check, file_arg, capture, coverage = _usage()
+    root = project_root(Path.cwd().resolve())
+    if root is None:
+        _fail(
+            2,
+            f"ratchet.py: {Path.cwd()} isn't in an alpha project (no "
+            "docs/alpha/principles.toml here or above). Run it inside the project.",
+        )
+    principles = _common.load_principles(root, fail_code=2) or {}
+    entry = _entry(principles, check)
+    if entry is None:
+        ids = [str(e.get("id")) for e in principles.get("baselines", [])]
+        _fail(
+            2,
+            f"ratchet.py: {check!r} isn't a baselined check in "
+            f"docs/alpha/principles.toml (baselined: {', '.join(ids) or 'none'}). "
+            "Use one of those ids.",
+        )
+    command = _command_for(entry, file_arg, coverage)
+    only_file: str | None = None
+    if file_arg is not None:
+        only_file = normalize_file(file_arg, root, _cwd_of(root, entry))
+    if capture and only_file is not None:
+        _fail(2, "ratchet.py: --capture records the whole check; drop --file.")
+    before: Counts = {} if capture else _baseline_of(root, check)
+    findings = _run_findings(command, entry, root, principles)
+    if only_file is not None:
+        findings = [f for f in findings if f[0] == only_file]
+    if capture:
+        path = baseline_path(root, check)
+        now = count(findings)
+        write_baseline(path, check, now)
+        total = sum(n for rules in now.values() for n in rules.values())
+        rel = path.relative_to(root).as_posix()
+        print(f"{check}: captured {total} findings in {len(now)} files into {rel}")
+        return
+    _judge(root, check, findings, before, only_file)
 
 
 if __name__ == "__main__":

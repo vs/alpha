@@ -95,6 +95,61 @@ def osv_files() -> list[str]:
     return sorted(found)
 
 
+def _toml_problems(rel: str, text: str, error: tomllib.TOMLDecodeError) -> list[str]:
+    """Why the file doesn't parse: each effectiveUntil that is no real date,
+    else what the parser says."""
+    found: list[str] = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"\s*effectiveUntil\s*=\s*(\d{4}-\d+-\d+)", line)
+        if m and parse_date(m.group(1)) is None:
+            found.append(
+                f"{rel}:{n}: effectiveUntil is not a real date; write "
+                "YYYY-MM-DD. Fix: set a real date, for example "
+                "effectiveUntil = 2026-12-31, or remove the [[IgnoredVulns]] "
+                "entry"
+            )
+    if found:
+        return found
+    at = re.search(r"line (\d+)", str(error))
+    if at:
+        loc = f"{rel}:{at.group(1)}"
+    elif "end of document" in str(error):
+        loc = f"{rel}:{max(len(text.splitlines()), 1)}"
+    else:
+        loc = rel
+    return [
+        f"{loc}: not valid TOML ({error}). Fix: correct the syntax, or remove "
+        "the scanner ignore"
+    ]
+
+
+def _entry_problems(where: str, entry: dict[str, Any], today: date) -> list[str]:
+    """What an [[IgnoredVulns]] entry lacks: a review date to come, a reason."""
+    problems: list[str] = []
+    vid = entry.get("id", "?")
+    fix = (
+        "Fix: set effectiveUntil to a new real date and a reason of at "
+        "least two words, or remove the scanner ignore"
+    )
+    until: Any = entry.get("effectiveUntil")
+    if until is None:
+        problems.append(f"{where}: {vid} has no effectiveUntil. {fix}")
+    else:
+        if isinstance(until, datetime):
+            until_text = until.date().isoformat()
+        elif isinstance(until, date):
+            until_text = until.isoformat()
+        else:
+            until_text = str(until)
+        bad = date_problem(until_text, today)
+        if bad:
+            problems.append(f"{where}: {vid} effectiveUntil: {bad}. {fix}")
+    reason: Any = entry.get("reason")
+    if not isinstance(reason, str) or words(reason) < 2:
+        problems.append(f"{where}: {vid} needs a reason of at least two words. {fix}")
+    return problems
+
+
 def check_osv(rel: str, today: date) -> list[str]:
     path = Path(rel)
     if not path.is_file():
@@ -105,29 +160,7 @@ def check_osv(rel: str, today: date) -> list[str]:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        found: list[str] = []
-        for n, line in enumerate(text.splitlines(), 1):
-            m = re.match(r"\s*effectiveUntil\s*=\s*(\d{4}-\d+-\d+)", line)
-            if m and parse_date(m.group(1)) is None:
-                found.append(
-                    f"{rel}:{n}: effectiveUntil is not a real date; write "
-                    "YYYY-MM-DD. Fix: set a real date, for example "
-                    "effectiveUntil = 2026-12-31, or remove the [[IgnoredVulns]] "
-                    "entry"
-                )
-        if found:
-            return found
-        at = re.search(r"line (\d+)", str(e))
-        if at:
-            loc = f"{rel}:{at.group(1)}"
-        elif "end of document" in str(e):
-            loc = f"{rel}:{max(len(text.splitlines()), 1)}"
-        else:
-            loc = rel
-        return [
-            f"{loc}: not valid TOML ({e}). Fix: correct the syntax, or remove "
-            "the scanner ignore"
-        ]
+        return _toml_problems(rel, text, e)
     headers = [n for n, line in enumerate(text.splitlines(), 1) if HEADER.match(line)]
     raw_entries: Any = data.get("IgnoredVulns", [])
     if not isinstance(raw_entries, list):
@@ -140,30 +173,8 @@ def check_osv(rel: str, today: date) -> list[str]:
     problems: list[str] = []
     for i, raw in enumerate(entries):
         entry = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-        vid = entry.get("id", "?")
         where = f"{rel}:{headers[i]}" if aligned else f"{rel}: entry {i + 1}"
-        fix = (
-            "Fix: set effectiveUntil to a new real date and a reason of at "
-            "least two words, or remove the scanner ignore"
-        )
-        until: Any = entry.get("effectiveUntil")
-        if until is None:
-            problems.append(f"{where}: {vid} has no effectiveUntil. {fix}")
-        else:
-            if isinstance(until, datetime):
-                until_text = until.date().isoformat()
-            elif isinstance(until, date):
-                until_text = until.isoformat()
-            else:
-                until_text = str(until)
-            bad = date_problem(until_text, today)
-            if bad:
-                problems.append(f"{where}: {vid} effectiveUntil: {bad}. {fix}")
-        reason: Any = entry.get("reason")
-        if not isinstance(reason, str) or words(reason) < 2:
-            problems.append(
-                f"{where}: {vid} needs a reason of at least two words. {fix}"
-            )
+        problems += _entry_problems(where, entry, today)
     return problems
 
 

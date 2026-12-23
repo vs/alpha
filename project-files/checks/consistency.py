@@ -24,7 +24,7 @@ import re
 import subprocess
 import sys
 import tokenize
-from collections.abc import Iterable, Iterator
+from collections.abc import Container, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -150,6 +150,23 @@ class LintTable(NamedTuple):
     clippy: frozenset[str]
 
 
+class Lints(NamedTuple):
+    """What decides whether a Rust lint is on: the lint list, the levels the
+    project sets and clippy.toml's settings; and where to turn one on, a lints
+    table of a Cargo.toml. Without a Cargo.toml, `manifest` is empty; without
+    the lint list in a project that has one, no lint can be judged."""
+
+    table: LintTable | None
+    levels: dict[str, str]
+    config: dict[str, Any]
+    manifest: str
+    section: str
+
+    @property
+    def judged(self) -> bool:
+        return self.table is not None or not self.manifest
+
+
 class Term(NamedTuple):
     """A glossary row: the term, the words to avoid for it and the code names
     that realize it, at its line."""
@@ -204,36 +221,31 @@ def parse_lint_list(text: str) -> LintTable:
     return LintTable(defaults, groups, frozenset(clippy))
 
 
-def lint_on(
-    name: str,
-    table: LintTable | None,
-    levels: dict[str, str],
-    clippy_config: dict[str, Any],
-) -> bool:
+def lint_on(name: str, lints: Lints) -> bool:
     """Whether a Rust lint is on: set to warn, deny or forbid by its own entry,
     else by a group that holds it (Cargo's `all` is clippy's `default`), else
     by its default level. Without the lint list, none is."""
     key = _common.rule_key(name)
-    if table is None:
+    if lints.table is None:
         return False
     if key in LISTED and not any(
-        _common.rule_key(k) == key and v for k, v in clippy_config.items()
+        _common.rule_key(k) == key and v for k, v in lints.config.items()
     ):
         return False
-    if key in levels:
-        return levels[key] in ON
+    if key in lints.levels:
+        return lints.levels[key] in ON
     set_by_groups = [
-        levels[group]
+        lints.levels[group]
         for group in (
             "all" if g == "default" else g
-            for g, members in table.groups.items()
+            for g, members in lints.table.groups.items()
             if key in members
         )
-        if group in levels
+        if group in lints.levels
     ]
     if set_by_groups:
         return any(level in ON for level in set_by_groups)
-    return table.defaults.get(key) in ON
+    return lints.table.defaults.get(key) in ON
 
 
 @dataclass
@@ -337,6 +349,33 @@ def _strongest(
         levels[key] = level
 
 
+def _lint_entries(data: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
+    """The tool (`clippy` or `rust`), name and level of each lint the lints
+    tables of one Cargo.toml set, a workspace's last."""
+    workspace: object = data.get("workspace")
+    tables: list[object] = [
+        data.get("lints"),
+        cast("dict[str, Any]", workspace).get("lints")
+        if isinstance(workspace, dict)
+        else None,
+    ]
+    for lints in tables:
+        if not isinstance(lints, dict):
+            continue
+        for tool in ("clippy", "rust"):
+            entries: object = cast("dict[str, Any]", lints).get(tool)
+            if not isinstance(entries, dict):
+                continue
+            for name, value in cast("dict[str, Any]", entries).items():
+                level: object = (
+                    cast("dict[str, Any]", value).get("level")
+                    if isinstance(value, dict)
+                    else value
+                )
+                if isinstance(level, str):
+                    yield tool, name, level
+
+
 def configured_levels(
     project: Project, manifests: list[str], table: LintTable | None
 ) -> dict[str, str]:
@@ -348,28 +387,8 @@ def configured_levels(
             data = _common.read_toml(project.root / rel)
         except (OSError, ValueError) as e:
             raise ConsistencyError(f"{rel} can't be read ({e}): fix it.") from e
-        workspace: object = data.get("workspace")
-        tables: list[object] = [
-            data.get("lints"),
-            cast("dict[str, Any]", workspace).get("lints")
-            if isinstance(workspace, dict)
-            else None,
-        ]
-        for lints in tables:
-            if not isinstance(lints, dict):
-                continue
-            for tool in ("clippy", "rust"):
-                entries: object = cast("dict[str, Any]", lints).get(tool)
-                if not isinstance(entries, dict):
-                    continue
-                for name, value in cast("dict[str, Any]", entries).items():
-                    level: object = (
-                        cast("dict[str, Any]", value).get("level")
-                        if isinstance(value, dict)
-                        else value
-                    )
-                    if isinstance(level, str):
-                        _strongest(levels, table, tool, name, level)
+        for tool, name, level in _lint_entries(data):
+            _strongest(levels, table, tool, name, level)
     for rel in project.tracked:
         text = (
             project.text(rel) if rel.endswith(".rs") and project.scanned(rel) else None
@@ -436,6 +455,30 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
     )
 
 
+def read_lints(project: Project) -> tuple[Lints, list[Finding]]:
+    """What decides the project's Rust lints, and the finding when the lint
+    list can't be read."""
+    manifests = [
+        rel
+        for rel in project.tracked
+        if Path(rel).name == MANIFEST and project.scanned(rel)
+    ]
+    if not manifests:
+        return Lints(None, {}, {}, "", "lints"), []
+    listed = lint_list(project, manifests[0])
+    table, findings = (None, [listed]) if isinstance(listed, Finding) else (listed, [])
+    levels = configured_levels(project, manifests, table)
+    workspace = [m for m in manifests if "[workspace" in (project.text(m) or "")]
+    lints = Lints(
+        table,
+        levels,
+        clippy_config(project),
+        min(workspace or manifests, key=len),
+        "workspace.lints" if workspace else "lints",
+    )
+    return lints, findings
+
+
 def numbered_rows(text: str) -> list[tuple[int, _common.ExceptionRow]]:
     """The Exceptions table's rows with their lines in CONTRIBUTING.md;
     parse_exceptions keeps the rows in the file's order."""
@@ -496,12 +539,7 @@ def markdown_lines(text: str) -> Iterator[tuple[int, str]]:
             yield n, line
 
 
-def claims(
-    project: Project,
-    table: LintTable | None,
-    levels: dict[str, str],
-    config: dict[str, Any],
-) -> list[Finding]:
+def claims(project: Project, lints: Lints) -> list[Finding]:
     """The "Enforced by" lines of the Markdown files that aren't records
     whose backticked names name nothing that exists: a Rust lint that is
     off, a path from the root no tracked file matches, or another name (a
@@ -513,6 +551,7 @@ def claims(
     names `item`. "Enforced by" inside a backticked name quotes the claim's
     form: such a name is no name, and a line that holds the words only there
     makes no claim."""
+    table = lints.table
     top = {rel.split("/")[0] for rel in project.tracked}
     plain = [
         rel
@@ -523,7 +562,7 @@ def claims(
     def problem(name: str) -> str | None:
         key = _common.rule_key(name)
         if table is not None and (key in table.defaults or key in table.groups):
-            on = lint_on(key, table, levels, config)
+            on = lint_on(key, lints)
             return None if on else f"`{name}` is a lint that is off"
         head, _, number = name.partition(":")
         if "/" in head or "." in head or (head in top and number.isdigit()):
@@ -912,31 +951,63 @@ def _name_words(name: str) -> list[str]:
     return [w.lower() for w in NAME_WORD.findall(name)]
 
 
-def vocabulary(project: Project) -> list[Finding]:
-    """Without a glossary, nothing. With one, `avoided-term` for each prose
-    line, defined name, file and folder name holding a word a term avoids (a
-    glossary row's own Avoid cell aside), and `glossary-claim` at a row whose
-    code names nothing the project defines or tracks, or whose term no prose
-    or name outside its row uses."""
-    terms = glossary(project)
-    if not terms:
-        return []
+def _phrase(text: str) -> Phrase:
+    return tuple(PROSE_WORD.findall(text.lower()))
+
+
+class Usage(NamedTuple):
+    """What the files the glossary rules read use: the phrases of the terms,
+    each outside its own row, and the names defined there or given to a file or
+    folder."""
+
+    terms: set[Phrase]
+    names: set[str]
+
+
+def _worded(
+    project: Project, rows: Container[tuple[str, int]]
+) -> Iterator[tuple[str, int, list[str], str]]:
+    """The words of each file and folder name, prose line and defined name the
+    glossary rules read, with its file, its line and the name, which is empty
+    for prose. Of the glossary `rows`, the Avoid cell is left out."""
+    seen: set[str] = set()
+    for rel in project.tracked:
+        if not project.scanned(rel) or is_record(rel):
+            continue
+        parts = rel.split("/")
+        for k, part in enumerate(parts, 1):
+            path = "/".join(parts[:k]) + ("/" if k < len(parts) else "")
+            if path not in seen:
+                seen.add(path)
+                yield path, 1, _name_words(part), part
+        text = project.text(rel) if rel.endswith(READABLE) else None
+        for n, line in prose_lines(rel, text) if text else ():
+            if (rel, n) in rows:
+                cells = CELL_BORDER.split(line)
+                line = "|".join(cells[:3] + cells[4:])
+            yield rel, n, PROSE_WORD.findall(line.lower()), ""
+        for n, name in defined_names(rel, text) if text else ():
+            yield rel, n, _name_words(name), name
+
+
+def _read_names(project: Project, terms: list[Term]) -> tuple[list[Finding], Usage]:
+    """`avoided-term` for each prose line and name holding a word a term
+    avoids, and what those lines and names use."""
     avoided: dict[Phrase, tuple[str, Term]] = {}
     for t in terms:
         for word in t.avoid:
-            avoided.setdefault(tuple(PROSE_WORD.findall(word.lower())), (word, t))
-    phrases = {t: tuple(PROSE_WORD.findall(t.term.lower())) for t in terms}
-    avoid_index, term_index = _index(avoided), _index(phrases.values())
+            avoided.setdefault(_phrase(word), (word, t))
+    avoid_index = _index(avoided)
+    term_index = _index(_phrase(t.term) for t in terms)
     rows = {(t.file, t.line): t for t in terms}
     findings: list[Finding] = []
-    used: set[Phrase] = set()
-    defined: set[str] = set()
-    seen: set[str] = set()
-
-    def read(
-        rel: str, n: int, words: list[str], name: str = "", own: Phrase = ()
-    ) -> None:
-        used.update(p for p in _held(words, term_index) if p != own)
+    usage = Usage(set(), set())
+    for rel, n, words, name in _worded(project, rows):
+        row = None if name else rows.get((rel, n))
+        own = _phrase(row.term) if row else ()
+        usage.terms.update(p for p in _held(words, term_index) if p != own)
+        if name:
+            usage.names.add(name)
         for p in dict.fromkeys(_held(words, avoid_index)):
             word, t = avoided[p]
             what = (
@@ -949,33 +1020,18 @@ def vocabulary(project: Project) -> list[Finding]:
                 else f"{what}, is written here: write `{t.term}` instead."
             )
             findings.append(Finding(rel, n, "avoided-term", message))
+    return findings, usage
 
-    for rel in project.tracked:
-        if not project.scanned(rel) or is_record(rel):
-            continue
-        parts = rel.split("/")
-        for k, part in enumerate(parts, 1):
-            path = "/".join(parts[:k]) + ("/" if k < len(parts) else "")
-            if path not in seen:
-                seen.add(path)
-                read(path, 1, _name_words(part), part)
-        text = project.text(rel) if rel.endswith(READABLE) else None
-        for n, line in prose_lines(rel, text) if text else ():
-            row = rows.get((rel, n))
-            if row:
-                cells = CELL_BORDER.split(line)
-                line = "|".join(cells[:3] + cells[4:])
-            own = phrases[row] if row else ()
-            read(rel, n, PROSE_WORD.findall(line.lower()), own=own)
-        for n, name in defined_names(rel, text) if text else ():
-            defined.add(name)
-            read(rel, n, _name_words(name), name)
 
+def _unrealized(project: Project, terms: list[Term], usage: Usage) -> list[Finding]:
+    """`glossary-claim` at each row whose code names nothing the project
+    defines or tracks, or whose term nothing outside its row uses."""
+    findings: list[Finding] = []
     for t in terms:
         missing = [
             name
             for name in t.code
-            if name not in defined
+            if name not in usage.names
             and not any(f"/{name.strip('/')}/" in f"/{rel}/" for rel in project.tracked)
         ]
         if missing:
@@ -990,7 +1046,7 @@ def vocabulary(project: Project) -> list[Finding]:
                     "the code that realizes the term, or drop it from the row.",
                 )
             )
-        if phrases[t] not in used:
+        if _phrase(t.term) not in usage.terms:
             findings.append(
                 Finding(
                     t.file,
@@ -1002,6 +1058,19 @@ def vocabulary(project: Project) -> list[Finding]:
                 )
             )
     return findings
+
+
+def vocabulary(project: Project) -> list[Finding]:
+    """Without a glossary, nothing. With one, `avoided-term` for each prose
+    line, defined name, file and folder name holding a word a term avoids (a
+    glossary row's own Avoid cell aside), and `glossary-claim` at a row whose
+    code names nothing the project defines or tracks, or whose term no prose
+    or name outside its row uses."""
+    terms = glossary(project)
+    if not terms:
+        return []
+    findings, usage = _read_names(project, terms)
+    return findings + _unrealized(project, terms, usage)
 
 
 def _names(path: str, files: Iterable[str]) -> bool:
@@ -1114,33 +1183,47 @@ def requirement_ids(project: Project) -> list[Finding]:
     return findings + _untested(project, found, tested)
 
 
-def scan(root: Path) -> tuple[list[Finding], list[str]]:
-    principles = read_principles(root)
-    project = Project(root, principles, tracked_files(root), {}, {})
-    numbered = numbered_rows(project.text(_common.CONTRIBUTING) or "")
-    rows = [row for _, row in numbered]
+def row_lint_findings(line: int, rust: dict[str, str], lints: Lints) -> list[Finding]:
+    """`lint-off` at an Exceptions row for each of the Rust lints it names that
+    is off."""
+    if not lints.judged:
+        return []
     findings: list[Finding] = []
-
-    manifests = [
-        rel
-        for rel in project.tracked
-        if Path(rel).name == MANIFEST and project.scanned(rel)
-    ]
-    table: LintTable | None = None
-    if manifests:
-        listed = lint_list(project, manifests[0])
-        if isinstance(listed, Finding):
-            findings.append(listed)
+    for key, tool in rust.items():
+        if lint_on(key, lints):
+            continue
+        shown = f"clippy::{key}" if tool == "clippy" else key
+        remove = "remove the opt-out and the row"
+        if key in LISTED:
+            fix = (
+                f"list what it forbids under `{key.replace('_', '-')}` in "
+                f"clippy.toml, or {remove}"
+            )
+        elif lints.manifest:
+            fix = (
+                f"turn it on in `[{lints.section}.{tool}]` of `{lints.manifest}` "
+                f'(`{key} = "warn"`), or {remove}'
+            )
         else:
-            table = listed
-    judge = table is not None or not manifests
-    levels = configured_levels(project, manifests, table) if manifests else {}
-    config = clippy_config(project) if manifests else {}
-    workspace = [m for m in manifests if "[workspace" in (project.text(m) or "")]
-    home = min(workspace or manifests, key=len, default="")
-    lints_table = "workspace.lints" if workspace else "lints"
+            fix = f"this project tracks no Cargo.toml to turn it on in, so {remove}"
+        findings.append(
+            Finding(
+                _common.CONTRIBUTING,
+                line,
+                "lint-off",
+                f"`{shown}` is off, so the opt-out the row excuses suppresses "
+                f"nothing: {fix}.",
+            )
+        )
+    return findings
 
-    code = [rel for rel in project.tracked if project.is_code(rel)]
+
+def row_findings(
+    project: Project, numbered: list[tuple[int, _common.ExceptionRow]], lints: Lints
+) -> list[Finding]:
+    """At each Exceptions row, the first that holds: `exception-path` for paths
+    no tracked file matches, `exception-unbacked` when no opt-out there and no
+    config file names its rules, or `row_lint_findings`."""
     configs = [
         rel
         for rel in project.tracked
@@ -1149,6 +1232,7 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
         and Path(rel).name not in (MANIFEST, *CLIPPY_CONFIGS)
         and not project.is_code(rel)
     ]
+    findings: list[Finding] = []
     for line, row in numbered:
         paths = _common.row_paths(row)
         missing = [
@@ -1169,7 +1253,7 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
                 )
             )
             continue
-        rust = rust_lints(row, table)
+        rust = rust_lints(row, lints.table)
         rules = _common.row_rules(row) | set(rust)
         if not rules:
             continue
@@ -1180,49 +1264,30 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
             for opt in project.opt_outs(rel)
             for rule in _named(opt)
         ) or any(_configures(project, rel, row, rules) for rel in configs)
-        if not backed:
-            path_cell, check_cell = _common.row_cells(row)[:2]
-            findings.append(
-                Finding(
-                    _common.CONTRIBUTING,
-                    line,
-                    "exception-unbacked",
-                    f"the row excuses {check_cell} in {path_cell}, but no "
-                    "opt-out there and no config file names it: add the opt-out "
-                    "to the code, or remove the row.",
-                )
-            )
+        if backed:
+            findings += row_lint_findings(line, rust, lints)
             continue
-        if not judge:
-            continue
-        for key, tool in rust.items():
-            if lint_on(key, table, levels, config):
-                continue
-            shown = f"clippy::{key}" if tool == "clippy" else key
-            remove = "remove the opt-out and the row"
-            if key in LISTED:
-                fix = (
-                    f"list what it forbids under `{key.replace('_', '-')}` in "
-                    f"clippy.toml, or {remove}"
-                )
-            elif home:
-                fix = (
-                    f"turn it on in `[{lints_table}.{tool}]` of `{home}` "
-                    f'(`{key} = "warn"`), or {remove}'
-                )
-            else:
-                fix = f"this project tracks no Cargo.toml to turn it on in, so {remove}"
-            findings.append(
-                Finding(
-                    _common.CONTRIBUTING,
-                    line,
-                    "lint-off",
-                    f"`{shown}` is off, so the opt-out the row excuses suppresses "
-                    f"nothing: {fix}.",
-                )
+        path_cell, check_cell = _common.row_cells(row)[:2]
+        findings.append(
+            Finding(
+                _common.CONTRIBUTING,
+                line,
+                "exception-unbacked",
+                f"the row excuses {check_cell} in {path_cell}, but no "
+                "opt-out there and no config file names it: add the opt-out "
+                "to the code, or remove the row.",
             )
+        )
+    return findings
 
-    for rel in code:
+
+def opt_out_findings(
+    project: Project, rows: list[_common.ExceptionRow]
+) -> list[Finding]:
+    """`opt-out-without-row` at each opt-out in the code whose rules the
+    Exceptions rows for its file don't all name."""
+    findings: list[Finding] = []
+    for rel in filter(project.is_code, project.tracked):
         for opt in project.opt_outs(rel):
             excusing = _common.rows_for(rows, rel)
             missing = [
@@ -1242,8 +1307,19 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
                         "with the reason, or remove the opt-out.",
                     )
                 )
+    return findings
 
-    findings += claims(project, table, levels, config)
+
+def scan(root: Path) -> tuple[list[Finding], list[str]]:
+    """The findings no Exceptions row excuses, by file and line, and the notes."""
+    principles = read_principles(root)
+    project = Project(root, principles, tracked_files(root), {}, {})
+    numbered = numbered_rows(project.text(_common.CONTRIBUTING) or "")
+    rows = [row for _, row in numbered]
+    lints, findings = read_lints(project)
+    findings += row_findings(project, numbered, lints)
+    findings += opt_out_findings(project, rows)
+    findings += claims(project, lints)
     mapped, notes = docs_map(project)
     findings += mapped + citations(project) + vocabulary(project)
     findings += requirement_ids(project)
