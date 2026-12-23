@@ -85,6 +85,46 @@ def test_blocked(project: Project, command: str, needle: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        ('x"y "z', ['x"y "z']),
+        ("a#b #c", ["a#b"]),
+        ("a # it's\nb", ["a", ";", "b"]),
+        ("'a;b'&&c", ["'a;b'", "&&", "c"]),
+        ("a>>b 2>&1;(c)", ["a", ">>", "b", "2", ">&", "1", ";(", "c", ")"]),
+        ("a\nb\n\nc", ["a", ";", "b", ";", ";", "c"]),
+        ("a;\nb", ["a", ";", ";", "b"]),
+        ("'a\nb' \"c\nd\"", ["'a\nb'", '"c\nd"']),
+        ('"a\\"b" c', ['"a\\"b"', "c"]),
+        ("'a\\' b", ["'a\\'", "b"]),
+        ("a\\ b\\>c\\\nd", ["a\\ b\\>c\\\nd"]),
+        ("a b\\", ["a", "b\\"]),
+        ("a\rb\u00a0c\td", ["a\rb\u00a0c", "d"]),
+        ("a '' \"\"", ["a", "''", '""']),
+        (" \t", []),
+        ("", []),
+        ("a 'b", None),
+        ('a "b\\"', None),
+        ('a "b\\', None),
+        ("a#'b", None),
+    ],
+)
+def test_R21_bash_words_split_as_bash_does(
+    command: str, words: list[str] | None
+) -> None:
+    assert guard_bash.bash_words(command) == words
+
+
+@pytest.mark.parametrize("part", ["'", "\\", "a\"'"])
+def test_R21_bash_words_split_a_long_command_in_time(part: str) -> None:
+    command = (part * 200_000)[:200_000]
+    start = time.monotonic()
+    guard_bash.bash_words(command)
+    guard_bash.bash_words(f"{command}'")
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "echo $'it\\'s'; git commit --no-verify -m x",

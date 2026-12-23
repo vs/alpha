@@ -433,6 +433,33 @@ def test_R21_the_whole_file_decides_where_a_marker_stands(
             assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
+def test_R21_a_replace_all_edit_is_judged_at_every_place(project: Project) -> None:
+    project.write("api/a.py", '"""Docs.\nMARK\n"""\nMARK\n')
+    change = {
+        "file_path": str(project.root / "api/a.py"),
+        "old_string": "MARK",
+        "new_string": RUFF_FILE,
+    }
+    proc = run(project, "Edit", change)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert RUFF_FILE in reason(run(project, "Edit", {**change, "replace_all": True}))
+
+
+def test_R21_a_later_edit_is_judged_on_what_the_first_made(project: Project) -> None:
+    project.write("api/a.py", '"""Docs.\n"""\nx = 1\n')
+
+    def edits(first: str) -> dict[str, Any]:
+        pairs = [
+            {"old_string": first, "new_string": f"{first}\nMARK"},
+            {"old_string": "MARK", "new_string": RUFF_FILE},
+        ]
+        return {"file_path": str(project.root / "api/a.py"), "edits": pairs}
+
+    proc = run(project, "MultiEdit", edits("Docs."))
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert RUFF_FILE in reason(run(project, "MultiEdit", edits("x = 1")))
+
+
 def test_R21_an_edit_the_guard_cant_place_is_judged_by_its_own_text(
     project: Project,
 ) -> None:

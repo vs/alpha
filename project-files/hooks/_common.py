@@ -17,10 +17,10 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from pathlib import Path
 from types import ModuleType
-from typing import Any, NamedTuple, NoReturn, cast
+from typing import IO, Any, NamedTuple, NoReturn, cast
 
 STATE_DIR = ".claude/alpha/state"
 ALPHA_DIR = ".claude/alpha"
@@ -71,6 +71,27 @@ def _slot_files() -> list[Path] | None:
     return [folder / f"{n}.lock" for n in range(count)]
 
 
+def _take_slot(files: list[Path], deadline: float) -> IO[str] | None:
+    """The first of the lock files that comes free, locked until it is closed,
+    or None when `deadline` passed first."""
+    assert fcntl is not None  # heavy_slot yields before it takes a slot without it
+    while True:
+        for path in files:
+            try:
+                handle = path.open("a")
+            except OSError:
+                continue
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            return handle
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(SLOT_POLL)
+
+
 @contextlib.contextmanager
 def heavy_slot(deadline: float) -> Generator[bool]:
     """Hold one machine-wide slot while a heavy command runs.
@@ -91,28 +112,11 @@ def heavy_slot(deadline: float) -> Generator[bool]:
     if files is None:
         yield True
         return
-    held: Any = None
-    try:
-        while held is None:
-            for path in files:
-                try:
-                    handle = path.open("a")
-                except OSError:
-                    continue
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    handle.close()
-                    continue
-                held = handle  # assigned at once so the finally closes it
-                break
-            if held is None:
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(SLOT_POLL)
-        if held is None:
-            yield False
-            return
+    held = _take_slot(files, deadline)
+    if held is None:
+        yield False
+        return
+    with held:
         previous = os.environ.get("ALPHA_SLOT_HELD")
         os.environ["ALPHA_SLOT_HELD"] = "1"  # so nested hook calls don't wait
         try:
@@ -122,9 +126,6 @@ def heavy_slot(deadline: float) -> Generator[bool]:
                 os.environ.pop("ALPHA_SLOT_HELD", None)
             else:
                 os.environ["ALPHA_SLOT_HELD"] = previous
-    finally:
-        if held is not None:
-            held.close()
 
 
 def python_problem() -> str | None:
@@ -163,6 +164,21 @@ def read_input() -> dict[str, Any]:
         print("alpha: hook input is not a JSON object; ignoring it.", file=sys.stderr)
         return {}
     return cast("dict[str, Any]", data)
+
+
+def edited_path(
+    inp: dict[str, Any], tools: Collection[str], key: str = "file_path"
+) -> tuple[dict[str, Any], str]:
+    """The tool's input and the path it edits, which `key` holds. Exits 0 when
+    the call is none of these tools, or names no path."""
+    tool_input: object = inp.get("tool_input")
+    if inp.get("tool_name") not in tools or not isinstance(tool_input, dict):
+        sys.exit(0)
+    args = cast("dict[str, Any]", tool_input)
+    path = args.get(key)
+    if not isinstance(path, str) or not path:
+        sys.exit(0)
+    return args, path
 
 
 def checkout_of(path: Path) -> Path | None:

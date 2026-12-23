@@ -140,57 +140,36 @@ def ask(reason: str) -> NoReturn:
     sys.exit(0)
 
 
-def main() -> None:
-    _common.check_python()
-    inp = _common.read_input()
-    tool = inp.get("tool_name")
-    tool_input: object = inp.get("tool_input")
-    if tool not in TOOLS or not isinstance(tool_input, dict):
-        sys.exit(0)
-    args = cast("dict[str, Any]", tool_input)
-    file_path = args.get("file_path")
-    if not isinstance(file_path, str) or not file_path:
-        sys.exit(0)
-    agent = inp.get("agent_id")
-    if isinstance(agent, str) and agent:
-        cwd = inp.get("cwd")
-        base = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
-        _common.refuse_settings_write(base / Path(file_path).expanduser())
-    root = _common.project_root(inp, file_path)
-    if _common.checkout_of(root.resolve()) is None:
-        sys.exit(0)
-    principles, _ = _common.guard_principles(root)
-    rel = _common.rel_to_root(root, file_path)
-    if rel is None:
-        sys.exit(0)
-    glob = _common.protected_glob(rel, principles)
-    if glob is not None:
-        _common.block(_common.protected_message(rel, glob, principles))
-    current = current_text(root / rel)
-    if rel in (_common.SETTINGS, _common.LOCAL_SETTINGS):
-        after, _ = edited(str(tool), args, current)
-        problem = wiring_problem(rel, current, after)
-        if problem:
-            _common.block(
-                f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
-                "ask the user to run it if that is what they want."
-            )
-    if rel == _common.PRINCIPLES:
-        ask(
-            f"{_common.PRINCIPLES} is the project's single source of truth: every "
-            "alpha check reads its principles, commands, globs and protected paths. "
-            "Approve only if the user asked for this change."
+def _guard_wiring(rel: str, tool: str, args: dict[str, Any], current: str) -> None:
+    """Block an edit of a settings file that would switch alpha's hooks off."""
+    if rel not in (_common.SETTINGS, _common.LOCAL_SETTINGS):
+        return
+    after, _ = edited(tool, args, current)
+    problem = wiring_problem(rel, current, after)
+    if problem:
+        _common.block(
+            f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
+            "ask the user to run it if that is what they want."
         )
+
+
+def _holds_checks(rel: str, principles: dict[str, Any]) -> bool:
+    """Whether the file is code whose checks an edit may not weaken."""
     comp = _common.component_for(rel, principles)
     name = None if comp is None else str(comp.get("name"))
-    if (
-        rel.lower().endswith(_common.PROSE_SUFFIXES)
-        or _common.not_code(rel, principles)
-        or not _common.principle_applies(principles, "never-weaken-checks", name)
-    ):
-        sys.exit(0)
-    old, new = texts(str(tool), args, current)
-    after, placed = edited(str(tool), args, current)
+    return (
+        not rel.lower().endswith(_common.PROSE_SUFFIXES)
+        and not _common.not_code(rel, principles)
+        and _common.principle_applies(principles, "never-weaken-checks", name)
+    )
+
+
+def _guard_checks(
+    root: Path, rel: str, tool: str, args: dict[str, Any], current: str
+) -> None:
+    """Block an edit that weakens a check without an Exceptions row for it."""
+    old, new = texts(tool, args, current)
+    after, placed = edited(tool, args, current)
     before, after = (current, after) if placed else (old, new)
     rows = _common.exception_rows(root)
     file_row = any(rel in _common.row_paths(r) for r in rows)
@@ -206,6 +185,38 @@ def main() -> None:
             f"path {rel}, the rule and why, then retry; the principles-reviewer "
             "checks that reason."
         )
+
+
+def main() -> None:
+    _common.check_python()
+    inp = _common.read_input()
+    args, file_path = _common.edited_path(inp, TOOLS)
+    agent = inp.get("agent_id")
+    if isinstance(agent, str) and agent:
+        cwd = inp.get("cwd")
+        base = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+        _common.refuse_settings_write(base / Path(file_path).expanduser())
+    root = _common.project_root(inp, file_path)
+    if _common.checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    principles, _ = _common.guard_principles(root)
+    rel = _common.rel_to_root(root, file_path)
+    if rel is None:
+        sys.exit(0)
+    glob = _common.protected_glob(rel, principles)
+    if glob is not None:
+        _common.block(_common.protected_message(rel, glob, principles))
+    tool = str(inp.get("tool_name"))
+    current = current_text(root / rel)
+    _guard_wiring(rel, tool, args, current)
+    if rel == _common.PRINCIPLES:
+        ask(
+            f"{_common.PRINCIPLES} is the project's single source of truth: every "
+            "alpha check reads its principles, commands, globs and protected paths. "
+            "Approve only if the user asked for this change."
+        )
+    if _holds_checks(rel, principles):
+        _guard_checks(root, rel, tool, args, current)
     sys.exit(0)
 
 
