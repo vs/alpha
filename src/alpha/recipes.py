@@ -566,6 +566,35 @@ def _file_names(value: object, where: str, fix: str) -> list[str]:
     return names
 
 
+def _check_adopt(value: object, where: str, kit: bool) -> None:
+    if not kit:
+        raise _fail(
+            where,
+            "is set, but only a kit recipe has commands for the repos that adopt it",
+            "Remove it",
+        )
+    if not isinstance(value, dict):
+        raise _fail(where, "must be an object", "Give commands, baseline and rules")
+    data = cast("dict[str, object]", value)
+    _unknown(data, ("commands", "baseline", "rules"), where)
+    _mapping(data.get("commands", {}), f"{where}.commands")
+    _rules(data.get("rules", []), f"{where}.rules")
+    readers = data.get("baseline", {})
+    if not isinstance(readers, dict):
+        raise _fail(
+            f"{where}.baseline",
+            "must be an object",
+            "Key each entry by its step, e.g. lint",
+        )
+    for step, reader in cast("dict[str, object]", readers).items():
+        if not isinstance(reader, dict):
+            raise _fail(
+                f"{where}.baseline.{step}",
+                "must be an object",
+                "Give the values that replace the step's own, e.g. command",
+            )
+
+
 def _detect(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object", 'Write {"markers": ["Cargo.toml"]}')
@@ -658,12 +687,8 @@ def recipe_from_data(
                 "holds a character no file can hold (NUL, or half of an emoji)",
                 "Remove it",
             )
-    if "adopt" in data and template_dir is None:
-        raise _fail(
-            f"{where}.adopt",
-            "is set, but only a kit recipe has commands for the repos that adopt it",
-            "Remove it",
-        )
+    if "adopt" in data:
+        _check_adopt(data["adopt"], f"{where}.adopt", kit=template_dir is not None)
     data = _expanded(data, where)
 
     def get(key: str) -> object:
@@ -986,6 +1011,32 @@ def kit_dirs() -> list[Path]:
     return dirs
 
 
+def _kit_recipe(stack: str) -> tuple[dict[str, Any], Recipe] | None:
+    """The first of the kit's and the user's recipes for the stack: its TOML
+    as written, and the recipe read from it."""
+    for folder in kit_dirs():
+        path = folder / f"{stack}.toml"
+        if path.is_file():
+            try:
+                data = tomllib.loads(path.read_text())
+                bundled = (RECIPES_DIR / f"{stack}.toml").is_file()
+                older = bundled and folder.resolve() != RECIPES_DIR.resolve()
+                recipe = recipe_from_data(
+                    stack,
+                    data,
+                    str(path),
+                    folder,
+                    checkout=folder.parent if older else None,
+                )
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
+                raise RecipeError(
+                    f"{path}: can't be read ({e}). Fix it, or remove the "
+                    f"{stack} recipe from {folder}, then retry."
+                ) from None
+            return data, recipe
+    return None
+
+
 class RecipeBook:
     def __init__(self, drafted: Mapping[str, Recipe] | None = None) -> None:
         self.drafted: dict[str, Recipe] = dict(drafted or {})
@@ -995,41 +1046,19 @@ class RecipeBook:
 
     def data(self, stack: str) -> dict[str, Any]:
         """A kit recipe's TOML as written, for an adopted recipe to extend."""
-        for folder in kit_dirs():
-            path = folder / f"{stack}.toml"
-            if path.is_file():
-                try:
-                    return tomllib.loads(path.read_text())
-                except (tomllib.TOMLDecodeError, OSError) as e:
-                    raise RecipeError(
-                        f"{path}: can't be read ({e}). Fix it, then retry."
-                    ) from None
-        raise RecipeError(
-            f'No kit recipe "{stack}" to extend. Use one of: '
-            f"{', '.join(self.kit_stacks())}, or leave out extends and write the "
-            "whole recipe."
-        )
+        found = _kit_recipe(stack)
+        if found is None:
+            raise RecipeError(
+                f'No kit recipe "{stack}" to extend. Use one of: '
+                f"{', '.join(self.kit_stacks())}, or leave out extends and write the "
+                "whole recipe."
+            )
+        return found[0]
 
     def get(self, stack: str) -> Recipe:
-        for folder in kit_dirs():
-            path = folder / f"{stack}.toml"
-            if path.is_file():
-                try:
-                    data = tomllib.loads(path.read_text())
-                    bundled = (RECIPES_DIR / f"{stack}.toml").is_file()
-                    older = bundled and folder.resolve() != RECIPES_DIR.resolve()
-                    return recipe_from_data(
-                        stack,
-                        data,
-                        str(path),
-                        folder,
-                        checkout=folder.parent if older else None,
-                    )
-                except (tomllib.TOMLDecodeError, OSError) as e:
-                    raise RecipeError(
-                        f"{path}: can't be read ({e}). Fix it, or remove the "
-                        f"{stack} recipe from {folder}, then retry."
-                    ) from None
+        found = _kit_recipe(stack)
+        if found is not None:
+            return found[1]
         if stack in self.drafted:
             return self.drafted[stack]
         raise RecipeError(
