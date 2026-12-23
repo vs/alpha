@@ -45,6 +45,13 @@ def jobs(target: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+def test_the_workspace_s_files_are_committed_with_its_first_member(tmp_path: Path):
+    place_rust_monorepo(tmp_path)
+    groups = apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY).groups
+    assert {groups[file] for file in ROOT_FILES} == {"build:cli"}
+    assert groups["core/Cargo.toml"] == "build:core"
+
+
 def test_rust_components_of_a_monorepo_form_one_workspace(tmp_path: Path):
     files = generate_files(tmp_path)
     assert ROOT_FILES <= files

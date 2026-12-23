@@ -198,6 +198,16 @@ def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     assert "scopes: api, web, deps," in text
 
 
+def test_an_update_in_a_later_year_keeps_the_license_s_year(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    assert "(c) 2026 " in (target / "LICENSE").read_text()
+    p = apply.plan(target, PLUGIN_ROOT, SOURCE, date(2028, 1, 2))
+    assert "(c) 2026 " in p.texts["LICENSE"]
+    assert "LICENSE" not in kinds(p)
+
+
 @pytest.mark.parametrize("tracked", [False, True])
 def test_R1_an_update_commits_the_licence_the_answers_name(
     tmp_path: Path, git_env: None, tracked: bool

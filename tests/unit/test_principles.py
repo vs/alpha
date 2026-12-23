@@ -505,6 +505,15 @@ def test_ml_answers_reach_the_reproducible_principle(tmp_path: Path):
     }
 
 
+def test_only_an_ml_component_gets_the_ml_params(tmp_path: Path):
+    a = scenario_answers(tmp_path, "python-ml-single")
+    ml = a.components[0]
+    plain = replace(ml, name="site", path="site", traits=replace(ml.traits, ml=False))
+    out = build_principles(D, replace(a, components=(ml, plain)), "0.1.0")
+    p = principle(out, "reproducible")
+    assert list(p["component_params"]) == [ml.name]
+
+
 def test_accessibility_checks_reach_the_principle():
     p = principle(build_principles(D, A, "0.1.0"), "accessibility")
     assert p["params"]["level"] == "WCAG 2.2 AA"
@@ -769,6 +778,14 @@ def test_R49_the_run_command_comes_from_the_answer_then_the_recipe(
     assert out["components"][0]["commands"]["run"] == expected
     saved = tomllib.loads(render_principles(out))["components"][0]["commands"]
     assert saved["run"] == expected
+
+
+def test_a_drafted_recipe_s_dependency_folders_are_listed(tmp_path: Path):
+    a = _shell_project(tmp_path, None, None)
+    recipe = replace(a.recipes["shell"], dependency_folders={"vendor": "vendor.lock"})
+    out = build_principles(D, replace(a, recipes={"shell": recipe}), "0.1.0")
+    kit = build_principles(D, A, "0.1.0")["dependency_folders"]
+    assert out["dependency_folders"] == {**kit, "vendor": "vendor.lock"}
 
 
 SECTIONS = (

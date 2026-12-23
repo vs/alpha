@@ -37,7 +37,7 @@ from alpha.recipes import (
     load_recipe,
 )
 from alpha.registry import load_registry
-from alpha.render.ci import WORKFLOW
+from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.render.component_edges import UNLISTED, unlisted_calls
 from alpha.render.tooling import Toolchain, render_tooling
 from alpha.repo_checks import repo_checks
@@ -197,6 +197,14 @@ def rendered_with(folder: Path, change: dict[str, dict[str, Any]]) -> dict[str, 
     path.write_text(json.dumps(data))
     a = load_answers(path)
     return render_project(a, D, facts(folder), REGISTRY).texts
+
+
+def test_an_answered_cooldown_of_0_beats_the_default(tmp_path: Path):
+    default = D["dependencies"]["cooldown_days"]
+    out = rendered_with(tmp_path / "default", {})
+    assert f"default-days: {default}\n" in out[DEPENDABOT]
+    out = rendered_with(tmp_path / "none", {"dependencies": {"cooldown_days": 0}})
+    assert "cooldown" not in out[DEPENDABOT]
 
 
 def test_R33_diff_coverage_runs_from_mise(tmp_path: Path):
