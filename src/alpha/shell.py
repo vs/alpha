@@ -1,5 +1,6 @@
 """Running a tool's command under a time limit."""
 
+import contextlib
 import io
 import os
 import signal
@@ -9,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 GIT_TIMEOUT = 120.0  # seconds: a git command (and its hooks) that runs longer is stuck
+KILLED_WAIT = 5.0  # seconds: what a killed command's output may still take
 
 
 class GitError(Exception):
@@ -105,7 +107,11 @@ def run_command(
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        # macOS refuses the kill when the command has ended.
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        # A child in a session of its own outlives the kill, its output open.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=KILLED_WAIT)
         return None
     return Ran(proc.returncode, out, err or "")
