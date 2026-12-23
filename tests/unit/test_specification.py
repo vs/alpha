@@ -1,6 +1,7 @@
 """The specification keeps its shape, its Requirements table names tests that
-exist, the overhaul's change list accounts for every id of the old spec, and
-the docs map ties only the CLI to it."""
+exist, the overhaul's change list accounts for every id of the old spec, its
+release notes name every row that changes something, and the docs map ties only
+the CLI to it."""
 
 import json
 import re
@@ -137,6 +138,24 @@ def test_F2_change_list_accounts_for_every_old_id():
         ]
     problems += [f"{old_id}: no row" for old_id in sorted(old_ids - seen.keys())]
     assert problems == []
+
+
+RENAMED_COMMANDS = (
+    "/alpha:hooks-off",
+    "alpha hooks off",
+    "alpha status --build",
+    "alpha build record",
+    "alpha build clean",
+)
+
+
+def test_release_notes_name_changed_rows():
+    notes = (OVERHAUL / "release-notes.md").read_text("utf-8")
+    rows = change_rows(OVERHAUL / "change-list.md")
+    named = [row[0] for row in rows if row[1] in NEEDS_APPROVAL]
+    assert named, "no changed, dropped or renamed rows found in change-list.md"
+    assert [cid for cid in named if cid not in notes] == []
+    assert [name for name in RENAMED_COMMANDS if f"`{name}`" not in notes] == []
 
 
 def test_docs_map_leaves_skills_out():
