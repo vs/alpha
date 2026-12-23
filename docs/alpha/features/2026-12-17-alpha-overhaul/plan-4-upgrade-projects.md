@@ -144,7 +144,8 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 - **Task 1.** Only a letter and a hyphen before an id make it part of a longer one, so the range `R1-R3` still cites both.
 - **Task 3.** The architecture guide of the interview says it too.
 - **Task 5.** The upgrade was repeated on a copy of mental's main with the kit at 98a86d28: all checks and all slow tests pass, those that call an LLM aside.
-- **Task 6.** The recipe's proof ran with pytest's `--dist worksteal`, since one worker's queue takes the suite past 10 minutes on this machine. The build's session was started in the main checkout, whose hooks are still 2.14.1, so its final review got 2.x's record, without names; the fix check runs in a session started in this worktree.
+- **Task 6.** The recipe's proof ran with pytest's `--dist worksteal`, since one worker's queue takes the suite past 10 minutes on this machine. The build's session was started in the main checkout, whose hooks are still 2.14.1, so its final review got 2.x's record, without names; the fix check ran in a session started in this worktree, with 3.0's record.
+- **After Task 6.** The first consistency review confirmed seven contradictions. Five hooks now name an old Python, and four texts are corrected; `finished-build-state` and `checkpoint-meaning` go to stage 5.
 
 ## Known limits
 
@@ -152,4 +153,4 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 - `installed.json` says 2.14.1 until the release: the kit's version moves to 3.0.0 in stage 5 (F22 (release-3)), and one more `alpha update` records it.
 - Purge refuses in this repo over lines of our own that name alpha's files, as 2.14.1 does.
 
-For stage 5, found in the trials: the final pull request into main would fail the duplication check on 7 clones the overhaul added; a merge proposal for `mise.toml` can hold a tool twice; `alpha recipe try` stops a test suite at 600 s; `--dist worksteal` in this repo's pytest options would share one worker's long queue; the `planned: stage` allowance of the consistency check goes with the last planned row.
+For stage 5, found in the trials: the final pull request into main would fail the duplication check on 7 clones the overhaul added; a merge proposal for `mise.toml` can hold a tool twice; `alpha recipe try` stops a test suite at 600 s; `--dist worksteal` in this repo's pytest options would share one worker's long queue; the `planned: stage` allowance of the consistency check goes with the last planned row. From the consistency review: the `finished` build state (Q60 (finished-build)), and another word than checkpoint in CLAUDE.md's sentence on the full test suites, which moves pins and needs a change-list row (Q62 (checkpoint-word), open).

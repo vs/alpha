@@ -66,7 +66,7 @@ Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
 - Scopes: `alpha`, `hooks`, `recipes`, `defaults`, `spec`, or another area the commit touches
-- The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
+- The description is at most 50 characters, imperative, capitalized, with no trailing period.
 - Body lines wrap at 72 characters.
 
 ## Testing

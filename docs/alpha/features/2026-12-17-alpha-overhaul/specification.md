@@ -151,6 +151,10 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | `docs/specification.md` settles this repo's requirements, architecture and glossary, as links | it already holds them; the user on 2026-12-23 (Q55 (own-spec-settles)): "Yes, link to it (Recommended)" | User |
 | The 2.x review notes are kept | 3.0 reads them, and without them reviewed code is reviewed again; the user on 2026-12-23 (Q56 (old-review-notes)): "Keep them (Recommended)" | User |
 | An upgrade is one commit of alpha's files, with the project's own edits in commits beside it | `alpha commit` takes only alpha's writes; the user on 2026-12-23 (Q57 (upgrade-commits)): "Yes, separate commits (Recommended)" | User |
+| Install creates a folder that doesn't exist, and files in alpha's own folders are alpha's even when the repo had them before adoption | the code and its tests did both, and only the specification said otherwise; the user on 2026-12-23 (Q58 (spec-corrections)): "Yes, both (Recommended)" | User |
+| A commit description in this repo is capitalized; projects alpha installs keep their text | CLAUDE.md and CONTRIBUTING.md disagreed; the user on 2026-12-23 (Q59 (commit-capital)): "Capitalized (Recommended)" | User |
+| `alpha status --build` gets a `finished` state, built in stage 5 under its own change-list row | a finished build prints `stopped`, which the specification rules out; the user on 2026-12-23 (Q60 (finished-build)): "Add `finished` (Recommended)" | User |
+| Only a short near miss of an accept gets a message | the hook can't tell the user's prompts from agent reports that mention an accept; the user on 2026-12-23 (Q61 (long-accept)): "Correct the spec (Recommended)" | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope
