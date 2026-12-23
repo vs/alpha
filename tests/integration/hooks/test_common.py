@@ -502,3 +502,22 @@ def test_R31_the_missing_tool_is_named_past_its_environment():
     assert _common.first_word("PYTHONPATH=src uv run --with a==1 b") == "uv"
     assert _common.first_word("cargo clippy -- -D warnings") == "cargo"
     assert _common.first_word("A=1") == "A=1"
+
+
+def test_a_whole_file_opt_out_is_read_once_with_its_line_and_rules():
+    noqa = "no" + "qa"
+    text = (
+        f"x = 1  # {noqa}: E501\n"
+        f"# ruff: {noqa}: F401, E711\n"
+        f"# flake8: {noqa}\n"
+        f'S = """\n# ruff: {noqa}\n"""\n'
+    )
+    assert _common.opt_outs(text) == [
+        (1, f"# {noqa}", ("E501",)),
+        (2, f"# ruff: {noqa}", ("F401", "E711")),
+        (3, f"# flake8: {noqa}", ()),
+    ]
+    marker = "@ts-no" + "check"
+    assert _common.opt_outs(f"/* a */\n// {marker}\nlet a = 1;\n// {marker}\n") == [
+        (2, marker, ())
+    ]

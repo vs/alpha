@@ -797,12 +797,26 @@ class OptOut(NamedTuple):
 
 
 _OPT_OUT = re.compile(
-    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"#\s*(?P<py>(?:(?P<file>ruff|flake8)[ \t]*:[ \t]*)?(?i:noqa)"
+    r"|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
     r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
-    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore)"
+    r"|(?P<nocheck>(?i:@ts-nocheck)))(?![\w-])"
     r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
 )
 _JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
+_RUFF_READS = re.compile(r"[ \t]*:[ \t]*[A-Z]+[0-9]|(?![ \t]*:)(?:[\s#]|$)")
+_PYTHON_TOKEN = re.compile(
+    r"""(?P<comment>#[^\n]*)"""
+    r"""|(?P<quote>"{3}|'{3})(?:\\.|(?!(?P=quote))[^\\])*(?P=quote)"""
+    r"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""",
+    re.DOTALL,
+)
+_TS_NOCHECK = re.compile(
+    r"\ufeff?(?:#!.*\n)?(?:\s|//.*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+    r"///?\s*@ts-nocheck(?![^\s:])",
+    re.IGNORECASE,
+)
 _NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
 _BRACKETED = re.compile(r"\[([^\]\n]*)\]")
 _BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
@@ -813,9 +827,9 @@ _RUST_LINT = re.compile(r"[\w:]+")
 
 def _marker(m: re.Match[str]) -> str:
     if m["py"]:
-        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+        return "# " + re.sub(r"\s*:\s*", ": ", m["py"].lower())
     if m["js"]:
-        return m["js"]
+        return m["js"].lower()
     return f"#{m['bang']}[{m['rs']}]"
 
 
@@ -827,7 +841,7 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
         return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
     newline = text.find("\n", end)
     rest = text[end : None if newline < 0 else newline]
-    if m["py"] and m["py"].lower() == "noqa":
+    if m["py"] and m["py"].lower().endswith("noqa"):
         codes = _NOQA_CODES.match(rest)
         return tuple(codes[1].replace(",", " ").split()) if codes else ()
     if m["py"]:
@@ -863,12 +877,30 @@ def _context(prefix: str, comment: str) -> str:
     return "string" if quote else "code"
 
 
+def _tool_ignores(m: re.Match[str], text: str) -> bool:
+    """Whether a whole-file marker stands where its tool doesn't read it: ruff
+    reads `# ruff: noqa` and `# flake8: noqa` in a comment on its own line, where
+    a colon after them needs codes; TypeScript reads `@ts-nocheck` in a `//`
+    comment above the first statement."""
+    if m["nocheck"]:
+        head = _TS_NOCHECK.match(text)
+        return head is None or head.end() != m.end()
+    if not m["file"]:
+        return False
+    line = text[text.rfind("\n", 0, m.start()) + 1 : m.end()]
+    first = m.end() - len(line.lstrip())
+    return not _RUFF_READS.match(text, m.end()) or not any(
+        t["comment"] and t.start() == first for t in _PYTHON_TOKEN.finditer(text)
+    )
+
+
 def opt_outs(text: str) -> list[OptOut]:
     """The opt-outs in a file's text: Python's noqa, type-ignore and
-    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
-    the TypeScript directives and Rust's allow and expect attributes, each at
-    its first line. One inside a string literal isn't one, nor is a Rust
-    attribute inside a comment."""
+    pyright-ignore comments, ruff's whole-file noqa comments, ESLint's disable
+    comments, Biome's ignore comment, the TypeScript directives and Rust's allow
+    and expect attributes, each at its first line. One inside a string literal
+    isn't one, nor is a Rust attribute inside a comment or a whole-file marker
+    its tool ignores."""
     found: list[OptOut] = []
     for m in _OPT_OUT.finditer(text):
         start = text.rfind("\n", 0, m.start()) + 1
@@ -878,6 +910,7 @@ def opt_outs(text: str) -> list[OptOut]:
             context == "string"
             or (m["rs"] and context == "comment")
             or (m["js"] and not _JS_COMMENT.search(prefix))
+            or _tool_ignores(m, text)
         ):
             continue
         line = text.count("\n", 0, m.start()) + 1

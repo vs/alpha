@@ -45,7 +45,7 @@ One word per concept; a word in a term's Avoid list is used for nothing in alpha
 | component check | A check of one component: format, lint, type check, structure or test suite. | | `commands` |
 | repository check | A check of the whole repository, such as secrets, spelling or consistency. | | `repo_checks.py` |
 | finding | One problem a check or a review reports at a file and line. | | |
-| opt-out | A marker in code that turns a lint rule off at one place: a noqa, type-ignore or disable comment, a Rust `allow` or `expect` attribute. | suppression | `opt_outs` |
+| opt-out | A marker in code that turns a lint rule off at one place or in one file: a noqa, type-ignore or disable comment, a Rust `allow` or `expect` attribute. | suppression | `opt_outs` |
 | scanner ignore | An entry that tells the vulnerability or secrets scan to pass one finding, with a reason and a review date. | | `review_dates.py` |
 | exception | A row of CONTRIBUTING.md's Exceptions table that excuses one path from one rule, with its reason. | | `ExceptionRow` |
 | waiver | Claude's recorded reason that a change needs no test (a test waiver) or no doc update (a doc waiver), valid until the file changes. | untested note | `waiver.py` |

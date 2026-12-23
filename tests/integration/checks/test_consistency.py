@@ -270,6 +270,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
         '    reason = "the report goes to stdout",\n)]\nfn report() {}\n',
         "mentalc/src/generated/out.rs": "#[allow(clippy::all)]\nfn g() {}\n",
         "tools/gen.py": f"import os  {NOQA}: F401\n",
+        "tools/old.py": f"import os\n\n# ruff: {NOQA[2:]}\n",
     }
     principles = PRINCIPLES + PYTHON_COMPONENT
 
@@ -286,6 +287,8 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
     assert "clippy::print_stdout" in multi_line
     [python] = on_line(none.stdout, "tools/gen.py:1", "opt-out-without-row")
     assert "F401" in python
+    [whole_file] = on_line(none.stdout, "tools/old.py:3", "opt-out-without-row")
+    assert f"`# ruff: {NOQA[2:]}` suppressed here" in whole_file
     assert "mentalc/src/text.rs" not in none.stdout
     assert "mentalc/src/generated" not in none.stdout
 
@@ -306,6 +309,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
             [
                 "`mentalc/src/backend/api.rs` | `clippy::cast_precision_loss`",
                 "`tools/gen.py` | ruff F401",
+                f"`tools/old.py` | ruff `# ruff: {NOQA[2:]}`",
             ],
             principles=principles,
         )
@@ -314,6 +318,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
         right.stdout, "mentalc/src/backend/api.rs:3", "opt-out-without-row"
     )
     assert not on_line(right.stdout, "tools/gen.py:1", "opt-out-without-row")
+    assert "tools/old.py" not in right.stdout
 
 
 def test_R29_F4_rows_that_name_no_lint_need_only_a_path(

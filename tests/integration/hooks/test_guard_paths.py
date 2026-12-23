@@ -178,6 +178,9 @@ ESLINT_NEXT = "eslint-" + "disable-next-line"
 BIOME_IGNORE = "biome-" + "ignore"
 TS_IGNORE = "@ts-" + "ignore"
 SKIP_MARK = "@pytest.mark." + "skip"
+RUFF_FILE = "# ruff: no" + "qa"
+FLAKE8_FILE = "# flake8: no" + "qa"
+TS_NOCHECK = "@ts-no" + "check"
 
 
 @pytest.mark.parametrize(
@@ -281,6 +284,62 @@ def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) ->
     ):
         proc = edit(project, rel, "x", line)
         assert proc.returncode == 0 and proc.stdout == "", (line, proc.stderr)
+
+
+@pytest.mark.parametrize(
+    ("rel", "added", "named", "row"),
+    [
+        ("api/a.py", RUFF_FILE, RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"{RUFF_FILE} generated", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"{RUFF_FILE}: F401", "F401", "ruff F401"),
+        ("api/a.py", f"import os\n    #ruff:{NOQA[2:]}:E711,F401", "E711, F401", ""),
+        ("api/a.py", f"# it's # {RUFF_FILE}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", FLAKE8_FILE, FLAKE8_FILE, f"`{FLAKE8_FILE}`"),
+        ("api/a.py", f"{FLAKE8_FILE}: F401", "F401", "`F401`"),
+        ("web/a.ts", f"// {TS_NOCHECK}", TS_NOCHECK, f"`{TS_NOCHECK}`"),
+        (
+            "web/a.tsx",
+            f"#!/usr/bin/env node\n/* a * b */\n// c\n///{TS_NOCHECK.upper()}: old",
+            TS_NOCHECK,
+            f"`{TS_NOCHECK}`",
+        ),
+    ],
+)
+def test_R21_a_whole_file_opt_out_needs_a_row(
+    project: Project, rel: str, added: str, named: str, row: str
+) -> None:
+    exceptions(project, f"| `{rel}` | `{NOQA}` | a line's opt-out excuses no file |")
+    proc = edit(project, rel, "x", added)
+    assert f"This edit weakens a check ({named}) in {rel}." in reason(proc)
+    exceptions(project, f"| `{rel}` | {row or f'ruff {named}'} | x |")
+    proc = edit(project, rel, "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("rel", "added"),
+    [
+        ("api/a.py", f's = "{RUFF_FILE}"'),
+        ("api/a.py", f'"""Docs.\n\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f"import os  {RUFF_FILE}"),
+        ("api/a.py", f"import os  # why {FLAKE8_FILE}: F401"),
+        ("api/a.py", f"{RUFF_FILE}: a reason"),
+        ("api/a.py", f"{RUFF_FILE}, F401"),
+        ("api/a.py", RUFF_FILE.replace("ruff", "Ruff")),
+        ("api/a.py", f"# see {RUFF_FILE[2:]}"),
+        ("web/a.ts", f'const s = "// {TS_NOCHECK}";'),
+        ("web/a.ts", f"/* {TS_NOCHECK} */"),
+        ("web/a.ts", f"/*\n// {TS_NOCHECK}\n*/"),
+        ("web/a.ts", f"let a = 1;\n// {TS_NOCHECK}"),
+        ("web/a.ts", f"// see {TS_NOCHECK}"),
+        ("docs/notes.md", f"{RUFF_FILE}\n// {TS_NOCHECK}"),
+    ],
+)
+def test_R21_a_whole_file_marker_its_tool_ignores_is_no_opt_out(
+    project: Project, rel: str, added: str
+) -> None:
+    proc = edit(project, rel, "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
 
 
 def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
