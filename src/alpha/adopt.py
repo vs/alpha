@@ -341,25 +341,8 @@ def _principles_for(defaults: dict[str, Any], kind: str) -> list[str]:
     return list(table.get(kind, []))
 
 
-def _gap(
-    sid: str,
-    phase: str,
-    title: str,
-    why: str,
-    principles: list[str],
-    acceptance: list[dict[str, Any]],
-    component: str | None = None,
-    depends_on: list[str] | None = None,
-) -> dict[str, Any]:
-    step: dict[str, Any] = {"id": sid, "phase": phase, "title": title, "why": why}
-    if component is not None:
-        step["component"] = component
-    step["principles"] = principles
-    if depends_on:
-        step["depends_on"] = depends_on
-    step["acceptance"] = acceptance
-    step["status"] = "pending"
-    return step
+def _pending(step: dict[str, Any]) -> dict[str, Any]:
+    return {**step, "status": "pending"}
 
 
 def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
@@ -367,16 +350,16 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     if a.git_hooks == "chain":
         found.append(
-            _gap(
-                "p0-chain-commit-hook",
-                "P0",
-                "Run alpha's commit check from the repo's hook manager",
-                "The repo's own hook manager runs git's hooks, so the commit "
+            {
+                "id": "p0-chain-commit-hook",
+                "phase": "P0",
+                "title": "Run alpha's commit check from the repo's hook manager",
+                "why": "The repo's own hook manager runs git's hooks, so the commit "
                 "convention binds nobody until its commit-msg hook calls "
                 f"`{CHAINED_COMMIT_MSG}`.",
-                _principles_for(defaults, "chain"),
-                [{"commit_hook": True}],
-            )
+                "principles": _principles_for(defaults, "chain"),
+                "acceptance": [{"commit_hook": True}],
+            }
         )
     threshold = diff_coverage(a, defaults)
     book = a.book()
@@ -389,64 +372,66 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
         if not recipe.commands.get("format_check"):
             formatted.add(c.name)
             found.append(
-                _gap(
-                    f"p1-format-{c.name}",
-                    "P1",
-                    f"Format {c.name} in one commit",
-                    f"{c.name}'s code isn't formatted yet, so its format check is "
-                    "off. Format it in a commit of its own, list that commit in "
+                {
+                    "id": f"p1-format-{c.name}",
+                    "phase": "P1",
+                    "title": f"Format {c.name} in one commit",
+                    "why": f"{c.name}'s code isn't formatted yet, so its format check "
+                    "is off. Format it in a commit of its own, list that commit in "
                     ".git-blame-ignore-revs, and turn the check on in its recipe.",
-                    _principles_for(defaults, "format"),
-                    [{"recipe": f"{c.name}.commands.format_check"}, check],
-                    c.name,
-                )
+                    "component": c.name,
+                    "principles": _principles_for(defaults, "format"),
+                    "acceptance": [
+                        {"recipe": f"{c.name}.commands.format_check"},
+                        check,
+                    ],
+                }
             )
         for step, title in _TITLES.items():
             if not recipe.commands.get(step):
                 found.append(
-                    _gap(
-                        f"p2-{step}-{c.name}",
-                        "P2",
-                        f"{title} for {c.name}",
-                        f"Nothing runs a {step} check on {c.name}. Add the tool, "
-                        "set it in the recipe, and baseline its legacy findings.",
-                        _principles_for(defaults, step),
-                        [{"recipe": f"{c.name}.commands.{step}"}, check],
-                        c.name,
-                    )
+                    {
+                        "id": f"p2-{step}-{c.name}",
+                        "phase": "P2",
+                        "title": f"{title} for {c.name}",
+                        "why": f"Nothing runs a {step} check on {c.name}. Add the "
+                        "tool, set it in the recipe, and baseline its legacy findings.",
+                        "component": c.name,
+                        "principles": _principles_for(defaults, step),
+                        "acceptance": [{"recipe": f"{c.name}.commands.{step}"}, check],
+                    }
                 )
         if not recipe.coverage and threshold > 0:
             found.append(
-                _gap(
-                    f"p2-coverage-{c.name}",
-                    "P2",
-                    f"Measure coverage of {c.name}'s changed lines",
-                    f"Pull requests must cover {threshold}% of the lines they "
+                {
+                    "id": f"p2-coverage-{c.name}",
+                    "phase": "P2",
+                    "title": f"Measure coverage of {c.name}'s changed lines",
+                    "why": f"Pull requests must cover {threshold}% of the lines they "
                     f"change, but {c.name}'s recipe has no coverage command.",
-                    _principles_for(defaults, "coverage"),
-                    [{"recipe": f"{c.name}.coverage"}],
-                    c.name,
-                )
+                    "component": c.name,
+                    "principles": _principles_for(defaults, "coverage"),
+                    "acceptance": [{"recipe": f"{c.name}.coverage"}],
+                }
             )
     for check in a.baselines:
         kind, _, name = check.partition(":")
-        component = name or None
-        first = f"p1-format-{name}" if name in formatted else None
         found.append(
-            _gap(
-                f"p5-baseline-{check.replace(':', '-')}",
-                "P5",
-                f"Clear the {check} baseline",
-                f"Legacy {check} findings are baselined (alpha baseline show). Fix "
-                f"them, risk paths first, then remove {check} from "
+            {
+                "id": f"p5-baseline-{check.replace(':', '-')}",
+                "phase": "P5",
+                "title": f"Clear the {check} baseline",
+                "why": f"Legacy {check} findings are baselined (alpha baseline show). "
+                f"Fix them, risk paths first, then remove {check} from "
                 "adoption.baselines so the check runs plain again.",
-                _principles_for(defaults, kind if name else check),
-                [{"no_baseline": check}],
-                component,
-                [first] if first else None,
-            )
+                **({"component": name} if name else {}),
+                "principles": _principles_for(defaults, kind if name else check),
+                **({"depends_on": [f"p1-format-{name}"]} if name in formatted else {}),
+                "acceptance": [{"no_baseline": check}],
+            }
         )
-    return sorted(found, key=lambda s: s["phase"])  # stable: keeps list order
+    steps = [_pending(step) for step in found]
+    return sorted(steps, key=lambda s: s["phase"])  # stable: keeps list order
 
 
 def merge_steps(
@@ -494,35 +479,43 @@ HOOK_TIMEOUT = 120  # seconds: a commit-msg hook that runs longer is stuck
 RUN_TIMEOUT = 1800.0  # seconds: a legacy suite may be slow, but not this slow
 
 
+def _run_problem(c: Condition, target: Path) -> str | None:
+    try:
+        done = run_command(c.value, target / c.dir, RUN_TIMEOUT)
+    except OSError as e:
+        return f"`{c.value}` can't run in {c.dir} ({e})"
+    if done is None:
+        return (
+            f"`{c.value}` took longer than {RUN_TIMEOUT:g}s, so alpha stopped it. "
+            "If it waits for input, make it run without asking; otherwise find "
+            "out why it's slow."
+        )
+    if done.code == 0:
+        return None
+    tail = "\n".join(done.out.strip().splitlines()[-20:])
+    return f"`{c.value}` failed (exit {done.code}):\n{tail}"
+
+
+def _recipe_problem(c: Condition, a: Answers) -> str | None:
+    name, _, field_ = c.value.partition(".")
+    comp = next((x for x in a.components if x.name == name), None)
+    if comp is None:
+        return f"there's no component {name}"
+    recipe = a.book().get(comp.stack)
+    group, _, step = field_.partition(".")
+    if field_ == "coverage":
+        value = recipe.coverage
+    else:
+        value = recipe.commands.get(step, "") if group == "commands" else ""
+    return None if value else f"{comp.stack}'s {field_} is still empty"
+
+
 def _problem(c: Condition, target: Path, a: Answers, confirmed: bool) -> str | None:
     """Why the condition doesn't hold, or None when it does."""
     if c.kind == "run":
-        try:
-            done = run_command(c.value, target / c.dir, RUN_TIMEOUT)
-        except OSError as e:
-            return f"`{c.value}` can't run in {c.dir} ({e})"
-        if done is None:
-            return (
-                f"`{c.value}` took longer than {RUN_TIMEOUT:g}s, so alpha stopped it. "
-                "If it waits for input, make it run without asking; otherwise find "
-                "out why it's slow."
-            )
-        if done.code == 0:
-            return None
-        tail = "\n".join(done.out.strip().splitlines()[-20:])
-        return f"`{c.value}` failed (exit {done.code}):\n{tail}"
+        return _run_problem(c, target)
     if c.kind == "recipe":
-        name, _, field_ = c.value.partition(".")
-        comp = next((x for x in a.components if x.name == name), None)
-        if comp is None:
-            return f"there's no component {name}"
-        recipe = a.book().get(comp.stack)
-        group, _, step = field_.partition(".")
-        if field_ == "coverage":
-            value = recipe.coverage
-        else:
-            value = recipe.commands.get(step, "") if group == "commands" else ""
-        return None if value else f"{comp.stack}'s {field_} is still empty"
+        return _recipe_problem(c, a)
     if c.kind == "no_baseline":
         return (
             f"{c.value} is still in adoption.baselines"

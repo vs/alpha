@@ -1070,6 +1070,35 @@ def test_R11_an_unmerged_proposal_refuses_the_commit(
     assert plan(target).changes == ()
 
 
+def test_R11_a_failed_commit_keeps_its_state(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path / "project", SCENARIO)
+    principles = conflicting_update(target)
+    proposal = target / PROPOSALS / "docs/alpha/principles.toml"
+    merge_the_proposal(principles, proposal)
+    offered = proposal.read_text()
+    waiting = (target / UPDATE_STATE).read_bytes()
+    base = git(target, "for-each-ref")
+    hooks = git(target, "config", "core.hooksPath")
+    refusing = tmp_path / "hooks/commit-msg"
+    refusing.parent.mkdir()
+    refusing.write_text("#!/bin/sh\necho 'not today' >&2\nexit 1\n")
+    refusing.chmod(0o755)
+    git(target, "config", "core.hooksPath", str(refusing.parent))
+
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert "not today" in done.stderr
+    assert (target / UPDATE_STATE).read_bytes() == waiting
+    assert proposal.read_text() == offered
+    assert git(target, "for-each-ref") == base  # no commit and no render base
+
+    git(target, "config", "core.hooksPath", hooks)
+    hashes, notes = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")] and notes == []
+    assert not (target / UPDATE_STATE).exists() and not proposal.exists()
+    assert plan(target).changes == ()
+
+
 @pytest.mark.parametrize("left", ["<<<<<<< yours", "||||||| before", ">>>>>>> alpha\r"])
 def test_R11_a_conflict_marker_left_in_a_file_refuses_the_commit(
     tmp_path: Path, git_env: None, left: str

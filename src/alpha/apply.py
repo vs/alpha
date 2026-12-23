@@ -339,14 +339,18 @@ def _proposed(
     return Change(path, "conflict", merge3(before or "", disk, after)[0])
 
 
-def _change(
-    path: str,
-    before: str | None,
-    after: str | None,
-    disk: str | None,
-    row: Row,
-    notes: list[str],
-) -> Change | None:
+@dataclass(frozen=True)
+class Versions:
+    """One file's texts: in alpha's last render, in this one and on disk."""
+
+    path: str
+    before: str | None
+    after: str | None
+    disk: str | None
+
+
+def _change(texts: Versions, row: Row, notes: list[str]) -> Change | None:
+    path, before, after, disk = texts.path, texts.before, texts.after, texts.disk
     if row.sync == "replace":
         return _replaced(path, after, disk)
     if row.sync == "never":
@@ -368,6 +372,32 @@ def _change(
     return classify(path, before, after, disk)
 
 
+def _locked(path: Path, tools: Collection[str]) -> list[tuple[str, str]]:
+    """The name and version of each of `tools` the lockfile at `path` holds,
+    none when there is no such file."""
+    text = read_text(path)
+    if text is None:
+        return []
+    try:
+        packages: object = tomllib.loads(text).get("package", [])
+    except tomllib.TOMLDecodeError as e:
+        raise GenerateError(
+            f"{path} isn't valid TOML: {e}; fix it or run cargo "
+            "generate-lockfile, then run alpha update again."
+        ) from None
+    if not isinstance(packages, list):
+        return []
+    found: list[tuple[str, str]] = []
+    for package in cast(list[object], packages):
+        if not isinstance(package, dict):
+            continue
+        entry = cast(dict[str, object], package)
+        name, version = entry.get("name"), entry.get("version")
+        if name in tools and isinstance(version, str):
+            found.append((cast(str, name), version))
+    return found
+
+
 def locked_versions(
     target: Path, a: Answers, defaults: dict[str, Any]
 ) -> dict[str, dict[str, str]]:
@@ -382,25 +412,8 @@ def locked_versions(
         found: dict[str, list[str]] = {}
         for lock in recipe.lockfiles:
             path = target / prefixed("." if c.name in members else c.path, lock)
-            text = read_text(path)
-            if text is None:
-                continue
-            try:
-                packages: object = tomllib.loads(text).get("package", [])
-            except tomllib.TOMLDecodeError as e:
-                raise GenerateError(
-                    f"{path} isn't valid TOML: {e}; fix it or run cargo "
-                    "generate-lockfile, then run alpha update again."
-                ) from None
-            if not isinstance(packages, list):
-                continue
-            for package in cast(list[object], packages):
-                if not isinstance(package, dict):
-                    continue
-                entry = cast(dict[str, object], package)
-                name, version = entry.get("name"), entry.get("version")
-                if name in recipe.dependency_tools and isinstance(version, str):
-                    found.setdefault(cast(str, name), []).append(version)
+            for name, version in _locked(path, recipe.dependency_tools):
+                found.setdefault(name, []).append(version)
         if found:
             out[c.name] = {name: highest(v) for name, v in found.items()}
     return out
@@ -662,7 +675,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         row = row_of(path, alphas, keep)
         before = base_texts.get(_written_as(path, after, moves))
         disk = read_text(target / path)
-        change = _change(path, before, texts.get(path), disk, row, notes)
+        change = _change(Versions(path, before, texts.get(path), disk), row, notes)
         if change is not None and (change.text is None or change.text != disk):
             changes.append(change)
     touched = [c.path for c in changes if c.kind in (*_WRITES, "deleted")]
@@ -721,6 +734,18 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="")
 
 
+def _write_change(target: Path, c: Change, executable: Collection[str]) -> None:
+    path = target / c.path
+    if c.kind == "deleted":
+        path.unlink(missing_ok=True)
+    elif c.kind == "conflict" and c.text is not None:
+        _write(target / PROPOSALS / c.path, c.text)
+    elif c.kind in _WRITES and c.text is not None:
+        _write(path, c.text)
+        if c.path in executable:
+            path.chmod(0o755)
+
+
 def write(target: Path, p: Plan) -> list[str]:
     """Write the plan; returns notes for the user."""
     notes: list[str] = []
@@ -729,15 +754,7 @@ def write(target: Path, p: Plan) -> list[str]:
     if p.branch is not None:
         notes.append(f"On branch {adopt.switch_to(target, *p.branch)}.")
     for c in p.changes:
-        path = target / c.path
-        if c.kind == "deleted":
-            path.unlink(missing_ok=True)
-        elif c.kind == "conflict" and c.text is not None:
-            _write(target / PROPOSALS / c.path, c.text)
-        elif c.kind in _WRITES and c.text is not None:
-            _write(path, c.text)
-            if c.path in p.executable:
-                path.chmod(0o755)
+        _write_change(target, c, p.executable)
     tree = write_tree(target, p.texts, set(p.executable))
     write_installed(target, p.installed)
     if p.mode in ("new", "adopt"):

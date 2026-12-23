@@ -653,6 +653,33 @@ def _remove(path: Path) -> OSError | None:
     return None
 
 
+def _remove_check_trees(
+    tree: Path, scratch: Path, again: str
+) -> tuple[list[Path], list[str]]:
+    """Remove the check trees in `scratch`; return those it removed, and what
+    is wrong with each other one and how to go on, up to the rerun `again`."""
+    removed: list[Path] = []
+    problems: list[str] = []
+    for check, _ in _worktrees(tree):
+        if not check.resolve().is_relative_to(scratch.resolve()):
+            continue
+        # git wants --force twice for a locked tree; this one is the run's.
+        done = git(tree, "worktree", "remove", "--force", "--force", str(check))
+        if done.returncode == 0:
+            removed.append(check)
+            continue
+        why = done.stderr.strip()
+        if check in (listed for listed, _ in _worktrees(tree)):
+            fix = f"{why}; run `git worktree remove --force --force {check}`"
+        else:
+            fix = (
+                "git dropped its registration but couldn't delete its files "
+                f"({why}); fix that and delete {check} by hand"
+            )
+        problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+    return removed, problems
+
+
 def clean_run(
     target: Path, slug: str, scratch_only: bool = False
 ) -> tuple[list[Path], list[str]]:
@@ -671,23 +698,7 @@ def clean_run(
     removed: list[Path] = []
     problems: list[str] = []
     if scratch is not None:
-        for check, _ in _worktrees(tree):
-            if not check.resolve().is_relative_to(scratch.resolve()):
-                continue
-            # git wants --force twice for a locked tree; this one is the run's.
-            done = git(tree, "worktree", "remove", "--force", "--force", str(check))
-            if done.returncode == 0:
-                removed.append(check)
-                continue
-            why = done.stderr.strip()
-            if check in (listed for listed, _ in _worktrees(tree)):
-                fix = f"{why}; run `git worktree remove --force --force {check}`"
-            else:
-                fix = (
-                    "git dropped its registration but couldn't delete its files "
-                    f"({why}); fix that and delete {check} by hand"
-                )
-            problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+        removed, problems = _remove_check_trees(tree, scratch, again)
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
     shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
     paths = [] if scratch_only else [*shared, ledger.parent]
