@@ -510,6 +510,18 @@ def test_jargon_needs_a_glossary(tmp_path: Path):
         check(tmp_path, d)
 
 
+def test_a_linked_glossary_holds_the_jargon(tmp_path: Path):
+    d = valid()
+    d["requirements"]["domain_jargon"] = True
+    d["architecture"]["glossary"] = []
+    (tmp_path / "ours.md").write_text("# Words\n")
+    d["documentation"]["existing"] = {"glossary": "ours.md"}
+    folder = tmp_path / ".claude" / "alpha"
+    folder.mkdir(parents=True)
+    answer = check(folder, d).architecture
+    assert answer is not None and answer.glossary == ()
+
+
 def test_duplicate_glossary_terms(tmp_path: Path):
     d = valid()
     d["architecture"]["glossary"][1]["term"] = "payload"
