@@ -53,9 +53,9 @@ from alpha.records import (
     PROJECT_JSON,
     RESTORE_PRINCIPLES,
     Installed,
+    file_to_fix,
     read_installed,
     read_record,
-    record_of,
     write_installed,
     write_json,
 )
@@ -617,9 +617,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     except AnswersError as e:
         area = area_of(e.where)
         raise GenerateError(
-            f"Revisit the {area} area: {e}"
-            if area
-            else f"Fix {record_of(e.where)}: {e}"
+            f"Revisit the {area} area: {e}" if area else f"Fix {file_to_fix(e)}: {e}"
         ) from None
     if mode == "new":
         _refuse_nonempty(target, a)

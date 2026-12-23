@@ -619,6 +619,10 @@ def test_a_broken_kit_recipe_is_named_with_its_file(
         ("adopt.baseline = 3", "adopt.baseline: must be an object"),
         ("adopt.baseline.lint = 3", "adopt.baseline.lint: must be an object"),
         ('adopt.rules = ["x"]', "adopt.rules[0]: must be an object"),
+        ('adopt.command.lint = "x"', "adopt: unknown key command"),
+        ('adopt.commands.lnt = "x"', "adopt.commands: unknown key lnt"),
+        ('adopt.commands.lint_file = "x"', "adopt.commands.lint_file: doesn't say"),
+        ("adopt.baseline.test.file = 1", "adopt.baseline.test: unknown key file"),
     ],
 )
 def test_R44_a_broken_recipe_an_entry_extends_is_named(
@@ -627,14 +631,16 @@ def test_R44_a_broken_recipe_an_entry_extends_is_named(
     config = tmp_path / "config"
     broken = config / "recipes/mine.toml"
     broken.parent.mkdir(parents=True)
-    text = f"{line}\n{toml_write.dumps(shell_recipe())}"
+    reader = {"command": "sh lint.sh", "pattern": "^(?P<file>.+):(?P<rule>.+)$"}
+    recipe = {**shell_recipe(), "baseline": {"test": reader}}
+    text = f"{line}\n{toml_write.dumps(recipe)}"
     broken.write_bytes(text.encode("latin-1"))
     target = project(tmp_path / "p", {"adopted": True, "extends": "mine"})
     env = {"ALPHA_CONFIG_DIR": str(config)}
     done = run_cli("recipe", "check", str(target), "shell", env=env)
     assert done.returncode == 1, done.stderr
     assert "Traceback" not in done.stderr
-    assert str(broken) in done.stderr and problem in done.stderr
+    assert done.stderr.startswith(str(broken)) and problem in done.stderr
     listed = run_cli("recipe", "list", env=env)
     assert "mine (broken: " in listed.stdout, listed.stderr
 
@@ -659,20 +665,30 @@ def test_R44_every_command_names_a_broken_recipe_an_entry_extends(
     committed = run_cli("commit", str(repo))
     assert committed.returncode == 0, committed.stderr
     mine.write_text("rules = 3\n" + toml_write.dumps(shell_recipe()))
-    for args in (
-        ("recipe", "check", str(repo), "ml-python"),
-        ("recipe", "try", str(repo), "ml-python"),
-        ("answers", "check", str(answers)),
-        ("apply", str(repo)),
-        ("update", str(repo)),
-        ("adopt", "gaps", str(repo)),
-        ("adopt", "next", str(repo)),
-        ("purge", str(repo)),
+    problem = f"{mine}.rules: must be a list"
+    for start, *args in (
+        ("", "recipe", "check", str(repo), "ml-python"),
+        ("", "recipe", "try", str(repo), "ml-python"),
+        ("", "answers", "check", str(answers)),
+        (f"Fix {mine}: ", "apply", str(repo)),
+        (f"Fix {mine}: ", "update", str(repo)),
+        ("", "adopt", "gaps", str(repo)),
+        ("", "adopt", "next", str(repo)),
+        (f"Fix {mine}: ", "adopt", "start", str(repo), "lint"),
+        (f"Fix {mine}, then rerun alpha purge: ", "purge", str(repo)),
     ):
         done = run_cli(*args)
         assert done.returncode == 1, (args, done.stdout, done.stderr)
-        assert "Traceback" not in done.stderr, (args, done.stderr)
-        assert f"{mine}.rules: must be a list" in done.stderr, (args, done.stderr)
+        assert done.stderr.startswith(start + problem), (args, done.stderr)
+
+
+def test_R44_a_fault_in_the_entry_itself_names_the_answers(tmp_path: Path):
+    entry = {"adopted": True, "extends": "python", "rules": 3}
+    scenario_with_shell(tmp_path, entry)
+    done = run_cli("apply", str(tmp_path))
+    assert done.returncode == 1
+    fix = "Fix .claude/alpha/project.json: recipes.shell.rules: must be a list"
+    assert done.stderr.startswith(fix)
 
 
 def test_list_keeps_going_past_a_broken_recipe(

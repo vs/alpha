@@ -50,9 +50,9 @@ from alpha.records import (
     ADOPTION_JSON,
     PROJECT_JSON,
     chained,
+    file_to_fix,
     read_installed,
     read_record,
-    record_of,
 )
 from alpha.registry import load_registry
 from alpha.render.claude_settings import render_settings
@@ -520,8 +520,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Purge:
     try:
         a = parse_answers(top, target, former=installed.components, proven=False)
     except AnswersError as e:
+        then = "then" if e.file else "commit it, then"
         raise GenerateError(
-            f"Fix {record_of(e.where)}, commit it, then rerun alpha purge: {e}"
+            f"Fix {file_to_fix(e)}, {then} rerun alpha purge: {e}"
         ) from None
     copies = copied_files(plugin_root)
     rendered_paths = set(

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 from alpha.baseline import CHECKS_DIR, Baseline, baseline_from_data, checked_pattern
 from alpha.defaults import USER_RECIPES, DefaultsError, locate_source
 from alpha.repo_checks import Check, Runs
-from alpha.validate import AnswersError, unmatchable
+from alpha.validate import AnswersError, obj, unmatchable
 
 if TYPE_CHECKING:
     from alpha.answers import Component
@@ -566,35 +566,6 @@ def _file_names(value: object, where: str, fix: str) -> list[str]:
     return names
 
 
-def _check_adopt(value: object, where: str, kit: bool) -> None:
-    if not kit:
-        raise _fail(
-            where,
-            "is set, but only a kit recipe has commands for the repos that adopt it",
-            "Remove it",
-        )
-    if not isinstance(value, dict):
-        raise _fail(where, "must be an object", "Give commands, baseline and rules")
-    data = cast("dict[str, object]", value)
-    _unknown(data, ("commands", "baseline", "rules"), where)
-    _mapping(data.get("commands", {}), f"{where}.commands")
-    _rules(data.get("rules", []), f"{where}.rules")
-    readers = data.get("baseline", {})
-    if not isinstance(readers, dict):
-        raise _fail(
-            f"{where}.baseline",
-            "must be an object",
-            "Key each entry by its step, e.g. lint",
-        )
-    for step, reader in cast("dict[str, object]", readers).items():
-        if not isinstance(reader, dict):
-            raise _fail(
-                f"{where}.baseline.{step}",
-                "must be an object",
-                "Give the values that replace the step's own, e.g. command",
-            )
-
-
 def _detect(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, dict):
         raise _fail(where, "must be an object", 'Write {"markers": ["Cargo.toml"]}')
@@ -687,8 +658,12 @@ def recipe_from_data(
                 "holds a character no file can hold (NUL, or half of an emoji)",
                 "Remove it",
             )
-    if "adopt" in data:
-        _check_adopt(data["adopt"], f"{where}.adopt", kit=template_dir is not None)
+    if "adopt" in data and template_dir is None:
+        raise _fail(
+            f"{where}.adopt",
+            "is set, but only a kit recipe has commands for the repos that adopt it",
+            "Remove it",
+        )
     data = _expanded(data, where)
 
     def get(key: str) -> object:
@@ -993,6 +968,18 @@ def adopted_data(entry: Mapping[str, Any], kit: Mapping[str, Any]) -> dict[str, 
     return merged
 
 
+def _check_adopt(stack: str, kit: Mapping[str, Any], where: str) -> None:
+    """Adopts the recipe with nothing changed, once the [adopt] table has the
+    shape that takes."""
+    adopt = obj(kit["adopt"], where)
+    _unknown(adopt, ("commands", "baseline", "rules"), where)
+    obj(adopt.get("commands", {}), f"{where}.commands")
+    _rules(adopt.get("rules", []), f"{where}.rules")
+    for step, reader in obj(adopt.get("baseline", {}), f"{where}.baseline").items():
+        obj(reader, f"{where}.baseline.{step}")
+    recipe_from_data(stack, adopted_data({"adopted": True}, kit), where, None)
+
+
 def kit_dirs() -> list[Path]:
     dirs: list[Path] = []
     try:
@@ -1028,10 +1015,15 @@ def _kit_recipe(stack: str) -> tuple[dict[str, Any], Recipe] | None:
                     folder,
                     checkout=folder.parent if older else None,
                 )
+                if "adopt" in data:
+                    _check_adopt(stack, data, f"{path}.adopt")
+            except AnswersError as e:
+                raise RecipeError(str(e), file=str(path)) from None
             except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as e:
                 raise RecipeError(
                     f"{path}: can't be read ({e}). Fix it, or remove the "
-                    f"{stack} recipe from {folder}, then retry."
+                    f"{stack} recipe from {folder}, then retry.",
+                    file=str(path),
                 ) from None
             return data, recipe
     return None

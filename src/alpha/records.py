@@ -70,10 +70,10 @@ def _unreadable(target: Path, rel: str, problem: object) -> AnswersError:
     )
 
 
-def record_of(where: str) -> str:
-    """The record an answers error at `where` is in: the record it is
-    located at, or else the answers, which locate an error at a key."""
-    return where if where in _READ_AS else PROJECT_JSON
+def file_to_fix(e: AnswersError) -> str:
+    """The file an answers error names, the record it is located at, or else
+    the answers, which locate an error at a key."""
+    return e.file or (e.where if e.where in _READ_AS else PROJECT_JSON)
 
 
 def read_installed(target: Path) -> Installed | None:

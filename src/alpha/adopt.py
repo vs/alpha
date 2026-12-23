@@ -26,9 +26,9 @@ from alpha.records import (
     ADOPTION_JSON,
     INSTALLED_JSON,
     PROJECT_JSON,
+    file_to_fix,
     read_installed,
     read_record,
-    record_of,
 )
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
@@ -549,7 +549,7 @@ def _load_steps(target: Path) -> tuple[Answers, dict[str, Any], list[dict[str, A
     try:
         a = load_answers(target / PROJECT_JSON)
     except AnswersError as e:
-        raise AdoptError(f"Fix {record_of(e.where)}: {e}") from None
+        raise AdoptError(f"Fix {file_to_fix(e)}: {e}") from None
     saved = saved_adoption(target)
     return (
         a,

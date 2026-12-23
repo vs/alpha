@@ -8,9 +8,13 @@ NAME = re.compile(r"[a-z][a-z0-9-]*")
 
 
 class AnswersError(Exception):
-    def __init__(self, message: str, where: str = "") -> None:
+    """`where` is the key or the record it is at, and `file` the file to fix
+    when that is outside the project, as a kit's or the user's recipe is."""
+
+    def __init__(self, message: str, where: str = "", file: str = "") -> None:
         super().__init__(message)
         self.where = where
+        self.file = file
 
 
 def fail(where: str, problem: str, fix: str) -> AnswersError:
