@@ -69,7 +69,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Interfaces: consumes nothing; produces nothing later tasks call. Task 11 reshapes the shorter `check_osv`.
 - Steps:
   1. Write `test_no_old_formats` in `tests/unit/test_specification.py`: no `.py` file under `src/` and `project-files/` holds `ignoreUntil`, `mutants`, `proven_hash` or the key `"decisions"`. Run it. Expected: fails, naming `src/alpha/apply.py` among others.
-  2. Delete `_osv_renames`, `_effective_until`, `_IGNORE_UNTIL` and their call in `apply.py`; the `ignoreUntil` branch of `check_osv`, so an entry with only that key reads `has no effectiveUntil`; the messages for `decisions`, a step's `decision` and `proven_hash` in `answers.py`, which the unknown-key checks refuse anyway; the `run` and `mutants` messages in `core_areas.testing`; and the `ignoreUntil` bullet of the update skill. The nameless findings `message_names.py` skips stay: the 2.x review notes are kept (Q56 (old-review-notes)).
+  2. Delete `_osv_renames`, `_effective_until`, `_IGNORE_UNTIL` and their call in `apply.py`; the `ignoreUntil` branch of `check_osv`, so an entry with only that key reads `has no effectiveUntil`; the messages for `decisions`, a step's `decision` and `proven_hash` in `answers.py`, which the unknown-key checks refuse anyway; the `run` and `mutants` messages in `core_areas.testing`; and the `ignoreUntil` bullet of the update skill. The `agent_workflow` message for `review_mode`, `max_lines` and `max_files` goes too, and `testing` and `agent_workflow` refuse unknown keys through `validate.known_keys`. The nameless findings `message_names.py` skips stay: the 2.x review notes are kept (Q56 (old-review-notes)).
   3. Delete the tests of the removed messages, and point `decision`'s case at the unknown-key message. Add one case to `test_review_dates.py`: an entry with `ignoreUntil` alone has no `effectiveUntil`.
   4. Run `uv run pytest tests/unit tests/integration/checks/test_review_dates.py tests/integration/test_update.py tests/integration/test_adopt_steps.py --dist worksteal`. Expected: all pass, `test_no_old_formats` included.
   5. Commit by the commit skill, with the reason C29 (osv-rename-once).
@@ -155,14 +155,14 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Interfaces: consumes and produces nothing.
 - Steps:
   1. Change `Committed 1 commits` to `Committed 1 commit` in the three golden files, two places each. Run the pins. Expected: fails there.
-  2. Fix the message in `_commit`. Run the pins. Expected: pass; the adoption pin still says `Committed 5 commits`.
+  2. Fix the message in `_show_commits`, which `alpha purge` prints through too. Run the pins. Expected: pass; the adoption pin still says `Committed 5 commits`.
   3. Commit by the commit skill with `Change-list: C81 (commit-count)`.
 
 ## Task 9 (hook-entries): Split the hooks' entries by job
 
 `refactor(hooks): Split each hook's entry by job`
 
-- Files: change `project-files/hooks/_common.py`, `project-files/hooks/commit_msg.py`, `project-files/hooks/guard_bash.py`, `project-files/hooks/guard_paths.py`, `project-files/hooks/post_edit.py`, `project-files/hooks/session_start.py`; test `tests/integration/hooks/test_guard_bash.py`.
+- Files: change `project-files/hooks/_common.py`, `project-files/hooks/accept.py`, `project-files/hooks/commit_msg.py`, `project-files/hooks/guard_bash.py`, `project-files/hooks/guard_paths.py`, `project-files/hooks/post_edit.py`, `project-files/hooks/session_start.py`; test `tests/integration/hooks/test_guard_bash.py`.
 - Interfaces: consumes `_common.git_output` from Task 2; produces `_common.edited_path(inp: dict[str, Any], tools: Collection[str], key: str = "file_path") -> tuple[dict[str, Any], str]`, the tool's input and the path it edits, exiting 0 when the call is none of these tools.
 - Steps:
   1. Write `test_R21_bash_words_split_as_bash_does`: a table of commands and words (`x"y "z`, `a#b #c`, `'a;b'&&c`, a trailing backslash, `"a\"b"`, a newline as `;`, an unclosed quote giving None), and 200,000 characters of each of `'`, `\` and `a"'` within 2 s. Run it. Expected: passes on today's code; it pins the behavior.
@@ -170,7 +170,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
   3. `heavy_slot`: `_take_slot(files, deadline)` returns the locked file or None, and the context manager only holds and releases it.
   4. `commit_msg.check`: the header's rules and the body's rules are two functions.
   5. `guard_paths.main` and `post_edit.main` start with `edited_path`. The first then runs three guards in today's order: the wiring (`_guard_wiring`), the principles file, the weakened check (`_guard_checks`). The second loops over `_run_file_command(comp, key, …)`.
-  6. `session_start.main`: `_start_session(root, inp)` records the session's base, and `_warnings(root)` collects what is wrong.
+  6. `session_start.main`: `_start_session(root, inp)` records the session's base, and `_warnings(root, unreadable)` collects what is wrong.
   7. Run `uv run pytest tests/integration/hooks --dist worksteal` and the pins. Expected: all pass. `uv run ruff check --select C901,PLR0913,PLR0915` on the six files finds nothing.
   8. Commit by the commit skill.
 
@@ -179,7 +179,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 `refactor(hooks): Build stop checks and brief in parts`
 
 - Files: change `project-files/hooks/stop_checks.py`, `project-files/hooks/review.py`; test `tests/integration/hooks/test_stop_checks.py`, `tests/integration/hooks/test_review.py`.
-- Interfaces: consumes nothing; produces `file_problems(root, principles, changed, base, session) -> list[str]`, the checks that run no command, and `run_problems(root, principles, changed) -> list[str]`, the commands and the repository checks. They replace `find_problems` and its `run_commands` flag: a subagent's stop calls only the first.
+- Interfaces: consumes nothing; produces `file_problems(root, principles, changed, base, session) -> list[str]`, the checks that run no command, and `run_problems(root, principles, changed, deadline) -> list[str]`, the commands and the repository checks. They replace `find_problems` and its `run_commands` flag: a subagent's stop calls only the first.
 - Steps:
   1. `file_problems` joins four checks, each a function of its own: tests missing, dependency reasons, migrations (there already) and docs with code. They share one `Changed` tuple: the components changed and each one's files.
   2. `repo_check_problems`: `_wanted_checks(principles, changed)` picks the entries, and `_repo_check_result` turns one run's status into problems.
@@ -210,8 +210,8 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Interfaces: consumes Task 1's shorter parsers; produces `validate.Only(applies: Callable[[C], bool], reason: str)`, the last argument of `per_component` in place of `only` and `reason`. `parse_answers` keeps its signature.
 - Steps:
   1. Write `test_the_first_problem_reported_stays_first`: for each pair of neighboring areas in `parse_answers`' order, answers with a mistake in both report the first one's. Run it. Expected: passes on today's code; it pins the order.
-  2. `parse_answers`: `_area_states(top, require_areas)` reads and judges the areas' statuses. One local function, `area(name, parse)`, replaces the repeated `parse(get(top, …)) if active(…) else None`, and `Answers` is built with keywords. `_linked_jargon` and the talk check become functions of their own.
-  3. `drafted_recipes`: `_drafted_recipe(stack, fields, …)` reads one entry, and `_extended` merges what it extends. `_steps`: `_step(entry, where, …)` reads one step, given the ids before it. `core_areas.testing`: `_levels` and `_diff_coverage`.
+  2. `parse_answers`: `_area_states(top, require_areas)` reads and judges the areas' statuses. One local function, `area(name, parse)`, replaces the repeated `parse(get(top, …)) if active(…) else None`, and `Answers` is built with keywords. `_needs_glossary` and `_components_talk` become functions of their own.
+  3. `drafted_recipes`: `_drafted_recipe(stack, fields, …)` reads one entry, and `_extended` merges what it extends. `_steps` and `core_areas.testing` stay whole: Task 1 (old-formats) brought them under the limits.
   4. Run `uv run pytest tests/unit tests/integration/test_adopt_steps.py tests/integration/test_adopted_recipes.py --dist worksteal` and the pins. Expected: all pass. The three rules find nothing in the three files.
   5. Commit by the commit skill.
 
@@ -239,7 +239,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Steps:
   1. Change the signatures and every caller, `apply.py` and `purge.py` included.
   2. `render_project`: `_pins` and `_diff_coverage` work out mise's pins, and `_component_files` renders the components and their workspaces.
-  3. `build_principles`: one function per section of the file (`_review`, `_component`, `_principle`, `_visuals`, `_component_params`, `_overridden`, `_git`), joined in today's key order, which the pins hold.
+  3. `build_principles`: one function per section of the file (`_review`, `_component`, `_principle`, `_visuals`, `_component_params`, `_override`, `_git`), joined in today's key order, which the pins hold.
   4. `_principles_problem`: `_component_problem(raw, where)` and `_baselines_problem`. `bootstrap`: `_bootstrap_steps` checks and plans, `_bootstrap_component` runs one.
   5. Run `uv run pytest tests/unit tests/integration/test_generate.py tests/integration/test_render_tooling.py tests/integration/test_repo_checks.py tests/integration/test_purge.py tests/integration/test_update.py --dist worksteal` and the pins. Expected: all pass. The three rules find nothing in the first five files.
   6. Commit by the commit skill.
@@ -251,7 +251,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Files: change `src/alpha/cli.py`, `src/alpha/defaults.py`; test `tests/end-to-end/test_cli.py`, `tests/integration/test_defaults.py`.
 - Interfaces: consumes nothing; produces `defaults.Setting(key: str, value: str, project: str, reason: str)` and `set_default(source, setting, today)`.
 - Steps:
-  1. `build_parser` calls one function per command group (`_add_recipe(sub)`, `_add_adopt(sub)`, …). Each registers its handler with `set_defaults(handler=…)`, and `main` calls `args.handler(args)`, so `_dispatch` and its unreachable last line go.
+  1. `build_parser` calls one function per command group (`_add_recipe(sub.add_parser)`, `_add_adopt(sub.add_parser)`, …). Each registers its handler with `set_defaults(handler=…)`, and `main` calls `args.handler(args)`, so `_dispatch` and its unreachable last line go.
   2. `set_default` takes a `Setting`.
   3. Run `uv run pytest tests/end-to-end/test_cli.py tests/end-to-end/test_pins.py tests/integration/test_defaults.py tests/unit/test_skills.py`. Expected: all pass, both 200 ms budgets included. Compare `bin/alpha --help` and each subcommand's with the commit before. Expected: no difference. The three rules find nothing in the two files.
   4. Commit by the commit skill.
@@ -260,7 +260,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 
 `refactor(alpha): Split what writes to a project`
 
-- Files: change `src/alpha/gitops.py`, `src/alpha/apply.py`, `src/alpha/run_status.py`, `src/alpha/status.py`, `src/alpha/adopt.py`; test `tests/integration/test_update.py`, `tests/integration/test_status.py`.
+- Files: change `src/alpha/gitops.py`, `src/alpha/apply.py`, `src/alpha/run_status.py`, `src/alpha/status.py`, `src/alpha/adopt.py`; test `tests/integration/test_update.py`.
 - Interfaces: consumes Task 4's tasks left on `Run`; produces `UpdateState`, a frozen dataclass of today's eight arguments of `update_branch_plan(state)`.
 - Steps:
   1. Write `test_R11_a_failed_commit_keeps_its_state`: a commit-msg hook that refuses makes `alpha commit` exit 1; `update.json` and the proposals are still there, no render base is recorded, and a second run with the hook gone commits. Run it. Expected: passes on today's code; it pins the order of writes.
@@ -279,7 +279,7 @@ With the approval, in the overhaul's `specification.md`: F21's rule list (Q63), 
 - Steps:
   1. Write `test_nothing_is_planned`: no Test cell of `docs/specification.md` holds `planned`, and `NO_TEST` accepts only `Checked by: review`. Point the `planned: stage 2` cases of `test_consistency.py` at a finding. Run both files. Expected: the consistency cases fail.
   2. Take `planned: stage` out of `NOT_TESTED_YET`; a bare `planned` stays, for projects.
-  3. Add `C901`, `PLR0913` and `PLR0915` to ruff's `select`, with a `per-file-ignores` entry for `tests/**`: the 13 findings there are outside F21 (nine parametrized tests of 6 or 7 arguments, four long scenarios) and get one Exceptions row in `CONTRIBUTING.md` naming the path, the rules and the reason. Run `uv run ruff check --extend-exclude .claude`. Expected: `All checks passed!`.
+  3. Add `C901`, `PLR0913` and `PLR0915` to ruff's `select`, with a `per-file-ignores` entry for `tests/**`: the 15 findings there, of `PLR0913` and `PLR0915` only, are outside F21 (ten parametrized tests and a helper of 6 or 7 arguments, four long scenarios) and get one Exceptions row in `CONTRIBUTING.md` naming the path, the rules and the reason. Run `uv run ruff check --extend-exclude .claude`. Expected: `All checks passed!`.
   4. Run `ALPHA_BASE=origin/main python3 .claude/alpha/checks/diff_checks.py duplication`, `mise run ci`, the full suite, then the slow one. Expected: no clone, every check and test passes.
   5. Commit by the commit skill.
 
@@ -327,4 +327,8 @@ Closed without a fix, with Q65 (small-leftovers); each is rare and shows itself:
 - A component name ending in a hyphen is accepted; a component heading over 80 columns is a Markdown finding.
 - A misspelt id in a kit recipe's `[[adopt.rules]]` is ignored; only alpha's own recipes have that table.
 - A merge proposal for `mise.toml` can show one tool twice, for the hand merge to settle.
+- The command guard misses a push that reaches main only through git's settings or a rare spelling, unless Q70 (push-by-config) says otherwise, and asks for a review of a few wildcard pushes that can't reach it.
 - Purge refuses answers without requirement names; no project will have such answers after mental's upgrade.
+- A check that floods its output can hold a stop past its time limit, since alpha keeps all of it in memory.
+- Nothing ties an Exceptions row to the lint config entry it explains; the review checks that by reading.
+- `alpha commit` fails when `.claude/alpha/baselines/` was emptied by hand; delete the folder.
