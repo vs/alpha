@@ -1269,13 +1269,7 @@ def _steps(
     for i, entry in enumerate(as_list(plan.get("steps", []), "adoption.steps")):
         where = f"adoption.steps[{i}]"
         e = obj(entry, where)
-        for key in e:
-            if key not in _STEP_KEYS:
-                raise fail(
-                    f"{where}.{key}",
-                    "unknown key",
-                    f"Use only: {', '.join(sorted(_STEP_KEYS))}",
-                )
+        known_keys(e, _STEP_KEYS, where)
         sid = string(e, "id", where)
         if not NAME.fullmatch(sid):
             raise fail(

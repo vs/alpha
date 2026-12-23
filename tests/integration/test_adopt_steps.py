@@ -104,7 +104,10 @@ def test_steps_load(tmp_path: Path):
         ),
         ([step(status="dropped")], r"reason: is missing for a dropped step"),
         ([step(component="ghost")], r"steps\[0\]\.component: no component named"),
-        ([step(owner="me")], r"steps\[0\]\.owner: unknown key"),
+        (
+            [step(owner="me")],
+            r"steps\[0\]\.owner: unknown key\. Remove it; allowed keys are acceptance,",
+        ),
         ([step(decision=3)], r"steps\[0\]\.decision: unknown key"),
     ],
 )
