@@ -1,0 +1,71 @@
+{
+  "duplicates": [
+    {
+      "firstFile": {
+        "end": 21,
+        "endLoc": {
+          "column": 16,
+          "line": 21,
+          "position": 795
+        },
+        "name": "src/a.py",
+        "start": 1,
+        "startLoc": {
+          "column": 17,
+          "line": 1,
+          "position": 17
+        }
+      },
+      "format": "python",
+      "fragment": "def invoice_total(lines: list[dict[str, int]], discount: int) -> int:\n    total = 0\n    for line in lines:\n        quantity = line[\"quantity\"]\n        price = line[\"price\"]\n        if quantity > 10:\n            total += quantity * price - discount\n        elif quantity > 5:\n            total += quantity * price - discount // 2\n        else:\n            total += quantity * price\n    if discount > total:\n        audit.record(\"discount\", total, discount, reason=\"too large\")\n        discount = max(0, total - minimum_charge(lines))\n    for line in lines:\n        if line[\"quantity\"] == 0:\n            audit.record(\"empty\", line[\"price\"], line[\"quantity\"])\n            raise EmptyLine(line[\"price\"], line[\"quantity\"])\n    if total < 0:\n        raise ValueError(\"negative total\")\n    return total",
+      "isNew": true,
+      "kind": "exact",
+      "lines": 21,
+      "secondFile": {
+        "end": 24,
+        "endLoc": {
+          "column": 16,
+          "line": 24,
+          "position": 801
+        },
+        "name": "src/b.py",
+        "start": 4,
+        "startLoc": {
+          "column": 15,
+          "line": 4,
+          "position": 23
+        }
+      },
+      "tokens": 165
+    }
+  ],
+  "statistics": {
+    "detectionDate": "2026-12-22T00:54:34.774Z",
+    "formats": {
+      "python": {
+        "clones": 1,
+        "duplicatedLines": 21,
+        "duplicatedTokens": 165,
+        "lines": 45,
+        "newClones": 1,
+        "newDuplicatedLines": 20,
+        "percentage": 46.666666666666664,
+        "percentageTokens": 48.96142433234421,
+        "sources": 2,
+        "tokens": 337
+      }
+    },
+    "total": {
+      "clones": 1,
+      "duplicatedLines": 21,
+      "duplicatedTokens": 165,
+      "lines": 45,
+      "newClones": 1,
+      "newDuplicatedLines": 20,
+      "percentage": 46.666666666666664,
+      "percentageTokens": 48.96142433234421,
+      "sources": 2,
+      "tokens": 337
+    }
+  }
+}

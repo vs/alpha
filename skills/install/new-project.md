@@ -38,7 +38,7 @@ In order:
 2. `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" apply <target>` writes the skeleton (and runs `git init` on a plain folder).
 3. Tell the user the next step installs each component's toolchain and runs its tests, then installs the repository checks' tools with mise and runs them, and can take a few minutes. Then run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" bootstrap <target>`.
 4. Run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" commit <target> --trailer "<line>"` with one `--trailer` per attribution line from this session's Claude Code attribution instructions for commits, in that order. If there are none, pass no `--trailer`. Never invent co-author lines.
-5. For each recipe drafted in this interview (the `recipes` in project.json), ask: "Save the <stack> recipe for your future projects?" On yes, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`. Exit 0: tell the user it's saved with their own recipes (the path it prints). Exit 3: show the message and follow its fix.
+5. For each recipe drafted in this interview (the `recipes` in project.json), ask: "Save the <stack> recipe for your future projects?" On yes, run `"${CLAUDE_PLUGIN_ROOT}/bin/alpha" recipe save <target> <stack>`. Exit 0: tell the user it's saved with their own recipes (the path it prints). Any other exit: show the message and follow its fix.
 
 ## 6. Final report
 
@@ -53,7 +53,7 @@ Tell the user, briefly:
   - Claude can't finish a turn while it has added a secret, changed source without changing tests (or saying why a trivial change needs none), changed a mapped path without its docs, added a dependency without a recorded reason, or left the type check or structure check failing.
   - Before its work reaches main (a push to main or a pull request merge), each changed component's full test suite must pass, and the principles reviewer must have reviewed the branch with no open findings. It reviews there what changed since the last review, which on the full track may be a checkpoint's; Claude may accept a finding it disproves with an `Accepts:` trailer, but a finding on a risk path needs your "accept".
   - CI runs every component's checks on each push to main and each pull request (when CI was chosen); the workflow runs once the repository is on GitHub. Dependabot opens update pull requests on the chosen schedule (when chosen).
-  - Only `/alpha:uninstall` switches these hooks off; `/alpha:install` switches them back on.
+  - Only `/alpha:hooks-off` switches these hooks off; `/alpha:install` switches them back on.
   - Each session starts with a warning if the project setup is broken.
 - **Reports on request:** `/review-change` (a change) and `/audit` (the whole repo); each changes no code.
 - **Drafted recipes:** name each stack whose recipe was drafted in this interview, say it's less proven than the kit's own, and whether it was saved.

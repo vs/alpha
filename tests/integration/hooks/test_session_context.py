@@ -135,8 +135,8 @@ def subagent_stop(project: Project, agent: str) -> subprocess.CompletedProcess[s
     )
 
 
-def test_R8_11_subagents_are_recorded_while_they_run(project: Project) -> None:
-    """`alpha status --run` names the agents a run is waiting on."""
+def test_R40_subagents_are_recorded_while_they_run(project: Project) -> None:
+    """`alpha status --build` names the agents a run is waiting on."""
     agents = project.root / AGENTS
     project.write(".gitignore", ".claude/alpha/state/\n.claude/alpha/notes/\n")
     project.git("add", "-A")
@@ -155,7 +155,7 @@ def test_R8_11_subagents_are_recorded_while_they_run(project: Project) -> None:
     assert not (agents / "a1").exists()
 
 
-def test_R8_11_a_blocked_subagent_stays_recorded_until_it_gives_up(
+def test_R40_a_blocked_subagent_stays_recorded_until_it_gives_up(
     project: Project,
 ) -> None:
     """A subagent its checks block goes on working; the third block stops it."""
@@ -176,7 +176,7 @@ def test_R8_11_a_blocked_subagent_stays_recorded_until_it_gives_up(
     assert not recorded.exists()
 
 
-def test_R8_11_an_agent_id_never_leaves_the_agents_folder(project: Project) -> None:
+def test_R40_an_agent_id_never_leaves_the_agents_folder(project: Project) -> None:
     project.write(LEDGER)
     assert subagent_start(project, "../x", "alpha:implementer").returncode == 0
     written = list((project.root / AGENTS).iterdir())
@@ -190,10 +190,10 @@ def test_R8_11_an_agent_id_never_leaves_the_agents_folder(project: Project) -> N
     assert sentinel.read_text() == "not an agent's\n"
 
 
-def test_R8_11_an_agent_record_that_cant_be_written_fails_no_hook(
+def test_R40_an_agent_record_that_cant_be_written_fails_no_hook(
     project: Project,
 ) -> None:
-    """The record only feeds `alpha status --run`; the subagent still gets
+    """The record only feeds `alpha status --build`; the subagent still gets
     alpha's context and its stop."""
     project.write(LEDGER)
     project.write(AGENTS, "a file where the folder goes\n")
@@ -207,7 +207,7 @@ def test_R8_11_an_agent_record_that_cant_be_written_fails_no_hook(
 RUN = ".claude/alpha/notes/2026-12-13-parser"
 
 
-def test_R12_6_a_runs_subagents_get_its_rules(project: Project) -> None:
+def test_R40_a_runs_subagents_get_its_rules(project: Project) -> None:
     """Briefs name only the work: every subagent of a run gets its rules from
     the hook, ahead of alpha's context so a long context's preview holds them."""
     context = _common.context_text(project.root, project.principles())

@@ -1,4 +1,5 @@
-"""alpha plan check on a plan in a real repository (spec, R8.12)."""
+"""alpha plan check on a plan in a real repository (spec,
+R42 (plan-check))."""
 
 from pathlib import Path
 
@@ -6,7 +7,7 @@ from helpers import existing_repo, place_commit_hook, run_cli
 
 PLAN = """# App: plan
 
-## Task 1: Parser
+## Task 1 (text-parser): Parser
 
 `feat(app): Parse the input`
 
@@ -15,7 +16,7 @@ PLAN = """# App: plan
 """
 
 
-def test_R8_12_plan_check_reads_paths_from_the_repository_root(
+def test_R42_plan_check_reads_paths_from_the_repository_root(
     tmp_path: Path, git_env: None
 ):
     repo = existing_repo(tmp_path / "repo", {"src/app.py": "x = 1\n"})
@@ -37,7 +38,7 @@ def test_R8_12_plan_check_reads_paths_from_the_repository_root(
     assert missing.returncode == 1 and "Give a full-track folder" in missing.stderr
 
 
-def test_R8_12_plan_check_runs_the_commit_hook_of_the_plans_repository(
+def test_R42_plan_check_runs_the_commit_hook_of_the_plans_repository(
     tmp_path: Path, git_env: None
 ):
     only_feat = '[git]\ntypes = ["feat"]\n'

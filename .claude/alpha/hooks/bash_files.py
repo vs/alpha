@@ -12,11 +12,10 @@ sessions make that common."""
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
@@ -26,31 +25,24 @@ CLEAN = "clean"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def git_paths(root: Path, *args: str) -> list[str]:
-    """The NUL-separated entries of a git command's -z output, so a path
-    with a space or a quote comes through as it is."""
-    try:
-        proc = subprocess.run(
-            ["git", *args, "-z"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return []
-    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else []
+def unrecorded(command: str) -> NoReturn:
+    so = "Stop won't check the files this command changes"
+    stop_checks.flag(f"alpha: {stop_checks.unlisted_problem(command, so)}")
 
 
 def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object]:
     """Each uncommitted file the project could commit, by its size and
-    modification time, or None when it was deleted."""
-    entries = git_paths(
+    modification time, or None when it was deleted. Ends the hook, saying so,
+    when git can't list them."""
+    entries = stop_checks.git_paths(
         root, "status", "--porcelain=v1", "--no-renames", "--untracked-files=no"
     )
-    rels = [entry[3:] for entry in entries if len(entry) > 3]
-    rels += stop_checks.untracked(root, principles)[0]
+    if entries is None:
+        unrecorded("git status")
+    loose = stop_checks.untracked(root, principles)
+    if loose is None:
+        unrecorded(f"git {' '.join(stop_checks.UNTRACKED)}")
+    rels = [entry[3:] for entry in entries if len(entry) > 3] + loose[0]
     found: dict[str, object] = {}
     for rel in rels:
         if stop_checks.is_state(rel):
@@ -64,13 +56,14 @@ def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object]:
     return found
 
 
-def committed_between(root: Path, before: object, after: str | None) -> list[str]:
+def committed_between(root: Path, before: str, after: str | None) -> list[str] | None:
     """The files that differ between the HEAD before the command and the one
-    after: what it committed, or what a pull or a switch brought in."""
+    after: what it committed, or what a pull or a switch brought in; None when
+    git can't list them."""
     if after is None or before == after:
         return []
-    old = before if isinstance(before, str) else EMPTY_TREE
-    return git_paths(root, "diff", "--name-only", "--no-renames", old, after)
+    diff = ("diff", "--name-only", "--no-renames", before, after)
+    return stop_checks.git_paths(root, *diff)
 
 
 def others_since(root: Path, session: str, since: object) -> set[str]:
@@ -100,9 +93,9 @@ def main() -> None:
     ):
         sys.exit(0)
     root = _common.project_root(inp)
-    principles = _common.load_principles(root)
-    if principles is None:
+    if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
+    principles, _ = _common.guard_principles(root)
     snapshot = _common.bash_snapshot_path(root, tool_use)
     started = time.time_ns()
     head = stop_checks.head_sha(root)
@@ -124,11 +117,15 @@ def main() -> None:
         for rel in sorted({*before, *now})
         if before.get(rel, CLEAN) != now.get(rel, CLEAN)
     ]
-    moved += committed_between(root, saved.get("head"), head)
+    old = str(saved.get("head") or EMPTY_TREE)
+    committed = committed_between(root, old, head)
+    moved += committed or []
     theirs = others_since(root, session, saved.get("started"))
     mine = [rel for rel in moved if rel not in theirs]
     if mine:
         _common.record_edit(root, inp, mine)
+    if committed is None:
+        unrecorded(f"git diff --name-only {old} {head}")
     sys.exit(0)
 
 

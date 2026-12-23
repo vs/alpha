@@ -1,8 +1,10 @@
 import ast
+import contextlib
 import fcntl
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -11,24 +13,28 @@ from typing import Any
 
 import _common
 import pytest
+import waiver
 from helpers import single_component, union_annotations
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import RESTORE_PRINCIPLES
 
-from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
+from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project, stub_git
 
 
 def test_malformed_principles_explains_and_exits_zero(project: Project):
     project.write("docs/alpha/principles.toml", "schema = = 1")
-    r = project.run_hook(
-        "guard_bash.py", {"tool_name": "Bash", "tool_input": {"command": "ls"}}
-    )
+    r = project.run_hook("subagent_start.py", {})
     assert r.returncode == 0
     assert "not valid TOML" in r.stderr
-    assert "git checkout docs/alpha/principles.toml" in r.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in r.stderr
+
+
+def test_the_cli_and_the_hooks_restore_the_principles_alike():
+    assert RESTORE_PRINCIPLES == _common.RESTORE_PRINCIPLES
 
 
 def test_missing_principles_is_silent(project: Project):
@@ -54,7 +60,7 @@ def test_component_for_longest_prefix():
 
 def test_changed_files_no_commits_and_spaces(project: Project):
     project.write("a b.py")
-    assert "a b.py" in _common.changed_files(project.root)
+    assert "a b.py" in (_common.changed_files(project.root) or [])
 
 
 def test_changed_files_tracked_and_state_excluded(project: Project):
@@ -64,7 +70,68 @@ def test_changed_files_tracked_and_state_excluded(project: Project):
     project.write("keep.py", "2")
     project.write("sub/new.py")
     project.write(".claude/alpha/state/x.json", "{}")
-    assert sorted(_common.changed_files(project.root)) == ["keep.py", "sub/new.py"]
+    assert sorted(_common.changed_files(project.root) or []) == [
+        "keep.py",
+        "sub/new.py",
+    ]
+
+
+def test_a_clean_filter_may_print_any_bytes(project: Project):
+    loud = "printf 'caf\\351\\n' >&2; cat"
+    project.write(".gitattributes", "*.py filter=loud\n")
+    project.write("a.py", "1")
+    project.git("add", "-A")
+    project.git("commit", "-qm", "init")
+    project.git("config", "filter.loud.clean", loud)
+    project.write("a.py", "2")
+    assert _common.changed_files(project.root) == ["a.py"]
+    assert waiver.waive(project.root, "a constant", [str(project.root / "a.py")]) == []
+    assert waiver.waivers(project.root) == {"a.py": "a constant"}
+
+
+def test_git_output_is_none_when_git_fails_or_is_missing(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+):
+    prints_then_fails = ("-c", "alias.half=!echo half; exit 3", "half")
+    assert _common.git_output(project.root, *prints_then_fails) is None
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    assert _common.git_output(project.root, "version") is None
+
+
+def test_a_git_that_hangs_is_given_up(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    path = stub_git(project.root.parent / f"{project.root.name}-bin", "exec sleep 30")
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 0.5)
+    monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
+    assert _common.git_output(project.root, "version") is None
+    assert _common.changed_files(project.root) is None
+    err = capsys.readouterr().err
+    assert "git status didn't finish in 0.5 s" in err
+
+
+@pytest.mark.parametrize(
+    ("script", "agent"),
+    [
+        ("review_record.py", "principles-reviewer"),
+        ("consistency_record.py", "consistency-reviewer"),
+    ],
+)
+def test_a_record_hook_ignores_a_folder_that_is_no_checkout(
+    project: Project, tmp_path_factory: pytest.TempPathFactory, script: str, agent: str
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    ended = {
+        "cwd": str(elsewhere),
+        "agent_id": "a1",
+        "agent_type": agent,
+        "last_assistant_message": "Done.",
+    }
+    r = project.run_hook(script, ended, env={"CLAUDE_PROJECT_DIR": None})
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
 
 
 def test_matches_double_star():
@@ -74,6 +141,7 @@ def test_matches_double_star():
     assert not _common.matches("api/tests/t.py", g)
     assert _common.matches("any/deep/openapi.yaml", ["**/openapi*.yaml"])
     assert _common.matches("docs/alpha/principles.toml", ["docs/alpha/principles.toml"])
+    assert not _common.matches("api/a/b.py", ["api/*"])
 
 
 def test_block_exits_2(capsys: pytest.CaptureFixture[str]):
@@ -97,7 +165,7 @@ def test_project_root_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Any)
 def test_changed_files_reports_non_git_dir(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    assert _common.changed_files(tmp_path) == []
+    assert _common.changed_files(tmp_path) is None
     err = capsys.readouterr().err
     assert "could not list changes" in err and "git init" in err
 
@@ -108,7 +176,7 @@ def test_changed_files_reports_missing_git(
     capsys: pytest.CaptureFixture[str],
 ):
     monkeypatch.setenv("PATH", str(project.root / "nowhere"))
-    assert _common.changed_files(project.root) == []
+    assert _common.changed_files(project.root) is None
     err = capsys.readouterr().err
     assert "could not run git" in err and "git is installed" in err
 
@@ -148,7 +216,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     other = tmp_path / "elsewhere"
     other.mkdir()
     r = project.run_hook(
-        "guard_bash.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},
@@ -156,7 +224,7 @@ def test_project_root_falls_back_to_payload_cwd(project: Project, tmp_path: Path
     assert r.returncode == 0
     project.write("docs/alpha/principles.toml", "schema = = 1")
     r = project.run_hook(
-        "guard_bash.py",
+        "subagent_start.py",
         {"cwd": str(project.root)},
         cwd=other,
         env={"CLAUDE_PROJECT_DIR": None},
@@ -191,7 +259,7 @@ RATCHET = HOOKS.parent / "checks" / "ratchet.py"
 @pytest.mark.parametrize(
     "hook", [*sorted(HOOKS.glob("*.py")), RATCHET], ids=lambda p: p.name
 )
-def test_hooks_parse_and_import_on_python_3_9(hook: Path):
+def test_R50_hooks_parse_and_import_on_python_3_9(hook: Path):
     tree = ast.parse(hook.read_text(), str(hook), feature_version=(3, 9))
     assert union_annotations(tree) == [], f"{hook}: needs lazy annotations"
 
@@ -201,9 +269,14 @@ def test_hooks_parse_and_import_on_python_3_9(hook: Path):
     [
         ("guard_bash.py", {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
         ("stop_checks.py", {"hook_event_name": "Stop"}),
+        ("accept.py", {"hook_event_name": "UserPromptSubmit"}),
+        ("subagent_start.py", {"hook_event_name": "SubagentStart"}),
+        ("message_names.py", {"hook_event_name": "Stop"}),
+        ("consistency_record.py", {"hook_event_name": "SubagentStop"}),
+        ("review_record.py", {"hook_event_name": "SubagentStop"}),
     ],
 )
-def test_other_hooks_are_silent_no_ops_on_old_python(
+def test_R50_other_hooks_are_silent_no_ops_on_old_python(
     project: Project, script: str, payload: dict[str, Any]
 ):
     result = project.run_hook(script, payload, python=OLD_PYTHON)
@@ -212,7 +285,7 @@ def test_other_hooks_are_silent_no_ops_on_old_python(
     assert "alpha needs Python 3.11+ (found 3.9)" in result.stderr
 
 
-def test_ratchet_fails_on_old_python(project: Project):
+def test_R50_ratchet_fails_on_old_python(project: Project):
     done = subprocess.run(
         [*OLD_PYTHON, str(RATCHET), "lint:api"],
         cwd=project.root,
@@ -277,6 +350,8 @@ def root_component_principles(tmp_path: Path) -> dict[str, Any]:
         ("web/src/index.ts", "source"),
         ("web/tests/setup.test.ts", "test"),
         ("web/app/page.test.tsx", "test"),
+        ("web/app/[slug]/page.tsx", "source"),
+        ("web/app/[...all]/page.test.tsx", "test"),
         ("web/node_modules/zod/index.ts", None),
         ("web/dist/index.ts", None),
         ("web/vitest.config.ts", None),
@@ -357,6 +432,25 @@ def test_ci_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert not (tmp_path / ".cache").exists()
 
 
+def test_no_fcntl_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _slot_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_common, "fcntl", None)
+    with _common.heavy_slot(time.monotonic() + 1) as got:
+        assert got is True
+    assert not (tmp_path / ".cache").exists()
+
+
+def test_a_slot_file_that_cant_be_opened_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _slot_env(monkeypatch, tmp_path, "2")
+    slots = tmp_path / ".cache" / "alpha" / "slots"
+    (slots / "0.lock").mkdir(parents=True)
+    with _common.heavy_slot(time.monotonic() + 5) as got:
+        assert got is True
+        assert (slots / "1.lock").is_file()
+
+
 def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _slot_env(monkeypatch, tmp_path)
     with _common.heavy_slot(time.monotonic() + 5):
@@ -370,9 +464,9 @@ def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_unwritable_home_falls_back_to_no_slots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    blocker = tmp_path / "home"
-    blocker.write_text("not a dir")
-    _slot_env(monkeypatch, blocker)
+    not_a_folder = tmp_path / "home"
+    not_a_folder.write_text("not a dir")
+    _slot_env(monkeypatch, not_a_folder)
     with _common.heavy_slot(time.monotonic() + 1) as got:
         assert got is True
 
@@ -412,6 +506,21 @@ def test_slot_released_after_timed_out(tmp_path: Path, monkeypatch: pytest.Monke
     assert _lock_is_free(tmp_path)
 
 
+def test_R20_a_command_past_its_limit_isnt_waited_for_through_its_daemon(
+    tmp_path: Path,
+):
+    """The kill misses a child in a process group of its own, which `set -m`
+    gives a background job and which keeps stdout."""
+    start = "bash -c 'set -m; sleep 30 & echo $! > pid'"
+    started = time.monotonic()
+    with pytest.raises(_common.TimedOut):
+        _common.run_command(start, tmp_path, 1.5)
+    waited = time.monotonic() - started
+    with contextlib.suppress(ProcessLookupError):  # it ended while we waited
+        os.kill(int((tmp_path / "pid").read_text()), signal.SIGKILL)
+    assert waited < 15
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "abc"])
 def test_bad_alpha_slots_falls_back_to_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
@@ -423,3 +532,42 @@ def test_bad_alpha_slots_falls_back_to_default(
     files = list((tmp_path / ".cache" / "alpha" / "slots").glob("*.lock"))
     assert expected >= 1
     assert len(files) == 1  # only the first free slot file is opened
+
+
+def test_R31_the_missing_tool_is_named_past_its_environment():
+    assert _common.first_word("PYTHONPATH=src uv run --with a==1 b") == "uv"
+    assert _common.first_word("cargo clippy -- -D warnings") == "cargo"
+    assert _common.first_word("A=1") == "A=1"
+
+
+def test_a_whole_file_opt_out_is_read_once_with_its_line_and_rules():
+    noqa = "no" + "qa"
+    text = (
+        f"x = 1  # {noqa}: E501\n"
+        f"# ruff: {noqa}: F401, E711\n"
+        f"# flake8: {noqa}\n"
+        f'S = """\n# ruff: {noqa}\n"""\n'
+    )
+    assert _common.opt_outs(text) == [
+        (1, f"# {noqa}", ("E501",)),
+        (2, f"# ruff: {noqa}", ("F401", "E711")),
+        (3, f"# flake8: {noqa}", ()),
+    ]
+    marker = "@ts-no" + "check"
+    assert _common.opt_outs(f"/* a */\n// {marker}\nlet a = 1;\n// {marker}\n") == [
+        (2, marker, ())
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ("x = 1  # ruff: no" + "qa\n") * 5000,
+        "'" + "\\'" * 30000 + "\nx = 1  # ruff: no" + "qa\n",
+    ],
+    ids=["many markers", "an unclosed quote"],
+)
+def test_whole_file_markers_are_read_in_linear_time(text: str):
+    started = time.monotonic()
+    assert _common.opt_outs(text) == []
+    assert time.monotonic() - started < 2

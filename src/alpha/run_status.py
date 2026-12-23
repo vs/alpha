@@ -1,5 +1,5 @@
 """The state of a full-track build, read from its ledger in whichever worktree
-holds it: what `alpha status --run` prints."""
+holds it: what `alpha status --build` prints."""
 
 import contextlib
 import os
@@ -9,7 +9,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from alpha.shell import git, git_output
+from alpha.plan_check import (
+    ITEM_NAME,
+    TASK_HEADING,
+    malformed_headings,
+    task_names,
+    task_numbers,
+)
+from alpha.shell import git, git_output, literal
 
 NOTES = ".claude/alpha/notes"
 HEARTBEAT = f"{NOTES}/heartbeat"
@@ -21,68 +28,86 @@ AGENTS = f"{NOTES}/agents"
 STOPPED_AFTER = 20 * 60
 DISK_FLOOR = 10 * 2**30
 
-_TASK = re.compile(r"^## Task (R?\d+): (.+)$", re.M)
 _STAMP = r"(?:\d{4}-\d\d-\d\dT\d\d:\d\dZ )?"
-_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): complete\b", re.M)
+_NAME = rf"\({ITEM_NAME}\)"
+_TASK = rf"Task (R?\d+) {_NAME}"
+_COMPLETE = re.compile(rf"^(?:- )?{_STAMP}{_TASK}: complete\b", re.M)
 _COMPLETE_HEAD = re.compile(
-    rf"^(?:- )?{_STAMP}Task (R?\d+): complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
+    rf"^(?:- )?{_STAMP}(Task R?\d+ {_NAME}): "
+    r"complete \(commits [0-9a-f]+\.\.([0-9a-f]+)\b",
     re.M,
 )
-_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}Task (R?\d+): blocked — (.*)$", re.M)
-_QUESTION = re.compile(rf"^(?:- )?{_STAMP}(Q(\d+): .*)$", re.M)
+_BLOCKED = re.compile(rf"^(?:- )?{_STAMP}({_TASK}): blocked — (.*)$", re.M)
+_QUESTION = re.compile(rf"^(?:- )?{_STAMP}((Q(\d+) {_NAME}): .*)$", re.M)
 _ANSWERED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+): answered\b", re.M)
 _AMENDED = re.compile(rf"^(?:- )?{_STAMP}Q(\d+) amended: (.*)$", re.M)
 _RULING = re.compile(
-    rf"^(?:- )?{_STAMP}Task (R?\d+): Ruling (\d+) "
-    r"\[(product|principle|build) (none|low|medium|high)\]: (.*)$",
+    rf"^(?:- )?{_STAMP}(?P<line>(?P<task>Task (?P<n>R?\d+) {_NAME}): "
+    rf"Ruling (?P<k>\d+) (?P<name>{_NAME}) "
+    r"\[(?P<scope>product|principle|build) (?P<cost>none|low|medium|high)\]: .*)$",
     re.M,
 )
-_COVERS = re.compile(rf"^(?:- )?{_STAMP}Q\d+(?: amended)?: .* — covers: (.*)$", re.M)
-_COVERED = re.compile(r"Task (R?\d+) ruling (\d+)")
+_COVERS = re.compile(
+    rf"^(?:- )?{_STAMP}Q\d+ (?:{_NAME}|amended): .* — covers: (.*)$", re.M
+)
+_COVERED = re.compile(rf"{_TASK} ruling (\d+) {_NAME}")
 CLASSES = ("high", "medium", "low", "none")
-_RUN = re.compile(rf"^(?:- )?{_STAMP}Run: (interrupted|resumed)(?: — (.*))?$", re.M)
+_BUILD = re.compile(rf"^(?:- )?{_STAMP}Build: (interrupted|resumed)(?: — (.*))?$", re.M)
 
-_RULING_START = re.compile(r"Task R?\d+: Ruling\b")
+_GAP = "<two-or-three-words>"
+# What a line is about: a question's text up to its kind, or a line's own task
+_SUBJECT = re.compile(
+    r"(?:(Q\d+(?: \([^()]*\)| amended)?: )([^:—]*)|(Task R?\d+(?: \([^()]*\))?)): "
+)
+_UNNAMED_RULING = re.compile(
+    rf"Task R?\d+(?: \([^()]*\))?: Ruling\b(?! (?:\d+ )?{_NAME})"
+)
+_TAG = r"\[(?:product|principle|build) (?:none|low|medium|high)\]"
+_UNNAMED_QUESTION = re.compile(rf"(Q\d+)(?! {_NAME})(?: \([^()]*\))?: (?!answered\b)")
+_ASKS = re.compile(rf"Q(\d+) (?:{_NAME}|(amended)): ")
+_LEDGER_HEAD = re.compile(r"# Ledger: [^`\s][^`]*\.md")
+_RULING_START = re.compile(rf"{_TASK}: Ruling\b")
 _RULING_IN = re.compile(
-    r"Task (R?\d+): Ruling "
-    r"(\[(?:product|principle|build) (?:none|low|medium|high)\]: .+ — .+ — .+)"
+    rf"({_TASK}): Ruling "
+    rf"({_NAME} {_TAG}: .+ — .+ — .+)"
 )
 _RULING_FORM = (
-    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
-    "<scope> product, principle or build, <class> none, low, medium or high, "
-    "and no number (record numbers it)"
+    "`Task <N> (<name>): Ruling (<name>) [<scope> <class>]: <what> — <why> — "
+    "<cost if wrong>`, <scope> product, principle or build, <class> none, low, "
+    "medium or high, and no number (record numbers it)"
 )
 _CHECKED = (
     (
-        re.compile(r"Task R?\d+: Delta\b"),
-        re.compile(r'Task R?\d+: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
-        '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+        re.compile(rf"{_TASK}: Delta\b"),
+        re.compile(rf'{_TASK}: Delta: (?:spec|plan) .+: ".*" -> ".*"'),
+        '`Task <N> (<name>): Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
         "both texts in double quotes",
     ),
     (
-        re.compile(r"Q\d+: (?!answered\b)"),
-        re.compile(r"Q\d+: .+ — provisional: .+ — affects: .+"),
-        "`Q<n>: <task>: <kind>: <question> — provisional: <what the build does "
-        "meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
-        "before: … — after: …`, then ` — covers: Task <N> ruling <k>, …` for the "
-        "product and principle rulings it asks about",
+        re.compile(rf"Q\d+ {_NAME}: (?!answered\b)"),
+        re.compile(rf"Q\d+ {_NAME}: .+ — provisional: .+ — affects: .+"),
+        "`Q<n> (<name>): <task>: <kind>: <question> — provisional: <what the build "
+        "does meanwhile> — affects: <tasks>`, then ` — alternatives: …` or ` — spec "
+        "before: … — after: …`, then ` — covers: Task <N> (<name>) ruling <k> "
+        "(<name>), …` for the product and principle rulings it asks about",
     ),
 )
 _UNCHECKED = re.compile(
-    r"Task R?\d+: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
+    rf"{_TASK}: (?:complete\b|blocked — |denied\b|paused\b|orchestrator fix\b)"
     r"|Q\d+ amended: |Q\d+: answered\b"
     r"|Checkpoint after Task R?\d+:|Checkpoint review after Task R?\d+: complete"
-    r"|Final:|Pre-flight:|Run: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
+    r"|Final:|Pre-flight:|Build: (?:interrupted(?: — .+)?|resumed)$|Run need: added\b"
 )
 _FORMS = (
-    "`Task <N>: complete (commits <base>..<head>, tests: …)`, "
-    "`Task <N>: Ruling [<scope> <class>]: <what> — <why> — <cost if wrong>`, "
-    '`Task <N>: Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
-    "`Task <N>: blocked|denied|paused|orchestrator fix — …`, "
-    "`Q<n>: <task>: <kind>: <question> — provisional: … — affects: …`, "
+    "`Task <N> (<name>): complete (commits <base>..<head>, tests: …)`, "
+    "`Task <N> (<name>): Ruling (<name>) [<scope> <class>]: <what> — <why> — "
+    "<cost if wrong>`, "
+    '`Task <N> (<name>): Delta: <spec|plan> <anchor>: "<before>" -> "<after>"`, '
+    "`Task <N> (<name>): blocked|denied|paused|orchestrator fix — …`, "
+    "`Q<n> (<name>): <task>: <kind>: <question> — provisional: … — affects: …`, "
     "`Q<n> amended: …`, `Q<n>: answered — … — kept|rework`, "
     "`Checkpoint after Task <N>: …`, `Checkpoint review after Task <N>: complete`, "
-    "`Final: …`, `Pre-flight: …`, `Run: interrupted — …`, `Run: resumed`, "
+    "`Final: …`, `Pre-flight: …`, `Build: interrupted — …`, `Build: resumed`, "
     "`Run need: added …`"
 )
 
@@ -95,11 +120,11 @@ class RunError(Exception):
 class Ledger:
     plan: str
     complete: frozenset[str]
-    blocked: dict[str, str]  # only the tasks blocked now
+    blocked: dict[str, str]  # by number, `Task <N> (<name>): <why>`, blocked now
     questions: list[str]  # the open ones, as written or as last amended
     # product and principle rulings no question covers, costliest first
     user_rulings: list[str]
-    interrupted: str | None  # the step, when the last Run: line says interrupted
+    interrupted: str | None  # the step, when the last Build: line says interrupted
 
 
 @dataclass(frozen=True)
@@ -115,7 +140,8 @@ class Run:
     worktree: Path
     branch: str
     ledger: Ledger
-    tasks: list[tuple[str, str]] | None  # None: the plan can't be read
+    # each one's number, name and title, or why they can't be counted
+    tasks: list[tuple[str, str, str]] | str
     last_commit: Commit | None
     heartbeat: float | None
     orchestrator: str | None
@@ -124,6 +150,15 @@ class Run:
     task_start: tuple[str, float] | None  # what the current task's age counts from
     scratch: Path | None
     free_disk: int | None  # bytes free on the worktree's filesystem
+
+    @property
+    def tasks_left(self) -> list[tuple[str, str, str]] | None:
+        """The tasks neither complete nor blocked, in plan order, or None
+        when they can't be counted."""
+        if isinstance(self.tasks, str):
+            return None
+        done = self.ledger.complete | self.ledger.blocked.keys()
+        return [task for task in self.tasks if task[0] not in done]
 
 
 def read_ledger(text: str) -> Ledger:
@@ -135,13 +170,13 @@ def read_ledger(text: str) -> Ledger:
     first = text.split("\n", 1)[0]
     answered = set(_ANSWERED.findall(text))
     amended = dict(_AMENDED.findall(text))
-    runs = _RUN.findall(text)
+    builds = _BUILD.findall(text)
     blocked: dict[str, str] = {}
     for line in text.splitlines():
         if complete := _COMPLETE.match(line):
             blocked.pop(complete[1], None)
         elif block := _BLOCKED.match(line):
-            blocked[block[1]] = block[2]
+            blocked[block[2]] = f"{block[1]}: {block[3]}"
         elif _ANSWERED.match(line):
             blocked.clear()
     covered = {
@@ -149,14 +184,13 @@ def read_ledger(text: str) -> Ledger:
         for clause in _COVERS.findall(text)
         for ruling in _COVERED.findall(clause)
     }
-    rulings = sorted(
-        (
-            (CLASSES.index(cost), f"Task {task}: Ruling {k} [{scope} {cost}]: {rest}")
-            for task, k, scope, cost, rest in _RULING.findall(text)
-            if scope in ("product", "principle") and (task, k) not in covered
-        ),
-        key=lambda ruling: ruling[0],
-    )
+    rulings = [
+        ruling
+        for ruling in _RULING.finditer(text)
+        if ruling["scope"] in ("product", "principle")
+        and (ruling["n"], ruling["k"]) not in covered
+    ]
+    rulings.sort(key=lambda ruling: CLASSES.index(ruling["cost"]))
     return Ledger(
         plan=first.removeprefix("# Ledger: ").strip()
         if first.startswith("# Ledger: ")
@@ -164,13 +198,13 @@ def read_ledger(text: str) -> Ledger:
         complete=frozenset(_COMPLETE.findall(text)),
         blocked=blocked,
         questions=[
-            f"Q{n}: {amended[n]}" if n in amended else line
-            for line, n in _QUESTION.findall(text)
+            f"{question}: {amended[n]}" if n in amended else line
+            for line, question, n in _QUESTION.findall(text)
             if n not in answered
         ],
-        user_rulings=[line for _, line in rulings],
-        interrupted=(runs[-1][1] or "a step it didn't name")
-        if runs and runs[-1][0] == "interrupted"
+        user_rulings=[ruling["line"] for ruling in rulings],
+        interrupted=(builds[-1][1] or "a step it didn't name")
+        if builds and builds[-1][0] == "interrupted"
         else None,
     )
 
@@ -179,20 +213,113 @@ def stamp(now: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now))
 
 
-def check_line(line: str, ledger_text: str) -> str:
+def _covers_problem(line: str, ledger_text: str) -> str | None:
+    """What keeps the line's `covers:` clause from naming its rulings as the
+    ledger does: one it misses would wait for the user as if no question
+    asked about it."""
+    covers = _COVERS.match(line)
+    if covers is None:
+        return None
+    rulings = {
+        (ruling["n"], ruling["k"]): f"{ruling['task']} ruling {ruling['k']} "
+        f"{ruling['name']}"
+        for ruling in _RULING.finditer(ledger_text)
+    }
+    if set(covers[1].split(", ")) <= set(rulings.values()):
+        return None
+    named: list[str | None] = []
+    task = ""
+    bare = re.sub(r"\([^()]*\)", "", covers[1])
+    for ref in re.finditer(r"Task (R?\d+)\b|\b(\d+)\b", bare):
+        if ref[1]:
+            task = ref[1]
+        else:
+            named.append(rulings.get((task, ref[2])))
+    known = [ruling for ruling in named if ruling]
+    if known and len(known) == len(named):
+        return (
+            "its covers: clause must name each ruling: write — covers: "
+            f"{', '.join(known)}"
+        )
+    return (
+        f"its covers: clause, `{covers[1]}`, names a ruling the ledger doesn't have: "
+        "write each one as Task <N> (<name>) ruling <k> (<name>), comma-separated"
+    )
+
+
+def _number_problem(line: str, ledger_text: str) -> str | None:
+    """Why a question can't take its number, or an amendment find its
+    question: an answer closes every question of its number."""
+    asks = _ASKS.match(line)
+    if asks is None:
+        return None
+    asked = {n for *_, n in _QUESTION.findall(ledger_text)}
+    answered = set(_ANSWERED.findall(ledger_text))
+    used = asked | answered
+    free = f"Q{max(map(int, used), default=0) + 1}"
+    if asks[2]:
+        if asks[1] in asked - answered:
+            return None
+        return (
+            f"the ledger has no open question Q{asks[1]} to amend: ask it as {free} "
+            f"({_GAP}): …"
+        )
+    return f"Q{asks[1]} is taken: number it {free}" if asks[1] in used else None
+
+
+def _name_problem(line: str, names: dict[str, str] | None) -> str | None:
+    """What keeps an item the line names from having its name, with the form
+    to write. `names` are the plan's task names by number, None when the plan
+    can't be read."""
+    subject = _SUBJECT.match(line)
+    asked, field, own = subject.groups("") if subject else ("", "", "")
+    about = re.sub(r"\btask", "Task", field) + own
+    tasks = {n: f"Task {n} ({(names or {}).get(n, _GAP)})" for n in task_numbers(about)}
+    about_task = f"{' and '.join(tasks.values())}: " if tasks else ""
+    if _UNNAMED_RULING.match(line):
+        tag = re.search(_TAG, line)
+        return (
+            f"a ruling needs its name: {about_task}Ruling ({_GAP}) "
+            f"{tag[0] if tag else '[<scope> <class>]'}: …"
+        )
+    if question := _UNNAMED_QUESTION.match(line):
+        return f"a question needs its name: {question[1]} ({_GAP}): {about_task}…"
+    missing = [n for n in tasks if names is not None and n not in names]
+    if missing:
+        known = ", ".join(f"Task {n} ({name})" for n, name in (names or {}).items())
+        return (
+            f"the plan has no heading `## Task {missing[0]} (<name>): <title>`: write "
+            f"one of its tasks ({known or 'it has none'}), or fix the plan first"
+        )
+    named = "|".join(map(re.escape, tasks.values())) if names else _TASK
+    if tasks and task_numbers(re.sub(named, "", about)):
+        return f"a task needs its name: {asked}{about_task}…"
+    return None
+
+
+def check_line(line: str, ledger_text: str, names: dict[str, str] | None) -> str:
     """The line as the ledger stores it, unstamped: one of the forms status
-    reads, a ruling numbered one more than its task's last in `ledger_text`."""
+    reads, each item in it named, a ruling numbered one more than its task's
+    last in `ledger_text`. Two rulings may share a name: the task and the
+    number tell them apart."""
     refused = f"Nothing recorded: `{line}`"
+    problem = (
+        _name_problem(line, names)
+        or _number_problem(line, ledger_text)
+        or _covers_problem(line, ledger_text)
+    )
+    if problem:
+        raise RunError(f"{refused}, since {problem}")
     if _RULING_START.match(line):
         ruling = _RULING_IN.fullmatch(line)
         if ruling is None:
             raise RunError(f"{refused} isn't a ruling. Write it as {_RULING_FORM}.")
-        task, rest = ruling.groups()
+        task, number, rest = ruling.groups()
         last = max(
-            (int(k) for t, k, *_ in _RULING.findall(ledger_text) if t == task),
+            (int(r["k"]) for r in _RULING.finditer(ledger_text) if r["n"] == number),
             default=0,
         )
-        return f"Task {task}: Ruling {last + 1} {rest}"
+        return f"{task}: Ruling {last + 1} {rest}"
     for start, form, expected in _CHECKED:
         if start.match(line):
             if not form.fullmatch(line):
@@ -206,8 +333,18 @@ def check_line(line: str, ledger_text: str) -> str:
     )
 
 
-def plan_tasks(text: str) -> list[tuple[str, str]]:
-    return [(n, name.strip()) for n, name in _TASK.findall(text)]
+def plan_tasks(text: str | None) -> list[tuple[str, str, str]] | str:
+    """Each task's number, name and title in plan order, or why they can't be
+    counted: a task left out would make an unfinished build look finished."""
+    if text is None:
+        return "the plan can't be read"
+    if malformed := malformed_headings(text):
+        return (
+            f"the plan's heading `{malformed[0]}` isn't of its form: write "
+            "## Task <N> (<name>): <title>"
+        )
+    tasks = [(n, name, title.strip()) for n, name, title in TASK_HEADING.findall(text)]
+    return tasks or "the plan has no task"
 
 
 def _age(seconds: float) -> str:
@@ -225,7 +362,8 @@ def _state(run: Run, now: float) -> str:
     quiet = now - run.activity
     if quiet < STOPPED_AFTER:
         return f"live, last activity {_age(quiet)} ago"
-    return f"stopped, no activity for {_age(quiet)}"
+    state = "finished" if run.tasks_left == [] else "stopped"
+    return f"{state}, no activity for {_age(quiet)}"
 
 
 def _disk(run: Run) -> str:
@@ -237,7 +375,7 @@ def _disk(run: Run) -> str:
         return f"Disk: {gib:.1f} GiB free"
     return (
         f"Disk: {min(gib, floor - 0.1):.1f} GiB free, under the {floor} GiB "
-        f"floor: run alpha run clean {run.worktree} {run.slug} --scratch "
+        f"floor: run alpha build clean {run.worktree} {run.slug} --scratch "
         "between tasks"
     )
 
@@ -245,41 +383,36 @@ def _disk(run: Run) -> str:
 def describe(run: Run, now: float) -> str:
     ledger = run.ledger
     lines = [
-        f"Run: {run.slug}",
+        f"Build: {run.slug}",
         f"Worktree: {run.worktree} (branch {run.branch})",
         f"Scratch: {run.scratch}/" if run.scratch else "Scratch: unknown",
         _disk(run),
         f"Plan: {ledger.plan or 'not named on the ledger first line'}",
     ]
-    if run.tasks is None:
-        lines += ["Tasks: unknown, the plan can't be read", "Current: unknown"]
+    if isinstance(run.tasks, str):
+        lines += [f"Tasks: unknown, {run.tasks}", "Current: unknown"]
     else:
         planned = [t for t in run.tasks if not t[0].startswith("R")]
         rework = [t for t in run.tasks if t[0].startswith("R")]
-        done = sum(n in ledger.complete for n, _ in planned)
-        blocked = sum(n in ledger.blocked for n, _ in planned)
+        done = sum(n in ledger.complete for n, *_ in planned)
+        blocked = sum(n in ledger.blocked for n, *_ in planned)
         lines.append(
             f"Tasks: {done} of {len(planned)} complete"
             + (f", {blocked} blocked" if blocked else "")
         )
         if rework:
-            redone = sum(n in ledger.complete for n, _ in rework)
+            redone = sum(n in ledger.complete for n, *_ in rework)
             lines.append(f"Rework: {redone} of {len(rework)} complete")
-        left = [
-            (n, name)
-            for n, name in planned + rework
-            if n not in ledger.complete and n not in ledger.blocked
-        ]
         since = (
             f", {_age(now - run.task_start[1])} since {run.task_start[0]}"
             if run.task_start
             else ""
         )
-        lines.append(
-            f"Current: Task {left[0][0]}: {left[0][1]}{since}"
-            if left
-            else "Current: none, every task is complete or blocked"
-        )
+        if run.tasks_left:
+            n, name, title = run.tasks_left[0]
+            lines.append(f"Current: Task {n} ({name}): {title}{since}")
+        else:
+            lines.append("Current: none, every task is complete or blocked")
     commit = run.last_commit
     lines += [
         f"Last commit: {commit.sha} {commit.subject} ({_age(now - commit.when)} ago)"
@@ -303,7 +436,7 @@ def describe(run: Run, now: float) -> str:
         lines += [f"  {r}" for r in ledger.user_rulings]
     if ledger.blocked:
         lines.append(f"Blocked: {len(ledger.blocked)}")
-        lines += [f"  Task {n}: {why}" for n, why in ledger.blocked.items()]
+        lines += [f"  {task}" for task in ledger.blocked.values()]
     return "\n".join(lines)
 
 
@@ -363,9 +496,9 @@ def _task_start(tree: Path, ledger_text: str, plan: str) -> tuple[str, float] | 
     heads = _COMPLETE_HEAD.findall(ledger_text)
     if heads:
         task, head = heads[-1]
-        label, args = f"Task {task} completed", (head, "--")
+        label, args = f"{task} completed", (head, "--")
     elif plan:
-        label, args = "the plan was committed", ("--", plan)
+        label, args = "the plan was committed", ("--", literal(plan))
     else:
         return None
     when = git_output(tree, "log", "-1", "--format=%ct", *args)
@@ -435,7 +568,7 @@ def find_run(target: Path, slug: str | None) -> Run:
         worktree=tree,
         branch=branch,
         ledger=ledger,
-        tasks=plan_tasks(plan_text) if plan_text is not None else None,
+        tasks=plan_tasks(plan_text),
         last_commit=commit,
         heartbeat=beat,
         orchestrator=agent,
@@ -466,12 +599,36 @@ def _one_ledger(target: Path, slug: str) -> tuple[Path, Path]:
     return ledger, tree
 
 
+def _plan_names(
+    ledger: Path, tree: Path, text: str, line: str
+) -> dict[str, str] | None:
+    """The plan's task names by number, None while it can't be read, as before
+    a conversion writes it: `line` may rule then, but complete no task."""
+    first = text.split("\n", 1)[0]
+    fix = f"fix the first line of {ledger}, then record the line again"
+    if not _LEDGER_HEAD.fullmatch(first.rstrip()):
+        raise RunError(
+            f"Nothing recorded: `{first}` isn't `# Ledger: <plan path>`, the path from "
+            f"the worktree's root, as in # Ledger: docs/alpha/features/<name>/plan.md: "
+            f"{fix}."
+        )
+    path = tree / read_ledger(text).plan
+    plan = _read(path)
+    if plan is None and _COMPLETE.match(line):
+        raise RunError(
+            f"Nothing recorded: `{line}` completes a task, and alpha can't read the "
+            f"plan {path}: {fix}."
+        )
+    return None if plan is None else task_names(plan)
+
+
 def record_line(target: Path, slug: str, line: str, now: float) -> str:
     """Append `line`, checked and stamped, to the ledger of the run `slug`
     names, and move the heartbeat as the hooks do: its time, never its text."""
     ledger, tree = _one_ledger(target, slug)
     text = _ledger_text(ledger)
-    stored = f"{stamp(now)} {check_line(line, text)}"
+    names = _plan_names(ledger, tree, text, line)
+    stored = f"{stamp(now)} {check_line(line, text, names)}"
     try:
         with ledger.open("a", encoding="utf-8") as out:
             out.write(("" if text.endswith("\n") else "\n") + stored + "\n")
@@ -496,6 +653,33 @@ def _remove(path: Path) -> OSError | None:
     return None
 
 
+def _remove_check_trees(
+    tree: Path, scratch: Path, again: str
+) -> tuple[list[Path], list[str]]:
+    """Remove the check trees in `scratch`; return those it removed, and what
+    is wrong with each other one and how to go on, up to the rerun `again`."""
+    removed: list[Path] = []
+    problems: list[str] = []
+    for check, _ in _worktrees(tree):
+        if not check.resolve().is_relative_to(scratch.resolve()):
+            continue
+        # git wants --force twice for a locked tree; this one is the run's.
+        done = git(tree, "worktree", "remove", "--force", "--force", str(check))
+        if done.returncode == 0:
+            removed.append(check)
+            continue
+        why = done.stderr.strip()
+        if check in (listed for listed, _ in _worktrees(tree)):
+            fix = f"{why}; run `git worktree remove --force --force {check}`"
+        else:
+            fix = (
+                "git dropped its registration but couldn't delete its files "
+                f"({why}); fix that and delete {check} by hand"
+            )
+        problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+    return removed, problems
+
+
 def clean_run(
     target: Path, slug: str, scratch_only: bool = False
 ) -> tuple[list[Path], list[str]]:
@@ -509,28 +693,12 @@ def clean_run(
     ledger, tree = _one_ledger(target, slug)
     scratch = scratch_dir(tree, ledger.parent.name)
     flag = " --scratch" if scratch_only else ""
-    again = f"rerun `alpha run clean {target} {slug}{flag}`"
+    again = f"rerun `alpha build clean {target} {slug}{flag}`"
     rerun = f"remove it by hand, then {again}"
     removed: list[Path] = []
     problems: list[str] = []
     if scratch is not None:
-        for check, _ in _worktrees(tree):
-            if not check.resolve().is_relative_to(scratch.resolve()):
-                continue
-            # git wants --force twice for a locked tree; this one is the run's.
-            done = git(tree, "worktree", "remove", "--force", "--force", str(check))
-            if done.returncode == 0:
-                removed.append(check)
-                continue
-            why = done.stderr.strip()
-            if check in (listed for listed, _ in _worktrees(tree)):
-                fix = f"{why}; run `git worktree remove --force --force {check}`"
-            else:
-                fix = (
-                    "git dropped its registration but couldn't delete its files "
-                    f"({why}); fix that and delete {check} by hand"
-                )
-            problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+        removed, problems = _remove_check_trees(tree, scratch, again)
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
     shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
     paths = [] if scratch_only else [*shared, ledger.parent]

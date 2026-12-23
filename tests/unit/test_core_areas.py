@@ -1,16 +1,25 @@
 import copy
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, single_component
+from helpers import SCENARIOS, add_packages, clone_component, single_component
 
 from alpha import core_areas
-from alpha.answers import AnswersError, load_answers
+from alpha.answers import (
+    Answers,
+    AnswersError,
+    Component,
+    Traits,
+    load_answers,
+    parse_answers,
+)
 from alpha.core_areas import DesignLanguage
+from alpha.recipes import record_proof
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 
 
 def valid() -> dict[str, Any]:
@@ -82,6 +91,399 @@ def test_talking_components_need_a_contract(tmp_path: Path):
         check(tmp_path, d)
 
 
+NO_CONTRACT: dict[str, Any] = {"format": "none", "paths": []}
+
+
+def calling(**calls: list[str]) -> dict[str, Any]:
+    """The Python components `api` and `core` and the TypeScript `web`, each
+    calling the components given for it, with no contract."""
+    d = valid()
+    clone_component(d, "api", "core", "core")
+    for entry in d["architecture"]["components"]:
+        entry["calls"] = calls.get(entry["name"], [])
+    for entry in d["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    d["architecture"]["contracts"] = NO_CONTRACT
+    return d
+
+
+def on_stacks(**stacks: str) -> tuple[Component, ...]:
+    return tuple(
+        Component(name, name, "library", stack, Traits(*[False] * 6))
+        for name, stack in stacks.items()
+    )
+
+
+def architecture_of(
+    calls: dict[str, list[str]], comps: tuple[Component, ...] | None
+) -> core_areas.Architecture:
+    entries = [
+        {"name": name, "responsibility": "Does the work.", "calls": called}
+        for name, called in calls.items()
+    ]
+    raw = {"components": entries, "contracts": NO_CONTRACT, "glossary": []}
+    return core_areas.architecture(raw, comps, talk=True, jargon=False, separate=False)
+
+
+def test_R31_same_stack_calls_need_no_contract(tmp_path: Path):
+    d = calling(api=["core"])
+    a = check(tmp_path, d)
+    assert a.architecture and a.architecture.contracts.format == "none"
+    d["architecture"]["contracts"] = {"format": "openapi", "paths": ["core/api.yaml"]}
+    a = check(tmp_path, d)
+    assert a.architecture and a.architecture.contracts.paths == ("core/api.yaml",)
+    with pytest.raises(
+        AnswersError,
+        match=r"architecture\.contracts\.format: is none but 'web' \(typescript\) "
+        r"calls 'api' \(python\)",
+    ):
+        check(tmp_path, calling(api=["core"], web=["api"]))
+
+
+def test_R31_no_contract_lists_no_paths(tmp_path: Path):
+    d = calling(api=["core"])
+    d["architecture"]["contracts"] = {"format": "none", "paths": ["core/api.yaml"]}
+    with pytest.raises(
+        AnswersError, match=r"architecture\.contracts\.paths: .*Set paths to \[\]"
+    ):
+        check(tmp_path, d)
+
+
+def test_R31_a_cycle_is_refused(tmp_path: Path):
+    with pytest.raises(AnswersError) as e:
+        check(tmp_path, calling(api=["core"], core=["api"]))
+    assert str(e.value) == (
+        "architecture.components: api → core → api is a cycle. Remove one of these "
+        "calls, move what both need into a component of its own, or set "
+        '"workspace": false in the components area when these calls go over HTTP or '
+        "a queue"
+    )
+    d = calling(api=["web"], web=["api"])
+    d["architecture"]["contracts"] = {"format": "openapi", "paths": ["api/api.yaml"]}
+    assert check(tmp_path, d).architecture
+
+
+@pytest.mark.parametrize("stack", ["python", "typescript", "rust"])
+def test_R31_separate_services_may_call_each_other(tmp_path: Path, stack: str):
+    """`"workspace": false` as saved says so, for any stack; a missing key,
+    whatever the kit's default, doesn't."""
+    d = calling(api=["core"], core=["api"])
+    for component in d["components"]:
+        if component["name"] != "web":
+            component["stack"] = stack
+    d["workspace"] = False
+    assert check(tmp_path, d).architecture
+    d["workspace"] = True
+    with pytest.raises(AnswersError, match=r"api → core → api is a cycle"):
+        check(tmp_path, d)
+    del d["workspace"]
+    with pytest.raises(AnswersError, match=r"api → core → api is a cycle"):
+        check(tmp_path, d)
+
+
+def test_R31_a_cycle_names_only_the_calls_in_it():
+    calls = {"cli": ["a"], "a": ["b", "d"], "b": ["c"], "c": ["a"], "d": []}
+    comps = on_stacks(**dict.fromkeys(calls, "python"))
+    with pytest.raises(AnswersError, match=r"components: a → b → c → a is a cycle"):
+        architecture_of(calls, comps)
+
+
+def test_R31_a_long_chain_is_searched_once():
+    """Each component calls the next two, so the paths through them outnumber
+    any search that walks a component twice."""
+    names = [f"c{i}" for i in range(200)]
+    calls = {name: names[i + 1 : i + 3] for i, name in enumerate(names)}
+    start = time.perf_counter()
+    built = architecture_of(calls, on_stacks(**dict.fromkeys(names, "python")))
+    assert time.perf_counter() - start < 2
+    assert len(built.components) == 200
+
+
+def test_R31_a_stack_is_the_same_by_its_name():
+    """An adopted or drafted recipe has a stack name of its own, so a call
+    between it and a kit component crosses stacks."""
+    stacks = {"api": "python", "core": "python", "old": "old-python", "bot": "elixir"}
+    comps = on_stacks(**stacks, **{"bot-core": "elixir"})
+    calls = {"api": ["core"], "core": [], "old": [], "bot": ["bot-core"]}
+    built = architecture_of({**calls, "bot-core": []}, comps)
+    assert core_areas.same_stack_calls(built, {c.name: c.stack for c in comps}) == {
+        "api": ("core",),
+        "bot": ("bot-core",),
+    }
+    with pytest.raises(AnswersError, match=r"'api' \(python\) calls 'old'"):
+        architecture_of({**calls, "api": ["old"], "bot-core": []}, comps)
+
+
+def test_R31_an_open_architecture_has_no_same_stack_calls():
+    assert core_areas.same_stack_calls(None, {"api": "python"}) == {}
+
+
+PACKAGES = {"src/shop/billing": ["src/shop/utils"], "src/shop/utils": []}
+
+
+def packaged(
+    tmp_path: Path, packages: dict[str, list[str]], stack: str = "python"
+) -> dict[str, Any]:
+    """The `api` component of calling(), on `stack`, with these packages."""
+    d = calling(api=["core"])
+    for component in d["components"]:
+        if component["name"] != "web":
+            component["stack"] = stack
+    file = "index.ts" if stack == "typescript" else "__init__.py"
+    add_packages(tmp_path, d, "api", packages, file)
+    return d
+
+
+def in_project(tmp_path: Path, data: dict[str, Any]) -> Answers:
+    """The answers of the project in `tmp_path`, whose files they are read
+    against."""
+    return parse_answers(data, tmp_path)
+
+
+@pytest.mark.parametrize("stack", ["python", "typescript"])
+def test_R31_packages_are_checked_answers(tmp_path: Path, stack: str):
+    a = in_project(tmp_path, packaged(tmp_path, PACKAGES, stack))
+    assert a.architecture
+    api, web, core = a.architecture.components
+    assert api.packages == (
+        core_areas.Package("src/shop/billing", ("src/shop/utils",)),
+        core_areas.Package("src/shop/utils", ()),
+    )
+    assert (web.packages, core.packages) == ((), ())
+
+
+def test_R31_packages_are_optional_and_need_no_call(tmp_path: Path):
+    d = valid()
+    single_component(d)
+    add_packages(tmp_path, d, "api", {})
+    a = in_project(tmp_path, d)
+    assert a.architecture and a.architecture.components[0].packages == ()
+    add_packages(tmp_path, d, "api", {"billing": [], "utils": []})
+    a = in_project(tmp_path, d)
+    assert a.architecture and len(a.architecture.components[0].packages) == 2
+
+
+NO_CALLS: list[str] = []
+
+
+@pytest.mark.parametrize(
+    ("packages", "problem"),
+    [
+        ([("src/a", NO_CALLS)], ": lists one package"),
+        (
+            [("src/a", NO_CALLS), ("src/a", NO_CALLS)],
+            "[0].name: 'src/a' is listed twice",
+        ),
+        (
+            [("src/a", ["src/c"]), ("src/b", NO_CALLS)],
+            "[0].calls: 'src/c' is not another package. Use one of: src/b",
+        ),
+        (
+            [("src/a", ["src/a"]), ("src/b", NO_CALLS)],
+            "[0].calls: 'src/a' is not another",
+        ),
+        (
+            [("src/a", ["src/b", "src/b"]), ("src/b", NO_CALLS)],
+            "[0].calls: 'src/b' is listed twice",
+        ),
+        (
+            [("src/a", NO_CALLS), ("../core/b", NO_CALLS)],
+            "[1].name: '../core/b' must be a folder",
+        ),
+        ([("src/a", NO_CALLS), ("/b", NO_CALLS)], "[1].name: '/b' must be a folder"),
+        ([("src/a", NO_CALLS), (".", NO_CALLS)], "[1].name: '.' must be a folder"),
+        (
+            [("src/a/x", NO_CALLS), ("src/ab", NO_CALLS), ("src/a", NO_CALLS)],
+            "[0].name: 'src/a/x' is inside 'src/a'",
+        ),
+        (
+            [("src/a", ["src/b"]), ("src/b", ["src/a"])],
+            ": src/a → src/b → src/a is a cycle",
+        ),
+    ],
+)
+@pytest.mark.parametrize("workspace", [None, False])
+def test_R31_packages_that_make_no_contract_are_refused(
+    tmp_path: Path,
+    packages: list[tuple[str, list[str]]],
+    problem: str,
+    workspace: bool | None,
+):
+    """`"workspace": false` makes components services; packages still import."""
+    d = calling(api=["core"])
+    d["architecture"]["components"][0]["packages"] = [
+        {"name": name, "calls": calls} for name, calls in packages
+    ]
+    if workspace is not None:
+        d["workspace"] = workspace
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value).startswith("architecture.components[0].packages" + problem)
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"),
+    [
+        ("src/shop/my-utils", "'my-utils' can't be imported"),
+        ("src/shop/v1.2", "'v1.2' can't be imported"),
+        ("src/shop/utils.py", "'utils.py' can't be imported"),
+        ("src/shop/build/utils", "alpha's checks leave a folder of this name out"),
+    ],
+)
+def test_R31_a_python_package_has_an_import_name(
+    tmp_path: Path, name: str, problem: str
+):
+    d = packaged(tmp_path, {"src/shop/billing": [], name: []})
+    with pytest.raises(
+        AnswersError, match=r"components\[0\]\.packages\[1\]\.name"
+    ) as e:
+        in_project(tmp_path, d)
+    assert problem in str(e.value)
+
+
+def test_R31_a_typescript_package_may_have_any_folder_name(tmp_path: Path):
+    d = packaged(tmp_path, {"src/my-utils": [], "src/v1.2": []}, "typescript")
+    assert in_project(tmp_path, d).architecture
+    d = packaged(tmp_path, {"src/a": [], "src/build": []}, "typescript")
+    with pytest.raises(
+        AnswersError, match="alpha's checks leave a folder of this name out"
+    ):
+        in_project(tmp_path, d)
+
+
+def test_R31_a_listed_package_exists(tmp_path: Path):
+    """import-linter stops on one that doesn't, and dependency-cruiser passes."""
+    d = packaged(tmp_path, PACKAGES)
+    package = tmp_path / "api/src/shop/utils"
+    (package / "__init__.py").unlink()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages[1].name: "
+        "api/src/shop/utils/__init__.py doesn't exist. Add it, correct the name, or "
+        "take the package off the list"
+    )
+    # A package may be one module, and each folder above it is a package too.
+    package.with_suffix(".py").touch()
+    assert in_project(tmp_path, d).architecture
+    (package.parent / "__init__.py").unlink()
+    d["architecture"]["components"][0]["packages"].reverse()  # the module first
+    with pytest.raises(AnswersError, match=r"api/src/shop/__init__\.py doesn't exist"):
+        in_project(tmp_path, d)
+    # Purge and status run no check, so a package gone since stops neither.
+    assert parse_answers(d, tmp_path, proven=False).architecture
+    # Nor is it looked for while its component's folder isn't settled.
+    d["areas"]["components"] = "in_progress"
+    assert parse_answers(d, tmp_path, ["architecture"]).architecture
+    d["areas"]["components"] = "done"
+
+    d = packaged(tmp_path, {"src/a": [], "src/b": []}, "typescript")
+    (tmp_path / "api/src/b/index.ts").unlink()
+    (tmp_path / "api/src/b").rmdir()
+    (tmp_path / "api/src/b.ts").touch()
+    with pytest.raises(
+        AnswersError, match=r"packages\[1\]\.name: api/src/b isn't a folder"
+    ):
+        in_project(tmp_path, d)
+    # A rule on a file's path would match nothing, and pass.
+    d["architecture"]["components"][0]["packages"][1]["name"] = "src/b.ts"
+    with pytest.raises(AnswersError, match=r"api/src/b\.ts isn't a folder"):
+        in_project(tmp_path, d)
+
+
+@pytest.mark.parametrize("name", ["a", "src/a"])
+def test_R31_a_python_module_outside_a_package_is_refused(tmp_path: Path, name: str):
+    """import-linter takes no module as a root package."""
+    d = packaged(tmp_path, {name: [], "src/b": []})
+    folder = tmp_path / "api" / name
+    folder.with_suffix(".py").touch()
+    # The import finds the package, not the module beside it.
+    assert in_project(tmp_path, d).architecture
+    (folder / "__init__.py").unlink()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        f"architecture.components[0].packages[0].name: api/{name}.py is a module in "
+        "no package, which import-linter can't check. Make it a folder with an "
+        "__init__.py, or take it off the list"
+    )
+
+
+def test_R31_a_package_imported_through_src_is_refused(tmp_path: Path):
+    d = packaged(tmp_path, {"billing": [], "src/shop/utils": []})
+    (tmp_path / "api/src/__init__.py").touch()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages[1].name: api/src/__init__.py makes src "
+        "a package, and an import of src.shop.utils would go unchecked. Import it as "
+        "shop.utils and delete that file, or take the package off the list"
+    )
+    # Beside src/, or src itself, is imported by the name its contract has.
+    d["architecture"]["components"][0]["packages"][1]["name"] = "src"
+    assert in_project(tmp_path, d).architecture
+
+
+def test_R31_a_folder_above_a_package_may_be_on_the_import_path(tmp_path: Path):
+    """With `app/` on it, code says `import billing`, which a contract on
+    `app.billing` passes, so app/__init__.py is no fix there."""
+    d = packaged(tmp_path, {"app/billing": [], "app/orders": []})
+    (tmp_path / "api/app/__init__.py").unlink()
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages[0].name: api/app/__init__.py doesn't "
+        "exist. Add it if the code imports app.billing. If it imports billing, move "
+        "api/app/billing to api/src/billing, put api/src on the import path instead "
+        "of api/app, and list src/billing. Or take the package off the list"
+    )
+
+
+def test_R31_only_a_kit_recipe_with_a_contract_file_takes_packages(tmp_path: Path):
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, packaged(tmp_path, PACKAGES, "rust"))
+    assert str(e.value) == (
+        "architecture.components[0].packages: is set, but the rust check reads which "
+        "crates a component depends on, not the modules inside one. Make the part a "
+        'component of its own, or remove "packages"'
+    )
+    d = packaged(tmp_path, PACKAGES)
+    d["components"][0]["stack"] = "old-python"
+    d["architecture"]["components"][0]["calls"] = []
+    d["architecture"]["contracts"] = NO_CONTRACT
+    d["components_talk"] = False
+    entry: dict[str, Any] = {"adopted": True, "extends": "python", "why": {}}
+    d["recipes"] = {"old-python": entry}
+    record_proof(tmp_path, "old-python", entry)
+    with pytest.raises(AnswersError) as e:
+        in_project(tmp_path, d)
+    assert str(e.value) == (
+        "architecture.components[0].packages: is set, but alpha writes import "
+        "contracts only for its kit's recipes, and old-python isn't one. Remove "
+        '"packages", and keep these imports apart with the project\'s own tools'
+    )
+
+
+def test_R31_calls_wait_for_the_components_area():
+    """With the components area unfinished no call is known to cross stacks."""
+    assert architecture_of({"api": ["core"], "core": []}, None).components
+
+
+def test_R31_contract_tests_need_a_call_between_stacks(tmp_path: Path):
+    d = calling(api=["core"])
+    levels = d["testing"]["components"][0]["levels"]
+    levels.append("contract")
+    with pytest.raises(
+        AnswersError,
+        match=r"testing\.components\[0\]\.levels: .*Remove contract, "
+        r"or name their contract file in the architecture area",
+    ):
+        check(tmp_path, d)
+    d["areas"]["architecture"] = "open"
+    del d["architecture"]
+    assert check(tmp_path, d).testing
+
+
 def test_contract_paths_must_match_something(tmp_path: Path):
     d = valid()
     d["architecture"]["contracts"]["paths"] = ["./api/openapi.yaml"]
@@ -108,11 +510,75 @@ def test_jargon_needs_a_glossary(tmp_path: Path):
         check(tmp_path, d)
 
 
+def test_a_linked_glossary_holds_the_jargon(tmp_path: Path):
+    d = valid()
+    d["requirements"]["domain_jargon"] = True
+    d["architecture"]["glossary"] = []
+    (tmp_path / "ours.md").write_text("# Words\n")
+    d["documentation"]["existing"] = {"glossary": "ours.md"}
+    folder = tmp_path / ".claude" / "alpha"
+    folder.mkdir(parents=True)
+    answer = check(folder, d).architecture
+    assert answer is not None and answer.glossary == ()
+
+
 def test_duplicate_glossary_terms(tmp_path: Path):
     d = valid()
     d["architecture"]["glossary"][1]["term"] = "payload"
     with pytest.raises(AnswersError, match=r"architecture\.glossary\[1\]\.term: "):
         check(tmp_path, d)
+
+
+def terms_of(tmp_path: Path, *terms: dict[str, Any]) -> tuple[core_areas.Term, ...]:
+    d = valid()
+    d["architecture"]["glossary"] = [{"meaning": "What it is.", **t} for t in terms]
+    answer = check(tmp_path, d).architecture
+    assert answer is not None
+    return answer.glossary
+
+
+def test_R29_a_term_takes_avoid_and_code(tmp_path: Path):
+    [payload, plain] = terms_of(
+        tmp_path,
+        {"term": "Payload", "avoid": ["blob", "it's|data"], "code": ["Payload", "a/"]},
+        {"term": "Intact"},
+    )
+    assert payload.avoid == ("blob", "it's|data")
+    assert payload.code == ("Payload", "a/")
+    assert (plain.avoid, plain.code) == ((), ())
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "problem"),
+    [
+        ({"avoid": ["INTACT"]}, {}, r"\[0\]\.avoid\[0\]: 'INTACT'.*term 'Intact'"),
+        ({"avoid": ["intacts"]}, {}, r"\[0\]\.avoid\[0\]: .*term 'Intact'"),
+        ({}, {"term": "Trust  blob", "avoid": ["blob"]}, r"\.avoid\[0\]: .*'Trust"),
+        ({"avoid": ["blob"]}, {"term": "Blobs of data"}, r"\.avoid\[0\]: .*'Blobs"),
+        ({"avoid": ["a blob"]}, {"avoid": ["A-Blobs"]}, r"\[1\].*'Payload' already"),
+        ({"avoid": ["blob", "blob"]}, {}, r"\[0\]\.avoid\[1\]: .*already"),
+        ({"avoid": ["blob, lump"]}, {}, r"\[0\]\.avoid\[0\]: 'blob, lump'"),
+        ({"avoid": ["`blob`"]}, {}, r"\[0\]\.avoid\[0\]: '`blob`'"),
+        ({"avoid": ["--"]}, {}, r"\[0\]\.avoid\[0\]: '--'"),
+        ({"avoid": "blob"}, {}, r"\[0\]\.avoid: must be a list"),
+        ({"code": ["`Payload`"]}, {}, r"\[0\]\.code\[0\]: '`Payload`'"),
+        ({"code": [" "]}, {}, r"\[0\]\.code\[0\]: ' '"),
+    ],
+)
+def test_R29_an_avoided_word_has_one_meaning(
+    tmp_path: Path, first: dict[str, Any], second: dict[str, Any], problem: str
+):
+    with pytest.raises(AnswersError, match=r"^architecture\.glossary.*" + problem):
+        terms_of(tmp_path, {"term": "Payload", **first}, {"term": "Intact", **second})
+
+
+def test_R29_a_term_may_hold_part_of_an_avoided_phrase(tmp_path: Path):
+    [plan, step] = terms_of(
+        tmp_path,
+        {"term": "plan"},
+        {"term": "compliance step", "avoid": ["plan step", "stepping", "lan"]},
+    )
+    assert plan.avoid == () and step.avoid == ("plan step", "stepping", "lan")
 
 
 @pytest.mark.parametrize("value", [[], ["Not Found"], ["internal", "internal"]])
@@ -568,11 +1034,13 @@ def test_diff_coverage_answer_validated(tmp_path: Path, value: object):
         check(tmp_path, d)
 
 
-@pytest.mark.parametrize("key", ["run", "mutants"])
-def test_removed_testing_fields_are_refused(tmp_path: Path, key: str):
+def test_an_unknown_testing_key_is_refused(tmp_path: Path):
     d = valid()
-    d["testing"][key] = "cargo mutants"
-    with pytest.raises(AnswersError, match=rf"testing\.{key}: is gone"):
+    d["testing"]["run"] = "task"
+    with pytest.raises(
+        AnswersError,
+        match=r"testing\.run: unknown key.*components, diff_coverage, exhaustive$",
+    ):
         check(tmp_path, d)
 
 

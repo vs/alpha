@@ -1,20 +1,25 @@
-from collections.abc import Sequence
+import re
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from graphlib import CycleError, TopologicalSorter
+from typing import TYPE_CHECKING, Any
 
 from alpha.validate import (
     NAME,
+    Only,
     as_list,
     boolean,
     choice,
     fail,
     get,
+    known_keys,
     obj,
     paths,
     per_component,
     relative,
     string,
     strings,
+    unmatchable,
 )
 
 if TYPE_CHECKING:
@@ -37,6 +42,7 @@ ERROR_FORMATS: tuple[str, ...] = (
     "other",
 )
 TEST_LEVELS: tuple[str, ...] = ("unit", "integration", "end-to-end", "contract")
+_TESTING_KEYS = ("components", "diff_coverage", "exhaustive")
 UPDATE_TOOLS: tuple[str, ...] = ("dependabot", "manual")
 SCHEDULES: tuple[str, ...] = ("daily", "weekly", "monthly")
 LOG_FORMATS: tuple[str, ...] = ("json", "logfmt")
@@ -51,10 +57,20 @@ RELEASE_SCOPES: tuple[str, ...] = ("repo", "component")
 
 
 @dataclass(frozen=True)
+class Package:
+    """A folder of a component's code, or a Python module, by its path from
+    the component, and the other packages it imports."""
+
+    name: str
+    calls: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Responsibility:
     name: str
     responsibility: str
     calls: tuple[str, ...]
+    packages: tuple[Package, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -67,6 +83,8 @@ class Contracts:
 class Term:
     term: str
     meaning: str
+    avoid: tuple[str, ...] = ()
+    code: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -225,27 +243,109 @@ class Accessibility:
     components: tuple[A11yCheck, ...]
 
 
-def architecture(
-    raw: object, comps: "Sequence[Component] | None", talk: bool, jargon: bool
-) -> Architecture:
+def same_stack_calls(
+    architecture: Architecture | None, stacks: Mapping[str, str]
+) -> dict[str, tuple[str, ...]]:
+    """Each component to the components of its own stack it calls, by the name
+    of the stack: an adopted or drafted recipe is a stack of its own."""
+    entries = architecture.components if architecture else ()
+    calls = {
+        e.name: tuple(c for c in e.calls if stacks[c] == stacks[e.name])
+        for e in entries
+    }
+    return {name: called for name, called in calls.items() if called}
+
+
+def find_cycle(calls: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
+    """The first cycle, from caller to callee and back to the first; empty
+    when there is none."""
+    try:
+        TopologicalSorter(calls).prepare()
+    except CycleError as e:
+        # graphlib lists it from callee to caller.
+        return tuple(reversed(e.args[1]))
+    return ()
+
+
+def has_contracts(architecture: Architecture | None, talk: bool) -> bool:
+    """Whether components keep to a contract; while the architecture is open,
+    whether they talk at all."""
+    return talk if architecture is None else architecture.contracts.format != "none"
+
+
+def _calls(
+    d: Mapping[str, Any], where: str, names: Collection[str] | None, kind: str
+) -> tuple[str, ...]:
+    """The entry's calls, each to one of the other `names` when they're known."""
+    calls = strings(d, "calls", where)
+    others = sorted({*(names or ())} - {d["name"]})
+    for call in calls:
+        if calls.count(call) > 1:
+            raise fail(f"{where}.calls", f"{call!r} is listed twice", "List it once")
+        if names is not None and call not in others:
+            raise fail(
+                f"{where}.calls",
+                f"{call!r} is not another {kind}",
+                f"Use one of: {', '.join(others) or '(none)'}",
+            )
+    return calls
+
+
+def _packages(d: Mapping[str, Any], where: str) -> tuple[Package, ...]:
+    """Packages always import each other, so a cycle is refused whatever the
+    `workspace` answer says of the components."""
+    w = f"{where}.packages"
+    raw = [obj(p, f"{w}[{i}]") for i, p in enumerate(as_list(d.get("packages", []), w))]
+    names = [string(p, "name", f"{w}[{i}]") for i, p in enumerate(raw)]
+    for i, name in enumerate(names):
+        if unmatchable(name):
+            raise fail(
+                f"{w}[{i}].name",
+                f"{name!r} must be a folder in the component",
+                'Write its path from the component, e.g. "src/billing": no leading '
+                '"/" or "./", no trailing "/", no ".." or "//"',
+            )
+        if names.count(name) > 1:
+            raise fail(f"{w}[{i}].name", f"{name!r} is listed twice", "List it once")
+        outer = next((n for n in names if name.startswith(f"{n}/")), None)
+        if outer is not None:
+            raise fail(
+                f"{w}[{i}].name",
+                f"{name!r} is inside {outer!r}",
+                "List the outer package or the ones inside it, not both",
+            )
+    if len(names) == 1:
+        raise fail(
+            w,
+            "lists one package, which leaves no import to check",
+            'List the packages beside it too, or remove "packages"',
+        )
+    packages = tuple(
+        Package(name, _calls(p, f"{w}[{i}]", names, "package"))
+        for i, (name, p) in enumerate(zip(names, raw, strict=True))
+    )
+    cycle = find_cycle({p.name: p.calls for p in packages})
+    if cycle:
+        raise fail(
+            w,
+            f"{' → '.join(cycle)} is a cycle",
+            "Remove one of these calls, or move what both need into a package of "
+            "its own",
+        )
+    return packages
+
+
+def _responsibilities(
+    d: Mapping[str, Any], comps: "Sequence[Component] | None", talk: bool
+) -> tuple[Responsibility, ...]:
     w = "architecture"
-    d = obj(raw, w)
-    names = {c.name for c in comps or ()}
+    names = None if comps is None else [c.name for c in comps]
     entries: list[Responsibility] = []
     for i, e in enumerate(as_list(get(d, "components", w), f"{w}.components")):
         ew = f"{w}.components[{i}]"
         eo = obj(e, ew)
         name = string(eo, "name", ew)
-        calls = strings(eo, "calls", ew)
-        for call in calls:
-            if calls.count(call) > 1:
-                raise fail(f"{ew}.calls", f"{call!r} is listed twice", "List it once")
-            if comps is not None and (call == name or call not in names):
-                raise fail(
-                    f"{ew}.calls",
-                    f"{call!r} is not another component",
-                    f"Use one of: {', '.join(sorted(names - {name})) or '(none)'}",
-                )
+        calls = _calls(eo, ew, names, "component")
         if calls and not talk:
             raise fail(
                 f"{ew}.calls",
@@ -253,7 +353,8 @@ def architecture(
                 "Set components_talk to true in the components area, or remove "
                 "the call",
             )
-        entries.append(Responsibility(name, string(eo, "responsibility", ew), calls))
+        responsibility = string(eo, "responsibility", ew)
+        entries.append(Responsibility(name, responsibility, calls, _packages(eo, ew)))
     if comps is not None:
         per_component(entries, comps, f"{w}.components", ("responsibility", "calls:[]"))
     if talk and not any(e.calls for e in entries):
@@ -263,27 +364,118 @@ def architecture(
             "Add each component's calls, or set components_talk to false in the "
             "components area",
         )
+    return tuple(entries)
 
-    cw = f"{w}.contracts"
-    co = obj(get(d, "contracts", w), cw)
-    fmt = choice(co, "format", cw, CONTRACT_FORMATS)
-    if talk:
-        if fmt == "none":
+
+def _contracts(
+    raw: object,
+    entries: Sequence[Responsibility],
+    stacks: Mapping[str, str],
+    talk: bool,
+) -> Contracts:
+    """`stacks` is empty while the components area is unfinished: then no call
+    is known to cross stacks."""
+    w = "architecture.contracts"
+    d = obj(raw, w)
+    fmt = choice(d, "format", w, CONTRACT_FORMATS)
+    if fmt != "none":
+        if not talk:
             raise fail(
-                f"{cw}.format",
-                "is none but the components call each other (components_talk is true)",
-                "Pick the format their interfaces are defined in, e.g. openapi, or "
-                "set components_talk to false in the components area",
-            )
-        contract_paths = paths(co, "paths", cw)
-    else:
-        if fmt != "none" or strings(co, "paths", cw):
-            raise fail(
-                f"{cw}.format",
+                f"{w}.format",
                 f"is {fmt!r} but the components don't call each other",
                 'Set format to "none" and paths to []',
             )
-        contract_paths = ()
+        return Contracts(fmt, paths(d, "paths", w))
+    if stacks:
+        for e in entries:
+            for call in e.calls:
+                if stacks[e.name] != stacks[call]:
+                    raise fail(
+                        f"{w}.format",
+                        f"is none but {e.name!r} ({stacks[e.name]}) calls {call!r} "
+                        f"({stacks[call]}), a component of another stack",
+                        "Pick the format their interface is defined in, e.g. "
+                        "openapi, or remove the call (with no call left, set "
+                        "components_talk to false in the components area)",
+                    )
+    if strings(d, "paths", w):
+        raise fail(
+            f"{w}.paths",
+            "lists files but format is none",
+            "Set paths to [], or format to the format of those files",
+        )
+    return Contracts(fmt, ())
+
+
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _spoken(text: str) -> set[str]:
+    """How the consistency check finds a term or an avoided word in prose: its
+    words in any case, the last one perhaps plural."""
+    words = " ".join(_WORD.findall(text.lower()))
+    return {f" {words}{plural} " for plural in ("", "s", "es")} if words else set()
+
+
+def _check_avoided(terms: Sequence[Term], where: str) -> None:
+    """Prose that uses a term may not hold an avoided word, and an avoided word
+    gives way to one term."""
+    avoided: list[tuple[set[str], Term]] = []
+    for i, t in enumerate(terms):
+        for j, word in enumerate(t.avoid):
+            at, forms = f"{where}[{i}].avoid[{j}]", _spoken(word)
+            if not forms or "," in word or "`" in word:
+                raise fail(
+                    at,
+                    f"{word!r} is not one word or phrase of prose",
+                    "Write it in letters or digits, with no comma or backtick, and "
+                    "each word to avoid as an entry of its own",
+                )
+            for other in terms:
+                if any(form in use for use in _spoken(other.term) for form in forms):
+                    raise fail(
+                        at,
+                        f"{word!r} is in the term {other.term!r}, so every use of "
+                        "that term would be a finding",
+                        "Leave the word out, or rename the term",
+                    )
+            rival = next((o for said, o in avoided if said & forms), None)
+            if rival is not None:
+                raise fail(
+                    at,
+                    f"{word!r} is avoided for {rival.term!r} already",
+                    "Keep it for the one term to write instead",
+                )
+            avoided.append((forms, t))
+
+
+def _code_names(d: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    names = strings(d, "code", where) if "code" in d else ()
+    for i, name in enumerate(names):
+        if not name.strip() or "`" in name:
+            raise fail(
+                f"{where}.code[{i}]",
+                f"{name!r} is not a name in the code",
+                "Write a function, class, type or constant the project defines, or "
+                "a path, without backticks",
+            )
+    return names
+
+
+def architecture(
+    raw: object,
+    comps: "Sequence[Component] | None",
+    talk: bool,
+    jargon: bool,
+    separate: bool,
+) -> Architecture:
+    """`separate`: the answers say the components are services of their own,
+    which may call each other in a cycle."""
+    w = "architecture"
+    d = obj(raw, w)
+    stacks = {c.name: c.stack for c in comps or ()}
+    entries = _responsibilities(d, comps, talk)
+    contracts = _contracts(get(d, "contracts", w), entries, stacks, talk)
 
     terms: list[Term] = []
     seen: set[str] = set()
@@ -294,14 +486,26 @@ def architecture(
         if term.casefold() in seen:
             raise fail(f"{tw}.term", f"{term!r} is listed twice", "Keep one entry")
         seen.add(term.casefold())
-        terms.append(Term(term, string(to, "meaning", tw)))
+        avoid = strings(to, "avoid", tw) if "avoid" in to else ()
+        terms.append(Term(term, string(to, "meaning", tw), avoid, _code_names(to, tw)))
+    _check_avoided(terms, f"{w}.glossary")
     if jargon and not terms:
         raise fail(
             f"{w}.glossary",
             "is empty but the domain has its own vocabulary",
             'Add the domain\'s terms, e.g. {"term": "…", "meaning": "…"}',
         )
-    return Architecture(tuple(entries), Contracts(fmt, contract_paths), tuple(terms))
+    built = Architecture(entries, contracts, tuple(terms))
+    cycle = find_cycle(same_stack_calls(built, stacks)) if stacks else ()
+    if cycle and not separate:
+        raise fail(
+            f"{w}.components",
+            f"{' → '.join(cycle)} is a cycle",
+            "Remove one of these calls, move what both need into a component of "
+            'its own, or set "workspace": false in the components area when these '
+            "calls go over HTTP or a queue",
+        )
+    return built
 
 
 def errors(raw: object, comps: "Sequence[Component] | None") -> Errors:
@@ -337,7 +541,9 @@ def errors(raw: object, comps: "Sequence[Component] | None") -> Errors:
     return Errors(tuple(entries), categories)
 
 
-def testing(raw: object, comps: "Sequence[Component] | None", talk: bool) -> Testing:
+def testing(
+    raw: object, comps: "Sequence[Component] | None", contracts: bool
+) -> Testing:
     w = "testing"
     d = obj(raw, w)
     entries: list[TestPlan] = []
@@ -358,11 +564,11 @@ def testing(raw: object, comps: "Sequence[Component] | None", talk: bool) -> Tes
                 f"{list(levels)} must include unit, each level once",
                 'Use e.g. ["unit", "integration"]',
             )
-        if "contract" in levels and not talk:
+        if "contract" in levels and not contracts:
             raise fail(
                 f"{ew}.levels",
-                "has contract tests but the components don't call each other",
-                "Remove contract",
+                "has contract tests but no component keeps to a contract",
+                "Remove contract, or name their contract file in the architecture area",
             )
         entries.append(TestPlan(string(eo, "name", ew), levels))
     if comps is not None:
@@ -381,16 +587,7 @@ def testing(raw: object, comps: "Sequence[Component] | None", talk: bool) -> Tes
                 "Use e.g. 80, or 0 for no check; leave the field out for the default",
             )
     exhaustive = boolean(d, "exhaustive", w) if "exhaustive" in d else None
-    if "run" in d:
-        raise fail(
-            f"{w}.run",
-            "is gone: each changed component's full suite runs once before main",
-            "Remove it",
-        )
-    if "mutants" in d:
-        raise fail(
-            f"{w}.mutants", "is gone: alpha runs no mutation testing", "Remove it"
-        )
+    known_keys(d, _TESTING_KEYS, w)
     return Testing(tuple(entries), diff_coverage, exhaustive)
 
 
@@ -460,8 +657,7 @@ def observability(raw: object, comps: "Sequence[Component] | None") -> Observabi
             comps,
             f"{w}.components",
             ("log_format", "correlation", "telemetry"),
-            only=lambda c: c.traits.deployed,
-            reason="isn't deployed",
+            Only(lambda c: c.traits.deployed, "isn't deployed"),
         )
     if len(entries) > 1:
         for i, e in enumerate(entries):
@@ -560,8 +756,7 @@ def ui(raw: object, comps: "Sequence[Component] | None") -> Ui:
                 "theming",
                 "visual_regression",
             ),
-            only=_has_ui,
-            reason="has no UI",
+            Only(_has_ui, "has no UI"),
         )
     return Ui(tuple(entries))
 
@@ -581,8 +776,7 @@ def accessibility(raw: object, comps: "Sequence[Component] | None") -> Accessibi
             comps,
             f"{w}.components",
             ("checks",),
-            only=_has_ui,
-            reason="has no UI",
+            Only(_has_ui, "has no UI"),
         )
         if any(_has_ui(c) for c in comps):
             if level not in A11Y_LEVELS:
@@ -665,8 +859,7 @@ def data(raw: object, comps: "Sequence[Component] | None") -> Data:
             comps,
             f"{w}.components",
             ("storage", "migration_tool", "migrations:[]", "reversible:true"),
-            only=lambda c: c.traits.persisted_data,
-            reason="doesn't store data",
+            Only(lambda c: c.traits.persisted_data, "doesn't store data"),
         )
     raw_ml = get(d, "ml", w)
     ml: MlData | None = None

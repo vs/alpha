@@ -23,7 +23,7 @@ def recorded(project: Project, name: str) -> list[str]:
     return json.loads((project.root / STATE / name).read_text())["files"]
 
 
-def test_R13_1_a_shell_command_s_changes_are_recorded_for_its_session(
+def test_R20_a_shell_command_s_changes_are_recorded_for_its_session(
     project: Project,
 ) -> None:
     """Only the files the command moved: an uncommitted file it left alone
@@ -57,7 +57,7 @@ def test_a_command_without_a_snapshot_records_nothing(project: Project) -> None:
     assert not (project.root / STATE / "session-files-s1").exists()
 
 
-def test_R13_1_what_another_session_records_meanwhile_stays_its_own(
+def test_R20_what_another_session_records_meanwhile_stays_its_own(
     project: Project,
 ) -> None:
     """Session s1 runs a long command while session s2 edits files: the
@@ -83,3 +83,12 @@ def test_R13_1_what_another_session_records_meanwhile_stays_its_own(
     project.write("shared.md", "y\n")
     bash(project, "PostToolUse")
     assert sorted(recorded(project, "session-files-s1")) == ["mine.txt", "shared.md"]
+
+
+def test_R20_a_shell_command_is_recorded_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    bash(unreadable, "PreToolUse")
+    unreadable.write("new.md", "x\n")
+    bash(unreadable, "PostToolUse")
+    assert recorded(unreadable, "session-files-s1") == ["new.md"]

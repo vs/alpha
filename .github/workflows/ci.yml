@@ -12,9 +12,10 @@ permissions:
   contents: "read"
 jobs:
   changes:
-    # A pull request that changes only files no test reads (alpha's docs,
-    # this repo's own install, the README, CLAUDE.md, CONTRIBUTING.md) skips
-    # the alpha and slow jobs; a push to main runs everything.
+    # A pull request that changes only docs and this repo's own install
+    # (docs/alpha/, .claude/, the README, CLAUDE.md, CONTRIBUTING.md) skips
+    # the alpha and slow jobs, since the repo job checks those files; a push
+    # to main runs everything.
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     outputs:

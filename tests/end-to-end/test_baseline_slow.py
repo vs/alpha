@@ -25,9 +25,10 @@ CHECKS = [
     "test:web",
     "typos",
     "markdown",
+    "dead-code",
 ]
 LEGACY = {
-    # ruff F401; pyright reportUnusedImport and reportReturnType.
+    # ruff F401; pyright reportUnusedImport and reportReturnType; an unused function.
     "api/legacy.py": "import os\n\n\ndef double(x: int) -> int:\n    return str(x)\n",
     "api/tests/test_legacy.py": "def test_legacy() -> None:\n    assert 1 == 2\n",
     # tsc TS2322; biome noExplicitAny. The test imports it, so knip sees it used.
@@ -91,11 +92,14 @@ def test_legacy_project_runs_green_and_ratchets(tmp_path: Path, git_env: None):
     assert _counts(tmp_path, "test:web") == {"web/tests/legacy.test.ts": {"legacy": 1}}
     assert _counts(tmp_path, "typos") == {"docs/legacy.md": {"teh": 1}}
     assert _counts(tmp_path, "markdown") == {"docs/legacy.md": {"MD012": 1}}
+    dead_code = {"api/legacy.py": {"unused-function": 1}}
+    assert _counts(tmp_path, "dead-code") == dead_code
     commit(tmp_path, principles, [])
     assert git(tmp_path, "status", "--porcelain") == ""
     git(tmp_path, "checkout", "-q", "-B", "main")  # the adoption, merged
 
-    # A new type error fails, naming it; the legacy ones still pass.
+    # A new type error fails, naming it, and so does a new unused function; the
+    # legacy ones still pass.
     legacy = tmp_path / "api/legacy.py"
     legacy.write_text(
         LEGACY["api/legacy.py"] + "\n\ndef triple(x: int) -> int:\n    return str(x)\n"
@@ -103,6 +107,9 @@ def test_legacy_project_runs_green_and_ratchets(tmp_path: Path, git_env: None):
     done = _sh(tmp_path, "mise run check:component:api")
     assert done.returncode != 0
     assert "reportReturnType: 2 now, 1 in the baseline" in done.stdout + done.stderr
+    done = _sh(tmp_path, "mise run check:dead-code")
+    assert done.returncode != 0
+    assert "unused-function: 2 now, 1 in the baseline" in done.stdout + done.stderr
     legacy.write_text(LEGACY["api/legacy.py"])
 
     # Fixing a legacy finding: CI fails until the baseline is tightened.
@@ -120,6 +127,9 @@ def test_legacy_project_runs_green_and_ratchets(tmp_path: Path, git_env: None):
     assert _counts(tmp_path, "typecheck:api")["api/legacy.py"] == {
         "reportReturnType": 1
     }
+    assert _counts(tmp_path, "dead-code") == dead_code  # still unused, lines higher
+    done = _sh(tmp_path, "mise run check:dead-code", CI="true")
+    assert done.returncode == 0, done.stdout + done.stderr
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "--no-verify", "-m", "fix: Drop an unused import")
 

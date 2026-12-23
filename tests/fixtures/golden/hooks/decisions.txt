@@ -1,0 +1,668 @@
+==> accept.py finding-accepted <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: the user accepted F-0a1b2c (swallowed-error): fail-helpfully app.py."}}
+stderr:
+
+==> accept.py near-miss <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: this looks like accepting a review finding, but nothing was accepted. To accept, the user should reply with exactly \"accept F-0a1b2c (swallowed-error)\", nothing else on the line."}}
+stderr:
+
+==> accept.py no-review <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: nothing was accepted: this branch has no review alpha can read. Tell the user to run the principles-reviewer again, then accept what it finds."}}
+stderr:
+
+==> accept.py not-open-finding <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "alpha: F-9d8e7f isn't an open review finding; nothing was accepted. Open findings: F-0a1b2c (swallowed-error)."}}
+stderr:
+
+==> accept.py other-prompt-silent <==
+exit 0
+stdout:
+stderr:
+
+==> bash_files.py pre-snapshot-silent <==
+exit 0
+stdout:
+stderr:
+
+==> commit-msg body-too-wide <==
+exit 1
+stdout:
+stderr:
+commit-msg: body lines wrap at 72 chars; rewrap: It sorts the leaves it is give.... Example: "feat(api): Add token refresh"
+
+==> commit-msg description-period <==
+exit 1
+stdout:
+stderr:
+commit-msg: the description must not end with a period. Example: "feat(api): Add token refresh"
+
+==> commit-msg description-too-long <==
+exit 1
+stdout:
+stderr:
+commit-msg: the description is 57 chars; keep it to 50 or fewer. Example: "feat(api): Add token refresh"
+
+==> commit-msg header-malformed <==
+exit 1
+stdout:
+stderr:
+commit-msg: the header "Add leaf classifier" does not match type(scope): description (lowercase type, optional scope in parentheses, a colon and a space). Example: "feat(api): Add token refresh"
+
+==> commit-msg message-empty <==
+exit 1
+stdout:
+stderr:
+commit-msg: the message is empty; write a header like type(scope): description. Example: "feat(api): Add token refresh"
+
+==> commit-msg no-blank-line <==
+exit 1
+stdout:
+stderr:
+commit-msg: a blank line must separate the header from the body. Example: "feat(api): Add token refresh"
+
+==> commit-msg not-imperative <==
+exit 1
+stdout:
+stderr:
+commit-msg: "Added" is not imperative; write "Add", not "Adds", "Added", "Adding". Example: "feat(api): Add token refresh"
+
+==> commit-msg principles-not-toml <==
+exit 1
+stdout:
+stderr:
+docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
+
+==> commit-msg type-unknown <==
+exit 1
+stdout:
+stderr:
+commit-msg: unknown type "feature"; use one of: feat, fix, docs, style, refactor, test, build, chore, perf, ci, revert. Example: "feat(api): Add token refresh"
+
+==> commit-msg valid-silent <==
+exit 0
+stdout:
+stderr:
+
+==> guard_bash.py alpha-answers-protected <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+
+==> guard_bash.py alpha-file-protected <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/hooks/guard_bash.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+
+==> guard_bash.py amend-on-remote-main <==
+exit 2
+stdout:
+stderr:
+HEAD is already on origin/main; amending rewrites the main branch's history. Make a new commit instead.
+
+==> guard_bash.py baseline-protected <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/baselines/ruff.json is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>; findings of a rule an alpha update turned on need no row until the update is merged, but fix every other new finding first.
+
+==> guard_bash.py blind-force-push <==
+exit 2
+stdout:
+stderr:
+git push --force overwrites the remote branch without checking what's on it. To publish a rebased or amended branch, push it with --force-with-lease instead.
+
+==> guard_bash.py extra-path-protected <==
+exit 2
+stdout:
+stderr:
+config/prod.yaml is protected (`config/prod.yaml` in docs/alpha/principles.toml), so Claude can't edit it. Ask the user to change it by hand.
+
+==> guard_bash.py foreign-source-to-main <==
+exit 2
+stdout:
+stderr:
+git push sends HEAD~1 to main, but the review and test gates judge this checkout's HEAD. Push main from the checkout where it is checked out.
+
+==> guard_bash.py hook-state-protected <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/state/review.json is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+
+==> guard_bash.py hook-wiring-protected <==
+exit 2
+stdout:
+stderr:
+.claude/settings.json wires alpha's hooks, so a shell command may not write it; only /alpha:hooks-off switches the hooks off. Edit it with the Edit tool (a permission, say), or ask the user.
+
+==> guard_bash.py hooks-path-changed <==
+exit 2
+stdout:
+stderr:
+Changing core.hooksPath switches off the project's commit checks. Keep it at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. If the hook itself is wrong, tell the user.
+
+==> guard_bash.py lease-push-to-main <==
+exit 2
+stdout:
+stderr:
+git push --force-with-lease would rewrite the main branch, which others build on. Merge or revert with a new commit instead; only the user rewrites main.
+
+==> guard_bash.py lockfile-protected <==
+exit 2
+stdout:
+stderr:
+uv.lock is protected (`uv.lock` in docs/alpha/principles.toml), so Claude can't edit it. Lockfiles change only through the package manager (e.g. uv sync).
+
+==> guard_bash.py merge-branch-not-checked-out <==
+exit 2
+stdout:
+stderr:
+feat isn't checked out here, so alpha can't check what merges was reviewed and tested. Run git switch feat (or gh pr checkout), then merge from there.
+
+==> guard_bash.py merge-branch-unknown <==
+exit 2
+stdout:
+stderr:
+alpha can't tell which branch pull request None merges (gh pr view failed), so it can't check its review and tests. Check the branch out (gh pr checkout), then merge from there.
+
+==> guard_bash.py no-verify <==
+exit 2
+stdout:
+stderr:
+--no-verify skips the project's commit checks. Fix what the hook reports instead; if the hook itself is wrong, tell the user.
+
+==> guard_bash.py open-findings <==
+exit 2
+stdout:
+stderr:
+Nothing reaches main with open review findings (F-0a1b2c (unused-import)). Fix them, or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, then run the principles-reviewer to check them.
+
+==> guard_bash.py open-findings-risk-path <==
+exit 2
+stdout:
+stderr:
+Nothing reaches main with open review findings (F-0a1b2c (unused-import)). Fix them, or commit why one stands as a trailer, `Accepts: <id> (<name>) <reason>`, then run the principles-reviewer to check them. F-0a1b2c (unused-import) touch risk paths: only the user accepts those, by replying "accept F-0a1b2c (unused-import)".
+
+==> guard_bash.py review-notes-written <==
+exit 2
+stdout:
+stderr:
+alpha's review notes are written only by its review hooks (the reviewer's record, the user's accept) and stay in this clone. Run the principles-reviewer instead.
+
+==> guard_bash.py review-part-waiting <==
+exit 2
+stdout:
+stderr:
+Part 2 of the review of HEAD's tree isn't recorded yet: start a principles-reviewer for it, its prompt naming the part (`Review part 2 of 2.`). `python3 .claude/alpha/hooks/review.py parts` says `all parts recorded` once each is.
+
+==> guard_bash.py reviewer-read-only <==
+exit 2
+stdout:
+stderr:
+The principles-reviewer only reads: it may run the brief, git diff, log, show and status, and read files, but not write, delete or commit. Report the problem as a finding instead.
+
+==> guard_bash.py secret-file-protected <==
+exit 2
+stdout:
+stderr:
+.env is protected (`**/.env` in docs/alpha/principles.toml), so Claude can't edit it. Secrets belong in the environment, never in files Claude edits.
+
+==> guard_bash.py silent-pass <==
+exit 0
+stdout:
+stderr:
+
+==> guard_bash.py subagent-settings-write <==
+exit 2
+stdout:
+stderr:
+A subagent may not change Claude Code's settings (<tmp>/.claude/settings.local.json): permissions, MCP approvals and hooks are the user's, set in their own session. Test an MCP server by driving its binary over stdin and stdout, and report what you need instead.
+
+==> guard_bash.py uncommitted-before-main <==
+exit 2
+stdout:
+stderr:
+Commit or stash the changes to tracked files first (README.md): the review covers the committed tree.
+
+==> guard_bash.py unparsed-command <==
+exit 2
+stdout:
+stderr:
+alpha's command guard can't parse this command (a quote it can't pair up, or $'...' quoting with an escaped quote), so it can't check what it runs. Simplify the quoting, or put the text in a heredoc or a file (e.g. git commit -F <file>), then run it again.
+
+==> guard_bash.py unreviewed-before-main <==
+exit 2
+stdout:
+stderr:
+Nothing reaches main unreviewed: run the principles-reviewer agent first (1 file changed since the last review).
+
+==> guard_bash.py unreviewed-in-parts <==
+exit 2
+stdout:
+stderr:
+Nothing reaches main unreviewed: run the principles-reviewer agent first (2 files changed since the last review). It is reviewed in 2 parts: run `python3 .claude/alpha/hooks/review.py parts` and start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 1 of 2.`).
+
+==> guard_bash.py untested-before-main <==
+exit 2
+stdout:
+stderr:
+Nothing reaches main untested: the tests of ml haven't passed on the files as they are now. Run python3 .claude/alpha/hooks/stop_checks.py tests from the project root (it runs each changed component's full test suite and remembers a pass), fix what fails, then retry.
+
+==> guard_paths.py alpha-own-file <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/hooks/guard_paths.py is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. alpha update rewrites alpha's own files. Ask the user if it's wrong.
+
+==> guard_paths.py answers-file <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/project.json is alpha's own (.claude/alpha/): its hooks, checks and answers, which only /alpha:hooks-off switches off. Change the answers with alpha answers write, then alpha update. Ask the user if it's wrong.
+
+==> guard_paths.py baseline-protected <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/baselines/ml-lint.txt is protected (`.claude/alpha/baselines/**` in docs/alpha/principles.toml), so Claude can't edit it. Baselines shrink by themselves: running the check tightens the file when findings are fixed, and you commit it. To keep a new finding, add a row to CONTRIBUTING.md's Exceptions table naming the check and why, then run alpha baseline capture <project> --check <id>; findings of a rule an alpha update turned on need no row until the update is merged, but fix every other new finding first.
+
+==> guard_paths.py check-weakened <==
+exit 2
+stdout:
+stderr:
+This edit weakens a check (@pytest.mark.skip, F841) in tests/test_pin.py. Principle never-weaken-checks: fix the cause instead. If the check is wrong here, add a row to CONTRIBUTING.md's Exceptions table naming the path tests/test_pin.py, the rule and why, then retry; the principles-reviewer checks that reason.
+
+==> guard_paths.py clean-edit-silent <==
+exit 0
+stdout:
+stderr:
+
+==> guard_paths.py extra-protected <==
+exit 2
+stdout:
+stderr:
+deploy/prod.env.json is protected (`deploy/prod.env.json` in docs/alpha/principles.toml), so Claude can't edit it. Ask the user to change it by hand.
+
+==> guard_paths.py hook-state <==
+exit 2
+stdout:
+stderr:
+.claude/alpha/state/stop-blocks-pin-session is protected: alpha's hooks keep their state there (.claude/alpha/state/), and nothing else may write or delete it; only /alpha:hooks-off switches alpha's hooks off. Read it if you need to; ask the user if it's wrong.
+
+==> guard_paths.py lockfile-protected <==
+exit 2
+stdout:
+stderr:
+uv.lock is protected (`uv.lock` in docs/alpha/principles.toml), so Claude can't edit it. Lockfiles change only through the package manager (e.g. uv sync).
+
+==> guard_paths.py principles-ask <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "docs/alpha/principles.toml is the project's single source of truth: every alpha check reads its principles, commands, globs and protected paths. Approve only if the user asked for this change."}}
+stderr:
+
+==> guard_paths.py secret-protected <==
+exit 2
+stdout:
+stderr:
+.env is protected (`**/.env` in docs/alpha/principles.toml), so Claude can't edit it. Secrets belong in the environment, never in files Claude edits.
+
+==> guard_paths.py settings-disable-all <==
+exit 2
+stdout:
+stderr:
+disableAllHooks in .claude/settings.local.json switches every hook off. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
+
+==> guard_paths.py settings-hook-entries <==
+exit 2
+stdout:
+stderr:
+the edit changes alpha's hook entries in .claude/settings.json. Only /alpha:hooks-off switches alpha's hooks off; ask the user to run it if that is what they want.
+
+==> guard_paths.py subagent-settings-refused <==
+exit 2
+stdout:
+stderr:
+A subagent may not change Claude Code's settings (<tmp>/.claude/settings.json): permissions, MCP approvals and hooks are the user's, set in their own session. Test an MCP server by driving its binary over stdin and stdout, and report what you need instead.
+
+==> message_names.py message-after-a-block <==
+exit 0
+stdout:
+stderr:
+
+==> message_names.py message-bare-id <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha: your last message names items by id alone, which the user can't place. Send a short follow-up that gives each one's full form, without repeating the message:\n- R9: R9 (render-base)\nLeave out an id that meant something else."}
+stderr:
+
+==> message_names.py question-bare-id <==
+exit 2
+stdout:
+stderr:
+alpha: this question names items by id alone, which the user can't place. Ask it again with each one's full form, at least once:
+- R9: R9 (render-base)
+Put an id that means something else in backticks.
+
+==> message_names.py question-named <==
+exit 0
+stdout:
+stderr:
+
+==> post_edit.py format-failed <==
+exit 2
+stdout:
+stderr:
+error: cannot parse app.py:1:5
+Formatting failed for app.py. Fix the syntax error above.
+
+==> post_edit.py lint-failed <==
+exit 2
+stdout:
+stderr:
+app.py:1:1: F401 'os' imported but unused
+Fix the lint errors above in app.py.
+
+==> post_edit.py prose-edit-silent <==
+exit 0
+stdout:
+stderr:
+
+==> post_edit.py tool-not-installed <==
+exit 2
+stdout:
+stderr:
+alpha-pin-missing-tool is not installed for component app. Run its setup command: uv sync
+
+==> review_record.py checked-bad-status <==
+exit 0
+stdout:
+{"decision": "block", "reason": "checked[0] needs an id and a status: \"fixed\", \"accepted\" or \"open\". End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-incomplete <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name, problem, fix, line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-name-malformed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0]'s name 'Swallowed Error' isn't two or three kebab-case words. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-not-object <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0] must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-outside-follow-up <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0] is on other.py:5, which this follow-up review doesn't cover: report on its findings in checked, and raise new findings only on the files it reviews afresh (app.py) and the lines the commits since changed (lib.py: 1-3, 7). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py finding-unnamed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "findings[0] has fields missing or wrong: name. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py findings-not-list <==
+exit 0
+stdout:
+{"decision": "block", "reason": "\"findings\" must be a list. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py json-invalid <==
+exit 0
+stdout:
+{"decision": "block", "reason": "The json block isn't valid JSON (Expecting value: line 2 column 1 (char 10)). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py json-not-object <==
+exit 0
+stdout:
+{"decision": "block", "reason": "The json block must be an object. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py no-json-block <==
+exit 0
+stdout:
+{"decision": "block", "reason": "Your report has no json block. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py part-missing <==
+exit 0
+stdout:
+{"decision": "block", "reason": "This review has 2 parts: add \"part\": <k> to the json, the k of your brief's Part line. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py part-not-handed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "No brief handed out part 3 of <hash>: the briefs handed out parts 1. Name the part your brief's Part line names. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py report-recorded-silent <==
+exit 0
+stdout:
+stderr:
+
+==> review_record.py tree-not-briefed <==
+exit 0
+stdout:
+{"decision": "block", "reason": "<hash> isn't a tree a brief handed out: copy the brief's Tree line, not its Base line (run the brief first if you haven't). End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> review_record.py tree-not-briefs <==
+exit 0
+stdout:
+{"decision": "block", "reason": "'HEAD' isn't the tree from the brief. End your report with one fenced json block: {\"tree\": \u2026, \"checked\": [{\"id\", \"status\"}], \"findings\": [{\"name\", \"principle\", \"file\", \"line\", \"problem\", \"fix\"}]}, the tree being the Tree line of `python3 .claude/alpha/hooks/review.py brief`, each checked finding's status \"fixed\", \"accepted\" or \"open\", name two or three kebab-case words that say what the finding is about, like rule2-unquoted, line a number, the other fields non-empty text. Use \"findings\": [] when the changes comply. When the brief has a `Part: <k> of <n>` line, add \"part\": <k>."}
+stderr:
+
+==> session_start.py check-not-chained <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\n\nalpha: commit check not chained: the commit-msg hook git runs (<tmp>/.git/hooks/commit-msg) doesn't call alpha's. Add this line to your hook manager's commit-msg hook: sh .claude/alpha/githooks/commit-msg \"$1\""}}
+stderr:
+
+==> session_start.py context-exceptions-overrides <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\nExceptions in effect (CONTRIBUTING.md):\n| `app.py` | ruff PLC0415 (import outside the top level) | The import is lazy to keep startup fast. |\nPrinciple overrides:\n- smallest-change: Prototypes may skip the dependency review.\nWrite code by these principles (docs/alpha/principles.toml):\n- Smallest complete change: Take the first option that fully works."}}
+stderr:
+
+==> session_start.py hook-not-active <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\nWrite code by these principles (docs/alpha/principles.toml):\n- Smallest complete change: Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or \"for later\" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for.\n- Scope before writing: Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope.\n- Fix bugs at the root: Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation.\n- Lean structure: Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins.\n\nalpha: commit hook not active. Run: git config core.hooksPath .claude/alpha/githooks"}}
+stderr:
+
+==> session_start.py no-principles-silent <==
+exit 0
+stdout:
+stderr:
+
+==> session_start.py principles-not-toml <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: docs/alpha/principles.toml is not valid TOML: Expected ']' at the end of a table declaration (at line 1, column 5). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side."}}
+stderr:
+
+==> session_start.py project-context <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "alpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\nWrite code by these principles (docs/alpha/principles.toml):\n- Smallest complete change: Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or \"for later\" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for.\n- Scope before writing: Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope.\n- Fix bugs at the root: Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation.\n- Lean structure: Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."}}
+stderr:
+
+==> stop_checks.py autopilot-worktree-notice <==
+exit 0
+stdout:
+{"systemMessage": "alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd."}
+stderr:
+alpha: <tmp> is the worktree of autopilot run <date>-leaf-export; the run's agents check their own work there. Read it with alpha status --build or git -C, not cd.
+
+==> stop_checks.py checks-fail-thrice <==
+exit 0
+stdout:
+{"systemMessage": "alpha: checks still failing after 3 attempts; stopping so the user can decide:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+stderr:
+alpha: checks still failing after 3 attempts; stopping so the user can decide:
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
+
+==> stop_checks.py clean-stop-passes <==
+exit 0
+stdout:
+stderr:
+
+==> stop_checks.py component-check-fails <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: typecheck failed (python3 -c \"import sys; print('boom'); sys.exit(1)\"):\nboom"}
+stderr:
+
+==> stop_checks.py component-tool-missing <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. no-such-tool-pin is not installed for component ml. Run its setup command: uv sync"}
+stderr:
+
+==> stop_checks.py dependencies-without-log <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. Dependencies added (uv.lock) without an entry in docs/alpha/dependencies.md. Record what was added and why."}
+stderr:
+
+==> stop_checks.py dependency-folder-untracked <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. untracked dependency folder node_modules: delete it or ignore it (a node_modules/ line in .gitignore). alpha's checks skip its files, and the repository checks wait until it's gone, since their tools would read every one."}
+stderr:
+
+==> stop_checks.py docs-not-updated <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. config/thresholds.yaml changed but docs/alpha/specification.md did not. Principle docs-with-code: update them. If the change alters no documented behavior, say why in a doc waiver: python3 .claude/alpha/hooks/waiver.py --docs \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+stderr:
+
+==> stop_checks.py input-not-object <==
+exit 0
+stdout:
+stderr:
+alpha: hook input is not a JSON object; ignoring it.
+
+==> stop_checks.py migration-append-only <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. migrations/0001_init.sql existed before this session and was changed. Migrations are append-only: put it back (git checkout main -- migrations/0001_init.sql) and add a new migration instead. Principle safe-migrations."}
+stderr:
+
+==> stop_checks.py orchestrator-blocks <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
+stderr:
+
+==> stop_checks.py orchestrator-gives-up <==
+exit 0
+stdout:
+{"systemMessage": "alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge gate asks only for a review and a test pass, so fix them in this worktree before the run ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nThe run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session."}
+stderr:
+alpha: the run's orchestrator still fails its checks after 3 attempts, so it stopped. Nothing checks this worktree at Stop while the run's heartbeat is there, and before main the merge gate asks only for a review and a test pass, so fix them in this worktree before the run ends:
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
+The run's worktree changed leaf_lens/model.py. Fix them; you are this run's main session.
+
+==> stop_checks.py principles-not-toml <==
+exit 0
+stdout:
+stderr:
+docs/alpha/principles.toml is not valid TOML: Unclosed array (at end of document). Fix it with an edit, or restore it with git checkout HEAD -- docs/alpha/principles.toml, which drops uncommitted edits to it and, in a merge, the other branch's side.
+
+==> stop_checks.py repo-check-fails <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. repo check notes failed (python3 -c \"import sys; print('boom'); sys.exit(1)\"):\nboom"}
+stderr:
+
+==> stop_checks.py repo-check-tool-missing <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. mise is not installed or the tool is missing. Run: mise install (install mise from https://mise.jdx.dev)"}
+stderr:
+
+==> stop_checks.py secret-blocks-always <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping:\n1. notes.txt:2: looks like a secret; move it to the environment and reference it by name."}
+stderr:
+
+==> stop_checks.py source-without-tests <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+stderr:
+
+==> stop_checks.py still-open-accepted <==
+exit 0
+stdout:
+{"systemMessage": "alpha: still open; the user was told after 3 attempts, so alpha won't block on these again until they change:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason."}
+stderr:
+alpha: still open; the user was told after 3 attempts, so alpha won't block on these again until they change:
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
+
+==> stop_checks.py subagent-edit-blocks <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping (attempt 1 of 3):\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
+stderr:
+
+==> stop_checks.py subagent-gives-up <==
+exit 0
+stdout:
+{"systemMessage": "alpha: a subagent's checks still fail after 3 attempts, so it stopped; the main session's Stop still checks them before the turn ends:\n1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py \"<why>\" <path> ...; the principles-reviewer checks the reason.\nYou edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session."}
+stderr:
+alpha: a subagent's checks still fail after 3 attempts, so it stopped; the main session's Stop still checks them before the turn ends:
+1. ml: source changed (leaf_lens/model.py) but no tests changed. Principle tests-first-class: add or update tests. If a file needs none (a rename, a constant, wiring), say why in a test waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; the principles-reviewer checks the reason.
+You edited leaf_lens/model.py. Fix the problems in those files only; report the rest to the main session.
+
+==> stop_checks.py subagent-secret-blocks <==
+exit 0
+stdout:
+{"decision": "block", "reason": "alpha checks before stopping:\n1. notes.txt:2: looks like a secret; move it to the environment and reference it by name.\nYou edited notes.txt. Fix the problems in those files only; report the rest to the main session."}
+stderr:
+
+==> stop_failure.py no-run-silent <==
+exit 0
+stdout:
+stderr:
+
+==> subagent_start.py no-principles-silent <==
+exit 0
+stdout:
+stderr:
+
+==> subagent_start.py project-context <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": "alpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\nWrite code by these principles (docs/alpha/principles.toml):\n- Smallest complete change: Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or \"for later\" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for.\n- Scope before writing: Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope.\n- Fix bugs at the root: Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation.\n- Lean structure: Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."}}
+stderr:
+
+==> subagent_start.py run-rules <==
+exit 0
+stdout:
+{"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": "alpha: run rules (<date>-pin-build): Give a long command (a full test suite, a build) the Bash timeout 600000. Never set run_in_background and never use Monitor. A command the harness moved to the background is waited on through its notification and never started again. Check trees go in the run's scratch (<tmp>/.git/alpha/tmp/<date>-pin-build/), one per role at <scratch>/<role>, each with its own build output, never shared by two trees. A report's detail goes in the reports folder, .claude/alpha/notes/<date>-pin-build/reports/. The settings, permissions and MCP approvals are the user's: report a need for one instead of changing them.\nalpha: what the product does is in docs/alpha/specification.md and how the work is done in CONTRIBUTING.md; read the parts that bear on your change before changing anything, and record a decision there with the decision skill.\nWrite code by these principles (docs/alpha/principles.toml):\n- Smallest complete change: Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or \"for later\" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for.\n- Scope before writing: Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope.\n- Fix bugs at the root: Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation.\n- Lean structure: Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."}}
+stderr:
+

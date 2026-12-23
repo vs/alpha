@@ -3,7 +3,6 @@
 import os
 import posixpath
 import re
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any, cast
@@ -16,13 +15,21 @@ from alpha.answers import (
     Step,
     describe_condition,
     load_answers,
-    save_answers,
+    save_adoption,
 )
 from alpha.defaults import Source, load_defaults, load_survey
 from alpha.gitops import status_paths
+from alpha.owners import row_of
 from alpha.principles import diff_coverage
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
 from alpha.recipes import RecipeBook, matches
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    file_to_fix,
+    read_installed,
+    read_record,
+)
 from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
 from alpha.shell import git, run_command
 from alpha.status import ADOPT_BRANCH, alphas_hooks_path
@@ -43,16 +50,7 @@ def _out(target: Path, *args: str) -> str | None:
 
 
 def _refuse_alpha(target: Path) -> None:
-    top = read_project_json(target)
-    if top is None:
-        return
-    if "manifest" in top and "installed" not in top:
-        raise AdoptError(
-            f"An older alpha set {target} up (its {PROJECT_JSON} has a manifest). "
-            "This alpha doesn't upgrade it on its own: follow "
-            f"{OLD_KIT_STEPS}."
-        )
-    if "installed" in top:
+    if read_installed(target) is not None:
         raise AdoptError(
             f"alpha is already installed in {target}. Change it with /alpha:update "
             "instead."
@@ -174,7 +172,7 @@ def _components(files: list[str], book: RecipeBook) -> list[dict[str, Any]]:
 
 def _saved_not_code(target: Path) -> list[str]:
     """The `<folder>/**` globs of the not-code folders an interview saved."""
-    top = read_project_json(target) or {}
+    top = read_record(target, PROJECT_JSON) or {}
     folders = strings(top, "not_code", "") if "not_code" in top else ()
     return [f"{folder}/**" for folder in folders]
 
@@ -204,9 +202,8 @@ def survey(
 
 
 def saved_adoption(target: Path) -> dict[str, Any]:
-    """The `adoption` object project.json holds now, or an empty one."""
-    adoption: object = (read_project_json(target) or {}).get("adoption", {})
-    return cast(dict[str, Any], adoption) if isinstance(adoption, dict) else {}
+    """The compliance plan adoption.json holds now, or an empty one."""
+    return read_record(target, ADOPTION_JSON) or {}
 
 
 # --- installing alpha onto the repo ---
@@ -215,12 +212,13 @@ SETTINGS = ".claude/settings.json"
 
 
 def _uncommitted(target: Path) -> list[str]:
-    """Uncommitted changes other than the adoption's own answers."""
-    own = (PROJECT_JSON, ".claude/settings.local.json")
+    """Uncommitted changes other than the interview's records, alpha's working
+    data and Claude Code's local settings."""
+    own = (PROJECT_JSON, ADOPTION_JSON, ".claude/settings.local.json")
     return [
         p
         for p in status_paths(target, command="apply")
-        if p not in own and not p.startswith(".claude/alpha/state/")
+        if p not in own and row_of(p, (), ()).owner != "working"
     ]
 
 
@@ -231,6 +229,8 @@ _MUST_TRACK = (
     "mise.toml",
     SETTINGS,
     PROJECT_JSON,
+    INSTALLED_JSON,
+    ADOPTION_JSON,
     ".claude/alpha/hooks/stop_checks.py",
     ".claude/alpha/githooks/commit-msg",
 )
@@ -295,25 +295,9 @@ def check_adoptable(target: Path, top: dict[str, Any]) -> None:
         )
 
 
-def new_components(target: Path, a: Answers) -> set[str]:
-    """The components alpha writes the skeleton of: on a kit or drafted recipe,
-    with none of its manifests in their folder yet. A component on an adopted
-    recipe is the repo's own code."""
-    book = a.book()
-    return {
-        c.name
-        for c in a.components
-        if not book.get(c.stack).adopted
-        and not any(
-            (target / c.path / manifest).is_file()
-            for manifest in book.get(c.stack).manifests
-        )
-    }
-
-
-def switch_branch(target: Path) -> str:
-    """The branch the adoption goes on: chore/adopt-alpha from the default branch,
-    or the branch the user is on."""
+def branch_for(target: Path) -> tuple[str, bool]:
+    """The branch the adoption goes on, and whether to create it: chore/adopt-alpha
+    from the default branch, or the branch the user is on."""
     branch = _out(target, "rev-parse", "--abbrev-ref", "HEAD") or ""
     if branch in ("", "HEAD"):
         raise AdoptError(
@@ -322,24 +306,29 @@ def switch_branch(target: Path) -> str:
             f"{ADOPT_BRANCH}) or to a branch of yours, then retry."
         )
     if branch != _default_branch(target, branch):
-        return branch
+        return branch, False
     if _out(target, "rev-parse", "--verify", "--quiet", f"refs/heads/{ADOPT_BRANCH}"):
         raise AdoptError(
             f"A branch {ADOPT_BRANCH} already exists. Switch to it (git switch "
             f"{ADOPT_BRANCH}) to go on with that adoption, or delete it, then retry."
         )
-    done = git(target, "switch", "--quiet", "-c", ADOPT_BRANCH)
-    if done.returncode != 0:
-        raise AdoptError(
-            f"git couldn't create {ADOPT_BRANCH}: {done.stderr.strip()}. Fix that, "
-            "then retry."
-        )
-    return ADOPT_BRANCH
+    return ADOPT_BRANCH, True
+
+
+def switch_to(target: Path, branch: str, create: bool) -> str:
+    """Puts the repo on the branch `branch_for` chose; returns its name."""
+    if create:
+        done = git(target, "switch", "--quiet", "-c", branch)
+        if done.returncode != 0:
+            raise AdoptError(
+                f"git couldn't create {branch}: {done.stderr.strip()}. Fix that, "
+                "then retry."
+            )
+    return branch
 
 
 # --- the compliance plan ---
 
-_CHECK_STEPS = ("lint", "typecheck", "test")
 _TITLES = {
     "lint": "Add a linter",
     "typecheck": "Add a type checker",
@@ -352,25 +341,8 @@ def _principles_for(defaults: dict[str, Any], kind: str) -> list[str]:
     return list(table.get(kind, []))
 
 
-def _gap(
-    sid: str,
-    phase: str,
-    title: str,
-    why: str,
-    principles: list[str],
-    acceptance: list[dict[str, Any]],
-    component: str | None = None,
-    depends_on: list[str] | None = None,
-) -> dict[str, Any]:
-    step: dict[str, Any] = {"id": sid, "phase": phase, "title": title, "why": why}
-    if component is not None:
-        step["component"] = component
-    step["principles"] = principles
-    if depends_on:
-        step["depends_on"] = depends_on
-    step["acceptance"] = acceptance
-    step["status"] = "pending"
-    return step
+def _pending(step: dict[str, Any]) -> dict[str, Any]:
+    return {**step, "status": "pending"}
 
 
 def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
@@ -378,16 +350,16 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     if a.git_hooks == "chain":
         found.append(
-            _gap(
-                "p0-chain-commit-hook",
-                "P0",
-                "Run alpha's commit check from the repo's hook manager",
-                "The repo's own hook manager runs git's hooks, so the commit "
+            {
+                "id": "p0-chain-commit-hook",
+                "phase": "P0",
+                "title": "Run alpha's commit check from the repo's hook manager",
+                "why": "The repo's own hook manager runs git's hooks, so the commit "
                 "convention binds nobody until its commit-msg hook calls "
                 f"`{CHAINED_COMMIT_MSG}`.",
-                _principles_for(defaults, "chain"),
-                [{"commit_hook": True}],
-            )
+                "principles": _principles_for(defaults, "chain"),
+                "acceptance": [{"commit_hook": True}],
+            }
         )
     threshold = diff_coverage(a, defaults)
     book = a.book()
@@ -400,64 +372,66 @@ def gaps(a: Answers, defaults: dict[str, Any]) -> list[dict[str, Any]]:
         if not recipe.commands.get("format_check"):
             formatted.add(c.name)
             found.append(
-                _gap(
-                    f"p1-format-{c.name}",
-                    "P1",
-                    f"Format {c.name} in one commit",
-                    f"{c.name}'s code isn't formatted yet, so its format check is "
-                    "off. Format it in a commit of its own, list that commit in "
+                {
+                    "id": f"p1-format-{c.name}",
+                    "phase": "P1",
+                    "title": f"Format {c.name} in one commit",
+                    "why": f"{c.name}'s code isn't formatted yet, so its format check "
+                    "is off. Format it in a commit of its own, list that commit in "
                     ".git-blame-ignore-revs, and turn the check on in its recipe.",
-                    _principles_for(defaults, "format"),
-                    [{"recipe": f"{c.name}.commands.format_check"}, check],
-                    c.name,
-                )
+                    "component": c.name,
+                    "principles": _principles_for(defaults, "format"),
+                    "acceptance": [
+                        {"recipe": f"{c.name}.commands.format_check"},
+                        check,
+                    ],
+                }
             )
-        for step in _CHECK_STEPS:
+        for step, title in _TITLES.items():
             if not recipe.commands.get(step):
                 found.append(
-                    _gap(
-                        f"p2-{step}-{c.name}",
-                        "P2",
-                        f"{_TITLES[step]} for {c.name}",
-                        f"Nothing runs a {step} check on {c.name}. Add the tool, "
-                        "set it in the recipe, and baseline its legacy findings.",
-                        _principles_for(defaults, step),
-                        [{"recipe": f"{c.name}.commands.{step}"}, check],
-                        c.name,
-                    )
+                    {
+                        "id": f"p2-{step}-{c.name}",
+                        "phase": "P2",
+                        "title": f"{title} for {c.name}",
+                        "why": f"Nothing runs a {step} check on {c.name}. Add the "
+                        "tool, set it in the recipe, and baseline its legacy findings.",
+                        "component": c.name,
+                        "principles": _principles_for(defaults, step),
+                        "acceptance": [{"recipe": f"{c.name}.commands.{step}"}, check],
+                    }
                 )
         if not recipe.coverage and threshold > 0:
             found.append(
-                _gap(
-                    f"p2-coverage-{c.name}",
-                    "P2",
-                    f"Measure coverage of {c.name}'s changed lines",
-                    f"Pull requests must cover {threshold}% of the lines they "
+                {
+                    "id": f"p2-coverage-{c.name}",
+                    "phase": "P2",
+                    "title": f"Measure coverage of {c.name}'s changed lines",
+                    "why": f"Pull requests must cover {threshold}% of the lines they "
                     f"change, but {c.name}'s recipe has no coverage command.",
-                    _principles_for(defaults, "coverage"),
-                    [{"recipe": f"{c.name}.coverage"}],
-                    c.name,
-                )
+                    "component": c.name,
+                    "principles": _principles_for(defaults, "coverage"),
+                    "acceptance": [{"recipe": f"{c.name}.coverage"}],
+                }
             )
     for check in a.baselines:
         kind, _, name = check.partition(":")
-        component = name or None
-        first = f"p1-format-{name}" if name in formatted else None
         found.append(
-            _gap(
-                f"p5-baseline-{check.replace(':', '-')}",
-                "P5",
-                f"Clear the {check} baseline",
-                f"Legacy {check} findings are baselined (alpha baseline show). Fix "
-                f"them, risk paths first, then remove {check} from "
+            {
+                "id": f"p5-baseline-{check.replace(':', '-')}",
+                "phase": "P5",
+                "title": f"Clear the {check} baseline",
+                "why": f"Legacy {check} findings are baselined (alpha baseline show). "
+                f"Fix them, risk paths first, then remove {check} from "
                 "adoption.baselines so the check runs plain again.",
-                _principles_for(defaults, kind if name else check),
-                [{"no_baseline": check}],
-                component,
-                [first] if first else None,
-            )
+                **({"component": name} if name else {}),
+                "principles": _principles_for(defaults, kind if name else check),
+                **({"depends_on": [f"p1-format-{name}"]} if name in formatted else {}),
+                "acceptance": [{"no_baseline": check}],
+            }
         )
-    return sorted(found, key=lambda s: s["phase"])  # stable: keeps list order
+    steps = [_pending(step) for step in found]
+    return sorted(steps, key=lambda s: s["phase"])  # stable: keeps list order
 
 
 def merge_steps(
@@ -493,52 +467,55 @@ def _hook_runs_alpha(target: Path, a: Answers) -> bool:
         message.write_text(f"{HOOK_PROBE}\n", encoding="utf-8")
         runner = [str(hook)] if os.access(hook, os.X_OK) else ["sh", str(hook)]
         try:
-            done = subprocess.run(
-                [*runner, str(message)],
-                cwd=target,
-                capture_output=True,
-                text=True,
-                timeout=HOOK_TIMEOUT,
-            )
-        except (OSError, subprocess.TimeoutExpired):
+            done = run_command([*runner, str(message)], target, HOOK_TIMEOUT)
+        except OSError:
             return False
-    said = done.stdout + done.stderr
-    return done.returncode != 0 and f'the header "{HOOK_PROBE}"' in said
+    if done is None:
+        return False
+    return done.code != 0 and f'the header "{HOOK_PROBE}"' in done.out
 
 
 HOOK_TIMEOUT = 120  # seconds: a commit-msg hook that runs longer is stuck
 RUN_TIMEOUT = 1800.0  # seconds: a legacy suite may be slow, but not this slow
 
 
+def _run_problem(c: Condition, target: Path) -> str | None:
+    try:
+        done = run_command(c.value, target / c.dir, RUN_TIMEOUT)
+    except OSError as e:
+        return f"`{c.value}` can't run in {c.dir} ({e})"
+    if done is None:
+        return (
+            f"`{c.value}` took longer than {RUN_TIMEOUT:g}s, so alpha stopped it. "
+            "If it waits for input, make it run without asking; otherwise find "
+            "out why it's slow."
+        )
+    if done.code == 0:
+        return None
+    tail = "\n".join(done.out.strip().splitlines()[-20:])
+    return f"`{c.value}` failed (exit {done.code}):\n{tail}"
+
+
+def _recipe_problem(c: Condition, a: Answers) -> str | None:
+    name, _, field_ = c.value.partition(".")
+    comp = next((x for x in a.components if x.name == name), None)
+    if comp is None:
+        return f"there's no component {name}"
+    recipe = a.book().get(comp.stack)
+    group, _, step = field_.partition(".")
+    if field_ == "coverage":
+        value = recipe.coverage
+    else:
+        value = recipe.commands.get(step, "") if group == "commands" else ""
+    return None if value else f"{comp.stack}'s {field_} is still empty"
+
+
 def _problem(c: Condition, target: Path, a: Answers, confirmed: bool) -> str | None:
     """Why the condition doesn't hold, or None when it does."""
     if c.kind == "run":
-        try:
-            done = run_command(c.value, target / c.dir, RUN_TIMEOUT)
-        except OSError as e:
-            return f"`{c.value}` can't run in {c.dir} ({e})"
-        if done is None:
-            return (
-                f"`{c.value}` took longer than {RUN_TIMEOUT:g}s, so alpha stopped it. "
-                "If it waits for input, make it run without asking; otherwise find "
-                "out why it's slow."
-            )
-        if done.code == 0:
-            return None
-        tail = "\n".join(done.out.strip().splitlines()[-20:])
-        return f"`{c.value}` failed (exit {done.code}):\n{tail}"
+        return _run_problem(c, target)
     if c.kind == "recipe":
-        name, _, field_ = c.value.partition(".")
-        comp = next((x for x in a.components if x.name == name), None)
-        if comp is None:
-            return f"there's no component {name}"
-        recipe = a.book().get(comp.stack)
-        group, _, step = field_.partition(".")
-        if field_ == "coverage":
-            value = recipe.coverage
-        else:
-            value = recipe.commands.get(step, "") if group == "commands" else ""
-        return None if value else f"{comp.stack}'s {field_} is still empty"
+        return _recipe_problem(c, a)
     if c.kind == "no_baseline":
         return (
             f"{c.value} is still in adoption.baselines"
@@ -565,7 +542,7 @@ def _load_steps(target: Path) -> tuple[Answers, dict[str, Any], list[dict[str, A
     try:
         a = load_answers(target / PROJECT_JSON)
     except AnswersError as e:
-        raise AdoptError(f"Fix {PROJECT_JSON}: {e}") from None
+        raise AdoptError(f"Fix {file_to_fix(e)}: {e}") from None
     saved = saved_adoption(target)
     return (
         a,
@@ -594,9 +571,7 @@ def _save_step(
             entry.update(fields)
     # Not write_answers: it refuses a step's status and branch, which only
     # these commands set.
-    data = read_project_json(target) or {}
-    data["adoption"] = {**saved, "steps": raw}
-    save_answers(target, data)
+    save_adoption(target, {**saved, "steps": raw})
 
 
 def start(target: Path, sid: str) -> Step:

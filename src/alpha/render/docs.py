@@ -1,22 +1,25 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from string import Template
 from typing import Any
 
 from alpha.answers import (
+    CHECKED_BY_REVIEW,
     DESIGN_LANGUAGE_DOC,
     Answers,
     Component,
     Documentation,
     Identity,
 )
-from alpha.recipes import OPTIONAL_STEPS, check_commands
-from alpha.registry import Registry, default_registry
+from alpha.core_areas import has_contracts
+from alpha.recipes import OPTIONAL_COMMANDS, component_checks
+from alpha.registry import Registry
 from alpha.render import area_docs
 from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
-from alpha.repo_checks import CI_STEPS, RepoCheck, repo_checks
+from alpha.repo_checks import CI_STEPS, Check, repo_checks
 
 LICENSES_DIR = Path(__file__).resolve().parents[1] / "licenses"
 _STEPS = ("setup", "test", "lint", "format", "format_check", "typecheck", "structure")
@@ -49,10 +52,10 @@ _WORKING_RULES = (
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "- Run the principles-reviewer agent when the merge gate asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
     "reviews only what changed since its last review. Run "
@@ -62,7 +65,7 @@ _WORKING_RULES = (
     "prints `all parts recorded`.",
 )
 _TEST_RUN = (
-    "The hooks leave the full test suites to one checkpoint: before your "
+    "The hooks leave the full test suites to one moment: before your "
     "work reaches main (a push to main, or merging a pull request), run "
     "`python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite "
     "of each component you changed and remembers a pass until those files "
@@ -84,12 +87,12 @@ _GENERATOR_RULE = (
     "the `ci` task's `depends`; "
 )
 _GENERATOR_WITH_CI = "CI fails when checks change tracked files."
-_GENERATOR_WITHOUT_CI = "commit what it regenerates with the change."
+_GENERATOR_WITHOUT_CI = "commit what the generator writes with the change."
 _CHECK_RULES = (
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
     "the rule and the reason.",
-    "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
     "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -106,6 +109,29 @@ _BRANCHING = {
 }
 
 
+@dataclass(frozen=True)
+class Facts:
+    """What a render reads from the project and the day. `logged` holds the date
+    of each (dependency, component) row of the dependency log, and `locked`, per
+    component, the version its lock holds of each dependency its recipe's
+    dependency_tools names (apply.locked_versions)."""
+
+    root: Path
+    year: int
+    today: date
+    logged: Mapping[tuple[str, str], date]
+    locked: Mapping[str, Mapping[str, str]]
+
+
+@dataclass(frozen=True)
+class _ComponentTools:
+    """A component's tools, each with why it has it, and its commands without
+    a baseline's ratchet."""
+
+    why: dict[str, str]
+    commands: dict[str, str]
+
+
 def _identity(a: Answers) -> Identity:
     assert a.identity is not None
     return a.identity
@@ -116,14 +142,19 @@ def _traits(c: Component) -> str:
     return ", ".join(names) or "none"
 
 
-def _license(a: Answers, year: int, root: Path) -> str:
+def _license(a: Answers, facts: Facts) -> str:
     ident = _identity(a)
     if ident.license_file is not None:
-        return (root / ident.license_file).read_text()
+        return (facts.root / ident.license_file).read_bytes().decode("utf-8")
     if ident.license == "Proprietary":
-        return f"Copyright (c) {year} {ident.copyright_holder}. All rights reserved.\n"
+        return (
+            f"Copyright (c) {facts.year} {ident.copyright_holder}. "
+            "All rights reserved.\n"
+        )
     text = (LICENSES_DIR / f"{ident.license}.txt").read_text()
-    return Template(text).safe_substitute(year=year, holder=ident.copyright_holder)
+    return Template(text).safe_substitute(
+        year=facts.year, holder=ident.copyright_holder
+    )
 
 
 def _documentation(a: Answers) -> Documentation:
@@ -179,10 +210,14 @@ def _build_section(a: Answers, principles: dict[str, Any]) -> list[str]:
             "| Component | Checks |",
             "|---|---|",
         ]
+        book = a.book()
         lines += [
             row(
                 c["name"],
-                ", ".join(f"`{cmd}`" for _, cmd in check_commands(c["commands"])),
+                ", ".join(
+                    f"`{check.command}`"
+                    for check in component_checks(c, book.get(c["stack"]))
+                ),
             )
             for c in principles["components"]
         ]
@@ -212,9 +247,9 @@ def _not_code(a: Answers) -> list[str]:
     folders = ", ".join(f"`{f}/`" for f in a.not_code)
     return [
         f"Not code: {folders}: examples, fixtures and reference data. No format, "
-        "lint, test or docs rule and no principles review applies there; the "
-        "secrets scan and the repository's text checks (spelling, Markdown, links) "
-        "still do.",
+        "lint, duplication, dead-code, test or docs rule and no principles review "
+        "applies there; the secrets scan and the repository's text checks (spelling, "
+        "Markdown, links) still do.",
         "",
     ]
 
@@ -234,7 +269,7 @@ def _command_table(c: Component, comp: dict[str, Any]) -> list[str]:
     rows += [
         row(s, f"`{commands[s]}`")
         for s in _STEPS
-        if commands.get(s) or s not in OPTIONAL_STEPS
+        if commands.get(s) or s not in OPTIONAL_COMMANDS
     ]
     run = commands["run"]
     rows.append(
@@ -339,7 +374,7 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
         lines.append("- [Changelog](CHANGELOG.md)")
     if area_docs.adoption_doc(a) is not None:
         lines.append(
-            "- [Adoption plan](docs/alpha/adoption.md): the steps that bring this "
+            "- [Compliance plan](docs/alpha/adoption.md): the steps that bring this "
             "repo's code up to the principles; `/alpha:install` resumes it"
         )
     return "\n".join(lines) + "\n"
@@ -373,13 +408,12 @@ def _readme(a: Answers, principles: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-_WHEN = {"pr": "pull request", "both": "pull request, weekly", "schedule": "weekly"}
+_RUNS = {"pr": "pull request", "schedule": "weekly", "stop": "at Stop"}
 
 
-def _check_row(c: RepoCheck) -> str:
+def _check_row(c: Check) -> str:
     what = c.description + (f" ({c.tool})" if c.tool else "")
-    runs = _WHEN[c.when] + (", at Stop" if c.stop else "")
-    return row(c.id, what, runs)
+    return row(c.id, what, ", ".join(t for run, t in _RUNS.items() if run in c.runs))
 
 
 def _coverage_diff(a: Answers, principles: dict[str, Any]) -> list[str]:
@@ -429,7 +463,7 @@ def _workflow_section(a: Answers) -> list[str]:
         "`/alpha:execute` builds it and runs the principles review, or "
         "`/alpha:autopilot` builds it in the background and asks its questions "
         "at the end.",
-        "- `/alpha:uninstall` switches alpha's hooks off and `/alpha:install` "
+        "- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` "
         "switches them back on; `/alpha:purge` removes alpha in one commit.",
     ]
 
@@ -437,7 +471,8 @@ def _workflow_section(a: Answers) -> list[str]:
 def _contributing(
     a: Answers,
     principles: dict[str, Any],
-    checks: list[RepoCheck],
+    checks: list[Check],
+    component_tools: Mapping[str, _ComponentTools],
 ) -> str:
     assert a.git is not None
     git = principles["git"]
@@ -462,7 +497,7 @@ def _contributing(
         f"- `{c['name']}`: `cd {c['path']} && {c['commands']['setup']}`"
         for c in principles["components"]
     ]
-    lines += ["", *_components_section(a, principles)]
+    lines += ["", *_components_section(a, principles, component_tools)]
     lines += [
         "",
         "## Checks",
@@ -521,20 +556,18 @@ def _contributing(
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
+def _test_shown(test: str) -> str:
+    if test in ("", CHECKED_BY_REVIEW):
+        return test or "planned"
+    return ", ".join(f"`{path.strip()}`" for path in test.split(","))
+
+
 def _specification(a: Answers) -> str:
     """What the product does, in one file; full-track tasks add their own specs
     in docs/alpha/<features|bug-fixes|refactorings|perf>/."""
     ident = _identity(a)
     req = a.requirements
-    linked = (
-        {
-            area: path
-            for area, path in a.documentation.existing.items()
-            if area in a.areas and a.areas[area] == "done"
-        }
-        if a.documentation
-        else {}
-    )
+    theirs = area_docs.linked_doc(a, "requirements")
     lines = [
         f"# {ident.name}: specification",
         "",
@@ -549,9 +582,17 @@ def _specification(a: Answers) -> str:
         "## Requirements",
         "",
     ]
-    if req and req.items:
-        lines += ["| ID | Requirement | Acceptance check |", "|---|---|---|"]
-        lines += [row(r.id, r.text, r.acceptance) for r in req.items]
+    if theirs:
+        lines.append(area_docs.see(theirs))
+    elif req and req.items:
+        lines += [
+            "| ID | Requirement | Acceptance check | Test |",
+            "|---|---|---|---|",
+        ]
+        lines += [
+            row(f"{r.id} ({r.name})", r.text, r.acceptance, _test_shown(r.test))
+            for r in req.items
+        ]
     elif req:
         lines.append(
             "None yet: `/alpha:update requirements` adds them, with their "
@@ -578,7 +619,7 @@ def _specification(a: Answers) -> str:
                 continue
             theirs = area_docs.existing_doc(a, area)
             documented = (
-                f" (the project documents it so far in [{theirs}](../../{theirs}))"
+                f" (the project documents it so far in {area_docs.link(theirs)})"
                 if theirs
                 else ""
             )
@@ -595,13 +636,36 @@ def _specification(a: Answers) -> str:
     for area, section in sections:
         if section is None:
             continue
-        if area in linked:
-            section = [section[0], "", area_docs.see(linked[area])]
+        theirs = area_docs.linked_doc(a, area)
+        if theirs:
+            section = [section[0], "", area_docs.see(theirs)]
         lines += ["", *section]
     return "\n".join(lines) + "\n"
 
 
-def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
+def _component_tools(
+    a: Answers, principles: dict[str, Any], unlisted: Mapping[str, Sequence[str]]
+) -> dict[str, _ComponentTools]:
+    """By component; `unlisted` holds the siblings each may not import."""
+    out: dict[str, _ComponentTools] = {}
+    for c in principles["components"]:
+        recipe = a.book().get(c["stack"])
+        why, commands = dict(recipe.why), dict(recipe.commands)
+        if c.get("workspace") and recipe.workspace is not None:
+            why.update(recipe.workspace.why)
+            commands.update(recipe.workspace.commands)
+        if c["name"] in unlisted and recipe.component_edges is not None:
+            why.update(recipe.component_edges.why)
+            commands = recipe.component_edges.added_to(commands, c, unlisted[c["name"]])
+        out[c["name"]] = _ComponentTools(why, commands)
+    return out
+
+
+def _components_section(
+    a: Answers,
+    principles: dict[str, Any],
+    component_tools: Mapping[str, _ComponentTools],
+) -> list[str]:
     members = [c for c in principles["components"] if c.get("workspace")]
     lines = [
         "## Components",
@@ -612,21 +676,32 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         "|---|---|---|---|---|",
     ]
     lines += [row(c.name, c.path, c.kind, c.stack, _traits(c)) for c in a.components]
-    talk = (
-        "Components communicate with each other; keep their contract explicit."
-        if a.components_talk
-        else "Components do not communicate with each other."
-    )
+    if not a.components_talk:
+        talk = "Components do not communicate with each other."
+    elif has_contracts(a.architecture, a.components_talk):
+        talk = "Components communicate with each other; keep their contract explicit."
+    elif a.workspace is False:
+        talk = "Components of one stack call each other without a contract."
+    else:
+        talk = "Components of one stack communicate by importing each other."
     lines += ["", talk, "", *_not_code(a), "### Tool choices", ""]
     book = a.book()
     for stack in dict.fromkeys(c.stack for c in a.components):
         recipe = book.get(stack)
-        tools = ", ".join(recipe.why) or "the stack's own toolchain"
-        commands = [recipe.commands[s] for s in _STEPS if recipe.commands.get(s)]
-        line = f"- {stack}: {tools}. Commands: " + ", ".join(f"`{c}`" for c in commands)
+        used = [component_tools[c.name] for c in a.components if c.stack == stack]
+        names = ", ".join(dict.fromkeys(tool for u in used for tool in u.why))
+        names = names or "the stack's own toolchain"
         shared = [
             f"`{f}`" for c in members if c["stack"] == stack for f in c["workspace"]
         ]
+        commands = [
+            command
+            for s in _STEPS
+            for command in dict.fromkeys(u.commands.get(s) for u in used)
+            if command
+        ]
+        line = f"- {stack}: {names}. Commands: "
+        line += ", ".join(f"`{c}`" for c in commands)
         if shared:
             line += (
                 ". Its components form one workspace at the repository root "
@@ -640,16 +715,13 @@ def _components_section(a: Answers, principles: dict[str, Any]) -> list[str]:
 
 
 def _dependencies(
-    a: Answers,
-    today: date,
-    logged: Mapping[tuple[str, str], date],
-    locked: Mapping[str, Mapping[str, str]],
+    a: Answers, facts: Facts, component_tools: Mapping[str, _ComponentTools]
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
     if theirs is not None:
         return (
             "# Dependencies\n\nThis project logs each dependency it adds, with the "
-            f"reason, in [{theirs}](../../{theirs}).\n"
+            f"reason, in {area_docs.link(theirs)}.\n"
         )
     lines = [
         "# Dependencies",
@@ -667,11 +739,16 @@ def _dependencies(
         unlocked = {
             t.tool
             for dependency, t in recipe.dependency_tools.items()
-            if dependency not in locked.get(c.name, {})
+            if dependency not in facts.locked.get(c.name, {})
         }
         lines += [
-            row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
-            for tool, why in recipe.why.items()
+            row(
+                tool,
+                c.name,
+                why,
+                facts.logged.get((tool, c.name), facts.today).isoformat(),
+            )
+            for tool, why in component_tools[c.name].why.items()
             if tool not in unlocked
         ]
     return "\n".join(lines) + "\n"
@@ -707,23 +784,19 @@ EXCEPTIONS_SECTION = (
 def render_docs(
     a: Answers,
     principles: dict[str, Any],
-    year: int,
-    today: date,
-    root: Path = Path(),
-    logged: Mapping[tuple[str, str], date] | None = None,
-    registry: Registry | None = None,
-    locked: Mapping[str, Mapping[str, str]] | None = None,
+    facts: Facts,
+    registry: Registry,
+    unlisted: Mapping[str, Sequence[str]],
 ) -> dict[str, str]:
-    checks = repo_checks(a, principles, registry or default_registry())
+    checks = repo_checks(a, principles, registry)
+    component_tools = _component_tools(a, principles, unlisted)
     out = {
         "README.md": _readme(a, principles),
-        "LICENSE": _license(a, year, root),
-        "CONTRIBUTING.md": _contributing(a, principles, checks),
+        "LICENSE": _license(a, facts),
+        "CONTRIBUTING.md": _contributing(a, principles, checks, component_tools),
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
-        "docs/alpha/dependencies.md": _dependencies(
-            a, today, logged or {}, locked or {}
-        ),
+        "docs/alpha/dependencies.md": _dependencies(a, facts, component_tools),
     }
     optional = {
         DESIGN_LANGUAGE_DOC: area_docs.design_language_doc(a),

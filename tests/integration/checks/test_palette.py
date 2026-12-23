@@ -2,7 +2,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import palette
 import pytest
+from helpers import stand_in_git, track_latin1_name
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "palette.py"
 PRINCIPLES = """\
@@ -194,10 +196,46 @@ def test_a_value_after_a_selector_on_one_line_is_still_read(tmp_path: Path) -> N
     assert "#feed" not in done.stdout
 
 
-def test_an_unreadable_principles_file_stops_with_a_fix(tmp_path: Path) -> None:
+def test_a_name_that_isnt_utf8_is_skipped(tmp_path: Path) -> None:
+    root = repo(tmp_path, {"web/app.css": "a { color: #ff00aa }\n"})
+    track_latin1_name(root, "old.css")
+    done = run(root)
+    assert done.returncode == 1 and "web/app.css:1: #ff00aa" in done.stdout
+
+
+@pytest.mark.parametrize("text", [b"[visuals\n", b'name = "\xff"\n'])
+def test_an_unreadable_principles_file_stops_with_a_fix(
+    tmp_path: Path, text: bytes
+) -> None:
     root = repo(tmp_path, {})
-    (root / "docs/alpha/principles.toml").write_text("[visuals\n")
+    (root / "docs/alpha/principles.toml").write_bytes(text)
     done = run(root)
     assert done.returncode == 2
     assert "docs/alpha/principles.toml can't be read" in done.stdout
-    assert "git checkout docs/alpha/principles.toml" in done.stdout
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("does", "said"),
+    [
+        ("exec /bin/sleep 10", "didn't finish in 0.5 s"),
+        (None, "it is missing"),
+        ("echo 'fatal: index file corrupt' >&2; exit 128", "index file corrupt"),
+    ],
+)
+def test_a_git_that_gives_no_list_fails_the_check_with_a_fix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    does: str | None,
+    said: str,
+) -> None:
+    monkeypatch.chdir(repo(tmp_path, {}))
+    monkeypatch.setattr(sys, "argv", ["palette.py"])
+    stand_in_git(tmp_path / "bin", monkeypatch, does)
+    with pytest.raises(SystemExit) as stopped:
+        sys.exit(palette.main())
+    out = capsys.readouterr().out
+    assert stopped.value.code == 2
+    assert "palette: git ls-files failed: " in out and said in out
+    assert f"Run git ls-files in {tmp_path} to see git's error" in out

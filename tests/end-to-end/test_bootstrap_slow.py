@@ -1,19 +1,25 @@
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from helpers import (
     TODAY,
     GenerateScenario,
+    add_packages,
     clone_component,
     git,
     install,
     place_answers,
+    place_python_monorepo,
     place_rust_monorepo,
+    place_typescript_monorepo,
+    set_calls,
 )
 
 from alpha import apply
@@ -459,7 +465,7 @@ pub fn scratch() -> std::io::Result<std::fs::File> {
 
 
 @pytest.mark.slow
-def test_R12_1_rust_checks_run_offline_after_a_build(
+def test_R47_rust_checks_run_offline_after_a_build(
     tmp_path: Path,
     tmp_path_factory: pytest.TempPathFactory,
     generate_scenario: GenerateScenario,
@@ -500,7 +506,7 @@ def test_R12_1_rust_checks_run_offline_after_a_build(
 
 
 @pytest.mark.slow
-def test_R11_4_an_added_member_builds_at_its_commit(
+def test_R11_an_added_member_builds_at_its_commit(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
 ):
     """An update's commits once split the workspace's root Cargo.toml, which
@@ -511,9 +517,7 @@ def test_R11_4_an_added_member_builds_at_its_commit(
     commit(tmp_path, load_project_principles(tmp_path), [])
     data = json.loads(answers.read_text())
     clone_component(data, "cli", "vm", "vm")
-    write_answers(
-        tmp_path, json.dumps({k: v for k, v in data.items() if k != "installed"})
-    )
+    write_answers(tmp_path, json.dumps(data))
     apply.write(
         tmp_path, apply.plan(tmp_path, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), TODAY)
     )
@@ -700,7 +704,10 @@ def test_exhaustive_gate_catches_a_half_tested_rust_branch(
 def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     """Two Rust components in one Cargo workspace beside a Python one, with
     exhaustive testing, on real tools."""
-    place_rust_monorepo(tmp_path, exhaustive=True)
+    answers = place_rust_monorepo(tmp_path, exhaustive=True)
+    data = json.loads(answers.read_text())
+    set_calls(data, {"cli": ["core"]})
+    answers.write_text(json.dumps(data))
     install(tmp_path)
     principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
     bootstrap(tmp_path, principles)  # every component's commands, from setup on
@@ -798,6 +805,392 @@ def test_rust_workspace_monorepo_holds_its_gates(tmp_path: Path, git_env: None):
     assert _sh("cargo add itoa@1", core).returncode == 0
     assert "itoa" in fails("core", "structure")
     passes("cli", "structure")
-    for f, data in saved.items():
-        f.write_bytes(data)
+    # R31 (component-edges): cli may call core, not core cli, which cargo takes
+    # under dev-dependencies.
+    (core / "Cargo.toml").write_bytes(saved[core / "Cargo.toml"])
+    assert _sh("cargo add --dev --path ../cli", core).returncode == 0
+    output = fails("core", "structure")
+    assert "structure/unlisted-call: core depends on cli ([dev-dependencies]" in output
+    assert "tidy-cli" in mise_run(tmp_path, "check:component:core").stdout
+    passes("cli", "structure")
+    for f, content in saved.items():
+        f.write_bytes(content)
     assert git(tmp_path, "status", "--porcelain") == ""
+
+
+_PRICE = """\
+def price(cents: int) -> str:
+    return f"{cents / 100:.2f}"
+"""
+_PRICE_TEST = """\
+from leaf_lens_core.prices import price
+
+
+def test_price():
+    assert price(250) == "2.50"
+"""
+_ORDER = """\
+import httpx
+from leaf_lens_core.prices import price
+
+
+def order(cents: int) -> str:
+    return str(httpx.URL("https://shop.test", params={"total": price(cents)}))
+"""
+_ORDER_TEST = """\
+from leaf_lens_api.orders import order
+
+
+def test_order():
+    assert order(250) == "https://shop.test?total=2.50"
+"""
+
+
+@pytest.mark.slow
+def test_R31_python_members_import_each_other(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
+):
+    """Two Python components in one uv workspace, `api` importing `core`, on
+    real tools: from each one's folder, side by side, and in CI's jobs."""
+    place_python_monorepo(tmp_path)
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    assert git(tmp_path, "status", "--porcelain") == ""
+    tracked = git(tmp_path, "ls-files").splitlines()
+    assert {"pyproject.toml", "uv.lock", ".python-version"} <= set(tracked)
+    assert not [f for f in tracked if ".venv/" in f]
+    api, core = tmp_path / "api", tmp_path / "core"
+    for member in (api, core):
+        assert not (member / "uv.lock").exists()
+        assert not (member / ".venv").exists()
+    git(tmp_path, "branch", "-M", "main")
+    git(tmp_path, "switch", "-c", "feature")
+
+    done = _sh("uv add ../core httpx", api)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "leaf-lens-core = { workspace = true }" in (
+        (api / "pyproject.toml").read_text()
+    )
+    (core / "src/leaf_lens_core/prices.py").write_text(_PRICE)
+    (core / "tests/test_prices.py").write_text(_PRICE_TEST)
+    (api / "src/leaf_lens_api/orders.py").write_text(_ORDER)
+    (api / "tests/test_orders.py").write_text(_ORDER_TEST)
+    _commit(tmp_path, "feat(api): Add orders", "api", "core", "uv.lock")
+
+    done = mise_run(tmp_path, "check:component:api")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # core's checks leave what only api needs in the .venv they share: `mise
+    # run check` runs the two components' checks at the same time.
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode == 0, done.stdout + done.stderr
+    done = _sh(".venv/bin/python -c 'import httpx, leaf_lens_api'", tmp_path)
+    assert done.returncode == 0, done.stderr
+    done = mise_run(tmp_path, "check")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    # A CI job has a fresh clone and installs one component.
+    env = {**os.environ, "UV_LOCKED": "1", "BASE_REF": "main"}
+    for name in ("core", "api"):
+        clone = tmp_path_factory.mktemp(name) / "clone"
+        git(tmp_path, "clone", "-q", str(tmp_path), str(clone))
+        git(clone, "branch", "main", "origin/main")
+        steps = _ci_steps(clone, name)
+        assert steps["setup"].startswith("uv sync --inexact")
+        for step, command in steps.items():
+            done = _sh(command, clone / name, env)
+            assert done.returncode == 0, f"{name} {step}: {done.stdout}{done.stderr}"
+        report = (clone / name / "coverage.xml").read_text()
+        assert f'filename="src/leaf_lens_{name}/' in report
+        assert git(clone, "status", "--porcelain") == ""
+
+
+@pytest.mark.slow
+def test_R31_a_generated_project_fails_on_an_unlisted_import(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, git_env: None
+):
+    """`api` calls `core`, and `core` starts to import `api`, which its own CI
+    job doesn't install."""
+    place_python_monorepo(tmp_path)
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    commit(tmp_path, principles, [])
+    core = tmp_path / "core"
+    done = _sh("uv sync", core)  # without --inexact: core alone, as in CI
+    assert done.returncode == 0, done.stderr
+    assert _sh("uv run python -c 'import leaf_lens_api'", core).returncode != 0
+
+    # A fresh machine has uv's cache empty: setup fetches what the check needs.
+    commands = principles["components"][1]["commands"]
+    fresh = {**os.environ, "UV_CACHE_DIR": str(tmp_path_factory.mktemp("cache"))}
+    done = _sh(commands["setup"], core, fresh)
+    assert done.returncode == 0, done.stderr
+    done = _sh(commands["structure"], core, {**fresh, "UV_OFFLINE": "1"})
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # The passing check says which folder it read.
+    assert "core (src/leaf_lens_core/) calls only what" in done.stdout
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    report = core / "src/leaf_lens_core/report.py"
+    report.write_text("from leaf_lens_api.orders import total\n\nprint(total)\n")
+    for installed in (False, True):
+        if installed:  # declared, so deptry passes and only the contract is left
+            done = _sh("uv add ../api", core)
+            assert done.returncode == 0, done.stderr
+            assert _sh("uv run deptry .", core).returncode == 0
+        done = _sh(commands["structure"], core)
+        assert done.returncode == 1, done.stdout + done.stderr
+        output = " ".join(done.stdout.split())  # the tool wraps the text
+        assert "leaf_lens_core is not allowed to import leaf_lens_api:" in output
+        assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in output
+        assert (
+            "The architecture doesn't list this call: remove the import, or add the "
+            "call with /alpha:update architecture (it refuses a cycle)."
+        ) in output
+    # mise stops at the first failing step: pyright, while total doesn't exist.
+    (tmp_path / "api/src/leaf_lens_api/orders.py").write_text("total = 3\n")
+    done = mise_run(tmp_path, "check:component:core")
+    assert done.returncode != 0
+    assert "leaf_lens_core.report -> leaf_lens_api (l.1)" in done.stdout + done.stderr
+
+
+@pytest.mark.slow
+def test_R31_a_typescript_import_of_an_unlisted_sibling_fails(
+    tmp_path: Path, git_env: None
+):
+    """`web` and `web-admin` call `ui`, and `ui` starts to import them."""
+    answers = place_typescript_monorepo(tmp_path, {"web": ["ui"], "web-admin": ["ui"]})
+    # Its line in ui's contract is wider than Biome's limit, and Biome judges it.
+    admin = "apps/customer-facing-storefront/administration-web"
+    text = answers.read_text().replace('"apps/web-admin"', f'"{admin}"')
+    answers.write_text(text)
+    install(tmp_path)
+    principles = tomllib.loads((tmp_path / "docs/alpha/principles.toml").read_text())
+    bootstrap(tmp_path, principles)
+    web, ui = tmp_path / "apps/web", tmp_path / "packages/ui"
+    for folder, name in ((web, "label"), (ui, "button"), (tmp_path / "shared", "own")):
+        (folder / "src").mkdir(parents=True)
+        (folder / f"src/{name}.ts").write_text(f'export const {name} = "x";\n')
+        (folder / f"tests/{name}.test.ts").parent.mkdir(exist_ok=True)
+    # Knip wants each file used: a test is an entry.
+    for folder, imports in {
+        web: ["../src/label.js", "../../../packages/ui/src/button.js"],
+        ui: ["../src/button.js", "../../../shared/src/own.js"],
+    }.items():
+        test = 'import { expect, test } from "vitest";\n'
+        names = [Path(path).stem for path in imports]
+        pairs = sorted(zip(imports, names, strict=True), reverse=True)
+        test += "".join(f'import {{ {n} }} from "{path}";\n' for path, n in pairs)
+        test += '\ntest("values", () => {\n'
+        test += "".join(f'  expect({n}).toBe("x");\n' for n in names) + "});\n"
+        (folder / "tests/values.test.ts").write_text(test)
+    commit(tmp_path, principles, [])
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "feat: Add a label")
+
+    # A listed call and a file of no component pass, the contract's own format
+    # and lint too.
+    for name in ("web", "ui"):
+        done = mise_run(tmp_path, f"check:component:{name}")
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert git(tmp_path, "status", "--porcelain") == ""
+
+    # The contracts repeat each other, which no pull request adding them can help.
+    edges = git(tmp_path, "ls-files", "*/.component-edges.cjs").splitlines()
+    assert len(edges) == 3
+    git(tmp_path, "rm", "-q", "--cached", *edges)
+    git(tmp_path, "commit", "-q", "-m", "chore: Drop the contracts")
+    git(tmp_path, "add", *edges)
+    git(tmp_path, "commit", "-q", "-m", "chore: Add the contracts")
+    env = {**os.environ, "ALPHA_BASE": "HEAD~1"}
+    done = _sh("mise run check:duplication", tmp_path, env)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    config = ui / "tsconfig.json"
+    options = '"compilerOptions": {'
+    alias = f'{options}\n    "paths": {{ "@web/*": ["../../apps/web/src/*"] }},'
+    config.write_text(config.read_text().replace(options, alias))
+    manifest = web / "package.json"
+    exports = {".": {"types": "./src/label.ts", "default": "./dist/label.js"}}
+    package = {**json.loads(manifest.read_text()), "exports": exports}
+    manifest.write_text(json.dumps(package, indent=2) + "\n")
+    done = _sh("pnpm add ../../apps/web", ui)
+    assert done.returncode == 0, done.stdout + done.stderr
+    structure = next(
+        c["commands"]["structure"]
+        for c in principles["components"]
+        if c["name"] == "ui"
+    )
+    source = "../../../apps/web/src/label.js"
+    bad = {
+        "src/relative.ts": f'export {{ label }} from "{source}";\n',
+        "src/typed.ts": f'export type Label = typeof import("{source}").label;\n',
+        "src/dynamic.tsx": f'export const load = () => import("{source}");\n',
+        "src/old.js": f'module.exports = require("{source}");\n',
+        "src/alias.ts": 'export { label } from "@web/label.js";\n',
+        # The package's build output isn't there: only its types say the file.
+        "src/linked.ts": 'export { label } from "pico-trust-web";\n',
+        "tests/bad.test.ts": f'import "{source}";\n',
+    }
+    for path, text in bad.items():
+        (ui / path).write_text(text)
+    done = _sh(structure, ui)
+    assert done.returncode != 0
+    found = re.findall(r"error ui-calls-web: (\S+) → (\S+)", done.stdout)
+    assert sorted(found) == [(p, "../../apps/web/src/label.ts") for p in sorted(bad)]
+    message = (
+        "The architecture doesn't list this call: remove the import, or add the call "
+        "with /alpha:update architecture (it refuses a cycle)."
+    )
+    assert " ".join(done.stdout.split()).count(message) == len(bad)
+    assert "ui-calls-web-admin" not in done.stdout
+
+    for path in bad:
+        (ui / path).unlink()
+    (web / "src/label.ts").rename(tmp_path / admin / "label.ts")
+    (ui / "src/button.ts").write_text(
+        f'export {{ label as button }} from "../../../{admin}/label.js";\n'
+    )
+    done = mise_run(tmp_path, "check:component:ui")
+    assert done.returncode != 0
+    output = done.stdout + done.stderr
+    assert "error ui-calls-web-admin: src/button.ts" in output
+    assert "ui-calls-web:" not in output
+
+
+def packages_added(target: Path, answers: Path, *packages: Any) -> dict[str, Any]:
+    """Bootstrap and commit the project, then list these packages of a component
+    (add_packages) and update it; returns its principles."""
+    install(target)
+    path = target / "docs/alpha/principles.toml"
+    principles = tomllib.loads(path.read_text())
+    bootstrap(target, principles)
+    commit(target, principles, [])
+    data = json.loads(answers.read_text())
+    add_packages(target, data, *packages)
+    answers.write_text(json.dumps(data))
+    install(target)
+    return tomllib.loads(path.read_text())
+
+
+@pytest.mark.slow
+def test_R31_an_unlisted_package_import_fails(tmp_path: Path, git_env: None):
+    """In a single Python component whose packages sit at its root, beside code
+    of no package."""
+    answers = place_answers(tmp_path, "python-ml-single")
+    calls = {"billing": ["utils"], "orders": [], "utils": ["orders"]}
+    packages_added(tmp_path, answers, "ml", calls)
+    (tmp_path / "orders/total.py").write_text("TOTAL = 3\n")
+    (tmp_path / "utils/money.py").write_text(
+        "from orders.total import TOTAL as TOTAL\n"
+    )
+    (tmp_path / "billing/bill.py").write_text(
+        "from utils.money import TOTAL as TOTAL\n"
+    )
+    # Not in a package, so it may import them all.
+    (tmp_path / "report.py").write_text(
+        "from billing.bill import TOTAL\nfrom orders import total\n\n"
+        "print(TOTAL, total)\n"
+    )
+    done = mise_run(tmp_path, "check:component:ml")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "orders calls only what the architecture lists KEPT" in done.stdout
+
+    (tmp_path / "billing/bill.py").write_text("TOTAL = 4\n")
+    (tmp_path / "orders/total.py").write_text(
+        "from billing.bill import TOTAL as TOTAL\n"
+    )
+    done = mise_run(tmp_path, "check:component:ml")
+    assert done.returncode != 0
+    output = " ".join((done.stdout + done.stderr).split())
+    assert "orders is not allowed to import billing:" in output
+    assert "orders.total -> billing.bill (l.1)" in output
+    assert "add the call with /alpha:update architecture" in output
+
+
+@pytest.mark.slow
+def test_R31_an_unlisted_typescript_package_import_fails(tmp_path: Path, git_env: None):
+    """However the import is written, but not of a folder whose name only starts
+    the same, nor by code of no package."""
+    answers = place_typescript_monorepo(tmp_path, {})
+    data = json.loads(answers.read_text())
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
+    answers.write_text(json.dumps(data))
+    calls = {"src/order": ["src/orders"], "src/orders": ["src/c++"], "src/c++": []}
+    # Biome breaks the contract's list of folders, as it is wider than a line.
+    wide = "src/" + "x" * 60
+    calls[wide] = []
+    principles = packages_added(tmp_path, answers, "ui", calls, "index.ts")
+    ui = tmp_path / "packages/ui"
+    (ui / "src/c++/index.ts").write_text('export const kit = "x";\n')
+    (ui / "src/orders/index.ts").write_text(
+        'export { kit as all } from "../c++/index.js";\n'
+    )
+    (ui / "src/order/index.ts").write_text(
+        'export { all as one } from "../orders/index.js";\n'
+    )
+    (ui / "src/index.ts").write_text('export { one } from "./order/index.js";\n')
+    (ui / "tests/values.test.ts").write_text(
+        'import { expect, test } from "vitest";\n'
+        'import { one } from "../src/index.js";\n'
+        f'import "../{wide}/index.js";\n\n'
+        'test("values", () => {\n  expect(one).toBe("x");\n});\n'
+    )
+    done = mise_run(tmp_path, "check:component:ui")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    config = ui / "tsconfig.json"
+    options = '"compilerOptions": {'
+    alias = f'{options}\n    "paths": {{ "@/*": ["./src/*"] }},'
+    config.write_text(config.read_text().replace(options, alias))
+    source = "../order/index.js"
+    bad = {
+        "src/orders/bad.ts": f'export {{ one }} from "{source}";\n',
+        "src/orders/bad.test.ts": f'import "{source}";\n',
+        "src/c++/alias.ts": 'export { one } from "@/order/index.js";\n',
+        "src/c++/typed.ts": f'export type One = typeof import("{source}").one;\n',
+        # Through code of no package: not seen, as the contract's comment says.
+        "src/c++/through.ts": 'export { one } from "../index.js";\n',
+    }
+    for path, text in bad.items():
+        (ui / path).write_text(text)
+    structure = next(
+        c["commands"]["structure"]
+        for c in principles["components"]
+        if c["name"] == "ui"
+    )
+    done = _sh(structure, ui)
+    assert done.returncode != 0
+    found = re.findall(r"error (\S+)-calls-unlisted: (\S+) → (\S+)", done.stdout)
+    assert sorted(found) == [
+        (str(Path(p).parent), p, "src/order/index.ts")
+        for p in sorted(bad)
+        if "through" not in p
+    ]
+
+    # The rules of a folder that isn't there under its listed name match nothing.
+    for path in bad:
+        (ui / path).unlink()
+    assert _sh(structure, ui).returncode == 0
+    src = ui / "src"
+    (src / "orders").rename(src / "gone")
+    for change in ("gone", "link", "case"):
+        if change == "link":
+            (src / "orders").symlink_to("gone")
+        if change == "case":
+            (src / "orders").unlink()
+            (src / "gone").rename(src / "Orders")
+        done = _sh(structure, ui)
+        assert done.returncode != 0, change
+        assert (
+            "src/orders isn't a folder of this name: put it back, or correct the "
+            "architecture's list of packages."
+        ) in done.stdout + done.stderr

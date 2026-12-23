@@ -6,6 +6,7 @@ are lazy), so that `check_python()` can print its guard message, not a SyntaxErr
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import fnmatch
 import json
@@ -16,10 +17,10 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from pathlib import Path
 from types import ModuleType
-from typing import Any, NamedTuple, NoReturn, cast
+from typing import IO, Any, NamedTuple, NoReturn, cast
 
 STATE_DIR = ".claude/alpha/state"
 ALPHA_DIR = ".claude/alpha"
@@ -29,12 +30,14 @@ HEARTBEAT = f"{NOTES_DIR}/heartbeat"
 AGENTS_DIR = f"{NOTES_DIR}/agents"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
-UNINSTALL = "/alpha:uninstall"
+HOOKS_OFF = "/alpha:hooks-off"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+INSTALL_RECORD = ".claude/alpha/installed.json"
 FULL_TRACK_FOLDERS = tuple(
     f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
 )
+ITEM_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"  # an item's two or three words
 NOT_FOUND = 127
 TAIL_LINES = 60
 
@@ -68,6 +71,27 @@ def _slot_files() -> list[Path] | None:
     return [folder / f"{n}.lock" for n in range(count)]
 
 
+def _take_slot(files: list[Path], deadline: float) -> IO[str] | None:
+    """The first of the lock files that comes free, locked until it is closed,
+    or None when `deadline` passed first."""
+    assert fcntl is not None  # heavy_slot yields before it takes a slot without it
+    while True:
+        for path in files:
+            try:
+                handle = path.open("a")
+            except OSError:
+                continue
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            return handle
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(SLOT_POLL)
+
+
 @contextlib.contextmanager
 def heavy_slot(deadline: float) -> Generator[bool]:
     """Hold one machine-wide slot while a heavy command runs.
@@ -88,28 +112,11 @@ def heavy_slot(deadline: float) -> Generator[bool]:
     if files is None:
         yield True
         return
-    held: Any = None
-    try:
-        while held is None:
-            for path in files:
-                try:
-                    handle = path.open("a")
-                except OSError:
-                    continue
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    handle.close()
-                    continue
-                held = handle  # assigned at once so the finally closes it
-                break
-            if held is None:
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(SLOT_POLL)
-        if held is None:
-            yield False
-            return
+    held = _take_slot(files, deadline)
+    if held is None:
+        yield False
+        return
+    with held:
         previous = os.environ.get("ALPHA_SLOT_HELD")
         os.environ["ALPHA_SLOT_HELD"] = "1"  # so nested hook calls don't wait
         try:
@@ -119,9 +126,6 @@ def heavy_slot(deadline: float) -> Generator[bool]:
                 os.environ.pop("ALPHA_SLOT_HELD", None)
             else:
                 os.environ["ALPHA_SLOT_HELD"] = previous
-    finally:
-        if held is not None:
-            held.close()
 
 
 def python_problem() -> str | None:
@@ -162,12 +166,27 @@ def read_input() -> dict[str, Any]:
     return cast("dict[str, Any]", data)
 
 
+def edited_path(
+    inp: dict[str, Any], tools: Collection[str], key: str = "file_path"
+) -> tuple[dict[str, Any], str]:
+    """The tool's input and the path it edits, which `key` holds. Exits 0 when
+    the call is none of these tools, or names no path."""
+    tool_input: object = inp.get("tool_input")
+    if inp.get("tool_name") not in tools or not isinstance(tool_input, dict):
+        sys.exit(0)
+    args = cast("dict[str, Any]", tool_input)
+    path = args.get(key)
+    if not isinstance(path, str) or not path:
+        sys.exit(0)
+    return args, path
+
+
 def checkout_of(path: Path) -> Path | None:
     """The alpha project checkout (the main one or a worktree) holding path:
     one with alpha's hooks, even when its principles file is gone."""
     for folder in (path, *path.parents):
         if (folder / ".git").exists():
-            alpha = (folder / PRINCIPLES).is_file() or (folder / HOOKS_DIR).is_dir()
+            alpha = (folder / HOOKS_DIR).is_dir() or (folder / PRINCIPLES).is_file()
             return folder if alpha else None
     return None
 
@@ -184,12 +203,105 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+GIT_TIMEOUT = 10
+GIT_READ_TIMEOUT = 60  # what reads every file, the history or a whole diff
+git_budget = float("inf")  # the seconds all git calls of this hook share
+git_ends = float("inf")  # when the last of them must have ended
+
+
+def limit_git(seconds: float) -> None:
+    """End this hook's git calls, all together, within `seconds`: Claude Code
+    kills a hook at its own limit, and a killed hook refuses nothing."""
+    global git_budget, git_ends
+    git_budget = seconds
+    git_ends = time.monotonic() + seconds
+
+
+def git_limit(limit: float) -> float:
+    """The seconds a git call may take: `limit`, or less near `git_ends`."""
+    return max(0.1, min(limit, git_ends - time.monotonic()))
+
+
+def run_git(
+    root: Path,
+    *args: str,
+    limit: float | None = None,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str] | None:
+    """`git <args>` run in root, or None when git is missing or takes longer
+    than `limit` seconds, GIT_TIMEOUT by default."""
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=root,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=git_limit(limit or GIT_TIMEOUT),
+            check=False,
+            env={**os.environ, **(env or {})},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def git_error(proc: subprocess.CompletedProcess[str] | None, limit: float) -> str:
+    """Why a git call given `limit` seconds has no answer."""
+    if proc is None:
+        return f"it is missing, or didn't finish in {min(limit, git_budget)} s"
+    return proc.stderr.strip() or f"it exited {proc.returncode}"
+
+
+def no_repository(stderr: str) -> bool:
+    """Whether git, run with LC_ALL=C, failed because the folder is in no
+    repository. Of a `.git` file that links to a missing one, it says "not a git
+    repository: <path>"."""
+    return "not a git repository (or any " in stderr
+
+
+def git_advice(root: Path, *args: str) -> str:
+    """How to see that error and go on."""
+    shown = shlex.join(["git", *args])
+    return f"Run {shown} in {root} to see git's error, fix it, then try again."
+
+
+def git_output(root: Path, *args: str) -> str | None:
+    """What `git <args>` printed in root, as git wrote it, or None when git
+    fails, is missing or takes too long."""
+    proc = run_git(root, *args)
+    return proc.stdout if proc is not None and proc.returncode == 0 else None
+
+
+def reviewer_root(inp: dict[str, Any], agent: str) -> Path:
+    """The checkout whose review the reviewer `agent` just ended. Exits 0 when
+    another agent ended, or none of alpha's checkouts holds it."""
+    if inp.get("agent_type") != agent:
+        sys.exit(0)
+    root = project_root(inp)
+    if checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    return root
+
+
 def read_toml(path: Path) -> dict[str, Any]:
     """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
     import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
 
     with path.open("rb") as f:
         return tomllib.load(f)
+
+
+RESTORE_PRINCIPLES = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side."
+)
+
+
+def not_toml(error: ValueError) -> str:
+    """What a hook says about a principles file that doesn't parse."""
+    return f"{PRINCIPLES} is not valid TOML: {error}. {RESTORE_PRINCIPLES}"
 
 
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
@@ -199,13 +311,91 @@ def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     try:
         return read_toml(path)
     except ValueError as e:
-        print(
-            f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
-            "the single source of truth for alpha's checks), or restore it with "
-            '"git checkout docs/alpha/principles.toml".',
-            file=sys.stderr,
-        )
+        print(not_toml(e), file=sys.stderr)
         sys.exit(fail_code)
+
+
+def _all(kind: type, value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, kind) for item in cast("list[object]", value)
+    )
+
+
+def _text_table(value: object) -> bool:
+    return isinstance(value, dict) and _all(
+        str, list(cast("dict[str, object]", value).values())
+    )
+
+
+COMPONENT_LISTS = (
+    "source_globs",
+    "test_globs",
+    "exclude_globs",
+    "manifests",
+    "lockfiles",
+)
+
+
+def _wrong_type(principles: dict[str, Any]) -> str | None:
+    """The first setting the guards read that has another type than alpha
+    writes: a string of globs would be read letter by letter."""
+    for name in ("protected", "review"):
+        if not isinstance(principles.get(name, {}), dict):
+            return f"{name} isn't a table"
+    for name in ("components", "principles"):
+        if not _all(dict, principles.get(name, [])):
+            return f"{name} isn't a list of tables"
+    components: list[dict[str, Any]] = principles.get("components", [])
+    if not all(_text_table(c.get("commands", {})) for c in components):
+        return "a component's commands isn't a table of strings"
+    docs_map: object = principles.get("docs_map", {})
+    if not isinstance(docs_map, dict) or not all(
+        _all(str, docs) for docs in cast("dict[str, object]", docs_map).values()
+    ):
+        return "docs_map isn't a table of lists of strings"
+    for where, table, names in (
+        ("", principles, ("not_code",)),
+        ("protected.", principles.get("protected", {}), ("paths", "extra")),
+        ("review.", principles.get("review", {}), ("risk_paths",)),
+        *(("a component's ", c, COMPONENT_LISTS) for c in components),
+    ):
+        for name in names:
+            if not _all(str, table.get(name, [])):
+                return f"{where}{name} isn't a list of strings"
+    return None
+
+
+def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
+    """The principles for a hook that must hold without them: the file's
+    tables, or why it can't be read and, when only another setting has a wrong
+    type, its protected paths, principles and dependency folders."""
+    try:
+        principles = read_toml(root / PRINCIPLES)
+    except FileNotFoundError:
+        return {}, "it is missing"
+    except OSError as e:
+        return {}, str(e.strerror)
+    except ValueError as e:
+        return {}, f"it isn't valid TOML: {e}"
+    problem = _wrong_type(principles)
+    if problem is None:
+        return principles, None
+    kept = {
+        name: principles[name]
+        for name in ("protected", "principles", "dependency_folders")
+        if name in principles and _wrong_type({name: principles[name]}) is None
+    }
+    return kept, problem
+
+
+def unreadable_message(root: Path, problem: str, so: str) -> str:
+    """What a hook that needs the principles says without them."""
+    return (
+        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. "
+        f"{RESTORE_PRINCIPLES} If HEAD has none, write it back from the last commit "
+        f"that had it (git log -- {PRINCIPLES}). On a branch from before alpha, "
+        "merge main in."
+    )
 
 
 def principle_applies(
@@ -255,7 +445,12 @@ def components_for(rel_path: str, principles: dict[str, Any]) -> list[dict[str, 
     return found
 
 
-def changed_files(root: Path) -> list[str]:
+REPLACED = "\ufffd"  # what a byte of a path that isn't UTF-8 is read as
+
+
+def changed_files(root: Path) -> list[str] | None:
+    """The uncommitted files, or None, with git's error on stderr, when git
+    can't list them."""
     fix = "Make sure this is a git repository (git init) and git is installed."
     try:
         proc = subprocess.run(
@@ -263,17 +458,26 @@ def changed_files(root: Path) -> list[str]:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
+            timeout=git_limit(GIT_READ_TIMEOUT),
             check=False,
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
-        return []
+        return None
+    except subprocess.TimeoutExpired:
+        print(
+            f"alpha: git status didn't finish in {GIT_READ_TIMEOUT} s in {root}. "
+            "Run it there to see what holds it up.",
+            file=sys.stderr,
+        )
+        return None
     if proc.returncode != 0:
         print(
             f"alpha: could not list changes in {root}: {proc.stderr.strip()}. {fix}",
             file=sys.stderr,
         )
-        return []
+        return None
     entries = proc.stdout.split("\0")
     files: list[str] = []
     i = 0
@@ -291,6 +495,29 @@ def changed_files(root: Path) -> list[str]:
     return files
 
 
+# `git diff` as the hooks and checks parse it, whatever the user's git config.
+PATCH = (
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--inter-hunk-context=0",
+    "--submodule=short",
+)
+
+
+def patched_path(line: str) -> str:
+    """The path a PATCH's `+++ ` line names: git quotes one that holds a quote,
+    a backslash or a control character, and ends one that holds a space with a
+    tab."""
+    name = line.removeprefix("+++ ").rstrip("\t")
+    if name.startswith('"'):
+        name = str(ast.literal_eval(name))
+    return name.removeprefix("b/")
+
+
 def _match_parts(path: list[str], pat: list[str]) -> bool:
     if not pat:
         return not path
@@ -306,9 +533,15 @@ def matches(rel_path: str, globs: list[str]) -> bool:
     return any(_match_parts(parts, g.split("/")) for g in globs)
 
 
+def not_code_folders(principles: dict[str, Any]) -> list[str]:
+    """The folders the answers list as holding no code; `*` matches within one
+    folder name."""
+    return [str(f) for f in principles.get("not_code", [])]
+
+
 def not_code(rel_path: str, principles: dict[str, Any]) -> bool:
     """Whether the file is in a folder the answers list as holding no code."""
-    folders = [str(f) for f in principles.get("not_code", [])]
+    folders = not_code_folders(principles)
     return matches(rel_path, [*folders, *(f"{f}/**" for f in folders)])
 
 
@@ -410,6 +643,9 @@ def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]
     return file_lock(state_path(root, f"{name}.lock"))
 
 
+KILLED_WAIT = 5
+
+
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(
@@ -419,6 +655,7 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             start_new_session=True,
         )
     except OSError as err:
@@ -430,7 +667,9 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             proc.kill()
-        proc.communicate()
+        # A child in a session of its own outlives the kill, its output open.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=KILLED_WAIT)
         raise TimedOut from None
     return proc.returncode, out
 
@@ -444,7 +683,7 @@ def first_word(command: str) -> str:
         words = shlex.split(command)
     except ValueError:
         words = command.split()
-    return words[0] if words else command
+    return next((word for word in words if "=" not in word), command)
 
 
 def session_of(inp: dict[str, Any]) -> str:
@@ -531,13 +770,17 @@ def exception_rows(root: Path) -> list[ExceptionRow]:
         return []
 
 
+def added_exceptions(now: str, before: str) -> list[ExceptionRow]:
+    """The rows of the Exceptions table in `now` whose path and check no row in
+    `before` has: rewording an older row's reason doesn't count."""
+    old = {(e.path, e.check) for e in parse_exceptions(before)}
+    return [e for e in parse_exceptions(now) if (e.path, e.check) not in old]
+
+
 def newly_excepted(now: str, before: str, check: str) -> bool:
     """Whether the Exceptions table in `now` names `check` for a path the table
-    in `before` didn't: rewording an older row's reason doesn't count."""
-    old = {(e.path, e.check) for e in parse_exceptions(before)}
-    return any(
-        e.check == check and (e.path, e.check) not in old for e in parse_exceptions(now)
-    )
+    in `before` didn't."""
+    return any(e.check == check for e in added_exceptions(now, before))
 
 
 def covers(path: str, rel: str) -> bool:
@@ -574,7 +817,7 @@ PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 
 
 class OptOut(NamedTuple):
-    """A suppression in code: its line, its marker and the rules it names."""
+    """An opt-out in code: its line, its marker and the rules it names."""
 
     line: int
     marker: str
@@ -582,13 +825,27 @@ class OptOut(NamedTuple):
 
 
 _OPT_OUT = re.compile(
-    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"#\s*(?P<py>(?:(?P<file>ruff|flake8)[ \t]*:[ \t]*)?(?i:noqa)"
+    r"|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
     r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
-    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore)"
+    r"|(?P<nocheck>(?i:@ts-nocheck)))(?![\w-])"
     r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
 )
 _JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
-_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_RUFF_READS = re.compile(r"[ \t]*:[ \t]*[A-Z]+[0-9]|(?![ \t]*:)(?:[\s#]|$)")
+_PYTHON_TOKEN = re.compile(
+    r"""(?P<alone>(?m:^)[ \t\f\ufeff]*#[^\n]*)|#[^\n]*"""
+    r"""|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)"""
+    r"""|(?P<quote>["'])(?:\\.|(?!(?P=quote))[^\\\n])*(?P=quote)?""",
+    re.DOTALL,
+)
+_TS_NOCHECK = re.compile(
+    r"\ufeff?(?:#!.*\n)?(?:\s|//.*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+    r"///?\s*@ts-nocheck(?![^\s:])",
+    re.IGNORECASE,
+)
+_NOQA_CODES = re.compile(r"[ \t]*:\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
 _BRACKETED = re.compile(r"\[([^\]\n]*)\]")
 _BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
 _ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
@@ -598,9 +855,9 @@ _RUST_LINT = re.compile(r"[\w:]+")
 
 def _marker(m: re.Match[str]) -> str:
     if m["py"]:
-        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+        return "# " + re.sub(r"\s*:\s*", ": ", m["py"].lower())
     if m["js"]:
-        return m["js"]
+        return m["js"].lower()
     return f"#{m['bang']}[{m['rs']}]"
 
 
@@ -612,7 +869,7 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
         return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
     newline = text.find("\n", end)
     rest = text[end : None if newline < 0 else newline]
-    if m["py"] and m["py"].lower() == "noqa":
+    if m["py"] and m["py"].lower().endswith("noqa"):
         codes = _NOQA_CODES.match(rest)
         return tuple(codes[1].replace(",", " ").split()) if codes else ()
     if m["py"]:
@@ -648,14 +905,36 @@ def _context(prefix: str, comment: str) -> str:
     return "string" if quote else "code"
 
 
+def _obeyed_ends(text: str, found: list[re.Match[str]]) -> set[int]:
+    """Where the whole-file markers their tools obey end: ruff reads `# ruff:
+    noqa` and `# flake8: noqa` in a comment on its own line, where a colon after
+    them needs codes; TypeScript reads `@ts-nocheck` in a `//` comment above the
+    first statement."""
+    ends: set[int] = set()
+    files = [m for m in found if m["file"]]
+    if files:
+        alone = {t.start() for t in _PYTHON_TOKEN.finditer(text) if t["alone"]}
+        ends = {
+            m.end()
+            for m in files
+            if text.rfind("\n", 0, m.start()) + 1 in alone
+            and _RUFF_READS.match(text, m.end())
+        }
+    head = _TS_NOCHECK.match(text) if any(m["nocheck"] for m in found) else None
+    return ends | {head.end()} if head else ends
+
+
 def opt_outs(text: str) -> list[OptOut]:
-    """The suppressions in a file's text: Python's noqa, type-ignore and
-    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
-    the TypeScript directives and Rust's allow and expect attributes, each at
-    its first line. One inside a string literal isn't one, nor is a Rust
-    attribute inside a comment."""
+    """The opt-outs in a file's text: Python's noqa, type-ignore and
+    pyright-ignore comments, ruff's whole-file noqa comments, ESLint's disable
+    comments, Biome's ignore comment, the TypeScript directives and Rust's allow
+    and expect attributes, each at its first line. One inside a string literal
+    isn't one, nor is a Rust attribute inside a comment or a whole-file marker
+    its tool ignores."""
+    matches = list(_OPT_OUT.finditer(text))
+    obeyed = _obeyed_ends(text, matches)
     found: list[OptOut] = []
-    for m in _OPT_OUT.finditer(text):
+    for m in matches:
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
         context = _context(prefix, "#" if m["py"] else "//")
@@ -663,6 +942,7 @@ def opt_outs(text: str) -> list[OptOut]:
             context == "string"
             or (m["rs"] and context == "comment")
             or (m["js"] and not _JS_COMMENT.search(prefix))
+            or ((m["file"] or m["nocheck"]) and m.end() not in obeyed)
         ):
             continue
         line = text.count("\n", 0, m.start()) + 1
@@ -689,16 +969,16 @@ def cell_tokens(row: ExceptionRow) -> list[str]:
 
 def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
-    suppression marker; an empty set for a row about no lint (a tool's
-    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
-    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or an
+    opt-out marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a cited rule's `T19` isn't
     one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
     plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
     tokens = [
         t
         for t in [*_LINT_TOKEN.findall(row.check), *plugin]
-        if not t.startswith("drift/")
+        if not t.startswith("consistency/")
     ]
     markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
     return {rule_key(t) for t in [*tokens, *markers]}
@@ -765,6 +1045,10 @@ def _safe_id(agent_id: str) -> str:
 
 def agent_files_path(root: Path, agent_id: str) -> Path:
     return state_path(root, f"agent-{_safe_id(agent_id)}.json")
+
+
+def agent_state_path(root: Path, agent_id: str, name: str) -> Path:
+    return state_path(root, f"agent-{_safe_id(agent_id)}-{name}")
 
 
 def session_files_path(root: Path, session: str) -> Path:
@@ -853,7 +1137,7 @@ def beat(root: Path) -> None:
 def agent_running(root: Path, agent: str, kind: str) -> None:
     """Record a run's subagent while it works: the file's text is its type,
     its modification time when it started or was resumed. A record that
-    can't be written is skipped: it only feeds `alpha status --run`."""
+    can't be written is skipped: it only feeds `alpha status --build`."""
     folder = root / AGENTS_DIR
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)
@@ -871,9 +1155,6 @@ def newest_ledger(root: Path) -> Path | None:
     return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
 
 
-GIT_TIMEOUT = 10
-
-
 def run_rules(root: Path, ledger: Path) -> str:
     """The rules every subagent of the run that `ledger` records works by, so
     its brief names only the work. The scratch is alpha.run_status's
@@ -885,6 +1166,7 @@ def run_rules(root: Path, ledger: Path) -> str:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=GIT_TIMEOUT,
             check=False,
         )
@@ -987,24 +1269,24 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
     if glob == ALPHA_GLOB:
         how = (
             " Change the answers with alpha answers write, then alpha update."
-            if rel.endswith("project.json")
+            if rel.endswith(("project.json", "adoption.json"))
             else " alpha update rewrites alpha's own files."
         )
         return (
             f"{rel} is alpha's own ({ALPHA_DIR}/): its hooks, checks and answers, "
-            f"which only {UNINSTALL} switches off.{how} Ask the user if it's wrong."
+            f"which only {HOOKS_OFF} switches off.{how} Ask the user if it's wrong."
         )
     if rel in SHELL_WIRING:
         return (
             f"{rel} wires alpha's hooks, so a shell command may not write it; only "
-            f"{UNINSTALL} switches the hooks off. Edit it with the Edit tool (a "
+            f"{HOOKS_OFF} switches the hooks off. Edit it with the Edit tool (a "
             "permission, say), or ask the user."
         )
     if glob == STATE_GLOB:
         return (
             f"{rel} is protected: alpha's hooks keep their state there "
             f"({STATE_DIR}/), and nothing else may "
-            "write or delete it; only /alpha:uninstall switches alpha's hooks off. "
+            f"write or delete it; only {HOOKS_OFF} switches alpha's hooks off. "
             "Read it if you need to; ask the user if it's wrong."
         )
     head = (
@@ -1016,7 +1298,9 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Baselines shrink by themselves: running the check tightens "
             "the file when findings are fixed, and you commit it. To keep a new "
             "finding, add a row to CONTRIBUTING.md's Exceptions table naming the "
-            "check and why, then run alpha baseline capture <project> --check <id>."
+            "check and why, then run alpha baseline capture <project> --check <id>; "
+            "findings of a rule an alpha update turned on need no row until the update "
+            "is merged, but fix every other new finding first."
         )
     protected = principles.get("protected", {})
     if glob in [str(g) for g in protected.get("extra", [])]:
@@ -1036,3 +1320,109 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Lockfiles change only through the package manager (e.g. {hint})."
         )
     return f"{head} Secrets belong in the environment, never in files Claude edits."
+
+
+# --- a reviewer's report, read when it stops ---
+
+# The block ends at a fence that starts or ends a line: one inside a JSON string,
+# which holds no line break, does neither.
+_JSON_BLOCK = re.compile(
+    r"```json[ \t]*\n(.*?)(?:(?<=\n)[ \t]*```|```[ \t]*(?=[\r\n]|\Z))", re.S
+)
+# Claude Code may still be appending the reviewer's last entry to its
+# transcript when the hook starts, so a report not there yet is looked for
+# again this many times, this many seconds apart.
+TRANSCRIPT_TRIES = 5
+TRANSCRIPT_WAIT = 0.25
+
+
+class ReportError(Exception):
+    """A report its hook can't use; the message says what is wrong with it."""
+
+
+def send_back(problem: str, contract: str) -> NoReturn:
+    print(json.dumps({"decision": "block", "reason": f"{problem} {contract}"}))
+    sys.exit(0)
+
+
+def _is_prompt(entry: dict[str, Any]) -> bool:
+    """A message the reviewer was sent: its task, or a later request."""
+    if entry.get("type") != "user" or entry.get("isMeta"):
+        return False
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    blocks = cast("list[object]", content) if isinstance(content, list) else []
+    return not any(
+        cast("dict[str, Any]", b).get("type") == "tool_result"
+        for b in blocks
+        if isinstance(b, dict)
+    )
+
+
+def _said(entry: dict[str, Any]) -> list[str]:
+    """What an assistant entry says: its text, and the text its tool calls
+    carry, such as the report of a hand-back."""
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return [content]
+    said: list[str] = []
+    for raw in cast("list[object]", content) if isinstance(content, list) else []:
+        block = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if block.get("type") == "text":
+            said.append(str(block.get("text", "")))
+        elif block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+            values = cast("dict[str, object]", block["input"]).values()
+            said += [v for v in values if isinstance(v, str)]
+    return said
+
+
+def _latest_turn(path: object) -> str:
+    """What the reviewer said since it was last asked, from its transcript:
+    the report can end in a hand-back instead of a last message."""
+    if not isinstance(path, str):
+        return ""
+    try:
+        # A line still being written may end mid-character, and won't parse.
+        lines = Path(path).read_bytes().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    said: list[str] = []
+    for line in lines:
+        try:
+            raw: object = json.loads(line)
+        except ValueError:
+            continue
+        entry = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if _is_prompt(entry):
+            said = []
+        elif entry.get("type") == "assistant":
+            said += _said(entry)
+    return "\n".join(said)
+
+
+def report_text(inp: dict[str, Any]) -> str:
+    """The report of the reviewer whose SubagentStop input this is."""
+    message = inp.get("last_assistant_message")
+    text = message if isinstance(message, str) else ""
+    for attempt in range(TRANSCRIPT_TRIES):
+        if _JSON_BLOCK.search(text):
+            break
+        if attempt:
+            time.sleep(TRANSCRIPT_WAIT)
+        text = _latest_turn(inp.get("agent_transcript_path")) or text
+    return text
+
+
+def report_json(text: str) -> dict[str, Any]:
+    """The object in the report's last json block."""
+    blocks = _JSON_BLOCK.findall(text)
+    if not blocks:
+        raise ReportError("Your report has no json block.")
+    try:
+        data: object = json.loads(blocks[-1])
+    except ValueError as e:
+        raise ReportError(f"The json block isn't valid JSON ({e}).") from e
+    if not isinstance(data, dict):
+        raise ReportError("The json block must be an object.")
+    return cast("dict[str, Any]", data)

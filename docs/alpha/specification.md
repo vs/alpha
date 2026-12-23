@@ -6,26 +6,24 @@ alpha puts a development process into a project for Claude Code to work under: p
 
 ## Target users
 
-Not settled yet: `/alpha:update requirements` settles it.
+Developers who build with Claude Code and want one development process kept in every project they work on, new or existing.
 
 ## Requirements
 
-Not settled yet: `/alpha:update requirements` settles it.
+See [docs/specification.md](../../docs/specification.md).
 
 ## Not settled yet
 
 These parts of the specification stay open until you settle them. Until then their principles are off.
 
-- Target users and requirements: `/alpha:update requirements` (the project documents it so far in [docs/specification.md](../../docs/specification.md))
-- Architecture: `/alpha:update architecture` (the project documents it so far in [docs/specification.md](../../docs/specification.md))
 - Errors: `/alpha:update errors`
 - Design language: `/alpha:update design language`
 - Performance: `/alpha:update performance`
 - Auth: `/alpha:update auth`
 
-## Responsibilities and contracts
+## Responsibilities
 
-Not settled yet: `/alpha:update architecture` settles it.
+See [docs/specification.md](../../docs/specification.md).
 
 ## Errors
 

@@ -1,27 +1,31 @@
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import Any, cast
 
 from alpha import toml_write
 from alpha.answers import AnswersError, drafted_recipes
 from alpha.baseline import Baseline, findings
 from alpha.defaults import USER_RECIPES, DefaultsError, Source
-from alpha.project_json import PROJECT_JSON, read_project_json
 from alpha.recipes import (
     Recipe,
     RecipeBook,
-    check_commands,
+    component_checks,
     matches,
     read_proofs,
     recipe_hash,
     record_proof,
     render_template,
 )
+from alpha.records import PROJECT_JSON, read_record
+from alpha.repo_checks import Check
 from alpha.shell import Ran, git, run_command
+from alpha.validate import obj
 
 _TAIL_LINES = 40
 _NOT_FOUND = 127
@@ -46,7 +50,7 @@ def list_recipes() -> list[str]:
 
 
 def _drafted(target: Path) -> dict[str, Any]:
-    data = read_project_json(target)
+    data = read_record(target, PROJECT_JSON)
     if data is None:
         raise AnswersError(
             f"{target / PROJECT_JSON} not found. Run the interview there first, "
@@ -100,26 +104,16 @@ def _baseline_problem(
 ) -> str | None:
     """On the clean skeleton, a baseline's command must read as no findings:
     a failure it can't read, or a finding, means the reader is wrong."""
-    print(f"alpha: try: {baseline.command}", file=sys.stderr, flush=True)
     again = f'save it, and run "alpha recipe try {target} {stack}" again.'
-    try:
-        done = subprocess.run(
-            baseline.command,
-            shell=True,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired:
+    ran = _run(baseline.command, root, merge=False)
+    if ran is None:
         return (
             f'"{baseline.command}" took longer than {_TIMEOUT_SECONDS:g}s. Fix the '
             f"recipe's baseline.{step} command, {again}"
         )
-    tail = "\n".join((done.stdout + done.stderr).splitlines()[-_TAIL_LINES:])
+    tail = "\n".join((ran.out + ran.err).splitlines()[-_TAIL_LINES:])
     try:
-        found = findings(baseline, done.stdout, done.stderr, root, root)
+        found = findings(baseline, ran.out, ran.err, root, root)
     except ValueError as e:
         return (
             f'"{baseline.command}" printed output its baseline.{step} reader can\'t '
@@ -133,9 +127,9 @@ def _baseline_problem(
             "The checks pass there, so its pattern matches lines that aren't "
             f"findings (such as a summary). Narrow it, {again}"
         )
-    if done.returncode != 0:
+    if ran.code != 0:
         return (
-            f'"{baseline.command}" failed (exit {done.returncode}) on the clean '
+            f'"{baseline.command}" failed (exit {ran.code}) on the clean '
             f"skeleton, though the {step} check passed. Last lines:\n{tail}\n"
             f"Fix the recipe's baseline.{step} command, {again}"
         )
@@ -144,7 +138,7 @@ def _baseline_problem(
 
 def _users(target: Path, stack: str) -> list[str]:
     """The folders of the components project.json gives the stack."""
-    comps: object = (read_project_json(target) or {}).get("components")
+    comps: object = (read_record(target, PROJECT_JSON) or {}).get("components")
     paths: list[str] = []
     for entry in cast(list[object], comps) if isinstance(comps, list) else []:
         if not isinstance(entry, dict):
@@ -164,9 +158,10 @@ def _timed_out(command: str, step: str, again: str) -> str:
 
 
 def _prove_step(
-    recipe: Recipe, step: str, command: str, cwd: Path, tree: Path, again: str
+    check: Check, cwd: Path, tree: Path, again: str
 ) -> tuple[str | None, str | None]:
     """(problem, report) for one check of an adopted recipe on the repo."""
+    step, command, reader = check.id, check.command, check.reader
     ran = _run(command, cwd, merge=False)
     if ran is None:
         return _timed_out(command, step, again), None
@@ -184,11 +179,10 @@ def _prove_step(
     if step == "format_check":
         return (
             f"\"{command}\" fails: today's code isn't formatted. Set "
-            'commands.format_check to "" for now: the adoption plan formats each '
+            'commands.format_check to "" for now: the compliance plan formats each '
             f"component in a commit of its own and turns it back on. Then {again}",
             None,
         )
-    reader = recipe.baselines.get(step)
     if reader is None:
         return (
             f'"{command}" fails on today\'s code (exit {code}). Last lines:\n'
@@ -222,6 +216,62 @@ def _prove_step(
     return None, f"{step}: {len(found)} findings in {files} files"
 
 
+@contextmanager
+def _scratch_tree(target: Path) -> Generator[tuple[Path, CompletedProcess[str]]]:
+    """A worktree of the repo's HEAD, removed at the end, and how git's making
+    of it went."""
+    scratch = tempfile.TemporaryDirectory(prefix="alpha-try-")
+    tree = Path(scratch.name) / "repo"
+    add = ("worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+    # git finds a worktree whose folder is gone only by its path without links.
+    remove = ("worktree", "remove", "--force", "--force", str(tree.resolve()))
+    try:
+        with scratch:
+            try:
+                yield tree, git(target, *add)
+            finally:
+                git(target, *remove)
+    finally:
+        # git keeps the record of a worktree it couldn't remove, or was stopped
+        # removing, until its folder is gone; `git worktree prune` would also
+        # forget the user's own.
+        git(target, *remove)
+
+
+def _prove_component(
+    path: str, recipe: Recipe, tree: Path, again: str, report: list[str]
+) -> str | None:
+    """Why the recipe doesn't pass on the component at `path`, or None;
+    `report` gets the findings of each check that has a baseline reader."""
+    cwd = tree / path
+    if not cwd.is_dir():
+        return (
+            f"{path} has no committed files, so there are no tools to "
+            "adopt. Set the component's stack to the kit's recipe "
+            "(alpha recipe list) or to one drafted without "
+            '"adopted", and remove this recipe: alpha apply '
+            "then writes its skeleton."
+        )
+    for check in component_checks({"path": path, "commands": recipe.commands}, recipe):
+        if check.id == "setup":
+            ran = _run(check.command, cwd)
+            if ran is None:
+                return _timed_out(check.command, check.id, again)
+            if ran.code != 0:
+                tail = "\n".join(ran.out.splitlines()[-_TAIL_LINES:])
+                return (
+                    f'"{check.command}" failed in {path} (exit {ran.code}). Last '
+                    f"lines:\n{tail}\nFix the recipe's setup command, then {again}"
+                )
+            continue
+        problem, line = _prove_step(check, cwd, tree, again)
+        if problem:
+            return f"{path}: {problem}"
+        if line:
+            report.append(f"{path}: {line}")
+    return None
+
+
 def _try_adopted(
     target: Path, stack: str, recipe: Recipe, report: list[str]
 ) -> str | None:
@@ -239,46 +289,16 @@ def _try_adopted(
             f"{target} has no commit to prove the recipe on "
             f"({head.stderr.strip()}). Commit the code, then " + again
         )
-    with tempfile.TemporaryDirectory(prefix="alpha-try-") as scratch:
-        tree = Path(scratch) / "repo"
-        added = git(target, "worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+    with _scratch_tree(target) as (tree, added):
         if added.returncode != 0:
             return (
                 f"git couldn't make a worktree of {target} to prove the recipe on "
                 f"({added.stderr.strip()}). Fix that, then " + again
             )
-        try:
-            for path in paths:
-                cwd = tree if path == "." else tree / path
-                if not cwd.is_dir():
-                    return (
-                        f"{path} has no committed files, so there are no tools to "
-                        "adopt. Set the component's stack to the kit's recipe "
-                        "(alpha recipe list) or to one drafted without "
-                        '"adopted", and remove this recipe: alpha apply '
-                        "then writes its skeleton."
-                    )
-                for step, command in check_commands(recipe.commands):
-                    if step == "setup":
-                        ran = _run(command, cwd)
-                        if ran is None:
-                            return _timed_out(command, step, again)
-                        if ran.code != 0:
-                            tail = "\n".join(ran.out.splitlines()[-_TAIL_LINES:])
-                            return (
-                                f'"{command}" failed in {path} (exit {ran.code}). Last '
-                                f"lines:\n{tail}\nFix the recipe's setup command, "
-                                "then " + again
-                            )
-                        continue
-                    problem, line = _prove_step(recipe, step, command, cwd, tree, again)
-                    if problem:
-                        return f"{path}: {problem}"
-                    if line:
-                        report.append(f"{path}: {line}")
-        finally:
-            git(target, "worktree", "remove", "--force", str(tree))
-            git(target, "worktree", "prune")
+        for path in paths:
+            problem = _prove_component(path, recipe, tree, again, report)
+            if problem:
+                return problem
     report.insert(0, f"on {', '.join(paths)} at {head.stdout.strip()}")
     return None
 
@@ -299,7 +319,8 @@ def try_recipe(target: Path, stack: str, report: list[str] | None = None) -> str
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(render_template(text, {"name": stack, "slug": "try"}))
         steps = [("bootstrap", c) for c in recipe.bootstrap]
-        steps += check_commands(recipe.commands)
+        comp = {"path": ".", "commands": recipe.commands}
+        steps += [(c.id, c.command) for c in component_checks(comp, recipe)]
         for step, command in steps:
             ran = _run(command, root)
             if ran is None:
@@ -353,6 +374,13 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             "ALPHA_CONFIG_DIR to one, then retry."
         )
     data = check(target, stack)
+    if data.get("adopted"):
+        raise AnswersError(
+            f"recipes.{stack}: an adopted recipe runs one repo's own tools and has "
+            "no templates to save for new projects. Keep it in this project; for "
+            "new ones, draft a recipe for the stack with the stack-recipe skill, "
+            'without "adopted".'
+        )
     if read_proofs(target).get(stack) != recipe_hash(data):
         raise AnswersError(
             f'recipes.{stack}: not proven since it last changed. Run "alpha recipe '
@@ -365,20 +393,16 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             f"recipes.{stack}: you already saved a {stack} recipe in {folder}. Keep "
             f"using it, or remove {saved} and {folder / stack} to save this one."
         )
-    if stack in RecipeBook().kit_stacks():
-        raise AnswersError(
-            f"recipes.{stack}: the kit already has a {stack} recipe. Keep using it, "
-            "or change the kit's recipe by hand."
-        )
-    answers = read_project_json(target) or {}
-    slug = str(answers.get("identity", {}).get("slug") or target.name)
+    answers = read_record(target, PROJECT_JSON) or {}
+    slug = str(obj(answers.get("identity", {}), "identity").get("slug") or target.name)
+    shown = "".join(c if c.isprintable() else "?" for c in slug)
     templates: dict[str, str] = dict(data["templates"])
     fields = {k: v for k, v in data.items() if k not in ("templates", "proven")}
     toml = {"stack": stack, "proven": False, **fields}
     toml["files"] = {rel: _template_name(rel) for rel in templates}
     try:
         text = (
-            f"# Drafted in the {slug} interview and proven there; less proven than "
+            f"# Drafted in the {shown} interview and proven there; less proven than "
             "the kit's own.\n" + toml_write.dumps(toml)
         )
     except TypeError as e:
@@ -393,7 +417,7 @@ def save_recipe(target: Path, stack: str, source: Source) -> Path:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(template)
         saved.write_text(text)
-    except OSError:
+    except BaseException:
         shutil.rmtree(folder / stack, ignore_errors=True)
         saved.unlink(missing_ok=True)
         raise

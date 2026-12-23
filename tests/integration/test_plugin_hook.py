@@ -1,6 +1,6 @@
-"""The plugin's own SessionStart hook (spec, R11.5): hooks/hooks.json runs
-hooks/session-start.sh, which asks `alpha session-start` only in alpha
-projects and never fails a session."""
+"""The plugin's own SessionStart hook (spec, R14 (version-gap)):
+hooks/hooks.json runs hooks/session-start.sh, which asks
+`alpha session-start` only in alpha projects and never fails a session."""
 
 import json
 import os
@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from helpers import generated_repo, git
+from helpers import generated_repo, git, set_kit_version
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -43,14 +43,11 @@ def stub_path(tmp_path: Path) -> dict[str, str]:
 
 def behind_project(target: Path) -> Path:
     project = generated_repo(target, "python-ml-single")
-    path = project / ".claude/alpha/project.json"
-    data = json.loads(path.read_text())
-    data["installed"]["kit_version"] = "0.0.1"
-    path.write_text(json.dumps(data))
+    set_kit_version(project, "0.0.1")
     return project
 
 
-def test_R11_5_the_plugin_wires_its_session_start_hook():
+def test_R14_the_plugin_wires_its_session_start_hook():
     hooks = json.loads((PLUGIN_ROOT / "hooks/hooks.json").read_text())
     command = 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh"'
     assert hooks == {
@@ -65,7 +62,7 @@ def test_R11_5_the_plugin_wires_its_session_start_hook():
     }
 
 
-def test_R11_5_the_hook_runs_no_python_outside_alpha_projects(
+def test_R14_the_hook_runs_no_python_outside_alpha_projects(
     tmp_path: Path, git_env: None
 ):
     env = stub_path(tmp_path)
@@ -77,7 +74,7 @@ def test_R11_5_the_hook_runs_no_python_outside_alpha_projects(
     assert not Path(env["MARKER"]).exists()
 
 
-def test_R11_5_a_failing_check_stays_silent(tmp_path: Path, git_env: None):
+def test_R14_a_failing_check_stays_silent(tmp_path: Path, git_env: None):
     env = stub_path(tmp_path)
     project = behind_project(tmp_path / "p")
     done = run_hook(project, env)
@@ -85,9 +82,7 @@ def test_R11_5_a_failing_check_stays_silent(tmp_path: Path, git_env: None):
     assert Path(env["MARKER"]).exists()
 
 
-def test_R11_5_the_hook_finds_the_project_from_a_subfolder(
-    tmp_path: Path, git_env: None
-):
+def test_R14_the_hook_finds_the_project_from_a_subfolder(tmp_path: Path, git_env: None):
     project = behind_project(tmp_path / "p")
     sub = project / "src/x"
     sub.mkdir(parents=True)

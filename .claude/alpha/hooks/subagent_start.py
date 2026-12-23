@@ -9,8 +9,7 @@ import _common
 
 
 def main() -> None:
-    if _common.python_problem():
-        sys.exit(0)
+    _common.check_python()
     inp = _common.read_input()
     root = _common.project_root(inp)
     principles = _common.load_principles(root)

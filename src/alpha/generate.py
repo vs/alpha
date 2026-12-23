@@ -5,7 +5,6 @@ import sys
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,14 +13,14 @@ from alpha.answers import Answers, drafted_recipes
 from alpha.baseline import BaselineError, baseline_file
 from alpha.baseline import capture as capture_baseline
 from alpha.principles import build_principles, render_principles
-from alpha.project_json import read_project_json
 from alpha.recipes import (
     RecipeBook,
-    check_commands,
+    component_checks,
     render_component,
     render_workspace,
 )
-from alpha.registry import Registry, default_registry
+from alpha.records import PROJECT_JSON, RESTORE_PRINCIPLES, read_record
+from alpha.registry import Registry
 from alpha.render.ci import (
     coverage_run,
     diff_cover_args,
@@ -30,8 +29,9 @@ from alpha.render.ci import (
     render_dependabot,
 )
 from alpha.render.claude_settings import render_settings
-from alpha.render.docs import render_docs
-from alpha.render.tooling import MISE, DiffCoverage, render_tooling
+from alpha.render.component_edges import contract_files, unlisted_calls
+from alpha.render.docs import Facts, render_docs
+from alpha.render.tooling import MISE, DiffCoverage, Toolchain, render_tooling
 from alpha.repo_checks import repo_checks
 from alpha.shell import GitError, git, run_command
 from alpha.status import numeric_version
@@ -105,10 +105,8 @@ def copied_files(plugin_root: Path) -> dict[str, Path]:
     }
     for skill in sorted((files / "skills").glob("*/SKILL.md")):
         out[f".claude/skills/{skill.parent.name}/SKILL.md"] = skill
-    out[".claude/agents/committer.md"] = files / "agents/committer.md"
-    out[".claude/agents/principles-reviewer.md"] = (
-        files / "agents/principles-reviewer.md"
-    )
+    for agent in sorted((files / "agents").glob("*.md")):
+        out[f".claude/agents/{agent.name}"] = agent
     for script in sorted((files / "checks").glob("*.py")):
         out[f".claude/alpha/checks/{script.name}"] = script
     out[".claude/alpha/githooks/commit-msg"] = files / "githooks/commit-msg"
@@ -131,101 +129,95 @@ def _collision(a: Answers, name: str, rel: str) -> GenerateError:
     )
 
 
-def render_project(
-    target: Path,
+def _diff_coverage(principles: dict[str, Any], book: RecipeBook) -> list[DiffCoverage]:
+    """The components whose pull requests get the diff coverage gate."""
+    testing = principles["testing"]
+    gated: list[DiffCoverage] = []
+    for c in principles["components"]:
+        recipe = book.get(c["stack"])
+        if diff_coverage_gated(recipe, testing):
+            run = coverage_run(c, principles, recipe.coverage)
+            args = diff_cover_args(recipe.coverage_report, testing)
+            gated.append(DiffCoverage(c["name"], c["path"], run, args))
+    return gated
+
+
+def _pins(
     a: Answers,
-    defaults: dict[str, Any],
-    year: int,
-    today: date,
-    logged: Mapping[tuple[str, str], date] | None = None,
-    *,
-    registry: Registry | None = None,
-    locked: Mapping[str, Mapping[str, str]] | None = None,
-) -> Rendered:
-    """`locked` holds, per component, the version its lock holds of each
-    dependency its recipe's dependency_tools names (apply.locked_versions)."""
-    registry = registry or default_registry()
-    locked = locked or {}
-    principles = build_principles(defaults, a, VERSION, registry=registry)
+    locked: Mapping[str, Mapping[str, str]],
+    registry: Registry,
+    diff_coverage: Sequence[DiffCoverage],
+) -> dict[str, str]:
+    """The mise tools beyond the repository checks' own: those the locked
+    dependencies need, at the highest version locked, and diff-cover."""
     book = a.book()
-    texts: dict[str, str] = {PRINCIPLES_TOML: render_principles(principles)}
-    texts.update(
-        render_docs(
-            a,
-            principles,
-            year,
-            today,
-            root=target,
-            logged=logged,
-            registry=registry,
-            locked=locked,
-        )
-    )
     versions: dict[str, list[str]] = {}
     for c in a.components:
         tools = book.get(c.stack).dependency_tools
         for dependency, version in locked.get(c.name, {}).items():
             versions.setdefault(tools[dependency].mise, []).append(version)
     pins = {mise: highest(found) for mise, found in versions.items()}
-    testing = principles["testing"]
-    diff_coverage: list[DiffCoverage] = []
-    for c in principles["components"]:
-        recipe = book.get(c["stack"])
-        if diff_coverage_gated(recipe, testing):
-            run = coverage_run(c, principles, recipe.coverage)
-            args = diff_cover_args(recipe.coverage_report, testing)
-            diff_coverage.append(DiffCoverage(c["name"], c["path"], run, args))
     if diff_coverage:
-        # mise's pipx backend installs diff-cover with uv, else pipx.
-        for tool in ("uv", "diff-cover"):
-            pin = registry.tool(tool).pin
-            assert pin is not None  # the registry pins every tool alpha generates
-            pins[pin.mise] = pin.version
-    component_files: dict[str, tuple[str, str]] = {}
+        pin = registry.tool("diff-cover").pin
+        assert pin is not None  # the registry pins every tool alpha generates
+        pins[pin.mise] = pin.version
+    return pins
+
+
+def _component_files(
+    a: Answers, principles: dict[str, Any], unlisted: Mapping[str, tuple[str, ...]]
+) -> dict[str, tuple[str, str]]:
+    """The files of the components and their workspaces: each path to its text
+    and the component it is committed with, a workspace's first member for its
+    own files."""
+    book = a.book()
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
+    out = contract_files(a, principles, unlisted)
     for c in a.components:
         recipe = book.get(c.stack)
         files = render_component(c, slug, recipe, member=c.name in members)
-        component_files.update({rel: (text, c.name) for rel, text in files.items()})
+        out.update({rel: (text, c.name) for rel, text in files.items()})
     for stack in dict.fromkeys(c.stack for c in a.components if c.name in members):
         shared = [c for c in a.components if c.stack == stack and c.name in members]
         files = render_workspace(book.get(stack), [c.path for c in shared], slug)
-        # Named after its first member, for a collision's message.
-        component_files.update(
-            {rel: (text, shared[0].name) for rel, text in files.items()}
-        )
+        out.update({rel: (text, shared[0].name) for rel, text in files.items()})
+    return out
+
+
+def render_project(
+    a: Answers, defaults: dict[str, Any], facts: Facts, registry: Registry
+) -> Rendered:
+    principles = build_principles(defaults, a, VERSION, registry=registry)
+    assert a.build is not None
+    assert a.dependencies is not None
+    book = a.book()
+    unlisted = unlisted_calls(a, defaults)
+    texts: dict[str, str] = {PRINCIPLES_TOML: render_principles(principles)}
+    texts.update(render_docs(a, principles, facts, registry, unlisted))
+    diff_coverage = _diff_coverage(principles, book)
+    toolchain = Toolchain(
+        components=principles["components"],
+        book=book,
+        ci=a.build.ci != "none",
+        pins=_pins(a, facts.locked, registry, diff_coverage),
+        diff_coverage=diff_coverage,
+    )
+    component_files = _component_files(a, principles, unlisted)
+    ignored = _ignored(principles, book)
     texts[".claude/settings.json"] = (
         json.dumps(render_settings(principles, book), indent=2) + "\n"
     )
-    texts[".gitignore"] = "\n".join(_ignored(principles, book)) + "\n"
-    texts.update(
-        render_tooling(
-            repo_checks(a, principles, registry),
-            registry,
-            _ignored(principles, book),
-            [lock for c in principles["components"] for lock in c["lockfiles"]],
-            components=principles["components"],
-            ci=a.build is not None and a.build.ci != "none",
-            pins=pins,
-            diff_coverage=diff_coverage,
-        )
-    )
-    assert a.build is not None
+    texts[".gitignore"] = "\n".join(ignored) + "\n"
+    checks = repo_checks(a, principles, registry)
+    lockfiles = [lock for c in principles["components"] for lock in c["lockfiles"]]
+    texts.update(render_tooling(checks, registry, ignored, lockfiles, toolchain))
     texts.update(render_ci(principles, a.build.ci, book, registry))
-    assert a.dependencies is not None
     cooldown = a.dependencies.cooldown_days
     if cooldown is None:
         cooldown = defaults["dependencies"]["cooldown_days"]
     texts.update(
-        render_dependabot(
-            principles,
-            a.dependencies.updates,
-            a.dependencies.schedule,
-            a.build.ci,
-            book,
-            cooldown,
-        )
+        render_dependabot(principles, a.dependencies, a.build.ci, book, cooldown)
     )
     component_of: dict[str, str] = {}
     for rel, (text, name) in component_files.items():
@@ -247,15 +239,11 @@ def load_project_principles(target: Path) -> dict[str, Any]:
         ) from None
     except tomllib.TOMLDecodeError as e:
         raise GenerateError(
-            f"{path} is not valid TOML ({e}). Fix the syntax, then retry."
+            f"{path} is not valid TOML ({e}). {RESTORE_PRINCIPLES} Then retry."
         ) from None
     problem = _principles_problem(data)
     if problem:
-        raise GenerateError(
-            f"{path}: {problem}. Fix it by hand, or restore it with "
-            f'"git checkout {PRINCIPLES_TOML}" (or "alpha update {target}"), then '
-            "retry."
-        )
+        raise GenerateError(f"{path}: {problem}. {RESTORE_PRINCIPLES} Then retry.")
     return data
 
 
@@ -274,35 +262,48 @@ def _principles_problem(data: dict[str, Any]) -> str | None:
     if not isinstance(components, list):
         return "components must be a list of [[components]] tables"
     for i, raw in enumerate(cast(list[object], components)):
-        if not isinstance(raw, dict):
-            return f"components[{i}] must be a [[components]] table"
-        c = cast(dict[str, Any], raw)
-        name = c.get("name")
-        where = (
-            f'components[{i}] ("{name}")'
-            if isinstance(name, str)
-            else (f"components[{i}]")
-        )
-        for key in ("name", "path", "stack"):
-            if key not in c:
-                return f"{where}.{key} is missing"
-            if not isinstance(c[key], str):
-                return f"{where}.{key} must be text"
-        commands = c.get("commands")
-        if not isinstance(commands, dict):
-            return f'{where}.commands must be a table of step = "command"'
-        for step in ("setup", "test"):
-            if step not in commands:
-                return f"{where}.commands.{step} is missing"
-        for step, command in cast(dict[str, object], commands).items():
-            if not isinstance(command, str):
-                return f"{where}.commands.{step} must be text"
-        lockfiles = c.get("lockfiles", [])
-        if not isinstance(lockfiles, list) or not all(
-            isinstance(x, str) for x in cast(list[object], lockfiles)
-        ):
-            return f"{where}.lockfiles must be a list of paths"
-    baselines: object = data.get("baselines", [])
+        problem = _component_problem(raw, f"components[{i}]")
+        if problem:
+            return problem
+    return _baselines_problem(data.get("baselines", []))
+
+
+def _component_problem(raw: object, where: str) -> str | None:
+    if not isinstance(raw, dict):
+        return f"{where} must be a [[components]] table"
+    c = cast(dict[str, Any], raw)
+    name = c.get("name")
+    if isinstance(name, str):
+        where = f'{where} ("{name}")'
+    for key in ("name", "path", "stack"):
+        if key not in c:
+            return f"{where}.{key} is missing"
+        if not isinstance(c[key], str):
+            return f"{where}.{key} must be text"
+    problem = _commands_problem(c.get("commands"), f"{where}.commands")
+    if problem:
+        return problem
+    lockfiles = c.get("lockfiles", [])
+    if not isinstance(lockfiles, list) or not all(
+        isinstance(x, str) for x in cast(list[object], lockfiles)
+    ):
+        return f"{where}.lockfiles must be a list of paths"
+    return None
+
+
+def _commands_problem(commands: object, where: str) -> str | None:
+    if not isinstance(commands, dict):
+        return f'{where} must be a table of step = "command"'
+    for step in ("setup", "test"):
+        if step not in commands:
+            return f"{where}.{step} is missing"
+    for step, command in cast(dict[str, object], commands).items():
+        if not isinstance(command, str):
+            return f"{where}.{step} must be text"
+    return None
+
+
+def _baselines_problem(baselines: object) -> str | None:
     if not isinstance(baselines, list):
         return "baselines must be a list of [[baselines]] tables"
     for i, raw in enumerate(cast(list[object], baselines)):
@@ -314,7 +315,7 @@ def _principles_problem(data: dict[str, Any]) -> str | None:
 
 
 def project_book(target: Path) -> RecipeBook:
-    data = read_project_json(target)
+    data = read_record(target, PROJECT_JSON)
     if data is None:
         return RecipeBook()
     raw: object = data.get("recipes", {})
@@ -400,8 +401,8 @@ def _repo_checks(target: Path, capture: Sequence[str] = ()) -> None:
         target,
         f"Fix what mise reports about {target / MISE}, then {rerun}",
     )
-    # Only the project's tools: a bare `mise install` also installs everything
-    # in the user's global config, and would blame its failures on the checks.
+    # Only the project's tools: a bare `mise install` also installs the user's
+    # global mise tools, and would blame their failures on the checks.
     tools = _mise_tools(target)
     if tools:
         install = shlex.join(["mise", "install", *tools])
@@ -422,6 +423,56 @@ def _repo_checks(target: Path, capture: Sequence[str] = ()) -> None:
     )
 
 
+def _bootstrap_steps(
+    target: Path, principles: dict[str, Any], only: Sequence[str]
+) -> list[tuple[dict[str, Any], list[tuple[str, str]]]]:
+    """Each component to bootstrap with its steps, a name and a command each;
+    refuses a component whose folder or recipe is missing."""
+    book = project_book(target)
+    plans: list[tuple[dict[str, Any], list[tuple[str, str]]]] = []
+    for c in principles["components"]:
+        if only and c["name"] not in only:
+            continue
+        cwd = target / c["path"]
+        if not cwd.is_dir():
+            raise GenerateError(
+                f'Component "{c["name"]}" folder {cwd} is missing. Fix its path in '
+                f"{PRINCIPLES_TOML}, or set the project up again in an empty folder."
+            )
+        recipe = book.get(c["stack"])
+        steps = [
+            *(("bootstrap", command) for command in recipe.bootstrap),
+            *((check.id, check.command) for check in component_checks(c, recipe)),
+        ]
+        plans.append((c, steps))
+    return plans
+
+
+def _bootstrap_component(
+    target: Path,
+    c: dict[str, Any],
+    steps: Sequence[tuple[str, str]],
+    uncaptured: Sequence[str],
+) -> None:
+    """Run the component's steps, recording its own baselines of `uncaptured`
+    once its tools are installed."""
+    fix = (
+        "Fix the failing step (is the component's toolchain installed?) and rerun "
+        f'"alpha bootstrap {target}"'
+    )
+    own = [m for m in uncaptured if m.partition(":")[2] == c["name"]]
+    captured: set[str] = set()
+    for step, command in steps:
+        if own and step not in ("bootstrap", "setup"):
+            _capture(target, own)  # the toolchain is installed by now
+            captured |= {m.partition(":")[0] for m in own}
+            own = []
+        if step in captured:
+            continue  # just captured from this very run: it holds
+        _run(c["name"], command, target / c["path"], fix)
+    _capture(target, own)
+
+
 def bootstrap(
     target: Path,
     principles: dict[str, Any],
@@ -430,10 +481,6 @@ def bootstrap(
 ) -> None:
     """`capture_baselines`: record each listed baseline that's missing, once
     its tools are installed; otherwise a missing one stops here."""
-    fix = (
-        "Fix the failing step (is the component's toolchain installed?) and rerun "
-        f'"alpha bootstrap {target}"'
-    )
     known = [c["name"] for c in principles["components"]]
     for name in only:
         if name not in known:
@@ -458,33 +505,8 @@ def bootstrap(
             f'Restore it with "git checkout -- {MISE}" or "alpha update {target}", '
             f'then rerun "alpha bootstrap {target}".'
         )
-    book = project_book(target)
-    plans: list[tuple[dict[str, Any], Path, list[tuple[str, str]]]] = []
-    for c in principles["components"]:
-        if only and c["name"] not in only:
-            continue
-        cwd = target / c["path"]
-        if not cwd.is_dir():
-            raise GenerateError(
-                f'Component "{c["name"]}" folder {cwd} is missing. Fix its path in '
-                f"{PRINCIPLES_TOML}, or regenerate the skeleton in an empty folder."
-            )
-        steps = [
-            *(("bootstrap", command) for command in book.get(c["stack"]).bootstrap),
-            *check_commands(c["commands"]),
-        ]
-        plans.append((c, cwd, steps))
+    plans = _bootstrap_steps(target, principles, only)
     _require_mise(target)  # after the answers are read, before the slow steps
-    for c, cwd, steps in plans:
-        own = [m for m in uncaptured if m.partition(":")[2] == c["name"]]
-        captured: set[str] = set()
-        for step, command in steps:
-            if own and step not in ("bootstrap", "setup"):
-                _capture(target, own)  # the toolchain is installed by now
-                captured |= {m.partition(":")[0] for m in own}
-                own = []
-            if step in captured:
-                continue  # just captured from this very run: it holds
-            _run(c["name"], command, cwd, fix)
-        _capture(target, own)
+    for c, steps in plans:
+        _bootstrap_component(target, c, steps, uncaptured)
     _repo_checks(target, [m for m in uncaptured if ":" not in m])

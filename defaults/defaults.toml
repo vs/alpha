@@ -26,7 +26,8 @@ worker = "python"
 
 # workspace: in a monorepo, the components of a stack whose recipe has a
 # workspace share it (Rust: one Cargo workspace at the repository root, with
-# one Cargo.lock, toolchain and target/). The components answer
+# one Cargo.lock, toolchain and target/; Python, once one component calls
+# another: one uv workspace, with one uv.lock and .venv/). The components answer
 # `"workspace": false` keeps each one a package of its own.
 [components]
 workspace = true
@@ -324,8 +325,8 @@ core = true
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 checked_by = ["reviewer", "ci:tree"]
 core = true
@@ -522,7 +523,7 @@ title = "Lean structure"
 statement = "Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 core = true
 
 [[principles]]
@@ -543,7 +544,7 @@ applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
 core = true
 
-# The principles each kind of adoption-plan step serves: a check
+# The principles each kind of compliance step serves: a check
 # step by its name (lint, typecheck, test, structure), a repository check by
 # its id, plus format, coverage and chain (alpha's commit check in the repo's
 # hook manager).
@@ -560,4 +561,5 @@ markdown = ["docs-with-code"]
 links = ["docs-with-code"]
 actions = ["build-hosting-upfront"]
 agent-config = ["evidence-before-done"]
-drift = ["docs-with-code"]
+consistency = ["docs-with-code"]
+dead-code = ["no-dead-code"]

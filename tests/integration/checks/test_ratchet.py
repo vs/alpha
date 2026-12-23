@@ -9,11 +9,12 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from helpers import git
 
 from alpha.baseline import Baseline
 from alpha.recipes import RecipeBook
 from alpha.registry import default_registry
-from alpha.repo_checks import DRIFT, DRIFT_BASELINE
+from alpha.repo_checks import CONSISTENCY, CONSISTENCY_BASELINE
 from alpha.toml_write import dumps
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "ratchet.py"
@@ -46,20 +47,20 @@ def _kit(tool: str) -> Baseline:
     if tool in steps:
         stack, step = steps[tool]
         return book.get(stack).baselines[step]
-    if tool == DRIFT:
-        return DRIFT_BASELINE
+    if tool == CONSISTENCY:
+        return CONSISTENCY_BASELINE
     pin = default_registry().tool(tool).pin
     assert pin is not None and pin.baseline is not None
     return pin.baseline
 
 
 # What each recorded output (tests/fixtures/baseline-output/, from the
-# kit's pinned tools, and alpha's own drift check, on seeded violations) must
+# kit's pinned tools, and alpha's own consistency check, on seeded violations) must
 # read as: every seeded finding, and nothing from the tools' summary or
 # notice lines.
 EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     "ruff": {
-        "pkg/bad.py": {"I001": 1, "F401": 2},
+        "pkg/bad.py": {"I001": 1, "F401": 2, "C901": 1},
         "pkg/syn.py": {"invalid-syntax": 2},
         "tests/test_bad.py": {"B011": 1},
     },
@@ -80,6 +81,7 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
             "lint/correctness/noUnusedFunctionParameters": 1,
             "lint/suspicious/noExplicitAny": 1,
             "lint/suspicious/noDebugger": 1,
+            "lint/complexity/noExcessiveCognitiveComplexity": 1,
         }
     },
     "tsc": {"src/bad.ts": {"TS2322": 1}, "tsconfig.json": {"TS5023": 1}},
@@ -91,9 +93,13 @@ EXPECTED: dict[str, dict[str, dict[str, int]]] = {
     },
     "lychee": {"docs/guide.md": {"file://docs/missing.md": 1}},
     "agnix": {".claude/skills/x/SKILL.md": {"AS-001": 1}},
-    "drift": {
+    "consistency": {
         "CONTRIBUTING.md": {"exception-path": 1},
         ".betterleaksignore": {"dead-citation": 1},
+    },
+    "vulture": {
+        "api/dead.py": {"unused-function": 2, "unreachable-code": 1},
+        "api/tests/test_dead.py": {"unused-function": 1},
     },
     "jactionlint": {
         ".github/workflows/ci.yml": {
@@ -114,6 +120,12 @@ def test_kit_patterns_read_recorded_output(tool: str):
     output = (OUTPUT / name).read_text()
     found = ratchet.parse(baseline.to_data(), output, "", ROOT, ROOT)
     assert ratchet.count(found) == EXPECTED[tool]
+
+
+def test_R3_a_kind_of_dead_code_a_kit_update_adds_joins():
+    grown = [("app.py", "unused-class", 2, 0), ("app.py", "unused-function", 2, 1)]
+    before = {"app.py": {"unused-function": 1}}
+    assert ratchet.held_growth("dead-code", grown, True, before) == grown[1:]
 
 
 def test_paths_normalize_to_root():
@@ -232,6 +244,15 @@ def test_unparsed_failure_fails_closed(tmp_path: Path):
     assert "can't be judged" in done.stderr and "tool crashed" in done.stderr
 
 
+def test_output_that_isnt_utf8_is_read(tmp_path: Path):
+    entry = {**_entry(""), "command": "printf 'a.py:1: E1 caf\\351\\n'; exit 1"}
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {})
+    done = _run(root, "lint:api")
+    assert done.returncode == 1
+    assert "a.py:1: E1 caf\ufffd" in done.stderr
+
+
 def test_unreadable_json_fails_closed(tmp_path: Path):
     entry = _entry("not json", exit_code=0)
     del entry["pattern"]
@@ -257,6 +278,35 @@ def test_file_mode_compares_one_file(tmp_path: Path):
     assert counts == {"api/a.py": {"E1": 1}, "api/b.py": {"E4": 1}}
 
 
+def test_file_mode_reads_a_name_the_shell_would_split(tmp_path: Path):
+    command = "printf '%s\\n' {file}; exit 1"
+    pattern = r"^(?P<file>a b.*\.py)(?P<rule>)$"
+    entry = _entry("", file_command=command, pattern=pattern)
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {"api/a b;$x.py": {"-": 1}})
+    done = _run(root, "lint:api", "--file", "a b;$x.py")
+    assert done.returncode == 0, done.stderr
+
+
+def test_file_mode_leaves_another_files_stale_baseline_alone(tmp_path: Path):
+    entry = _entry("", file_command="echo 'a.py:1: E1 x'; : {file}; exit 1")
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {"api/a.py": {"E1": 1}, "api/b.py": {"E4": 1}})
+    done = _run(root, "lint:api", "--file", "a.py", ci=True)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_capture_refuses_one_file(tmp_path: Path):
+    entry = _entry("", file_command="echo 'a.py:1: E1 x'; : {file}; exit 1")
+    root = _project(tmp_path, [entry])
+    path = _set_baseline(root, {"api/a.py": {"E1": 2}, "api/b.py": {"E4": 1}})
+    before = path.read_text()
+    done = _run(root, "lint:api", "--file", "a.py", "--capture")
+    assert done.returncode == 2
+    assert "--capture records the whole check; drop --file" in done.stderr
+    assert path.read_text() == before
+
+
 def test_capture_writes_counts(tmp_path: Path):
     root = _project(tmp_path, [_entry("b.py:1: E2 x\na.py:1: E1 y\na.py:2: E1 z\n")])
     done = _run(root, "lint:api", "--capture")
@@ -268,6 +318,47 @@ def test_capture_writes_counts(tmp_path: Path):
         "counts": {"api/a.py": {"E1": 2}, "api/b.py": {"E2": 1}},
     }
     assert path.read_text().index('"api/a.py"') < path.read_text().index('"api/b.py"')
+
+
+HINT = (
+    "This change updates alpha. If that turned on C9, alpha baseline capture "
+    "<project> --check lint:api takes these findings without a row. First fix the "
+    "findings of any rule it didn't turn on."
+)
+
+
+@pytest.mark.parametrize(
+    ("check", "found", "version", "hinted"),
+    [
+        ("lint:api", "b.py:1: C9 x\n", "1.1.0", True),
+        ("lint:api", "b.py:1: C9 x\n", "1.0.0", False),  # no update under way
+        ("lint:api", "b.py:1: C9 x\nb.py:2: E1 y\n", "1.1.0", False),  # E1 grew too
+        ("test:api", "b.py:1: C9 x\n", "1.1.0", False),
+    ],
+)
+def test_a_new_finding_names_capture_only_where_it_would_be_taken(
+    tmp_path: Path,
+    git_env: None,
+    check: str,
+    found: str,
+    version: str,
+    hinted: bool,
+):
+    root = _project(tmp_path, [{**_entry("a.py:1: E1 x\n" + found), "id": check}])
+    path = _set_baseline(root, {"api/a.py": {"E1": 1}})
+    path.rename(path.with_name(check.replace(":", ".") + ".json"))
+    record = root / ".claude/alpha/installed.json"
+    record.write_text('{"kit_version": "1.0.0"}')
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "chore: Start")
+    git(root, "switch", "-q", "-c", "feature")
+    record.write_text(json.dumps({"kit_version": version}))
+    git(root, "commit", "-q", "-a", "-m", "chore: Update", "--allow-empty")
+    done = _run(root, check)
+    assert done.returncode == 1
+    assert (HINT in done.stderr) == hinted
+    assert ("without a row" in done.stderr) == hinted
 
 
 def test_missing_baseline_names_capture(tmp_path: Path):
@@ -306,8 +397,7 @@ def test_coverage_runs_the_coverage_command(tmp_path: Path):
 
 
 def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
-    entry = _entry("", command="no-such-linter --check")
-    entry["command"] = "no-such-linter --check"
+    entry = _entry("", command='LINT_OPTIONS="-q -x" no-such-linter --check')
     root = _project(tmp_path, [entry])
     data = tomllib.loads((root / "docs/alpha/principles.toml").read_text())
     data["components"] = [
@@ -317,5 +407,5 @@ def test_a_missing_tool_says_to_run_setup(tmp_path: Path):
     _set_baseline(root, {})
     done = _run(root, "lint:api")
     assert done.returncode == 2
-    assert "isn't installed (exit 127)" in done.stderr
+    assert "couldn't run: no-such-linter isn't installed (exit 127)" in done.stderr
     assert "Run the component's setup first: uv sync" in done.stderr

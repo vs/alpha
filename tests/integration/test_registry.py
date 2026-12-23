@@ -19,6 +19,8 @@ GENERATED = (
     "lychee",
     "agnix",
     "squawk",
+    "jscpd",
+    "vulture",
     "diff-cover",
     "uv",
 )
@@ -92,7 +94,7 @@ def test_incomplete_pin_names_the_field(tmp_path: Path):
         load_registry(source)
 
 
-BASELINED = ("typos", "rumdl", "lychee", "agnix", "jactionlint")
+BASELINED = ("typos", "rumdl", "lychee", "agnix", "jactionlint", "vulture")
 
 
 @pytest.mark.parametrize("tool_id", BASELINED)
@@ -118,7 +120,7 @@ def test_a_live_checkout_without_a_registry_falls_back_to_the_bundled_one(
     assert reg.tool("typos").pin is not None
 
 
-def test_R12_1_stale_tools_are_listed():
+def test_R45_stale_tools_are_listed():
     reg = kit()
     tool = reg.tool("ruff")
     assert tool in reg.stale(tool.last_reviewed + timedelta(days=181))

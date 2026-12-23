@@ -9,7 +9,7 @@ from alpha.merge import strip_alpha_hooks
 from alpha.principles import build_principles
 from alpha.render.claude_settings import alpha_hooks, render_settings
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 HOOKS_DIR = Path(__file__).resolve().parents[2] / "project-files" / "hooks"
 PRINCIPLES = build_principles(
     load_defaults(Source(PLUGIN_ROOT, True)), load_answers(FIXTURE), "0.0.0"
@@ -28,7 +28,7 @@ def test_allow_covers_the_mise_checks():
     assert not any("python3" in rule for rule in SETTINGS["permissions"]["allow"])
 
 
-def test_R12_4_each_stack_gets_its_permissions():
+def test_R33_each_stack_gets_its_permissions():
     allow = SETTINGS["permissions"]["allow"]
     assert "Bash(uv run:*)" in allow
     assert "Bash(pnpm vitest:*)" in allow
@@ -64,7 +64,7 @@ def test_key_order_is_deterministic():
     ]
 
 
-def test_R12_6_settings_wire_each_hook():
+def test_R33_settings_wire_each_hook():
     def cmd(script: str) -> dict[str, str]:
         return {
             "type": "command",
@@ -76,6 +76,10 @@ def test_R12_6_settings_wire_each_hook():
         {"matcher": "Bash", "hooks": [cmd("guard_bash.py")]},
         {"matcher": "Edit|Write|MultiEdit", "hooks": [cmd("guard_paths.py")]},
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]},
+        {
+            "matcher": "AskUserQuestion",
+            "hooks": [{**cmd("message_names.py"), "timeout": 10}],
+        },
     ]
     assert entries("PostToolUse") == [
         {
@@ -87,19 +91,23 @@ def test_R12_6_settings_wire_each_hook():
     assert entries("PostToolUseFailure") == [
         {"matcher": "Bash", "hooks": [cmd("bash_files.py")]}
     ]
-    assert entries("Stop") == [{"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]}]
+    assert entries("Stop") == [
+        {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
+        {"hooks": [{**cmd("message_names.py"), "timeout": 10}]},
+    ]
     assert entries("StopFailure") == [{"hooks": [cmd("stop_failure.py")]}]
     assert entries("SubagentStart") == [{"hooks": [cmd("subagent_start.py")]}]
     assert entries("SubagentStop") == [
         {"hooks": [{**cmd("stop_checks.py"), "timeout": 1200}]},
         {"matcher": "principles-reviewer", "hooks": [cmd("review_record.py")]},
+        {"matcher": "consistency-reviewer", "hooks": [cmd("consistency_record.py")]},
     ]
     assert entries("UserPromptSubmit") == [
         {"hooks": [{**cmd("accept.py"), "timeout": 10}]}
     ]
 
 
-def test_R8_7_stop_failure_hook_registered():
+def test_R40_stop_failure_hook_registered():
     [group] = alpha_hooks()["StopFailure"]
     assert "matcher" not in group
     assert [h["command"] for h in group["hooks"]] == [
@@ -115,7 +123,7 @@ def test_every_hook_command_names_an_existing_script():
         for entry in group
         for h in entry["hooks"]
     ]
-    assert len(commands) == 13
+    assert len(commands) == 16
     for command in commands:
         match = re.search(r"/([a-z_]+\.py)$", command)
         assert match, command

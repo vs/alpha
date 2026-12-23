@@ -7,7 +7,7 @@
 # `mise run --continue-on-error <task>` reports every failing check, not
 # only the first.
 [settings.task]
-run_auto_install = false  # don't install missing tools of the global config
+run_auto_install = false  # don't install the user's missing global mise tools
 
 [tools]
 python = "3.15.3"  # the same as .python-version, which uv reads
@@ -19,6 +19,8 @@ typos = "1.53.0"
 rumdl = "0.4.2"
 lychee = "0.24.2"
 "github:agent-sh/agnix" = "0.66.1"
+"github:kucherenko/jscpd" = "5.4.4"
+"pipx:vulture" = "2.16"
 
 [tasks."check:actions"]
 run = "jactionlint"
@@ -45,8 +47,14 @@ run = "lychee --no-progress ."
 [tasks."check:agent-config"]
 run = "agnix --strict"
 
-[tasks."check:drift"]
-run = "python3 .claude/alpha/checks/drift.py"
+[tasks."check:consistency"]
+run = "python3 .claude/alpha/checks/consistency.py"
+
+[tasks."check:duplication"]
+run = "python3 .claude/alpha/checks/diff_checks.py duplication"
+
+[tasks."check:dead-code"]
+run = "python3 .claude/alpha/checks/dead_code.py"
 
 [tasks."check:review-dates"]
 run = "python3 .claude/alpha/checks/review_dates.py"
@@ -64,7 +72,7 @@ run = ["uv sync", "uv run ruff format --check --extend-exclude .claude", "uv run
 
 [tasks.ci]
 description = "Run the repository checks CI runs on a pull request"
-depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:drift", "check:review-dates"]
+depends = ["check:actions", "check:secrets", "check:vulns", "check:typos", "check:markdown", "check:links", "check:agent-config", "check:consistency", "check:duplication", "check:dead-code", "check:review-dates"]
 
 [tasks.scheduled]
 description = "Run the repository checks CI runs on a schedule"

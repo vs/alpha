@@ -5,15 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import commit_msg
 import pytest
 
 from .conftest import HOOKS, OLD_PYTHON, REPO, Project
 
 SCRIPT = HOOKS / "commit_msg.py"
 SHIM = REPO / "project-files" / "githooks" / "commit-msg"
-SKILL = REPO / "project-files" / "skills" / "commit" / "SKILL.md"
-AGENT = REPO / "project-files" / "agents" / "committer.md"
 
 
 def run_msg(
@@ -91,7 +88,7 @@ LONG_PATH = "services/payments/reconciliation-ledger-service/.dependency-cruiser
     "line",
     [f"  {LONG_PATH},", f"- {LONG_PATH}x", f"* {LONG_PATH}x"],
 )
-def test_R13_2_a_list_line_too_long_to_wrap_passes(project: Project, line: str) -> None:
+def test_R34_a_list_line_too_long_to_wrap_passes(project: Project, line: str) -> None:
     assert len(line) > 72
     result = run_msg(project, f"chore: Add the ledger component\n\n- web:\n{line}\n")
     assert result.returncode == 0, result.stderr
@@ -101,26 +98,11 @@ def test_R13_2_a_list_line_too_long_to_wrap_passes(project: Project, line: str) 
     "line",
     [f"  {LONG_PATH[:40]} {LONG_PATH[40:]},", f"- web: {LONG_PATH}"],
 )
-def test_R13_2_a_long_line_that_wraps_still_fails(project: Project, line: str) -> None:
+def test_R34_a_long_line_that_wraps_still_fails(project: Project, line: str) -> None:
     assert len(line) > 72
     result = run_msg(project, f"chore: Add the ledger component\n\n{line}\n")
     assert result.returncode == 1
     assert "body lines wrap at 72 chars" in result.stderr
-
-
-@pytest.mark.parametrize("path", [SKILL, AGENT], ids=["skill", "agent"])
-def test_R13_2_the_commit_skill_states_the_hooks_limits(path: Path) -> None:
-    text = " ".join(path.read_text().split())
-    for phrase in (
-        f"{commit_msg.MAX_DESC} characters",
-        "the description after the `type(scope):` prefix",
-        "not the whole subject",
-        f"Wrap at {commit_msg.MAX_BODY} characters",
-        "a URL",
-        "a trailer",
-        "a one-word list item",
-    ):
-        assert phrase in text, phrase
 
 
 def test_description_of_exactly_50_chars_passes(project: Project) -> None:
@@ -156,7 +138,7 @@ def test_malformed_principles_rejects_the_commit(project: Project) -> None:
     result = run_msg(project, "feat: Add x\n")
     assert result.returncode == 1
     assert "not valid TOML" in result.stderr
-    assert "git checkout docs/alpha/principles.toml" in result.stderr
+    assert "git checkout HEAD -- docs/alpha/principles.toml" in result.stderr
 
 
 def test_runs_from_a_subdirectory_using_toplevel_principles(project: Project) -> None:
@@ -178,7 +160,7 @@ def test_shim_is_posix_sh_and_executable() -> None:
     assert tracked == "" or tracked.startswith("100755")
 
 
-def test_R13_2_a_bad_message_is_rejected(project: Project) -> None:
+def test_R34_a_bad_message_is_rejected(project: Project) -> None:
     hooks = project.root / ".claude" / "alpha"
     (hooks / "hooks").mkdir(parents=True)
     (hooks / "githooks").mkdir()

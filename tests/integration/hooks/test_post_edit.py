@@ -1,8 +1,11 @@
+import io
 import json
 import subprocess
 from typing import Any
 
 import post_edit
+import pytest
+from helpers import complex_function, kit_ruff
 
 from .conftest import Project
 
@@ -34,7 +37,7 @@ def test_lint_failure_blocks_with_output(project: Project) -> None:
     assert "Fix the lint errors above in api/src/app.py." in proc.stderr
 
 
-def test_R13_1_an_edit_is_formatted_and_linted(project: Project) -> None:
+def test_R19_an_edit_is_formatted_and_linted(project: Project) -> None:
     project.set_commands(
         "api",
         format_file=marker_cmd("fmt.marker") + " {file}",
@@ -44,6 +47,14 @@ def test_R13_1_an_edit_is_formatted_and_linted(project: Project) -> None:
     assert proc.returncode == 0
     assert (project.root / "api" / "fmt.marker").read_text() == "src/app.py|"
     assert (project.root / "api" / "lint.marker").read_text() == "src/app.py|"
+
+
+def test_R19_complexity_blocks_new_code(project: Project) -> None:
+    project.write("api/src/app.py", complex_function("tangled"))
+    project.set_commands("api", lint_file=kit_ruff(project.root / "api") + " {file}")
+    proc = run(project, "api/src/app.py")
+    assert proc.returncode == 2, proc.stderr
+    assert "C901 `tangled` is too complex (12 > 10)" in proc.stderr
 
 
 def test_file_is_shell_quoted(project: Project) -> None:
@@ -130,6 +141,27 @@ def test_timeout_blocks_naming_command(project: Project, monkeypatch: Any) -> No
     assert code == "timeout"
 
 
+def test_a_file_command_that_times_out_blocks(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project.set_commands("api", format_file="sleep 600")
+    target = project.write("api/src/app.py", "x = 1\n")
+    call = {
+        "tool_name": "Edit",
+        "tool_input": {"file_path": str(target)},
+        "cwd": str(project.root),
+    }
+    monkeypatch.setattr(post_edit, "TIMEOUT", 1)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(call)))
+    with pytest.raises(SystemExit) as stopped:
+        post_edit.main()
+    assert stopped.value.code == 2
+    said = capsys.readouterr().err
+    assert "sleep 600 took longer than 1s on api/src/app.py." in said
+
+
 def test_flat_layout_file_is_formatted(project: Project) -> None:
     project.set_commands("api", format_file=marker_cmd("fmt.marker") + " {file}")
     assert run(project, "api/main.py").returncode == 0
@@ -173,7 +205,7 @@ def test_main_session_edits_are_not_recorded_as_a_subagent_s(project: Project) -
     assert not list((project.root / ".claude/alpha/state").glob("agent-*"))
 
 
-def test_R17_1_a_not_code_file_is_left_alone(project: Project) -> None:
+def test_R35_a_not_code_file_is_left_alone(project: Project) -> None:
     project.set_not_code("api/examples")
     project.set_commands(
         "api",
@@ -185,3 +217,18 @@ def test_R17_1_a_not_code_file_is_left_alone(project: Project) -> None:
     assert not (project.root / "api" / "fmt.marker").exists()
     assert run(project, "api/src/app.py").returncode == 2
     assert (project.root / "api" / "fmt.marker").read_text() == "src/app.py|"
+
+
+def test_R20_an_edit_is_recorded_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    path = unreadable.write("api/src/a.py", "x = 1\n")
+    payload = {
+        "tool_name": "Write",
+        "tool_input": {"file_path": str(path)},
+        "session_id": "s1",
+    }
+    proc = unreadable.run_hook("post_edit.py", payload)
+    assert proc.returncode == 0, proc.stderr
+    record = unreadable.root / ".claude/alpha/state/session-files-s1"
+    assert json.loads(record.read_text())["files"] == ["api/src/a.py"]

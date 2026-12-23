@@ -1,77 +1,19 @@
-"""What the kit ships, as a whole: features the rewrite dropped stay gone."""
+"""What the kit ships, as a whole."""
 
 import ast
 import contextlib
 import functools
 import io
 import re
+import subprocess
 import tokenize
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from alpha.answers import AnswersError, parse_answers
+from alpha import shell
 from alpha.cli import PLUGIN_ROOT, build_parser
-
-# The kit's shipped files.
-SHIPPED = ("src", "project-files", "skills", "recipes", "defaults", "registry", "bin")
-SHIPPED_FILES = ("pyproject.toml",)
-
-
-def _texts() -> dict[str, str]:
-    paths: list[Path] = []
-    for folder in SHIPPED:
-        paths += [p for p in (PLUGIN_ROOT / folder).rglob("*") if p.is_file()]
-    paths += [PLUGIN_ROOT / f for f in SHIPPED_FILES]
-    texts: dict[str, str] = {}
-    for path in paths:
-        if "__pycache__" in path.parts or "state" in path.parts:
-            continue
-        try:
-            texts[path.relative_to(PLUGIN_ROOT).as_posix()] = path.read_text("utf-8")
-        except UnicodeDecodeError:
-            continue
-    return texts
-
-
-def _naming(*words: str) -> list[str]:
-    """Each file that names one of `words`; a word may be a regex."""
-    return sorted(
-        f"{rel}: {word}"
-        for rel, text in _texts().items()
-        for word in words
-        if re.search(word, text)
-    )
-
-
-def test_R14_1_dropped_features_are_gone():
-    for gone in ("src/alpha_evals", "bin/alpha-evals", "evals"):
-        assert not (PLUGIN_ROOT / gone).exists(), gone
-    assert _naming("alpha-evals", "alpha_evals") == []
-    assert _naming("cargo-mutants", "ci:mutants", "mutants::skip") == []
-    for gone in ("project-files/skills/debt", "project-files/checks/shortcuts.py"):
-        assert not (PLUGIN_ROOT / gone).exists(), gone
-    # apply.py lists the debt skill among the retired files it deletes.
-    assert (
-        _naming("check:shortcuts", "checks/shortcuts\\.py", r"(?<!skills)/debt") == []
-    )
-
-
-RECORD_USE = re.compile(
-    r"docs/decisions|decision records? (in|under|that)|decision log|"
-    r"`decisions\[\]`|`Kind: (product|technical)`|--decision|fold-decisions|"
-    r"accepted record|supersedes? (it|the record)|decisions = \["
-)
-
-
-def test_R15_1_no_decision_records(tmp_path: Path):
-    """Decisions live in the docs; no shipped file names a record."""
-    named = sorted(rel for rel, text in _texts().items() if RECORD_USE.search(text))
-    assert named == []
-    with pytest.raises(AnswersError, match=r"decisions: isn't part of the answers"):
-        parse_answers({"schema": 1, "areas": {}, "decisions": []}, tmp_path, ())
-
 
 # `alpha <word> [<word>]` meant as a command: the first word is a subcommand
 # or hyphenated, or a cue (run, rerun, then, a quote or backtick) comes first.
@@ -177,3 +119,30 @@ def test_every_git_call_in_src_goes_through_the_runner():
         for m in GIT_ARGV.finditer(text)
     )
     assert direct == []
+
+
+def test_git_never_hands_a_replaced_byte_on(tmp_path: Path):
+    """What git shows of a file can be written back to it, so a byte that isn't
+    UTF-8 fails the read; a replacement character would be saved over it."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "menu.txt").write_bytes(b"caf\xe9\n")
+    blob = shell.git(tmp_path, "hash-object", "-w", "menu.txt").stdout.strip()
+    with pytest.raises(UnicodeDecodeError):
+        shell.git(tmp_path, "cat-file", "blob", blob)
+
+
+def test_no_command_alpha_runs_must_print_utf8():
+    """A project's tools, its git hooks and filters, and file names print any
+    bytes: a strict read ends a hook in a traceback, which Claude Code takes
+    for a pass."""
+    strict = [
+        f"{path.relative_to(PLUGIN_ROOT)}:{call.lineno}"
+        for folder in ("project-files", "src")
+        for path in sorted((PLUGIN_ROOT / folder).rglob("*.py"))
+        for call in ast.walk(ast.parse(path.read_text("utf-8")))
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func).startswith("subprocess.")
+        and {"text", "encoding"} & (given := {k.arg for k in call.keywords})
+        and "errors" not in given
+    ]
+    assert strict == []

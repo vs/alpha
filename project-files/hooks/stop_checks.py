@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -8,13 +9,14 @@ import shlex
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, NoReturn, cast
+from typing import Any, NamedTuple, NoReturn, cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
 import review
-import untested
+import waiver
 
 TIMEOUT = 600
 BUDGET = 1100
@@ -44,23 +46,47 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
             ["git", "-c", "core.quotepath=false", *args],
             cwd=root,
             capture_output=True,
-            text=True,
-            errors="replace",
+            timeout=_common.git_limit(_common.GIT_READ_TIMEOUT),
             check=False,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return proc.stdout.splitlines() if proc.returncode == 0 else None
+    if proc.returncode != 0:
+        return None
+    # Only \n ends a line for git; text mode and splitlines know more ends.
+    out = proc.stdout.decode(errors="replace").removesuffix("\n")
+    return out.split("\n") if out else []
+
+
+def git_paths(root: Path, *args: str) -> list[str] | None:
+    """The NUL-separated entries of a git command's -z output, so a path
+    with a space or a quote comes through as it is; None when it failed."""
+    proc = _common.run_git(root, *args, "-z", limit=_common.GIT_READ_TIMEOUT)
+    if proc is None or proc.returncode != 0:
+        return None
+    return [e for e in proc.stdout.split("\0") if e]
+
+
+def is_binary(path: Path) -> bool:
+    """Whether the file holds no text to read, or can't be read."""
+    try:
+        with path.open("rb") as f:
+            return b"\0" in f.read(SNIFF_BYTES)
+    except OSError:
+        return True
+
+
+def is_closed(path: Path) -> bool:
+    """Whether the file is there but may not be read."""
+    return path.is_file() and not os.access(path, os.R_OK)
 
 
 def is_scannable(path: Path) -> bool:
     try:
-        if not path.is_file() or path.stat().st_size > MAX_SCAN_BYTES:
-            return False
-        with path.open("rb") as f:
-            return b"\0" not in f.read(SNIFF_BYTES)
+        small = path.is_file() and path.stat().st_size <= MAX_SCAN_BYTES
     except OSError:
         return False
+    return small and not is_binary(path)
 
 
 def whole_file_lines(root: Path, rel: str) -> list[tuple[str, int, str]]:
@@ -75,20 +101,18 @@ def is_state(rel: str) -> bool:
     return rel.startswith(_common.STATE_DIR + "/")
 
 
+def in_history(root: Path, commit: str) -> bool:
+    """Whether HEAD's history holds the commit; so too when git doesn't say,
+    so what changed since is asked for and its failure named."""
+    limit = _common.GIT_READ_TIMEOUT
+    asked = ("merge-base", "--is-ancestor", commit, "HEAD")
+    proc = _common.run_git(root, *asked, limit=limit)
+    return proc is None or proc.returncode == 0
+
+
 def session_base(root: Path, session: str) -> str | None:
     base = _common.read_baseline(root, session)
-    if base is None:
-        return None
-    try:
-        proc = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", base, "HEAD"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    return base if proc.returncode == 0 else None
+    return base if base is not None and in_history(root, base) else None
 
 
 def head_sha(root: Path) -> str | None:
@@ -114,10 +138,18 @@ def dependency_folder(
     return None
 
 
-def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[str]]:
+UNTRACKED = ("ls-files", "--others", "--exclude-standard")
+
+
+def untracked(
+    root: Path, principles: dict[str, Any]
+) -> tuple[list[str], list[str]] | None:
     """The untracked files git doesn't ignore, leaving out those in dependency
     folders (node_modules, a virtualenv, cargo's target), which the project
-    wouldn't commit; and those folders."""
+    wouldn't commit; and those folders. None when git can't list them."""
+    listed = git_paths(root, *UNTRACKED)
+    if listed is None:
+        return None
     raw: object = principles.get("dependency_folders")
     markers = (
         {str(k): str(v) for k, v in cast("dict[Any, Any]", raw).items()}
@@ -127,7 +159,7 @@ def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[s
     seen: dict[str, bool] = {}
     files: list[str] = []
     folders: list[str] = []
-    for rel in git_lines(root, "ls-files", "--others", "--exclude-standard") or []:
+    for rel in listed:
         if is_state(rel):
             continue
         folder = dependency_folder(root, rel, markers, seen)
@@ -149,16 +181,51 @@ def folder_problem(folder: str) -> str:
 
 def changed_since(
     root: Path, base: str | None, principles: dict[str, Any]
-) -> list[str]:
-    files, folders = untracked(root, principles)
+) -> tuple[list[str], str | None]:
+    """The files changed since `base`, or without one the uncommitted ones;
+    and when git can't list them, the command that shows why."""
+    loose = untracked(root, principles)
+    unlisted = f"git {' '.join(UNTRACKED)}"
     if base is None:
+        uncommitted = _common.changed_files(root)
+        if uncommitted is None:
+            return [], "git status"
+        if loose is None:
+            return [], unlisted
         return [
-            n
-            for n in _common.changed_files(root)
-            if not any(n.startswith(f"{f}/") for f in folders)
-        ]
-    names = git_lines(root, "diff", "--name-only", "--no-renames", base) or []
-    return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)]
+            n for n in uncommitted if not any(n.startswith(f"{f}/") for f in loose[1])
+        ], None
+    names = git_paths(root, "diff", "--name-only", "--no-renames", base)
+    if names is None:
+        return [], f"git diff --name-only {base}"
+    if loose is None:
+        return [], unlisted
+    return [n for n in dict.fromkeys([*names, *loose[0]]) if not is_state(n)], None
+
+
+def unlisted_problem(command: str, so: str) -> str:
+    return (
+        f"git can't list what changed, so {so}. Run {command} to see git's error "
+        "(often a damaged index), fix it, then try again."
+    )
+
+
+def unchecked_problem(command: str, made: list[str]) -> str:
+    """What Stop says when git can't list the changes: `made` are the recorded
+    files no Stop has passed."""
+    what = f"these files: {', '.join(made)}" if made else "what you changed"
+    return unlisted_problem(command, f"nothing checked {what}")
+
+
+def recorded_since_pass(root: Path, session: str) -> list[str]:
+    """The files the session's tool calls changed since its Stop last passed,
+    or since it started."""
+    try:
+        base = _common.session_state(root, "session-base", session).stat().st_mtime_ns
+    except OSError:
+        base = 0
+    record = _common.session_files_path(root, session)
+    return sorted(_common.recorded_since(record, base))
 
 
 def own_changes(root: Path, changed: list[str], session: str) -> list[str]:
@@ -170,54 +237,75 @@ def own_changes(root: Path, changed: list[str], session: str) -> list[str]:
     return [rel for rel in changed if rel in made]
 
 
+def _added_in_hunk(
+    lines: Iterator[str], hunk: re.Match[str]
+) -> Iterator[tuple[int, str]]:
+    """The number and text of each line the hunk adds, reading its own lines
+    off `lines`: content, never a header, whatever it looks like."""
+    old_left = int(hunk.group(1) or 1)
+    number = int(hunk.group(2))
+    new_left = int(hunk.group(3) or 1)
+    while old_left > 0 or new_left > 0:
+        line = next(lines, None)
+        if line is None:
+            return
+        if line.startswith("+"):
+            yield number, line[1:]
+        if line.startswith(("+", " ")):
+            number += 1
+            new_left -= 1
+        if line.startswith(("-", " ")):
+            old_left -= 1
+
+
 def parse_added(diff: list[str]) -> list[tuple[str, int, str]]:
     found: list[tuple[str, int, str]] = []
     current: str | None = None
-    old_left = new_left = number = 0
-    for line in diff:
-        if old_left > 0 or new_left > 0:  # inside a hunk: content, never a header
-            if line.startswith("+"):
-                if current is not None:
-                    found.append((current, number, line[1:]))
-                number += 1
-                new_left -= 1
-            elif line.startswith("-"):
-                old_left -= 1
-            elif line.startswith(" "):
-                old_left -= 1
-                new_left -= 1
-                number += 1
-            continue
+    lines = iter(diff)
+    for line in lines:
         if line.startswith("diff --git "):
             current = None
         elif line.startswith("+++ "):
-            name = line[4:].split("\t")[0]
-            current = name[2:] if name.startswith("b/") else None
-            if current is not None and is_state(current):
-                current = None
-        elif line.startswith("@@"):
-            m = HUNK.match(line)
-            if m:
-                old_left = int(m.group(1) or 1)
-                number = int(m.group(2))
-                new_left = int(m.group(3) or 1)
+            current = _common.patched_path(line)
+        elif hunk := HUNK.match(line):
+            for number, text in _added_in_hunk(lines, hunk):
+                if current is not None:
+                    found.append((current, number, text))
     return found
 
 
 def added_lines(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
-) -> list[tuple[str, int, str]]:
+) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """The lines added to the changed files, and the files among them whose
+    lines couldn't be read: git couldn't show them, or it names a new file in
+    bytes that aren't UTF-8."""
     if head_sha(root) is None:
         found: list[tuple[str, int, str]] = []
         for rel in changed:
             found.extend(whole_file_lines(root, rel))
-        return found
-    diff = git_lines(root, "diff", base or "HEAD", "-U0", "--no-color", "--no-ext-diff")
+        return found, [rel for rel in changed if _common.REPLACED in rel]
+    # --text: .gitattributes can mark a text file as one git shows no diff of.
+    since = base or "HEAD"
+    options = ("-U0", "--find-renames", "--diff-filter=d", since)
+    kept = git_paths(root, "diff", "--name-only", "--diff-filter=d", since)
+    binary = [f":(exclude,literal){rel}" for rel in kept or [] if is_binary(root / rel)]
+    diff = git_lines(root, *_common.PATCH, "--text", *options, "--", ".", *binary)
+    if diff is None:  # more binary files than one command line can name
+        diff = git_lines(root, *_common.PATCH, *options)
     found = parse_added(diff or [])
-    for rel in untracked(root, principles)[0]:
+    loose = untracked(root, principles)
+    new = loose[0] if loose is not None else []
+    for rel in new:
         found.extend(whole_file_lines(root, rel))
     wanted = set(changed)
-    return [line for line in found if line[0] in wanted]
+    unread = [
+        rel
+        for rel in (changed if diff is None or loose is None else [])
+        if rel not in new and (is_closed(root / rel) or not is_binary(root / rel))
+    ]
+    unread += [rel for rel in changed if rel in new and _common.REPLACED in rel]
+    return [line for line in found if line[0] in wanted], unread
 
 
 def component_name(rel: str, principles: dict[str, Any]) -> str | None:
@@ -227,14 +315,19 @@ def component_name(rel: str, principles: dict[str, Any]) -> str | None:
 
 def secret_problems(
     root: Path, principles: dict[str, Any], changed: list[str], base: str | None
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
+    """The secrets in the changed files' added lines, and the problems naming
+    the files whose added lines couldn't be read."""
+
+    def applies(rel: str) -> bool:
+        name = component_name(rel, principles)
+        return _common.principle_applies(principles, "no-secrets", name)
+
     problems: list[str] = []
     seen: set[tuple[str, int]] = set()
-    for rel, number, text in added_lines(root, principles, changed, base):
-        if (rel, number) in seen:
-            continue
-        name = component_name(rel, principles)
-        if not _common.principle_applies(principles, "no-secrets", name):
+    lines, unread = added_lines(root, principles, changed, base)
+    for rel, number, text in lines:
+        if (rel, number) in seen or not applies(rel):
             continue
         if any(p.search(text) for p in SECRET_PATTERNS):
             seen.add((rel, number))
@@ -242,7 +335,22 @@ def secret_problems(
                 f"{rel}:{number}: looks like a secret; move it to the environment "
                 "and reference it by name."
             )
-    return problems
+    unread = [rel for rel in unread if applies(rel)]
+    unnamed = [rel for rel in unread if _common.REPLACED in rel]
+    unshown = [rel for rel in unread if rel not in unnamed]
+    unchecked: list[str] = []
+    if unshown:
+        unchecked.append(
+            "git can't show what changed, so nothing checked these files for "
+            f"secrets: {', '.join(unshown)}. Run git diff {base or 'HEAD'} to see "
+            "git's error (often a file nobody may read), fix it, then stop again."
+        )
+    if unnamed:
+        unchecked.append(
+            "nothing checked these files for secrets, since their names aren't "
+            f"UTF-8: {', '.join(unnamed)}. Rename them, then stop again."
+        )
+    return problems, unchecked
 
 
 def slot_problem(command: str) -> str:
@@ -291,18 +399,23 @@ def tree_hash(
     base = str(comp.get("path", ".")).strip("/")
     args = ["git", "ls-files", "-z", "--cached"]
     if base not in ("", "."):
-        args += ["--", base]
+        args += ["--", f":(literal){base}"]
     try:
-        proc = subprocess.run(args, cwd=root, capture_output=True, check=False)
-    except OSError:
+        proc = subprocess.run(
+            args,
+            cwd=root,
+            capture_output=True,
+            timeout=_common.git_limit(_common.GIT_READ_TIMEOUT),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    if proc.returncode != 0:
+    untracked_files = untracked(root, principles)
+    if proc.returncode != 0 or untracked_files is None:
         return None
-    tracked = proc.stdout.decode(errors="replace").split("\0")
+    tracked = os.fsdecode(proc.stdout).split("\0")
     loose = [
-        f
-        for f in untracked(root, principles)[0]
-        if base in ("", ".") or f.startswith(f"{base}/")
+        f for f in untracked_files[0] if base in ("", ".") or f.startswith(f"{base}/")
     ]
     excluded = [str(g) for g in comp.get("exclude_globs", [])]
     shared = [str(f) for f in [*comp.get("manifests", []), *comp.get("lockfiles", [])]]
@@ -347,21 +460,24 @@ def step_commands(
     }
 
 
-def steps_key(
-    root: Path, comp: dict[str, Any], principles: dict[str, Any], steps: dict[str, str]
+def judged(
+    root: Path,
+    principles: dict[str, Any],
+    files: str | None,
+    command: str | dict[str, str],
 ) -> str | None:
-    """What a result of these steps holds for: the component's files and the
-    commands (and the baselines, when the project has any)."""
-    files = tree_hash(root, comp, principles)
+    """What a result holds for, as one hash: the hash of the files it read
+    and the command that read them, and the baselines when the project has
+    any. None when the files couldn't be hashed: nothing is remembered."""
     if files is None:
         return None
-    key = json.dumps([files, steps], sort_keys=True)
+    seen = [files, command]
     if principles.get("baselines"):
-        key = json.dumps([key, baselines_hash(root, principles)])
-    return key
+        seen.append(baselines_hash(root, principles))
+    return hashlib.sha256(json.dumps(seen, sort_keys=True).encode()).hexdigest()
 
 
-CACHE = "stop-cache.json"
+RESULTS = "results.json"
 CACHED = (
     "[cached: nothing it reads changed since this result; it reruns when a file "
     "it reads changes]"
@@ -375,41 +491,44 @@ def mark_cached(problem: str) -> str:
     return f"{first.removesuffix(':')} {CACHED}:\n{rest}"
 
 
-def cached_entry(cache: dict[str, Any], slot: str, key: str | None) -> list[str] | None:
-    hit: object = cache.get(slot)
-    if key is None or not isinstance(hit, dict):
+def remembered(root: Path, slot: str, judged: str | None) -> list[str] | None:
+    """The problems remembered for this slot on what `judged` hashes, or None
+    when nothing is remembered on it."""
+    entry: object = read_json(_common.state_path(root, RESULTS)).get(slot)
+    if judged is None or not isinstance(entry, dict):
         return None
-    entry = cast("dict[str, Any]", hit)
-    if entry.get("key") != key or not isinstance(entry.get("problems"), list):
+    record = cast("dict[str, Any]", entry)
+    problems: object = record.get("problems")
+    if record.get("judged") != judged or not isinstance(problems, list):
         return None
-    return [str(p) for p in cast("list[Any]", entry["problems"])]
+    return [str(p) for p in cast("list[Any]", problems)]
 
 
-def cached_problems(root: Path, slot: str, key: str | None) -> list[str] | None:
-    return cached_entry(read_json(_common.state_path(root, CACHE)), slot, key)
-
-
-def store_results(
-    root: Path, principles: dict[str, Any], results: dict[str, Any]
-) -> None:
-    """Add these slots' results to the cache, keeping only the slots of the
-    components and checks the principles still have: a removed one's results
-    go with it. Under a lock, re-reading the file first, since `stop_checks.py
-    tests` and other agents' hooks write it at the same time."""
-    names = [component_label(c) for c in principles.get("components", [])]
+def _repo_checks(principles: dict[str, Any]) -> list[dict[str, Any]]:
     entries: object = principles.get("repo_checks")
     listed = cast("list[object]", entries) if isinstance(entries, list) else []
-    checks = [cast("dict[str, Any]", c) for c in listed if isinstance(c, dict)]
+    return [cast("dict[str, Any]", c) for c in listed if isinstance(c, dict)]
+
+
+def remember(
+    root: Path, principles: dict[str, Any], results: dict[str, dict[str, Any]]
+) -> None:
+    """Add these slots' results to the remembered ones, keeping only the
+    slots of the components and checks the principles still have: a removed
+    one's results go with it. Under a lock, re-reading the file first, since
+    `stop_checks.py tests` and other agents' hooks write it at the same
+    time."""
+    names = [component_label(c) for c in principles.get("components", [])]
     live = {
         *names,
         *(f"test:{n}" for n in names),
-        *(f"repo:{c.get('id', c.get('command'))}" for c in checks),
+        *(f"repo:{c.get('id', c.get('command'))}" for c in _repo_checks(principles)),
     }
-    path = _common.state_path(root, CACHE)
-    with _common.state_lock(root, CACHE):
-        cache = {**read_json(path), **results}
-        kept = {slot: entry for slot, entry in cache.items() if slot in live}
-        fresh = path.with_name(f"{CACHE}.{os.getpid()}")
+    path = _common.state_path(root, RESULTS)
+    with _common.state_lock(root, RESULTS):
+        merged = {**read_json(path), **results}
+        kept = {slot: entry for slot, entry in merged.items() if slot in live}
+        fresh = path.with_name(f"{RESULTS}.{os.getpid()}")
         fresh.write_text(json.dumps(kept))
         fresh.replace(path)
 
@@ -432,15 +551,15 @@ def command_problems(
         return []
     name = component_label(comp)
     slot = f"test:{name}" if keys == TESTS else name
-    key = steps_key(root, comp, principles, steps)
-    if cached_problems(root, slot, key) == []:
+    key = judged(root, principles, tree_hash(root, comp, principles), steps)
+    if remembered(root, slot, key) == []:
         return []
     alone = keys == TESTS
     problems, complete = run_steps(
         comp, steps, root, deadline, TESTS_LIMIT if alone else TIMEOUT
     )
     if key is not None and complete and not problems:
-        store_results(root, principles, {slot: {"key": key, "problems": problems}})
+        remember(root, principles, {slot: {"judged": key, "problems": problems}})
     return problems
 
 
@@ -456,35 +575,69 @@ def runs_commands(comp: dict[str, Any], files: list[str]) -> bool:
     )
 
 
-def components_to_test(root: Path, principles: dict[str, Any]) -> list[dict[str, Any]]:
-    """The components this checkout changed since it left main; every one
-    when the repository has no main to compare against."""
-    base = review.main_base(root)
-    names = changed_since(root, base, principles)
-    if base is None:
-        tracked = git_lines(root, "ls-files") or names
-        names = sorted({*tracked, *names})
-    by_comp: dict[str, list[str]] = {}
-    found: dict[str, dict[str, Any]] = {}
-    for rel in names:
+class Changed(NamedTuple):
+    """The components the changed files concern, in the files' order, and the
+    changed files of each by its label."""
+
+    components: list[dict[str, Any]]
+    files: dict[str, list[str]]
+
+
+def changed_components(principles: dict[str, Any], changed: list[str]) -> Changed:
+    found = Changed([], {})
+    for rel in changed:
         if _common.not_code(rel, principles):
             continue
         for comp in _common.components_for(rel, principles):
             name = component_label(comp)
-            found[name] = comp
-            by_comp.setdefault(name, []).append(rel)
-    return [c for name, c in found.items() if runs_commands(c, by_comp[name])]
+            if name not in found.files:
+                found.components.append(comp)
+            found.files.setdefault(name, []).append(rel)
+    return found
 
 
-def untested_blocker(root: Path, principles: dict[str, Any]) -> str | None:
+def components_with_changed_code(changed: Changed) -> list[dict[str, Any]]:
+    """The components whose checks can say something else after the change."""
+    return [
+        comp
+        for comp in changed.components
+        if runs_commands(comp, changed.files[component_label(comp)])
+    ]
+
+
+def components_to_test(
+    root: Path, principles: dict[str, Any]
+) -> tuple[list[dict[str, Any]], str | None]:
+    """The components this checkout changed since it left main; every one
+    when the repository has no main to compare against. When git can't list the
+    changes, none, and a problem that says so."""
+    try:
+        base = review.main_base(root)
+    except review.ReviewError as e:
+        return [], str(e)
+    names, failed = changed_since(root, base, principles)
+    tracked = git_paths(root, "ls-files") if base is None and not failed else []
+    if tracked is None:
+        failed = "git ls-files"
+    if failed:
+        return [], unlisted_problem(failed, "alpha can't tell which tests must pass")
+    if tracked:
+        names = sorted({*tracked, *names})
+    return components_with_changed_code(changed_components(principles, names)), None
+
+
+def untested_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Why this checkout's work can't reach main yet: a changed component's
     test suite hasn't passed on the files as they are now."""
     waiting: list[str] = []
-    for comp in components_to_test(root, principles):
+    components, problem = components_to_test(root, principles)
+    if problem:
+        return f"Nothing reaches main untested: {problem}"
+    for comp in components:
         steps = step_commands(comp, principles, TESTS)
-        key = steps_key(root, comp, principles, steps)
+        key = judged(root, principles, tree_hash(root, comp, principles), steps)
         slot = f"test:{component_label(comp)}"
-        if steps and cached_problems(root, slot, key) != []:
+        if steps and remembered(root, slot, key) != []:
             waiting.append(component_label(comp))
     if not waiting:
         return None
@@ -498,20 +651,18 @@ def untested_blocker(root: Path, principles: dict[str, Any]) -> str | None:
 
 def run_tests() -> NoReturn:
     """`stop_checks.py tests`: run each changed component's test suite and
-    remember the result for the checkpoint before main."""
+    remember the result, which the merge gate asks for."""
     root = _common.project_root({"cwd": os.getcwd()})
-    principles = _common.load_principles(root)
-    if principles is None:
-        print(
-            "stop_checks.py: no docs/alpha/principles.toml here. Run it from the "
-            "project root.",
-            file=sys.stderr,
-        )
+    principles, problem = _common.guard_principles(root)
+    if problem:
+        so = "it can't tell which tests to run"
+        print(_common.unreadable_message(root, problem, so), file=sys.stderr)
         sys.exit(1)
     deadline = time.monotonic() + TESTS_LIMIT
-    problems: list[str] = []
+    components, problem = components_to_test(root, principles)
+    problems = [problem] if problem else []
     names: list[str] = []
-    for comp in components_to_test(root, principles):
+    for comp in components:
         names.append(component_label(comp))
         problems += command_problems(comp, principles, root, deadline, TESTS)
     if problems:
@@ -591,7 +742,7 @@ def files_hash(root: Path, files: list[str]) -> str:
     """Hash of the given files' paths and contents."""
     digest = hashlib.sha256()
     for rel in sorted(files):
-        digest.update(rel.encode() + b"\0")
+        digest.update(os.fsencode(rel) + b"\0")
         path = root / rel
         try:
             info = path.stat()
@@ -604,40 +755,57 @@ def files_hash(root: Path, files: list[str]) -> str:
     return digest.hexdigest()
 
 
-def repo_check_problems(
-    root: Path, principles: dict[str, Any], changed: list[str], deadline: float
-) -> list[str]:
-    """Run the `stop = true` repository checks whose globs match a changed
-    file, in catalog order. Their tools read the whole tree, not only the
-    matched files, so a result is reused only while neither the tree nor the
-    command changed. None runs while an untracked dependency folder is
-    in the tree, whose every file their tools would read: the Stop names the
-    folder instead."""
-    entries = principles.get("repo_checks")
-    if not isinstance(entries, list) or untracked(root, principles)[1]:
-        return []
-    cache = read_json(_common.state_path(root, CACHE))
-    whole_tree: str | None = None
-    results: dict[str, Any] = {}
-    problems: list[str] = []
-    for raw in cast("list[Any]", entries):
-        if not isinstance(raw, dict):
-            continue
-        check = cast("dict[str, Any]", raw)
+def _wanted_checks(
+    principles: dict[str, Any], changed: list[str]
+) -> list[tuple[str, str]]:
+    """The ID and command of each `stop = true` repository check whose globs
+    match a changed file, in catalog order."""
+    wanted: list[tuple[str, str]] = []
+    for check in _repo_checks(principles):
         command = check.get("command")
         if check.get("stop") is not True or not isinstance(command, str):
             continue
-        check_id = str(check.get("id", command))
         globs = [str(g) for g in check.get("globs", [])]
-        hit = [f for f in changed if _common.matches(f, globs)]
-        if not hit:
-            continue
-        whole_tree = whole_tree or tree_hash(root, {"path": "."}, principles)
-        key = None if whole_tree is None else json.dumps([whole_tree, command])
-        if key is not None and principles.get("baselines"):
-            key = json.dumps([key, baselines_hash(root, principles)])
+        if any(_common.matches(f, globs) for f in changed):
+            wanted.append((str(check.get("id", command)), command))
+    return wanted
+
+
+def _repo_check_result(
+    check_id: str, command: str, timeout: float, status: str, output: str
+) -> list[str]:
+    """The problems a repository check's run shows; its tool was there."""
+    if status == "ok":
+        return []
+    if status == "slot":
+        return [f"repo check {check_id}: " + slot_problem(command)]
+    if status == "timeout":
+        return [
+            f"repo check {check_id} took longer than {int(timeout)}s "
+            f"({command}). Run it by hand to see why, or tell the user."
+        ]
+    return [f"repo check {check_id} failed ({command}):\n{_common.tail(output)}"]
+
+
+def repo_check_problems(
+    root: Path, principles: dict[str, Any], changed: list[str], deadline: float
+) -> list[str]:
+    """Run the repository checks the changed files want. Their tools read the
+    whole tree, not only the matched files, so a result is reused only while
+    neither the tree nor the command changed. None runs while an untracked
+    dependency folder is in the tree, whose every file their tools would read:
+    the Stop names the folder instead."""
+    wanted = _wanted_checks(principles, changed)
+    loose = untracked(root, principles)
+    if not wanted or (loose is not None and loose[1]):
+        return []
+    whole_tree = tree_hash(root, {"path": "."}, principles)
+    results: dict[str, dict[str, Any]] = {}
+    problems: list[str] = []
+    for check_id, command in wanted:
+        key = judged(root, principles, whole_tree, command)
         name = f"repo:{check_id}"
-        cached = cached_entry(cache, name, key)
+        cached = remembered(root, name, key)
         if cached is not None:
             problems += [mark_cached(p) for p in cached]
             continue
@@ -653,24 +821,12 @@ def repo_check_problems(
         if status == "missing":  # installing the tool doesn't change the files
             problems.append(MISSING_MISE)
             break
-        if status == "ok":
-            found: list[str] = []
-        elif status == "slot":
-            found = [f"repo check {check_id}: " + slot_problem(command)]
-        elif status == "timeout":
-            found = [
-                f"repo check {check_id} took longer than {int(timeout)}s "
-                f"({command}). Run it by hand to see why, or tell the user."
-            ]
-        else:
-            found = [
-                f"repo check {check_id} failed ({command}):\n{_common.tail(output)}"
-            ]
+        found = _repo_check_result(check_id, command, timeout, status, output)
         problems += found
         if key is not None and status in ("ok", "failed"):
-            results[name] = {"key": key, "problems": found}
+            results[name] = {"judged": key, "problems": found}
     if results:
-        store_results(root, principles, results)
+        remember(root, principles, results)
     return problems
 
 
@@ -686,10 +842,6 @@ def write_count(path: Path, count: int) -> None:
     path.write_text(json.dumps({"count": count}))
 
 
-def existed_at(root: Path, ref: str, rel: str) -> bool:
-    return git_lines(root, "cat-file", "-e", f"{ref}:{rel}") is not None
-
-
 def session_start(root: Path, base: str | None, session: str) -> str | None:
     try:
         start = (
@@ -697,10 +849,7 @@ def session_start(root: Path, base: str | None, session: str) -> str | None:
         )
     except OSError:
         start = ""
-    if (
-        start
-        and git_lines(root, "merge-base", "--is-ancestor", start, "HEAD") is not None
-    ):
+    if start and in_history(root, start):
         return start
     return base or head_sha(root)
 
@@ -722,8 +871,13 @@ def migration_problems(
     ref = session_start(root, base, session)
     if not globs or ref is None:
         return []
-    # Without renames, a moved migration counts as its old path deleted.
-    moved = git_lines(root, "diff", "--name-only", "--no-renames", ref) or []
+    # Without renames, a moved migration counts as its old path deleted. An
+    # added one didn't exist at `ref`.
+    options = ("--name-only", "--no-renames", "--diff-filter=MDT", ref)
+    moved = git_paths(root, "diff", *options)
+    if moved is None:
+        so = "nothing checked the migrations"
+        return [unlisted_problem(f"git diff {' '.join(options)}", so)]
     problems: list[str] = []
     for rel in moved:
         if (
@@ -734,13 +888,12 @@ def migration_problems(
             )
         ):
             continue
-        if existed_at(root, ref, rel):
-            problems.append(
-                f"{rel} existed before this session and was changed. Migrations "
-                f"are append-only: put it back (git checkout {ref} -- "
-                f"{shlex.quote(rel)}) and add a new migration instead. Principle "
-                "safe-migrations."
-            )
+        problems.append(
+            f"{rel} existed before this session and was changed. Migrations "
+            f"are append-only: put it back (git checkout {ref} -- "
+            f"{shlex.quote(rel)}) and add a new migration instead. Principle "
+            "safe-migrations."
+        )
     return problems
 
 
@@ -828,99 +981,120 @@ def is_behavior(rel: str, principles: dict[str, Any], docs: list[str]) -> bool:
     return not _common.is_test(rel, comp) and not _common.matches(rel, excluded)
 
 
-def find_problems(
+def untested_sources(
+    root: Path, principles: dict[str, Any], changed: Changed
+) -> list[str]:
+    """A problem for each component whose source changed and no test did."""
+    waived = waiver.waivers(root)
+    problems: list[str] = []
+    for comp in changed.components:
+        name = component_label(comp)
+        if not _common.principle_applies(principles, "tests-first-class", name):
+            continue
+        files = changed.files[name]
+        src = [f for f in files if _common.is_source(f, comp) and f not in waived]
+        if src and not any(_common.is_test(f, comp) for f in files):
+            problems.append(
+                f"{name}: source changed ({', '.join(src)}) but no tests "
+                "changed. Principle tests-first-class: add or update tests. If a "
+                "file needs none (a rename, a constant, wiring), say why in a test "
+                'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...; '
+                "the principles-reviewer checks the reason."
+            )
+    return problems
+
+
+def unlogged_dependencies(
+    root: Path, principles: dict[str, Any], changed: Changed, since: str | None
+) -> list[str]:
+    """A problem for each lockfile that gained a dependency since `since`."""
+    log = str(principles.get("dependency_log", DEPENDENCY_LOG))
+    problems: list[str] = []
+    for comp in changed.components:
+        name = component_label(comp)
+        if not _common.principle_applies(principles, "dependency-reasons", name):
+            continue
+        # Only lockfiles count: a manifest also holds tool settings, whose
+        # edits need no log entry.
+        lockfiles = [str(lock) for lock in comp.get("lockfiles", [])]
+        for rel in changed.files[name]:
+            problem = (
+                f"Dependencies added ({rel}) without an entry in "
+                f"{log}. Record what was added and why."
+            )
+            # A workspace's lockfile is every member's: report it once.
+            if (
+                rel in lockfiles
+                and problem not in problems
+                and dependencies_added(root, since, rel)
+            ):
+                problems.append(problem)
+    return problems
+
+
+def undocumented_changes(
+    root: Path, principles: dict[str, Any], changed: list[str]
+) -> list[str]:
+    """A problem for each changed file the docs map gives docs that didn't
+    change."""
+    docs_map: dict[str, Any] = principles.get("docs_map", {})
+    every_doc = [str(d) for docs in docs_map.values() for d in docs]
+    no_docs = waiver.waivers(root, "docs")
+    problems: list[str] = []
+    for glob, docs in docs_map.items():
+        doc_list = [str(d) for d in docs]
+        if any(_common.matches(f, doc_list) for f in changed):
+            continue
+        problems += [
+            f"{rel} changed but {', '.join(doc_list)} did not. Principle "
+            "docs-with-code: update them. If the change alters no documented "
+            "behavior, say why in a doc waiver: python3 "
+            '.claude/alpha/hooks/waiver.py --docs "<why>" <path> ...; the '
+            "principles-reviewer checks the reason."
+            for rel in changed
+            if _common.matches(rel, [glob])
+            and rel not in no_docs
+            and is_behavior(rel, principles, every_doc)
+            and _common.principle_applies(
+                principles, "docs-with-code", component_name(rel, principles)
+            )
+        ]
+    return problems
+
+
+def file_problems(
     root: Path,
     principles: dict[str, Any],
     changed: list[str],
     base: str | None,
     session: str,
-    run_commands: bool = True,
 ) -> list[str]:
-    problems: list[str] = []
-    components: list[dict[str, Any]] = []
-    by_comp: dict[str, list[str]] = {}
-    for rel in changed:
-        if _common.not_code(rel, principles):
-            continue
-        for comp in _common.components_for(rel, principles):
-            key = str(comp.get("name"))
-            if key not in by_comp:
-                components.append(comp)
-            by_comp.setdefault(key, []).append(rel)
-
-    noted = untested.notes(root)
-    for comp in components:
-        name = str(comp.get("name"))
-        if not _common.principle_applies(principles, "tests-first-class", name):
-            continue
-        files = by_comp[name]
-        src = [f for f in files if _common.is_source(f, comp) and f not in noted]
-        if src and not any(_common.is_test(f, comp) for f in files):
-            problems.append(
-                f"{comp.get('name')}: source changed ({', '.join(src)}) but no tests "
-                "changed. Principle tests-first-class: add or update tests. If a "
-                "file needs none (a rename, a constant, wiring), say why: python3 "
-                '.claude/alpha/hooks/untested.py "<why>" <path> ...; the '
-                "principles-reviewer checks the reason."
-            )
-
-    log = str(principles.get("dependency_log", DEPENDENCY_LOG))
-    if log not in changed:
+    """What the changed files show without running a command."""
+    by_component = changed_components(principles, changed)
+    problems = untested_sources(root, principles, by_component)
+    if str(principles.get("dependency_log", DEPENDENCY_LOG)) not in changed:
         since = base or head_sha(root)
-        for comp in components:
-            name = str(comp.get("name"))
-            if not _common.principle_applies(principles, "dependency-reasons", name):
-                continue
-            # Only lockfiles count: a manifest also holds tool settings, whose
-            # edits need no log entry.
-            lockfiles = [str(lock) for lock in comp.get("lockfiles", [])]
-            for rel in by_comp[str(comp.get("name"))]:
-                problem = (
-                    f"Dependencies added ({rel}) without an entry in "
-                    f"{log}. Record what was added and why."
-                )
-                # A workspace's lockfile is every member's: report it once.
-                if (
-                    rel in lockfiles
-                    and problem not in problems
-                    and dependencies_added(root, since, rel)
-                ):
-                    problems.append(problem)
-
+        problems += unlogged_dependencies(root, principles, by_component, since)
     problems += migration_problems(root, principles, changed, base, session)
+    problems += undocumented_changes(root, principles, changed)
+    return problems
 
-    docs_map: dict[str, Any] = principles.get("docs_map", {})
-    every_doc = [str(d) for docs in docs_map.values() for d in docs]
-    no_docs = untested.notes(root, "docs")
-    for glob, docs in docs_map.items():
-        doc_list = [str(d) for d in docs]
-        hit = [
-            f
-            for f in changed
-            if _common.matches(f, [glob])
-            and f not in no_docs
-            and is_behavior(f, principles, every_doc)
-            and _common.principle_applies(
-                principles, "docs-with-code", component_name(f, principles)
-            )
-        ]
-        if hit and not any(_common.matches(f, doc_list) for f in changed):
-            for rel in hit:
-                problems.append(
-                    f"{rel} changed but {', '.join(doc_list)} did not. Principle "
-                    "docs-with-code: update them. If the change alters no documented "
-                    "behavior, say why: python3 .claude/alpha/hooks/untested.py --docs "
-                    '"<why>" <path> ...; the principles-reviewer checks the reason.'
-                )
 
-    if not run_commands:
-        return problems
-    deadline = time.monotonic() + BUDGET
+def run_problems(
+    root: Path, principles: dict[str, Any], changed: list[str], deadline: float
+) -> list[str]:
+    """What the type and structure checks of the changed components and the
+    repository checks find, and each untracked dependency folder, which holds
+    the repository checks back."""
+    if not changed:
+        return []
     keys = tuple(key for key in COMMAND_PRINCIPLES if key not in TESTS)
-    for comp in components:
-        if runs_commands(comp, by_comp[str(comp.get("name"))]):
-            problems.extend(command_problems(comp, principles, root, deadline, keys))
+    problems: list[str] = []
+    for comp in components_with_changed_code(changed_components(principles, changed)):
+        problems += command_problems(comp, principles, root, deadline, keys)
     problems += repo_check_problems(root, principles, changed, deadline)
+    loose = untracked(root, principles)
+    problems += [folder_problem(f) for f in (loose[1] if loose is not None else [])]
     return problems
 
 
@@ -956,49 +1130,46 @@ def stop_problems(
     base: str | None,
     session: str,
 ) -> tuple[list[str], list[str]]:
-    """The main session's Stop checks on the files it changed: the secrets
-    found, which block every time, and every other problem. An untracked
-    dependency folder is named only then, since it holds back the repository
-    checks of a change."""
+    """What the main session's Stop finds in the files it changed without
+    running a command: the secrets, which block every time, and every other
+    problem. `run_problems` finds the rest."""
     if not changed:
         return [], []
-    secrets = secret_problems(root, principles, changed, base)
-    others = [
-        *find_problems(root, principles, changed, base, session),
-        *(folder_problem(f) for f in untracked(root, principles)[1]),
-    ]
-    return secrets, others
+    secrets, unread = secret_problems(root, principles, changed, base)
+    found = file_problems(root, principles, changed, base, session)
+    return secrets, [*unread, *found]
 
 
-def subagent_stop(
-    root: Path, principles: dict[str, Any], agent: str, session: str
-) -> NoReturn:
+UNCHECKED = "it checked this work for secrets only"
+
+
+def subagent_stop(root: Path, agent: str, session: str, deadline: float) -> NoReturn:
     """Check the files the subagent edited. A run's orchestrator gets the
     main session's Stop checks on every file the run's worktree changed,
     which that Stop leaves to it."""
+    principles, problem = _common.guard_principles(root)
     orchestrator = agent == _common.heartbeat_orchestrator(root)
     files = _common.agent_files(root, agent)
     base = session_base(root, session)
-    changed = changed_since(root, base, principles)
+    changed, failed = changed_since(root, base, principles)
     mine = changed if orchestrator else [f for f in changed if f in files]
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
     if orchestrator:
         secrets, others = stop_problems(root, principles, changed, base, session)
+        others += run_problems(root, principles, changed, deadline)
     elif mine:
-        secrets = secret_problems(root, principles, mine, base)
-        found = find_problems(
-            root,
-            principles,
-            own_changes(root, changed, session),
-            base,
-            session,
-            run_commands=False,
-        )
-        others = [p for p in found if any(f in p for f in mine)]
-        others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
+        secrets, unread = secret_problems(root, principles, mine, base)
+        own = own_changes(root, changed, session)
+        found = file_problems(root, principles, own, base, session)
+        others = unread + [p for p in found if any(f in p for f in mine)]
+        others += repo_check_problems(root, principles, mine, deadline)
     else:
         secrets, others = [], []
+    if failed and (orchestrator or files):
+        others.append(unchecked_problem(failed, files))
+    if problem and mine and (orchestrator or _common.PRINCIPLES in mine):
+        others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others
     if not problems:
         record.unlink(missing_ok=True)
@@ -1012,7 +1183,7 @@ def subagent_stop(
         ) + "Fix them; you are this run's main session."
     else:
         listing += (
-            f"\nYou edited {', '.join(mine)}. Fix the problems in those files "
+            f"\nYou edited {', '.join(mine or files)}. Fix the problems in those files "
             "only; report the rest to the main session."
         )
     if secrets:
@@ -1024,7 +1195,7 @@ def subagent_stop(
         flag(
             "alpha: the run's orchestrator still fails its checks after 3 "
             "attempts, so it stopped. Nothing checks this worktree at Stop while "
-            "the run's heartbeat is there, and before main the merge guard asks "
+            "the run's heartbeat is there, and before main the merge gate asks "
             "only for a review and a test pass, so fix them in this worktree "
             f"before the run ends:\n{listing}"
             if orchestrator
@@ -1036,33 +1207,26 @@ def subagent_stop(
     block(listing, count + 1)
 
 
-def main() -> None:
-    _common.check_python()
-    if sys.argv[1:] == ["tests"]:
-        run_tests()
-    inp = _common.read_input()
-    root = _common.project_root(inp)
-    principles = _common.load_principles(root)
-    if principles is None:
-        sys.exit(0)
-    session = _common.session_of(inp)
-    if inp.get("hook_event_name") == "SubagentStop":
-        agent = inp.get("agent_id")
-        if not isinstance(agent, str) or not agent:
-            sys.exit(0)
-        subagent_stop(root, principles, agent, session)
-    if (root / _common.HEARTBEAT).is_file():
-        ledger = _common.newest_ledger(root)
-        slug = "unknown" if ledger is None else ledger.parent.name
-        flag(
-            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
-            "agents check their own work there. Read it with alpha status --run "
-            "or git -C, not cd."
-        )
+def session_stop(root: Path, session: str, deadline: float) -> NoReturn:
+    """Check the files the session changed."""
+    principles, problem = _common.guard_principles(root)
     base = session_base(root, session)
-    changed = own_changes(root, changed_since(root, base, principles), session)
+    listed, failed = changed_since(root, base, principles)
+    changed = own_changes(root, listed, session)
+    made = recorded_since_pass(root, session)
+    unchecked = (
+        [unchecked_problem(failed, made)] if failed and (made or not session) else []
+    )
+    if problem and not changed and not unchecked:
+        with contextlib.suppress(OSError):
+            _common.load_principles(root)  # says so when it isn't valid TOML
+        sys.exit(0)
     counter = _common.session_state(root, "stop-blocks", session)
     secrets, others = stop_problems(root, principles, changed, base, session)
+    others += run_problems(root, principles, changed, deadline)
+    others += unchecked
+    if problem:
+        others.append(_common.unreadable_message(root, problem, UNCHECKED))
     problems = secrets + others
     accepted = _common.session_state(root, "stop-accepted", session)
     if not problems:
@@ -1097,6 +1261,33 @@ def main() -> None:
         )
     write_count(counter, count + 1)
     block(listing, count + 1)
+
+
+def main() -> None:
+    _common.check_python()
+    if sys.argv[1:] == ["tests"]:
+        run_tests()
+    inp = _common.read_input()
+    root = _common.project_root(inp)
+    if _common.checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    deadline = time.monotonic() + BUDGET
+    _common.limit_git(BUDGET + 50)
+    session = _common.session_of(inp)
+    if inp.get("hook_event_name") == "SubagentStop":
+        agent = inp.get("agent_id")
+        if not isinstance(agent, str) or not agent:
+            sys.exit(0)
+        subagent_stop(root, agent, session, deadline)
+    if (root / _common.HEARTBEAT).is_file():
+        ledger = _common.newest_ledger(root)
+        slug = "unknown" if ledger is None else ledger.parent.name
+        flag(
+            f"alpha: {root} is the worktree of autopilot run {slug}; the run's "
+            "agents check their own work there. Read it with alpha status --build "
+            "or git -C, not cd."
+        )
+    session_stop(root, session, deadline)
 
 
 if __name__ == "__main__":

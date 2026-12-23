@@ -2,11 +2,19 @@ import copy
 import json
 import re
 import tomllib
+from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, prove, shell_recipe, single_component
+from helpers import (
+    SCENARIOS,
+    clone_component,
+    prove,
+    shell_recipe,
+    single_component,
+)
 
 from alpha.answers import Answers, AnswersError, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -17,7 +25,7 @@ from alpha.principles import (
     render_principles,
 )
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 D = load_defaults(Source(PLUGIN_ROOT, True))
 A = load_answers(FIXTURE)
 
@@ -222,6 +230,40 @@ def test_facts():
     assert facts["budgets_set"] and not facts["ml"]
 
 
+@pytest.mark.parametrize(
+    ("web_calls", "contract", "open_area", "expected"),
+    [
+        ([], "none", False, False),
+        ([], "openapi", False, True),
+        (["api"], "openapi", False, True),
+        ([], "none", True, True),
+    ],
+)
+def test_R31_same_stack_calls_leave_the_contracts_principle_off(
+    tmp_path: Path,
+    web_calls: list[str],
+    contract: str,
+    open_area: bool,
+    expected: bool,
+):
+    def mutate(data: dict[str, Any]) -> None:
+        clone_component(data, "api", "core", "core")
+        calls = {"api": ["core"], "web": web_calls}
+        for entry in data["architecture"]["components"]:
+            entry["calls"] = calls.get(entry["name"], [])
+        paths = [] if contract == "none" else ["api/openapi.yaml"]
+        data["architecture"]["contracts"] = {"format": contract, "paths": paths}
+        for entry in data["testing"]["components"]:
+            entry["levels"] = ["unit"]
+        if open_area:
+            open_areas("architecture")(data)
+
+    a = variant(tmp_path, mutate)
+    assert compute_facts(a, D)["communicating_components"] is expected
+    active = principle(build_principles(D, a, "0.1.0"), "contracts")["active"]
+    assert active is (expected and not open_area)
+
+
 def test_each_override_says_its_change_scope_and_reason(tmp_path: Path):
     def two(data: dict[str, Any]) -> None:
         data["overrides"].append(
@@ -309,7 +351,7 @@ def open_areas(*areas: str) -> Any:
     return mutate
 
 
-def test_R5_3_open_areas_keep_their_principles_off(tmp_path: Path):
+def test_R5_open_areas_keep_their_principles_off(tmp_path: Path):
     """A principle waits for the open area that holds its parameters."""
     done = build_principles(D, A, "0.1.0")
     assert all(principle(done, pid)["active"] for pid in GATED)
@@ -461,6 +503,15 @@ def test_ml_answers_reach_the_reproducible_principle(tmp_path: Path):
             "tracking": a.data.ml.tracking,
         }
     }
+
+
+def test_only_an_ml_component_gets_the_ml_params(tmp_path: Path):
+    a = scenario_answers(tmp_path, "python-ml-single")
+    ml = a.components[0]
+    plain = replace(ml, name="site", path="site", traits=replace(ml.traits, ml=False))
+    out = build_principles(D, replace(a, components=(ml, plain)), "0.1.0")
+    p = principle(out, "reproducible")
+    assert list(p["component_params"]) == [ml.name]
 
 
 def test_accessibility_checks_reach_the_principle():
@@ -674,7 +725,7 @@ def test_a_single_component_is_no_workspace_member(tmp_path: Path):
     assert all("workspace" not in c for c in out["components"])
 
 
-def test_R17_1_not_code_reaches_the_principles(tmp_path: Path):
+def test_R35_not_code_reaches_the_principles(tmp_path: Path):
     assert build_principles(D, A, "0.1.0")["not_code"] == []
     folders = ["examples/report-jobs", "docs/research/*/experiments"]
 
@@ -720,10 +771,57 @@ def _shell_project(tmp_path: Path, recipe_run: str | None, run: str | None) -> A
         (None, "sh bin/serve.sh --port 8000", "sh bin/serve.sh --port 8000"),
     ],
 )
-def test_R17_2_the_run_command_comes_from_the_answer_then_the_recipe(
+def test_R49_the_run_command_comes_from_the_answer_then_the_recipe(
     tmp_path: Path, recipe_run: str | None, run: str | None, expected: str
 ):
     out = build_principles(D, _shell_project(tmp_path, recipe_run, run), "0.1.0")
     assert out["components"][0]["commands"]["run"] == expected
     saved = tomllib.loads(render_principles(out))["components"][0]["commands"]
     assert saved["run"] == expected
+
+
+def test_a_drafted_recipe_s_dependency_folders_are_listed(tmp_path: Path):
+    a = _shell_project(tmp_path, None, None)
+    recipe = replace(a.recipes["shell"], dependency_folders={"vendor": "vendor.lock"})
+    out = build_principles(D, replace(a, recipes={"shell": recipe}), "0.1.0")
+    kit = build_principles(D, A, "0.1.0")["dependency_folders"]
+    assert out["dependency_folders"] == {**kit, "vendor": "vendor.lock"}
+
+
+SECTIONS = (
+    "schema kit_version project review protected git docs_map dependency_log data "
+    "testing components dependency_folders not_code principles visuals repo_checks "
+    "baselines"
+).split()
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["settled", "open"])
+def test_the_sections_keep_their_order_in_every_mix_of_answers(settled: bool):
+    """`alpha update` merges principles.toml line by line, so a key that moves
+    shows up as a change to every project's file."""
+    assert A.testing and A.performance and A.design_language
+    for language, load, exhaustive, chained, hook_files, baselined in product(
+        (True, False), repeat=6
+    ):
+        a = replace(
+            A,
+            design_language=A.design_language if language else None,
+            performance=replace(A.performance, expected_load="9 rps") if load else None,
+            testing=replace(A.testing, exhaustive=exhaustive),
+            git_hooks="chain" if chained else "alpha",
+            hook_files=("lefthook.yml",) if hook_files else (),
+            baselines=("typos",) if baselined else (),
+        )
+        if not settled:
+            a = replace(a, data=None, ui=None, accessibility=None, architecture=None)
+        out = build_principles(D, a, "0.1.0")
+        written = {**dict.fromkeys(SECTIONS, True), "visuals": language}
+        written["baselines"] = baselined
+        assert list(out) == [key for key in SECTIONS if written[key]]
+        assert list(out["review"]) == ["risk_paths", *(["expected_load"] * load)]
+        assert list(out["testing"]) == ["diff_coverage", *(["exhaustive"] * exhaustive)]
+        assert list(out["git"]) == [
+            *("convention", "types", "scopes", "branching"),
+            *(["hooks"] * chained),
+            *(["hook_files"] * (chained and hook_files)),
+        ]

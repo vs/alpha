@@ -29,9 +29,24 @@ import _common
 
 BASELINES = ".claude/alpha/baselines"
 TAIL_LINES = 40
+GIT_TIMEOUT = 60
 SHOWN = 20
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 NONE = "-"
+# The checks whose findings name a rule their tool can turn on. The others name
+# a test, a word or a URL, so a name they lack is a new finding, never a new rule.
+RULE_CHECKS = frozenset(
+    {
+        "lint",
+        "typecheck",
+        "structure",
+        "actions",
+        "agent-config",
+        "consistency",
+        "dead-code",
+        "markdown",
+    }
+)
 
 Counts = dict[str, dict[str, int]]
 Finding = tuple[str, str, str]  # file, rule, the output it came from
@@ -190,6 +205,86 @@ def compare(
     return grown, shrunk
 
 
+def _kit_version(record: str) -> str | None:
+    """The kit version in an install record's text; None when it names none."""
+    try:
+        data: object = json.loads(record)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    version = cast("dict[str, object]", data).get("kit_version")
+    return version if isinstance(version, str) else None
+
+
+def kit_updated(root: Path, started: str) -> bool:
+    """Whether the project's kit version differs from the one in `started`, the
+    install record where the change started; False when either can't be told."""
+    try:
+        now = _kit_version((root / _common.INSTALL_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    before = _kit_version(started)
+    return None not in (now, before) and now != before
+
+
+def held_growth(
+    check: str,
+    grown: list[tuple[str, str, int, int]],
+    updated: bool,
+    *baselines: Counts,
+) -> list[tuple[str, str, int, int]]:
+    """The grown entries that need an Exceptions row: all, but in a change that
+    has `updated` the kit those of a tool's rule that none of the `baselines`
+    holds, which the update turned on."""
+    if not updated or check.split(":")[0] not in RULE_CHECKS:
+        return grown
+    held = {rule for counts in baselines for per in counts.values() for rule in per}
+    return [entry for entry in grown if entry[1] in held | {NONE}]
+
+
+def _git(root: Path, *args: str) -> str | None:
+    """git's output, or None when it fails or can't run."""
+    try:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def branch_point(root: Path) -> str | None:
+    """Where HEAD left the default branch (origin's, else main or master)."""
+    for ref in ("origin/HEAD", "main", "master"):
+        point = _git(root, "merge-base", ref, "HEAD")
+        if point is not None:
+            return point.strip()
+    return None
+
+
+def _capture_hint(
+    root: Path, check: str, grown: list[tuple[str, str, int, int]], before: Counts
+) -> list[str]:
+    """How to capture the findings, when a kit update may have turned on every
+    rule they name."""
+    point = branch_point(root)
+    started = point and _git(root, "show", f"{point}:{_common.INSTALL_RECORD}")
+    if held_growth(check, grown, kit_updated(root, started or ""), before):
+        return []
+    rules = ", ".join(sorted({entry[1] for entry in grown}))
+    return [
+        f"This change updates alpha. If that turned on {rules}, alpha baseline "
+        f"capture <project> --check {check} takes these findings without a row. First "
+        "fix the findings of any rule it didn't turn on."
+    ]
+
+
 def tightened(now: Counts, before: Counts, only_file: str | None = None) -> Counts:
     """The baseline lowered to `now`, never raised; only `only_file` when given."""
     out: Counts = {}
@@ -251,11 +346,6 @@ def project_root(here: Path) -> Path | None:
 
 
 NOT_FOUND = 127  # the shell's exit code for a command it can't find
-
-
-def _first_word(command: str) -> str:
-    words = [w for w in command.split() if "=" not in w]
-    return words[0] if words else command
 
 
 def _setup_hint(principles: dict[str, Any], folder: str) -> str:
@@ -320,6 +410,135 @@ def _unjudged(command: str, done: subprocess.CompletedProcess[str], why: str) ->
     )
 
 
+def _cwd_of(root: Path, entry: dict[str, Any]) -> Path:
+    """The folder the check runs in."""
+    folder = str(entry.get("dir", "."))
+    return root if folder in ("", ".") else root / folder
+
+
+def _command_for(entry: dict[str, Any], file: str | None, coverage: bool) -> str:
+    """The command that runs the check: whole, with coverage or on one file."""
+    check = entry["id"]
+    command = str(entry["command"])
+    if coverage:
+        # CI runs the tests with coverage on a pull request instead of plain.
+        command = str(entry.get("coverage_command", ""))
+        if not command:
+            _fail(
+                2,
+                f"ratchet.py: {check} has no coverage_command. Run it without "
+                "--coverage.",
+            )
+    if file is not None:
+        template = str(entry.get("file_command", ""))
+        if not template:
+            _fail(
+                2,
+                f"ratchet.py: {check} has no file_command, so it can't check one "
+                "file. Run it without --file.",
+            )
+        command = template.replace("{file}", shlex.quote(file))
+    return command
+
+
+def _baseline_of(root: Path, check: str) -> Counts:
+    """The check's baseline. Exits 2 when it is missing or can't be read."""
+    path = baseline_path(root, check)
+    rel = path.relative_to(root).as_posix()
+    if not path.is_file():
+        _fail(
+            2,
+            f"No baseline for {check} ({rel} is missing). Capture it with: "
+            f"alpha baseline capture {root} --check {check}",
+        )
+    try:
+        return read_baseline(path)
+    except (OSError, ValueError) as e:
+        _fail(2, f"{rel} can't be read ({e}). Restore it: git checkout {rel}")
+
+
+def _run_findings(
+    command: str, entry: dict[str, Any], root: Path, principles: dict[str, Any]
+) -> list[Finding]:
+    """The findings the command prints. Exits 2 when it didn't run, or when
+    what it printed can't be read."""
+    cwd = _cwd_of(root, entry)
+    # No time limit here: whoever runs the ratchet (a hook, CI or alpha's CLI)
+    # bounds it, and stops its whole process group.
+    done = subprocess.run(
+        command,
+        shell=True,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    try:
+        findings = parse(entry, done.stdout, done.stderr, root, cwd)
+    except Unreadable as e:
+        _fail(2, _unjudged(command, done, f"printed output that can't be read ({e})"))
+    if done.returncode == NOT_FOUND and not findings:
+        _fail(
+            2,
+            f"\"{command}\" couldn't run: {_common.first_word(command)} isn't "
+            f"installed (exit {NOT_FOUND}). "
+            f"{_setup_hint(principles, str(entry.get('dir', '.')))}",
+        )
+    if done.returncode != 0 and not findings:
+        _fail(
+            2,
+            _unjudged(
+                command,
+                done,
+                f"failed (exit {done.returncode}) and none of its output reads as "
+                "a finding",
+            )
+            + f"\nFix what it reports in {cwd}. If its output format changed, "
+            f"update the {entry['id']} pattern in the recipe or registry.",
+        )
+    return findings
+
+
+def _judge(
+    root: Path,
+    check: str,
+    findings: list[Finding],
+    before: Counts,
+    only_file: str | None,
+) -> None:
+    """Exits 1 on findings the baseline `before` doesn't hold; writes it lower
+    when some are fixed, or in CI exits 1."""
+    path = baseline_path(root, check)
+    rel = path.relative_to(root).as_posix()
+    now = count(findings)
+    grown, shrunk = compare(now, before, only_file)
+    if grown:
+        lines = [f"{check}: new findings the baseline ({rel}) doesn't hold:"]
+        for file, rule, n, b in grown:
+            lines.append(f"  {file} {rule}: {n} now, {b} in the baseline")
+            shown = [text for f, r, text in findings if f == file and r == rule]
+            lines += [f"    {text}" for text in shown[:SHOWN]]
+        lines.append(
+            "Fix the new ones (the baselined ones may stay). If a finding is "
+            "wrong, add a row to CONTRIBUTING.md's Exceptions table naming the "
+            f"files, `{check}` and why, then run alpha baseline capture <project> "
+            f"--check {check}."
+        )
+        lines += _capture_hint(root, check, grown, before)
+        _fail(1, "\n".join(lines))
+    if not shrunk:
+        return
+    if _frozen():
+        _fail(
+            1,
+            f"{check}: {len(shrunk)} baselined findings are fixed, but {rel} still "
+            "holds them. Run alpha baseline tighten <project> (or this check "
+            f"outside CI) and commit {rel}.",
+        )
+    write_baseline(path, check, tightened(now, before, only_file))
+    print(f"{check}: {len(shrunk)} baselined findings are fixed. Commit {rel}.")
+
+
 def main() -> None:
     _common.check_python(2)  # a check that can't run must fail, not skip
     check, file_arg, capture, coverage = _usage()
@@ -340,103 +559,25 @@ def main() -> None:
             f"docs/alpha/principles.toml (baselined: {', '.join(ids) or 'none'}). "
             "Use one of those ids.",
         )
-    folder = str(entry.get("dir", "."))
-    cwd = root if folder in ("", ".") else root / folder
-    command = str(entry["command"])
-    if coverage:
-        # CI runs the tests with coverage on a pull request instead of plain.
-        command = str(entry.get("coverage_command", ""))
-        if not command:
-            _fail(
-                2,
-                f"ratchet.py: {check} has no coverage_command. Run it without "
-                "--coverage.",
-            )
+    command = _command_for(entry, file_arg, coverage)
     only_file: str | None = None
     if file_arg is not None:
-        template = str(entry.get("file_command", ""))
-        if not template:
-            _fail(
-                2,
-                f"ratchet.py: {check} has no file_command, so it can't check one "
-                "file. Run it without --file.",
-            )
-        command = template.replace("{file}", shlex.quote(file_arg))
-        only_file = normalize_file(file_arg, root, cwd)
+        only_file = normalize_file(file_arg, root, _cwd_of(root, entry))
     if capture and only_file is not None:
         _fail(2, "ratchet.py: --capture records the whole check; drop --file.")
-    path = baseline_path(root, check)
-    rel = path.relative_to(root).as_posix()
-    before: Counts = {}
-    if not capture:
-        if not path.is_file():
-            _fail(
-                2,
-                f"No baseline for {check} ({rel} is missing). Capture it with: "
-                f"alpha baseline capture {root} --check {check}",
-            )
-        try:
-            before = read_baseline(path)
-        except (OSError, ValueError) as e:
-            _fail(2, f"{rel} can't be read ({e}). Restore it: git checkout {rel}")
-    # No time limit here: whoever runs the ratchet (a hook, CI or alpha's CLI)
-    # bounds it, and stops its whole process group.
-    done = subprocess.run(command, shell=True, cwd=cwd, capture_output=True, text=True)
-    try:
-        findings = parse(entry, done.stdout, done.stderr, root, cwd)
-    except Unreadable as e:
-        _fail(2, _unjudged(command, done, f"printed output that can't be read ({e})"))
-    if done.returncode == NOT_FOUND and not findings:
-        _fail(
-            2,
-            f"\"{command}\" couldn't run: {_first_word(command)} isn't "
-            f"installed (exit {NOT_FOUND}). {_setup_hint(principles, folder)}",
-        )
-    if done.returncode != 0 and not findings:
-        _fail(
-            2,
-            _unjudged(
-                command,
-                done,
-                f"failed (exit {done.returncode}) and none of its output reads as "
-                "a finding",
-            )
-            + f"\nFix what it reports in {cwd}. If its output format changed, "
-            f"update the {check} pattern in the recipe or registry.",
-        )
+    before: Counts = {} if capture else _baseline_of(root, check)
+    findings = _run_findings(command, entry, root, principles)
     if only_file is not None:
         findings = [f for f in findings if f[0] == only_file]
-    now = count(findings)
     if capture:
+        path = baseline_path(root, check)
+        now = count(findings)
         write_baseline(path, check, now)
         total = sum(n for rules in now.values() for n in rules.values())
+        rel = path.relative_to(root).as_posix()
         print(f"{check}: captured {total} findings in {len(now)} files into {rel}")
         return
-    grown, shrunk = compare(now, before, only_file)
-    if grown:
-        lines = [f"{check}: new findings the baseline ({rel}) doesn't hold:"]
-        for file, rule, n, b in grown:
-            lines.append(f"  {file} {rule}: {n} now, {b} in the baseline")
-            shown = [text for f, r, text in findings if f == file and r == rule]
-            lines += [f"    {text}" for text in shown[:SHOWN]]
-        lines.append(
-            "Fix the new ones (the baselined ones may stay). If a finding is "
-            "wrong, add a row to CONTRIBUTING.md's Exceptions table naming the "
-            f"files, `{check}` and why, then run alpha baseline capture <project> "
-            f"--check {check}."
-        )
-        _fail(1, "\n".join(lines))
-    if not shrunk:
-        return
-    if _frozen():
-        _fail(
-            1,
-            f"{check}: {len(shrunk)} baselined findings are fixed, but {rel} still "
-            "holds them. Run alpha baseline tighten <project> (or this check "
-            f"outside CI) and commit {rel}.",
-        )
-    write_baseline(path, check, tightened(now, before, only_file))
-    print(f"{check}: {len(shrunk)} baselined findings are fixed. Commit {rel}.")
+    _judge(root, check, findings, before, only_file)
 
 
 if __name__ == "__main__":

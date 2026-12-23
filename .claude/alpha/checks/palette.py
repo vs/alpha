@@ -13,7 +13,6 @@ Prints one `file:line: color` per finding and exits 1; with --advise, exits 0.
 
 import colorsys
 import re
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -114,17 +113,16 @@ def diagram_lines(lines: list[str]) -> list[tuple[int, str]]:
 
 
 def tracked(root: Path) -> list[str]:
-    out = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if out.returncode != 0:
-        print(f"palette: git ls-files failed: {out.stderr.strip()}")
+    limit = _common.GIT_READ_TIMEOUT
+    listing = ("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    listed = _common.run_git(root, *listing, limit=limit)
+    if listed is None or listed.returncode != 0:
+        print(
+            f"palette: git ls-files failed: {_common.git_error(listed, limit)}. "
+            f"{_common.git_advice(root, 'ls-files')}"
+        )
         sys.exit(2)
-    return sorted({p for p in out.stdout.split("\0") if p})
+    return sorted({p for p in listed.stdout.split("\0") if p})
 
 
 def findings(
@@ -170,10 +168,9 @@ def main() -> int:
     try:
         with (root / PRINCIPLES).open("rb") as f:
             visuals: dict[str, Any] = tomllib.load(f).get("visuals", {})
-    except (OSError, tomllib.TOMLDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(
-            f"palette: {PRINCIPLES} can't be read ({e}). Fix it, or restore it "
-            f"with git checkout {PRINCIPLES}."
+            f"palette: {PRINCIPLES} can't be read ({e}). {_common.RESTORE_PRINCIPLES}"
         )
         return 2
     if visuals.get("palette_check", "off") == "off":

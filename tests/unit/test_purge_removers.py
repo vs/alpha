@@ -1,11 +1,13 @@
-"""purge's removers, one per kind of kept file (spec, R3.2 and R3.3)."""
+"""purge's removers, one per kind of kept file (spec, R18
+(purge-removes-alpha))."""
 
+import dataclasses
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import TODAY
+from helpers import facts
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -17,15 +19,17 @@ from alpha.purge import (
     Uncleanable,
     clean_markdown,
     clean_mise,
+    clean_rule_comments,
     clean_settings,
     clean_toml_arrays,
     clean_workflow,
     unratcheted,
     unwrapped_secret_scan,
 )
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 REMOVED = Removed(
     frozenset({".claude/skills/commit/SKILL.md", ".claude/agents/committer.md"}),
     ("audit", "commit", "decision", "review-change"),
@@ -42,11 +46,12 @@ def rendered(tmp_path: Path, doc: str) -> str:
     path.parent.mkdir(parents=True)
     path.write_text(FIXTURE.read_text())
     a = load_answers(path)
-    defaults = load_defaults(Source(PLUGIN_ROOT, True))
-    return render_docs(a, build_principles(defaults, a, "0.1.0"), 2026, TODAY)[doc]
+    source = Source(PLUGIN_ROOT, True)
+    principles = build_principles(load_defaults(source), a, "0.1.0")
+    return render_docs(a, principles, facts(tmp_path), load_registry(source), {})[doc]
 
 
-def test_R3_2_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
+def test_R18_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
     contributing = rendered(tmp_path, "CONTRIBUTING.md")
     assert "## Working with alpha" in contributing
     cleaned = clean_markdown(contributing, REMOVED)
@@ -55,7 +60,7 @@ def test_R3_2_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
     assert "## Checks" in cleaned
 
 
-def test_R3_2_only_alphas_lines_leave_claude_md(tmp_path: Path) -> None:
+def test_R18_only_alphas_lines_leave_claude_md(tmp_path: Path) -> None:
     mine = "- Ask Dana before touching the billing code."
     text = rendered(tmp_path, "CLAUDE.md").replace(
         "## Working rules\n\n", f"## Working rules\n\n{mine}\n"
@@ -202,3 +207,33 @@ def test_the_secrets_pipeline_fails_when_git_does(tmp_path: Path) -> None:
     command = LISTED_FILES + "true --"
     done = subprocess.run(["sh", "-c", command], cwd=tmp_path, capture_output=True)
     assert done.returncode != 0
+
+
+def test_R31_a_rule_comment_goes_from_a_file_with_windows_line_ends() -> None:
+    text = '{\n  comment:\n    "Run /alpha:update.",\n  from: {},\n}\n'
+    cleaned = clean_rule_comments(text.replace("\n", "\r\n"), REMOVED)
+    assert cleaned == "{\r\n  from: {},\r\n}\r\n"
+
+
+def test_R18_a_line_naming_what_stays_in_docs_alpha_stays() -> None:
+    task = "docs/alpha/features/2026-12-22-principles-reviewer"
+    removed = dataclasses.replace(
+        REMOVED,
+        paths=frozenset({"docs/alpha/specification.md"}),
+        kept=(f"{task}/commit/plan.md", f"{task}/commit", task, "docs/alpha/features"),
+    )
+    for text in (
+        f"See {task}/commit/plan.md.",
+        f"See `{task}/commit/`.",
+        "Tasks live in docs/alpha/features.",
+        r"(?:^|/)docs/alpha/features/2026-12-22-principles\-reviewer/",
+    ):
+        assert not removed.named_in(text), text
+    for text in (
+        f"See {task}-two/plan.md.",
+        "See docs/alpha/features.md.",
+        "alpha's docs live in `docs/alpha/`.",
+        f"See {task}/commit/plan.md and docs/alpha/specification.md.",
+        f"See {task}/commit/plan.md, by /alpha:plan.",
+    ):
+        assert removed.named_in(text), text

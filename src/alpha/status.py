@@ -1,12 +1,21 @@
 """What state a folder is in, for /alpha:install to take the matching path."""
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from alpha import VERSION
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.owners import is_alpha_hook, row_of
+from alpha.records import (
+    ADOPTION_JSON,
+    INSTALLED_JSON,
+    PROJECT_JSON,
+    chained,
+    read_installed,
+    read_record,
+)
 from alpha.shell import git_output
 from alpha.validate import AnswersError
 
@@ -15,9 +24,10 @@ SETTINGS = ".claude/settings.json"
 CHAIN_STATE = ".claude/alpha/state/chain.json"
 ADOPT_BRANCH = "chore/adopt-alpha"
 UPDATE_BRANCH = "chore/update-alpha"
-ALPHA_HOOKS = ".claude/alpha/hooks/"
-# What an empty folder may hold: macOS litter and Claude Code's local settings.
-_IGNORED = frozenset({".DS_Store", ".git", ".claude/settings.local.json"})
+# What an empty folder may hold besides alpha's working data and macOS's
+# .DS_Store files: git's folder and Claude Code's local settings.
+_IGNORED = frozenset({".git", ".claude/settings.local.json"})
+_WALKED = frozenset({".claude", ".claude/alpha"})
 
 
 @dataclass(frozen=True)
@@ -26,28 +36,31 @@ class Status:
     detail: str = ""
 
 
-def _entries(target: Path) -> list[str]:
+def contents(target: Path, opened: Collection[str] = ()) -> list[str]:
+    """What `target` holds that an empty folder doesn't, by path from it; for
+    a folder in `opened`, what that folder holds."""
     found: list[str] = []
-    for entry in target.iterdir():
-        rel = entry.name
-        if rel in _IGNORED:
-            continue
-        if rel == ".claude" and entry.is_dir():
-            found += [
-                f".claude/{p.name}"
-                for p in entry.iterdir()
-                if f".claude/{p.name}" not in _IGNORED
-            ]
-            continue
-        found.append(rel)
+
+    def walk(folder: Path) -> None:
+        for entry in folder.iterdir():
+            rel = entry.relative_to(target).as_posix()
+            if (
+                entry.name == ".DS_Store"
+                or rel in _IGNORED
+                or row_of(f"{rel}/", (), ()).owner == "working"
+            ):
+                continue
+            if (
+                (rel in _WALKED or rel in opened)
+                and entry.is_dir()
+                and not entry.is_symlink()
+            ):
+                walk(entry)
+            else:
+                found.append(rel)
+
+    walk(target)
     return sorted(found)
-
-
-def is_alpha_hook(entry: object) -> bool:
-    """Whether a Claude Code hook entry runs one of alpha's hook scripts."""
-    return isinstance(entry, dict) and ALPHA_HOOKS in str(
-        cast("dict[str, object]", entry).get("command", "")
-    )
 
 
 def _hooks_wired(target: Path) -> bool:
@@ -89,17 +102,12 @@ def alphas_hooks_path(target: Path) -> bool:
     return configured == ((target / common).resolve().parent / HOOKS_PATH).resolve()
 
 
-def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
+def hooks_off(target: Path) -> list[str]:
     """What's switched off of alpha's hooks in an installed project."""
     off: list[str] = []
     if not _hooks_wired(target):
         off.append(f"alpha's hook entries in {SETTINGS}")
-    adoption: object = answers.get("adoption")
-    chained = (
-        isinstance(adoption, dict)
-        and cast(dict[str, Any], adoption).get("git_hooks") == "chain"
-    )
-    if chained:
+    if chained(target):
         if (target / CHAIN_STATE).is_file():
             off.append("alpha's call from the hook manager's commit-msg hook")
     elif not alphas_hooks_path(target):
@@ -110,45 +118,29 @@ def hooks_off(target: Path, answers: dict[str, Any]) -> list[str]:
 def _next_step(target: Path, answers: dict[str, Any]) -> str:
     """What /alpha:install does next in an adopted repo: the step alpha adopt
     next names, or why the plan can't be read."""
-    if "adoption" not in answers:
+    if not (target / ADOPTION_JSON).is_file():
         return ""  # a new project: there is no plan
     from alpha.answers import next_step, parse_answers  # noqa: PLC0415 (startup budget; CONTRIBUTING, Exceptions)
 
     try:
         steps = parse_answers(answers, target, proven=False).steps
     except AnswersError as e:
-        return f"the adoption plan can't be read: {e}"
+        return f"the compliance plan can't be read: {e}"
     found, _ = next_step(steps)
-    return f"the adoption plan's next step is {found.id}" if found else ""
+    return f"the compliance plan's next step is {found.id}" if found else ""
 
 
-def status(target: Path) -> Status:
-    if not target.is_dir():
-        return Status("missing", f"{target} isn't a folder; create it first")
-    try:
-        answers = read_project_json(target)
-    except AnswersError:
-        answers = None  # routes like a folder without one; install says why
-    if answers is not None and "installed" in answers:
-        off = hooks_off(target, answers)
-        if off:
-            return Status("hooks-off", "switched off: " + ", ".join(off))
-        return Status("installed", _next_step(target, answers))
-    if answers is not None and "manifest" in answers:
-        return Status(
-            "old-kit",
-            f"an older alpha set it up; follow {OLD_KIT_STEPS}",
-        )
-    if answers is not None:
-        return Status("interview", "an interview is under way; it resumes")
-    entries = _entries(target)
+def _repo_state(target: Path) -> Status:
+    """The state of a folder with no alpha in it: whether install can set up a
+    new project there or adopt a repo's code, or what must come first."""
+    held = contents(target)
     top = git_output(target, "rev-parse", "--show-toplevel")
     in_repo = top is not None
     head = (
         git_output(target, "rev-parse", "--verify", "-q", "HEAD") if in_repo else None
     )
     inside_another = top is not None and Path(top).resolve() != target.resolve()
-    if not entries and (head is None or inside_another):
+    if not held and (head is None or inside_another):
         return Status("empty")
     if not in_repo:
         return Status(
@@ -168,6 +160,25 @@ def status(target: Path) -> Status:
             "adopting", f"switch to it (git switch {ADOPT_BRANCH}) and install again"
         )
     return Status("existing")
+
+
+def status(target: Path) -> Status:
+    if not target.is_dir():
+        return Status("missing", f"{target} isn't a folder; create it first")
+    try:
+        answers = read_record(target, PROJECT_JSON)
+        installed = read_installed(target)
+    except AnswersError:
+        # Routes like a folder without them; install says why.
+        answers = installed = None
+    if answers is not None and installed is not None:
+        off = hooks_off(target)
+        if off:
+            return Status("hooks-off", "switched off: " + ", ".join(off))
+        return Status("installed", _next_step(target, answers))
+    if answers is not None or (target / ADOPTION_JSON).is_file():
+        return Status("interview", "an interview is under way; it resumes")
+    return _repo_state(target)
 
 
 def numeric_version(text: object) -> tuple[int, ...] | None:
@@ -241,40 +252,33 @@ def gap_messages(gap: KitGap, root: Path) -> tuple[str, str]:
     return user, f"alpha: {user} Don't update the project."
 
 
-def _kit_version(answers: object) -> object:
-    installed: object = (
-        cast(dict[str, object], answers).get("installed")
-        if isinstance(answers, dict)
-        else None
-    )
-    return (
-        cast(dict[str, object], installed).get("kit_version")
-        if isinstance(installed, dict)
-        else None
-    )
-
-
 def _waiting_version(target: Path) -> object:
     """The kit_version of the update waiting on UPDATE_BRANCH, if any."""
-    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{PROJECT_JSON}")
+    shown = git_output(target, "show", f"refs/heads/{UPDATE_BRANCH}:{INSTALLED_JSON}")
     if shown is None:
         return None
     try:
-        return _kit_version(json.loads(shown))
+        record: object = json.loads(shown)
     except ValueError:
         return None
+    return (
+        cast(dict[str, object], record).get("kit_version")
+        if isinstance(record, dict)
+        else None
+    )
 
 
 def session_start_output(target: Path) -> dict[str, Any] | None:
     """The plugin's SessionStart hook output for a project behind or ahead of
     the installed plugin; None when there is nothing to say."""
     try:
-        answers = read_project_json(target)
+        answers = read_record(target, PROJECT_JSON)
+        installed = read_installed(target)
     except AnswersError:
         return None
-    if answers is None or "installed" not in answers or hooks_off(target, answers):
+    if answers is None or installed is None or hooks_off(target):
         return None
-    project = _kit_version(answers)
+    project = installed.kit_version
     gap = kit_gap(project, VERSION, None)
     if gap is not None and gap.state == "behind":
         gap = kit_gap(project, VERSION, _waiting_version(target))

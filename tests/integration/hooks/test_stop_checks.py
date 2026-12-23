@@ -1,6 +1,9 @@
 import contextlib
+import errno
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,15 +15,22 @@ import _common
 import pytest
 import review
 import stop_checks
-import untested
+import waiver
+from helpers import track_latin1_name
 
-from .conftest import HOOKS, STUB, Project
+from .conftest import HOOKS, PRINCIPLES, STUB, Project, put_first_on_path
 
 FAIL = "python3 -c \"import sys; print('boom'); sys.exit(1)\""
 PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
 AWS_KEY = "AKIA" + "A" * 16
 PASSWORD = "hunter2" * 2
 MIGRATION = "api/migrations/versions/0001_init.sql"
+RESTORE = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side. "
+    "If HEAD has none, write it back from the last commit that had it (git log -- "
+    f"{PRINCIPLES}). "
+)
 
 
 EVERY_STEP = tuple(stop_checks.COMMAND_PRINCIPLES)
@@ -77,6 +87,384 @@ def test_secret_in_added_line_of_tracked_file(project: Project) -> None:
     assert "hunter2" not in text
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("diff.noprefix", "false"),
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.dstPrefix", "new/"),
+        ("diff.external", "true"),
+        ("diff.masked.textconv", "sed s/AKIA/x/"),
+        ("diff.interHunkContext", "9"),
+        ("color.ui", "always"),
+        ("core.quotePath", "true"),
+        ("diff.renames", "false"),
+    ],
+)
+def test_R20_a_secret_is_found_under_any_diff_prefix(
+    project: Project, key: str, value: str
+) -> None:
+    project.write(".gitattributes", "*.txt diff=masked\n")
+    project.write("a.txt", "one\ntwo\n")
+    commit_all(project)
+    project.git("config", key, value)
+    project.write("a.txt", f"ONE\ntwo\n{AWS_KEY}\n")
+    assert "1. a.txt:3: looks like a secret" in reason(run(project))
+
+
+NAMES = ["a b.txt", "\u00e9.txt", "a\tb.txt", 'a "b".txt']
+
+
+@pytest.mark.parametrize("prefix", ["diff.noprefix", "diff.mnemonicPrefix", None])
+@pytest.mark.parametrize("name", NAMES)
+def test_R20_a_secret_is_found_in_a_file_of_any_name(
+    project: Project, name: str, prefix: str | None
+) -> None:
+    project.write(name, "one\n")
+    commit_all(project)
+    if prefix is not None:
+        project.git("config", prefix, "true")
+    project.write(name, f"one\n{AWS_KEY}\n")
+    project.write(f"new {name}", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert f"{name}:2: looks like a secret" in text
+    assert f"new {name}:1: looks like a secret" in text
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.renames", "1")],
+)
+def test_R20_a_secret_added_to_a_renamed_file_is_found(
+    project: Project, key: str, value: str
+) -> None:
+    kept = "".join(f"line {n}\n" for n in range(20))
+    project.write("old.txt", kept)
+    commit_all(project)
+    project.git("config", key, value)
+    project.git("mv", "old.txt", "new.txt")
+    project.write("new.txt", f"{kept}{AWS_KEY}\n")
+    assert "1. new.txt:21: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_copied_to_a_new_file_is_found(project: Project) -> None:
+    """Git's copy detection would show the copy without the lines it repeats."""
+    project.git("config", "diff.renames", "copies")
+    known = f"{AWS_KEY}\n" + "".join(f"line {n}\n" for n in range(20))
+    project.write("known.txt", known)
+    commit_all(project)
+    project.write("known.txt", f"{known}more\n")
+    project.write("copy.txt", known)
+    project.git("add", "copy.txt")
+    assert "1. copy.txt:1: looks like a secret" in reason(run(project))
+
+
+@pytest.mark.parametrize("separator", ["\r", "\f", "\u2028", "\v", "\x85"])
+def test_R20_a_secret_after_a_character_python_splits_at_is_found(
+    project: Project, separator: str
+) -> None:
+    (project.root / "a.txt").write_bytes(b"one\n")
+    commit_all(project)
+    text = f"one\na{separator}{AWS_KEY}\nwindows\r\n{AWS_KEY}\n"
+    (project.root / "a.txt").write_bytes(text.encode())
+    found = reason(run(project))
+    assert "a.txt:2: looks like a secret" in found
+    assert "a.txt:4: looks like a secret" in found
+
+
+def test_R20_an_added_line_that_looks_like_a_header_is_content(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    project.write("b.txt", "one\n")
+    commit_all(project)
+    project.write("a.txt", 'one\na\f+b\n++ "x\n')
+    project.write("b.txt", f"one\n{AWS_KEY}\n")
+    assert "b.txt:2: looks like a secret" in reason(run(project))
+
+
+def test_R20_a_secret_is_found_in_a_file_git_shows_no_diff_of(
+    project: Project,
+) -> None:
+    """A real binary file isn't read, changed or deleted, and neither it nor a
+    file nobody may read hides the others."""
+    project.write(".gitattributes", "*.lock -diff\n")
+    for name in ("a.lock", "a.bin", "closed.txt"):
+        project.write(name, "one\n")
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n")
+    for name in ("old.bin", "new.bin"):
+        (project.root / name).write_bytes(b"\0\xff\n")
+    commit_all(project)
+    project.write("a.lock", f"one\n{AWS_KEY}\n")
+    (project.root / "old.bin").unlink()
+    (project.root / "new.bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    (project.root / "[a].bin").write_bytes(b"\0\xff\n" + AWS_KEY.encode())
+    project.write("a.bin", f"one\n{AWS_KEY}\n")
+    project.write("closed.txt", "two\n").chmod(0)
+    text = reason(run(project))
+    assert "1. a.bin:2: looks like a secret" in text
+    assert "2. a.lock:2: looks like a secret" in text
+    assert "3. " not in text
+
+
+def test_R20_a_secret_is_found_beside_more_binaries_than_git_takes_names(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = [project.root / f"{n}-{'x' * 100}.png" for n in range(10)]
+    for image in images:
+        image.write_bytes(b"\0one")
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    for image in images:
+        image.write_bytes(b"\0two")
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.git("add", "a.txt")
+    project.git("config", "diff.mnemonicPrefix", "true")
+    start: Any = subprocess.run
+
+    def limited(args: list[str], **options: Any) -> Any:
+        if sum(map(len, args)) > 1000:
+            raise OSError(errno.E2BIG, os.strerror(errno.E2BIG))
+        return start(args, **options)
+
+    monkeypatch.setattr(subprocess, "run", limited)
+    found, unread = stop_checks.secret_problems(project.root, {}, ["a.txt"], None)
+    assert [p.split(": ")[0] for p in found] == ["a.txt:2"]
+    assert unread == []
+
+    project.write("closed.txt", "one\n")
+    project.git("add", "closed.txt")
+    project.write("closed.txt", "two\n").chmod(0)
+    changed = ["a.txt", "closed.txt"]
+    found, unread = stop_checks.secret_problems(project.root, {}, changed, None)
+    assert found == []
+    assert len(unread) == 1 and "for secrets: a.txt, closed.txt." in unread[0]
+    quiet = {"principles": [{"id": "no-secrets", "active": False}]}
+    nothing = stop_checks.secret_problems(project.root, quiet, changed, None)
+    assert nothing == ([], [])
+
+
+def test_R20_stop_says_when_git_cant_show_the_changes(project: Project) -> None:
+    """It names the files nobody read and gives up as for any other check; a
+    new file is still read, and a secret in it still blocks every time."""
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    blob = project.git("rev-parse", "HEAD:a.txt").stdout.strip()
+    (project.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    project.write("a.txt", f"one\n{AWS_KEY}\n")
+    project.write("new.txt", "one\n")
+    edited_by(project, "a1", "a.txt")
+    text = reason(subagent_stop(project, "a1"))
+    assert "for secrets: a.txt. Run git diff HEAD" in text
+    for _ in range(3):
+        text = reason(run(project))
+        assert "for secrets: a.txt. Run git diff HEAD" in text
+    assert "decision" not in json.loads(run(project).stdout)
+    project.write("new.txt", f"{AWS_KEY}\n")
+    assert "1. new.txt:1: looks like a secret" in reason(run(project))
+
+
+@pytest.mark.parametrize("known_base", [True, False])
+def test_R20_stop_says_when_git_cant_list_the_changes(
+    project: Project, known_base: bool
+) -> None:
+    """A session or subagent that changed files is told which ones nothing
+    checked, and gives up as for any other check; one that changed none isn't
+    asked."""
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    if known_base:
+        _common.write_baseline(project.root, head, "s1")
+    project.write("a.txt", f"{AWS_KEY}\n")
+    edited_by(project, "a1", "a.txt")
+    (project.root / ".git/index").write_bytes(b"damaged")
+    idle = session_stop(project, "s2")
+    assert (idle.returncode, idle.stdout) == (0, "")
+    assert subagent_stop(project, "a2").stdout == ""
+
+    assert "nothing checked what you changed. Run git " in reason(run(project))
+    edited = reason(subagent_stop(project, "a1"))
+    assert "nothing checked these files: a.txt." in edited
+    assert "You edited a.txt." in edited
+    project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert "nothing checked what you changed." in reason(subagent_stop(project, "abc"))
+    (project.root / _common.HEARTBEAT).unlink()
+    _common.record_files(_common.session_files_path(project.root, "s1"), ["a.txt"])
+    command = f"git diff --name-only {head}" if known_base else "git status"
+    for _ in range(3):
+        stop = session_stop(project, "s1")
+        assert f"these files: a.txt. Run {command} to see" in reason(stop)
+    stop = session_stop(project, "s1")
+    assert "decision" not in json.loads(stop.stdout)
+
+
+def test_R20_only_files_changed_since_the_last_pass_went_unchecked(
+    project: Project,
+) -> None:
+    project.write("a.txt", "one\n")
+    commit_all(project)
+    record = _common.session_files_path(project.root, "s1")
+    _common.record_files(record, ["a.txt"])
+    assert session_stop(project, "s1").stdout == ""
+    (project.root / ".git/index").write_bytes(b"damaged")
+    assert session_stop(project, "s1").stdout == ""
+    _common.record_files(record, ["b.txt"])
+    assert "these files: b.txt. Run" in reason(session_stop(project, "s1"))
+
+
+def test_R20_stop_says_when_git_is_gone(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit_all(project)
+    head = project.git("rev-parse", "HEAD").stdout.strip()
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    listed = stop_checks.changed_since(project.root, head, {})
+    assert listed == ([], f"git diff --name-only {head}")
+
+
+def test_R20_stop_says_both_when_git_and_the_principles_fail(
+    unreadable: Project,
+) -> None:
+    _common.record_files(_common.session_files_path(unreadable.root, "s1"), ["a.txt"])
+    (unreadable.root / ".git/index").write_bytes(b"damaged")
+    text = reason(session_stop(unreadable, "s1"))
+    assert "nothing checked these files: a.txt." in text
+    assert f"alpha can't read {PRINCIPLES}" in text
+
+
+def test_R20_nothing_counts_as_tested_when_git_cant_list_the_changes(
+    project: Project,
+) -> None:
+    commit_all(project)
+    (project.root / ".git/index").write_bytes(b"damaged")
+    problem = stop_checks.untested_problem(project.root, project.principles())
+    assert problem is not None and "git can't list what changed" in problem
+    done = project.run_tests()
+    assert done.returncode == 1 and "git can't list what changed" in done.stderr
+
+
+def test_R20_stop_blocks_while_the_principles_cant_be_read(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(unreadable))
+    assert "1. notes.txt:1: looks like a secret" in text
+    unreadable.write("notes.txt", "clean\n")
+    for _ in range(3):
+        text = reason(run(unreadable))
+        assert f"alpha can't read {PRINCIPLES}" in text
+        assert RESTORE in text
+    given_up = run(unreadable)
+    assert "decision" not in json.loads(given_up.stdout)
+    assert "decision" not in json.loads(run(unreadable).stdout)
+    unreadable.git("checkout", "HEAD", "--", PRINCIPLES)
+    assert "can't read" not in run(unreadable).stdout
+
+
+def test_R20_a_session_that_changed_nothing_stops_without_the_principles(
+    unreadable: Project,
+) -> None:
+    proc = session_stop(unreadable, "s1")
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize("unreadable", ["conflict"], indirect=True)
+def test_R20_a_subagent_answers_for_the_principles_only_when_it_broke_them(
+    unreadable: Project,
+) -> None:
+    unreadable.write("notes.txt", "x\n")
+    edited_by(unreadable, "a1", "notes.txt")
+    assert subagent_stop(unreadable, "a1").stdout == ""
+    edited_by(unreadable, "a1", PRINCIPLES)
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "a1"))
+    commit_all(unreadable)
+    unreadable.write("notes.txt", "y\n")
+    unreadable.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
+    assert f"alpha can't read {PRINCIPLES}" in reason(subagent_stop(unreadable, "abc"))
+
+
+def test_R20_a_principle_switched_off_stays_off_beside_a_wrong_setting(
+    project: Project,
+) -> None:
+    project.drop_principle("no-secrets")
+    data = project.principles()
+    project.write_principles({**data, "not_code": "examples"})
+    project.write("node_modules/.package-lock.json", "{}\n")
+    project.write("notes.txt", f"{AWS_KEY}\n")
+    text = reason(run(project))
+    assert "not_code isn't a list of strings" in text
+    assert "looks like a secret" not in text
+    assert "untracked dependency folder node_modules" in text
+
+
+@pytest.mark.parametrize("script", ["stop_checks.py", "post_edit.py", "bash_files.py"])
+def test_a_repository_without_alpha_is_left_alone(tmp_path: Path, script: str) -> None:
+    project = Project(tmp_path)
+    project.git("init", "-q")
+    path = project.write("notes.txt", f"{AWS_KEY}\n")
+    proc = project.run_hook(
+        script,
+        {
+            "hook_event_name": "Stop" if script == "stop_checks.py" else "PreToolUse",
+            "session_id": "s1",
+            "tool_name": "Write" if script == "post_edit.py" else "Bash",
+            "tool_input": {"file_path": str(path), "command": "true"},
+            "tool_use_id": "t1",
+        },
+    )
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_the_tests_command_fails_without_readable_principles(
+    unreadable: Project,
+) -> None:
+    proc = unreadable.run_tests()
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert f"alpha can't read {PRINCIPLES}" in proc.stderr
+    assert RESTORE in proc.stderr
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_R20_stop_names_a_new_file_git_cant_name(
+    project: Project, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    """Its name isn't UTF-8, so Stop can't open it to look for secrets."""
+    if committed:
+        commit_all(project)
+    odd = "caf\ufffd.env"
+    listed: tuple[list[str], list[str]] = ([odd], [])
+
+    def untracked(root: Path, principles: dict[str, Any]) -> Any:
+        return listed
+
+    monkeypatch.setattr(stop_checks, "untracked", untracked)
+    found = stop_checks.secret_problems(project.root, project.principles(), [odd], None)
+    assert found[0] == [] and len(found[1]) == 1
+    assert odd in found[1][0] and "aren't UTF-8" in found[1][0]
+    assert "Rename" in found[1][0]
+
+
+def test_R22_a_test_pass_covers_a_file_whose_name_isnt_utf8(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate's remembered pass hashes the file itself, not a name no file
+    has, whose content could change unseen."""
+    commit_all(project)
+    track_latin1_name(project.root, "a.py")
+    asked: list[str] = []
+    real = stop_checks.files_hash
+
+    def files_hash(root: Path, files: list[str]) -> str:
+        asked.extend(files)
+        return real(root, files)
+
+    monkeypatch.setattr(stop_checks, "files_hash", files_hash)
+    assert stop_checks.tree_hash(project.root, {"path": "."}, {})
+    assert b"caf\xe9-a.py" in [os.fsencode(rel) for rel in asked]
+
+
 def test_secret_without_any_commit(project: Project) -> None:
     project.write("a.txt", f"x\n{AWS_KEY}\n")
     assert "a.txt:2" in reason(run(project))
@@ -98,9 +486,9 @@ def test_source_without_tests_blocks(project: Project) -> None:
     assert "Principle tests-first-class: add or update tests." in text
 
 
-def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
+def run_waiver(project: Project, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(HOOKS / "untested.py"), *args],
+        [sys.executable, str(HOOKS / "waiver.py"), *args],
         cwd=project.root,
         env={**os.environ, "CLAUDE_PROJECT_DIR": str(project.root)},
         capture_output=True,
@@ -108,16 +496,20 @@ def run_untested(project: Project, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
-def test_R12_6_an_untested_note_holds_until_the_file_changes(
+def test_R20_a_waiver_holds_until_the_file_changes(
     project: Project,
 ) -> None:
     commit_all(project)
     project.write("api/src/app.py", "x = 1\n")
-    assert "If a file needs none (a rename, a constant, wiring)" in reason(run(project))
-    done = run_untested(project, "renames a constant only", "api/src/app.py")
+    assert (
+        "If a file needs none (a rename, a constant, wiring), say why in a test "
+        'waiver: python3 .claude/alpha/hooks/waiver.py "<why>" <path> ...'
+    ) in reason(run(project))
+    done = run_waiver(project, "renames a constant only", "api/src/app.py")
     assert done.returncode == 0, done.stderr
-    assert done.stdout == "noted: the principles-reviewer checks the reason\n"
-    assert untested.notes(project.root) == {"api/src/app.py": "renames a constant only"}
+    assert done.stdout == "waiver recorded: the principles-reviewer checks the reason\n"
+    assert (project.root / ".claude/alpha/state/waivers.json").is_file()
+    assert waiver.waivers(project.root) == {"api/src/app.py": "renames a constant only"}
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
     on_a_branch(project, "api/src/app.py")
@@ -136,11 +528,11 @@ def test_R12_6_an_untested_note_holds_until_the_file_changes(
         (["renames it only", "/elsewhere/app.py"], "isn't in this project"),
     ],
 )
-def test_an_untested_note_needs_a_reason_and_a_project_file(
+def test_a_waiver_needs_a_reason_and_a_project_file(
     project: Project, args: list[str], says: str
 ) -> None:
     commit_all(project)
-    done = run_untested(project, *args)
+    done = run_waiver(project, *args)
     assert done.returncode == 1
     assert says in done.stderr
 
@@ -180,7 +572,7 @@ def test_lockfile_without_dependency_log_blocks(project: Project) -> None:
     assert counter(project) == 0
 
 
-def test_R6_2_the_dependency_log_path_comes_from_the_principles(
+def test_R6_the_dependency_log_path_comes_from_the_principles(
     project: Project,
 ) -> None:
     data = project.principles()
@@ -253,6 +645,16 @@ def test_a_new_direct_dependency_needs_an_entry(
     project.write("api/uv.lock", uv_lock())
     commit_all(project)
     project.write("api/uv.lock", uv_lock(own="0.2.0", **changed))
+    assert "Dependencies added (api/uv.lock)" in reason(run(project))
+
+
+def test_a_dependency_the_session_committed_needs_an_entry(project: Project) -> None:
+    project.write("api/uv.lock", uv_lock())
+    commit_all(project)
+    base = project.git("rev-parse", "HEAD").stdout.strip()
+    project.write("api/uv.lock", uv_lock(deps='{ name = "httpx" }'))
+    commit_all(project)
+    project.write(".claude/alpha/state/session-base", base)
     assert "Dependencies added (api/uv.lock)" in reason(run(project))
 
 
@@ -399,15 +801,17 @@ def test_a_doc_under_a_mapped_path_is_not_code(project: Project) -> None:
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
-def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
+def test_a_doc_waiver_holds_until_the_file_changes(project: Project) -> None:
     """A mapped change that alters no documented behavior (an internal
     refactor) needs no doc change: Claude says why once, instead of being
     blocked at every Stop."""
     guide_mapped(project)
     text = reason(run(project))
     assert "api/src/a.py changed but docs/guide/** did not." in text
-    assert "untested.py --docs" in text
-    done = run_untested(project, "--docs", "moves dispatch only", "api/src/a.py")
+    assert (
+        "say why in a doc waiver: python3 .claude/alpha/hooks/waiver.py --docs" in text
+    )
+    done = run_waiver(project, "--docs", "moves dispatch only", "api/src/a.py")
     assert done.returncode == 0, done.stderr
     proc = run(project)
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
@@ -420,11 +824,11 @@ def test_a_docs_note_holds_until_the_file_changes(project: Project) -> None:
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
 
 
-def test_a_test_note_is_not_a_docs_note(project: Project) -> None:
+def test_a_test_waiver_is_not_a_doc_waiver(project: Project) -> None:
     guide_mapped(project)
-    run_untested(project, "renames a constant only", "api/src/a.py")
+    run_waiver(project, "renames a constant only", "api/src/a.py")
     assert "api/src/a.py changed but docs/guide/** did not." in reason(run(project))
-    assert untested.notes(project.root, "docs") == {}
+    assert waiver.waivers(project.root, "docs") == {}
 
 
 def test_docs_drift_with_hand_set_docs_map(project: Project) -> None:
@@ -457,7 +861,7 @@ def test_failing_check_blocks_with_tail(project: Project) -> None:
     assert "L99" in text and "L40" in text and "L39\n" not in text
 
 
-def test_R13_1_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
+def test_R20_stop_runs_types_structure_and_fast_checks(project: Project) -> None:
     enable_repo_checks(project, "typos")
     project.set_commands(
         "api", typecheck=FAIL, structure=FAIL, test=marker_cmd("t.marker")
@@ -863,6 +1267,14 @@ def test_subagent_implementing_tests_the_session_wrote_is_not_blocked(
     assert proc.returncode == 0 and proc.stdout == "", proc.stdout
 
 
+def test_R20_a_failing_check_blocks_whatever_bytes_it_prints(project: Project) -> None:
+    project.set_commands("api", typecheck="printf 'caf\\351\\n'; exit 1")
+    commit_all(project)
+    project.write("api/src/x.py", "y = 2\n")
+    project.write("api/tests/test_x.py", "y = 2\n")
+    assert "caf\ufffd" in reason(run(project))
+
+
 def test_subagent_stop_leaves_component_commands_to_the_main_stop(
     project: Project,
 ) -> None:
@@ -907,7 +1319,7 @@ def blocks_of(project: Project, session: str) -> int:
     return json.loads(path.read_text())["count"] if path.exists() else 0
 
 
-def test_R13_1_a_session_is_not_checked_on_another_session_s_changes(
+def test_R20_a_session_is_not_checked_on_another_session_s_changes(
     project: Project,
 ) -> None:
     """Two sessions in one checkout: each is held to its own changes only,
@@ -994,7 +1406,7 @@ def run_worktree(project: Project) -> Path:
     return project.write(".claude/alpha/notes/heartbeat", "orchestrator: abc\n")
 
 
-def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
+def test_R20_stop_skips_a_run_worktree(project: Project) -> None:
     heartbeat = run_worktree(project)
     ledger = project.write(".claude/alpha/notes/2026-12-11-demo/progress.md", "")
 
@@ -1002,7 +1414,7 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
         return (
             f"alpha: {project.root.resolve()} is the worktree of autopilot run "
             f"{slug}; the run's agents check their own work there. Read it with "
-            "alpha status --run or git -C, not cd."
+            "alpha status --build or git -C, not cd."
         )
 
     def skipped(proc: subprocess.CompletedProcess[str], slug: str) -> bool:
@@ -1037,7 +1449,7 @@ def test_R13_1_stop_skips_a_run_worktree(project: Project) -> None:
     assert "api: typecheck failed" in reason(run(project))
 
 
-def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
+def test_R20_the_orchestrator_gives_up_without_a_later_check(
     project: Project,
 ) -> None:
     run_worktree(project)
@@ -1050,7 +1462,7 @@ def test_R13_1_the_orchestrator_gives_up_without_a_later_check(
     assert message.startswith(
         "alpha: the run's orchestrator still fails its checks after 3 attempts, "
         "so it stopped. Nothing checks this worktree at Stop while the run's "
-        "heartbeat is there, and before main the merge guard asks only for a "
+        "heartbeat is there, and before main the merge gate asks only for a "
         "review and a test pass, so fix them in this worktree before the run "
         "ends:\n1. api: typecheck failed"
     )
@@ -1371,8 +1783,35 @@ def test_slot_wait_past_deadline_is_a_problem_and_not_cached(
         f"budget ran out; run {STUB} by hand"
     ) in problems[0]
     assert not (project.root / "api" / "t.marker").exists()
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
     assert not cache.exists() or "typecheck" not in cache.read_text()
+
+
+@pytest.mark.parametrize("why", ["slot", "timeout"])
+def test_a_repo_check_that_didnt_finish_is_a_problem_and_not_remembered(
+    project: Project, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    @contextlib.contextmanager
+    def no_slot(deadline: float) -> Any:
+        yield False
+
+    if why == "slot":
+        monkeypatch.setattr(_common, "heavy_slot", no_slot)
+    monkeypatch.setattr(stop_checks, "TIMEOUT", 1)
+    data = project.principles()
+    check = {"id": "slow", "command": "sleep 30", "globs": ["**"], "stop": True}
+    data["repo_checks"] = [check]
+    problems = stop_checks.repo_check_problems(
+        project.root, data, ["README.md"], time.monotonic() + 100
+    )
+    said = {
+        "slot": "repo check slow: waited for other agents' checks until alpha's "
+        "1100s budget ran out; run sleep 30 by hand",
+        "timeout": "repo check slow took longer than 1s (sleep 30). Run it by hand "
+        "to see why, or tell the user.",
+    }
+    assert problems == [said[why]]
+    assert not (project.root / ".claude/alpha/state/results.json").exists()
 
 
 def test_heavy_step_uses_slots_under_the_test_home(
@@ -1388,6 +1827,47 @@ def test_heavy_step_uses_slots_under_the_test_home(
 def marks(project: Project, rel: str) -> int:
     path = project.root / rel
     return path.stat().st_size if path.exists() else 0
+
+
+@pytest.mark.parametrize("agent", [None, "abc", "a1"])
+def test_R20_the_check_budget_starts_with_the_hook(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    agent: str | None,
+) -> None:
+    """git takes the whole budget before the first check: Claude Code would kill
+    a hook that then started a budget of its own. `abc` is the orchestrator."""
+    enable_repo_checks(project, "typos")
+    heartbeat = run_worktree(project)
+    if agent is None:
+        heartbeat.unlink()
+    edited_by(project, "a1", "api/src/a.py")
+    put_first_on_path(monkeypatch, str(project.root / "fake-bin"))
+    fake_mise(project)
+    clock, late = time.monotonic, 0.0
+    listing = stop_checks.changed_since
+
+    def slow_listing(*args: Any) -> Any:
+        nonlocal late
+        late = stop_checks.BUDGET + 1
+        return listing(*args)
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + late)
+    monkeypatch.setattr(stop_checks, "changed_since", slow_listing)
+    monkeypatch.setattr(_common, "git_ends", _common.git_ends)
+    monkeypatch.setattr(_common, "git_budget", _common.git_budget)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
+    event = PAYLOAD if agent is None else {"hook_event_name": "SubagentStop"}
+    given = json.dumps({**event, "agent_id": agent, "cwd": str(project.root)})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+    monkeypatch.setattr(sys, "argv", ["stop_checks.py"])
+    with pytest.raises(SystemExit):
+        stop_checks.main()
+    text = json.loads(capsys.readouterr().out)["reason"]
+    assert "repo check typos skipped \u2014 alpha's 1100s check budget" in text
+    assert ("api: typecheck skipped" in text) == (agent != "a1")
+    assert "failed" not in text and calls(project) == []
 
 
 def test_tests_command_runs_the_changed_components_once_per_tree(
@@ -1497,7 +1977,7 @@ def test_workspace_lockfile_needs_one_dependency_entry(project: Project) -> None
     assert proc.returncode == 0 and proc.stdout == ""
 
 
-def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
+def test_R20_stop_never_asks_for_a_review(project: Project) -> None:
     commit_all(project)
     project.git("switch", "-q", "-c", "feature")
     for i in range(40):
@@ -1508,7 +1988,7 @@ def test_R9_1_stop_never_asks_for_a_review(project: Project) -> None:
     assert "principles-reviewer" not in proc.stdout + proc.stderr
 
 
-def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
+def test_R35_not_code_needs_no_tests_or_docs(project: Project) -> None:
     project.set_not_code("api/examples", "docs/research/*/experiments")
     project.set_commands("api", typecheck=FAIL, structure=FAIL)
     map_docs(project, {"api/**": ["docs/guide/**"], "docs/research/**": ["x.md"]})
@@ -1524,14 +2004,14 @@ def test_R17_1_not_code_needs_no_tests_or_docs(project: Project) -> None:
     assert "examples" not in text and "experiments" not in text
 
 
-def test_R17_1_secrets_are_found_in_not_code(project: Project) -> None:
+def test_R35_secrets_are_found_in_not_code(project: Project) -> None:
     project.set_not_code("api/examples")
     commit_all(project)
     project.write("api/examples/settings.py", f"KEY = '{AWS_KEY}'\n")
     assert "api/examples/settings.py:1" in reason(run(project))
 
 
-def test_R17_1_not_code_runs_no_test_suite(project: Project) -> None:
+def test_R35_not_code_runs_no_test_suite(project: Project) -> None:
     project.set_not_code("api/examples")
     project.set_commands("api", test=FAIL)
     commit_all(project)
@@ -1614,9 +2094,9 @@ def test_dependency_folders_leave_the_cache_key_alone(project: Project) -> None:
 
 
 def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> None:
-    gone = {"key": "k", "problems": ["viewer: lint failed"]}
+    gone = {"judged": "k", "problems": ["viewer: lint failed"]}
     cache = project.write(
-        ".claude/alpha/state/stop-cache.json",
+        ".claude/alpha/state/results.json",
         json.dumps({"viewer": gone, "test:viewer": gone, "repo:old": gone}),
     )
     commit_all(project)
@@ -1626,7 +2106,7 @@ def test_the_cache_drops_what_no_component_or_check_runs(project: Project) -> No
     assert set(json.loads(cache.read_text())) == {"api"}
 
 
-def test_R13_1_failures_are_not_cached(project: Project) -> None:
+def test_R20_failures_are_not_cached(project: Project) -> None:
     ready = project.root / ".claude" / "alpha" / "state" / "ready"
     fails_until_ready = (
         'python3 -c "import os; raise SystemExit(0 if os.path.exists('
@@ -1645,7 +2125,7 @@ def test_R13_1_failures_are_not_cached(project: Project) -> None:
     assert run(project).stdout == ""
     assert run(project).stdout == ""
     assert marks(project, "t.marker") == 1
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
     assert "api" in json.loads(cache.read_text())
 
     enable_repo_checks(project, "typos")
@@ -1660,20 +2140,106 @@ def test_R13_1_failures_are_not_cached(project: Project) -> None:
     assert len(calls(project)) == 1
 
 
-def test_a_component_failure_cached_by_an_older_kit_reruns(project: Project) -> None:
+@pytest.mark.parametrize("kind", ["component check", "repository check"])
+def test_R20_a_remembered_result_is_void_after_its_files_or_command_change(
+    project: Project, kind: str
+) -> None:
+    component = kind == "component check"
+    marker = marker_cmd("../t.marker")
+    if component:
+        project.set_commands("api", typecheck=marker)
+        read = "api/src/a.py"
+    else:
+        enable_repo_checks(project, "typos")
+        read = "README.md"
+    commit_all(project)
+    if component:
+        project.write("api/tests/test_a.py", "x\n")
+    env = fake_mise(project)
+
+    def runs() -> int:
+        proc = run_with(project, env)
+        assert proc.returncode == 0 and proc.stdout == "", proc.stdout
+        return marks(project, "t.marker") if component else len(calls(project))
+
+    project.write(read, "x\n")
+    assert runs() == 1
+    assert runs() == 1
+    project.write(read, "y\n")
+    assert runs() == 2
+    if component:
+        project.set_commands("api", typecheck=marker.replace("-c", "-B -c"))
+    else:
+        data = project.principles()
+        for check in data["repo_checks"]:
+            check["command"] = check["command"].replace("run", "run --quiet")
+        project.write_principles(data)
+    assert runs() == 3
+
+
+def test_R20_a_component_folder_named_like_a_pattern_is_hashed(
+    project: Project,
+) -> None:
+    project.write(":api/a.py", "x = 1\n")
+    commit_all(project)
+    before = stop_checks.tree_hash(project.root, {"path": ":api"}, {})
+    project.write(":api/a.py", "x = 2\n")
+    assert stop_checks.tree_hash(project.root, {"path": ":api"}, {}) != before
+
+
+def test_R20_an_old_stop_cache_is_not_read(project: Project) -> None:
     project.set_commands("api", typecheck=marker_cmd("../t.marker"))
     commit_all(project)
     project.write("api/src/a.py", "x\n")
     project.write("api/tests/test_a.py", "x\n")
+    data = project.principles()
+    comp = data["components"][0]
+    steps = stop_checks.step_commands(comp, data, ("typecheck", "structure"))
+    old_key = json.dumps(
+        [stop_checks.tree_hash(project.root, comp, data), steps], sort_keys=True
+    )
+    project.write(
+        ".claude/alpha/state/stop-cache.json",
+        json.dumps({"api": {"key": old_key, "problems": []}}),
+    )
     assert run(project).stdout == ""
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
-    data = json.loads(cache.read_text())
-    data["api"]["problems"] = ["api: typecheck failed (old):\nboom"]
-    cache.write_text(json.dumps(data))
-    proc = run(project)
-    assert proc.returncode == 0 and proc.stdout == "", proc.stdout
-    assert marks(project, "t.marker") == 2
-    assert json.loads(cache.read_text())["api"]["problems"] == []
+    assert marks(project, "t.marker") == 1
+
+
+def test_R20_a_corrupt_results_file_remembers_nothing(project: Project) -> None:
+    project.set_commands("api", typecheck=marker_cmd("../t.marker"))
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    results = project.write(".claude/alpha/state/results.json", "{")
+    assert run(project).stdout == ""
+    assert marks(project, "t.marker") == 1
+    assert set(json.loads(results.read_text())) == {"api"}
+
+
+def test_R20_files_that_cannot_be_hashed_are_judged_on_nothing(
+    project: Project,
+) -> None:
+    assert stop_checks.judged(project.root, project.principles(), None, "x") is None
+
+
+def test_R20_a_result_is_kept_as_a_hash_not_its_command(project: Project) -> None:
+    unquoted = ["python3 -V", "python3 -B -V", "python3 -E -V", "mise run check:typos"]
+    project.set_commands(
+        "api", typecheck=unquoted[0], structure=unquoted[1], test=unquoted[2]
+    )
+    enable_repo_checks(project, "typos")
+    commit_all(project)
+    project.write("api/src/a.py", "x\n")
+    project.write("api/tests/test_a.py", "x\n")
+    project.write("README.md", "hello\n")
+    assert run_with(project, fake_mise(project)).stdout == ""
+    assert project.run_tests().returncode == 0
+    results = project.root / ".claude" / "alpha" / "state" / "results.json"
+    kept = json.loads(results.read_text())
+    assert set(kept) == {"api", "test:api", "repo:typos"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", r["judged"]) for r in kept.values())
+    assert not [c for c in unquoted if c in results.read_text()]
 
 
 def test_a_repeated_block_says_which_results_are_cached(project: Project) -> None:
@@ -1699,8 +2265,8 @@ def test_a_test_pass_recorded_during_a_stop_survives_it(
     enable_repo_checks(project, "typos")
     commit_all(project)
     project.write("README.md", "hello\n")
-    cache = project.root / ".claude" / "alpha" / "state" / "stop-cache.json"
-    passed: dict[str, Any] = {"test:api": {"key": "k", "problems": []}}
+    cache = project.root / ".claude" / "alpha" / "state" / "results.json"
+    passed: dict[str, Any] = {"test:api": {"judged": "k", "problems": []}}
 
     def tests_finish_meanwhile(*args: Any, **kwargs: Any) -> tuple[str, str]:
         cache.write_text(json.dumps(passed))
@@ -1750,6 +2316,6 @@ def test_a_test_pass_ends_with_a_change_to_a_shared_root_manifest(
     project.write("api/src/a.py", "x\n")
     assert project.run_tests().returncode == 0
     project.write("Cargo.toml", '[workspace]\nmembers = ["api"]\n')
-    assert stop_checks.untested_blocker(project.root, project.principles())
+    assert stop_checks.untested_problem(project.root, project.principles())
     assert project.run_tests().returncode == 0
     assert marks(project, "t.marker") == 2

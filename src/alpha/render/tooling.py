@@ -4,9 +4,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from alpha.recipes import check_commands
+from alpha.recipes import RecipeBook, component_checks
 from alpha.registry import Registry
-from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, RepoCheck
+from alpha.repo_checks import BETTERLEAKS_CONFIG, TOOLCHAIN, Check
 from alpha.toml_write import dumps
 
 MISE = "mise.toml"
@@ -64,6 +64,21 @@ class DiffCoverage:
     args: str
 
 
+@dataclass(frozen=True)
+class Toolchain:
+    """What mise.toml holds beyond the repository checks: `components` are the
+    principles file's, for the `check:component:*` tasks, and `book` holds their
+    recipes; `ci` says whether the project has CI, for the tasks' wording; `pins`
+    are mise tools beyond the checks' own, each mise spec with its version;
+    `diff_coverage` are the gated components, for the `coverage:diff` tasks."""
+
+    components: Sequence[dict[str, Any]]
+    book: RecipeBook
+    ci: bool
+    pins: Mapping[str, str]
+    diff_coverage: Sequence[DiffCoverage]
+
+
 def _escape(ch: str) -> str:
     return f"\\{ch}" if ch in _REGEX_META else ch
 
@@ -101,14 +116,7 @@ def secret_paths(lockfiles: list[str]) -> list[str]:
     return [f"{_glob_body(lock)}$" for lock in dict.fromkeys(lockfiles)]
 
 
-def _mise(
-    checks: list[RepoCheck],
-    registry: Registry,
-    components: Sequence[dict[str, Any]],
-    ci: bool,
-    pins: Mapping[str, str],
-    diff_coverage: Sequence[DiffCoverage],
-) -> str:
+def _mise(checks: list[Check], registry: Registry, toolchain: Toolchain) -> str:
     tools: dict[str, str] = {}
     for check in checks:
         if check.tool is None:
@@ -116,51 +124,64 @@ def _mise(
         pin = registry.tool(check.tool).pin
         assert pin is not None  # repo_checks refuses a tool without one
         tools.setdefault(pin.mise, pin.version)
-    tools.update(pins)
+    if any(tool.startswith("pipx:") for tool in (*tools, *toolchain.pins)):
+        # mise's pipx backend installs a tool with uv, else pipx.
+        uv = registry.tool("uv").pin
+        assert uv is not None  # the registry pins every tool alpha generates
+        tools[uv.mise] = uv.version
+    tools.update(toolchain.pins)
     tasks: dict[str, Any] = {f"check:{c.id}": {"run": c.command} for c in checks}
-    for c in components:
+    for c in toolchain.components:
         tasks[f"check:component:{c['name']}"] = {
             "dir": c["path"],
-            "run": [command for _, command in check_commands(c["commands"])],
+            "run": [
+                check.command
+                for check in component_checks(c, toolchain.book.get(c["stack"]))
+            ],
         }
     tasks["ci"] = {
         "description": "Run the repository checks CI runs on a pull request"
-        if ci
+        if toolchain.ci
         else "Run the repository checks",
         "depends": [
-            *(f"check:{c.id}" for c in checks if c.when in ("pr", "both")),
+            *(f"check:{c.id}" for c in checks if "pr" in c.runs),
         ],
     }
     tasks["scheduled"] = {
         "description": "Run the repository checks CI runs on a schedule"
-        if ci
+        if toolchain.ci
         else "Run the weekly scans",
         # The toolchain check fails almost weekly, so CI runs it on its own.
         "depends": [
             f"check:{c.id}"
             for c in checks
-            if c.when in ("schedule", "both") and c.id != TOOLCHAIN
+            if "schedule" in c.runs and c.id != TOOLCHAIN
         ],
     }
     tasks["check"] = {
         "description": "Run the pull-request checks and every component's checks",
-        "depends": ["ci", *(f"check:component:{c['name']}" for c in components)],
+        "depends": [
+            "ci",
+            *(f"check:component:{c['name']}" for c in toolchain.components),
+        ],
     }
     # Not in `check`: CI runs diff coverage on a pull request only.
-    for d in diff_coverage:
+    for d in toolchain.diff_coverage:
         tasks[f"coverage:diff:{d.name}"] = {
             "dir": d.path,
             "run": [d.run, f"diff-cover {d.args}"],
         }
-    if diff_coverage:
+    if toolchain.diff_coverage:
         tasks["coverage:diff"] = {
             "description": "Check the changed lines' coverage against origin/main",
-            "depends": [f"coverage:diff:{d.name}" for d in diff_coverage],
+            "depends": [f"coverage:diff:{d.name}" for d in toolchain.diff_coverage],
         }
-    # A task otherwise installs every missing tool of the user's global config
-    # first. Bootstrap and CI install the project's tools.
+    # A task otherwise first installs the user's missing global mise tools.
+    # Bootstrap and CI install the project's tools.
     settings = {"task": {"run_auto_install": False}}
-    ci_runs = "what CI runs on a pull request" if ci else "the repository checks"
+    ci_runs = (
+        "what CI runs on a pull request" if toolchain.ci else "the repository checks"
+    )
     return (
         _MISE_HEADER.format(ci_runs=ci_runs)
         + "\n"
@@ -169,30 +190,20 @@ def _mise(
 
 
 def render_tooling(
-    checks: list[RepoCheck],
+    checks: list[Check],
     registry: Registry,
     ignored: list[str],
     lockfiles: list[str],
-    *,
-    components: Sequence[dict[str, Any]],
-    ci: bool,
-    pins: Mapping[str, str],
-    diff_coverage: Sequence[DiffCoverage],
+    toolchain: Toolchain,
 ) -> dict[str, str]:
     """mise.toml (tools, one task per check, ci/scheduled/check) and the configs
     of typos, rumdl and lychee, which skip what git ignores (`ignored`, the
     .gitignore lines) and the lockfiles, and of betterleaks, which skips the
-    lockfiles.
-
-    `components` are the principles file's, for the `check:component:*` tasks;
-    `ci` says whether the project has CI, for the tasks' wording; `pins` are
-    mise tools beyond the checks' own, each mise spec with its version;
-    `diff_coverage` are the gated components, for the `coverage:diff` tasks.
-    """
+    lockfiles."""
     excludes = [g for g in ignored if not g.startswith("!")] + lockfiles
     skip = list(dict.fromkeys(excludes))
     return {
-        MISE: _mise(checks, registry, components, ci, pins, diff_coverage),
+        MISE: _mise(checks, registry, toolchain),
         TYPOS: _TYPOS_HEADER
         + "\n"
         + dumps({"files": {"extend-exclude": [*skip, *_TYPOS_ONLY]}}),

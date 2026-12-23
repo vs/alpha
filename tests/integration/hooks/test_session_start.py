@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from helpers import old_python
 
-from .conftest import OLD_PYTHON, Project
+from .conftest import OLD_PYTHON, Project, stub_git
 
 HOOKS_PATH = ".claude/alpha/githooks"
 
@@ -43,6 +43,14 @@ def test_warns_when_hooks_path_unset(project: Project) -> None:
     assert f"git config core.hooksPath {HOOKS_PATH}" in text
 
 
+def test_no_warning_when_git_cant_answer(project: Project) -> None:
+    install_shim(project)
+    path = stub_git(project.root.parent / f"{project.root.name}-bin", "exit 128")
+    result = project.run_hook("session_start.py", {}, env={"PATH": path})
+    assert result.returncode == 0
+    assert "hook not active" not in context(result.stdout)
+
+
 def test_no_warning_when_hooks_path_set(project: Project) -> None:
     install_shim(project)
     project.git("config", "core.hooksPath", HOOKS_PATH)
@@ -77,6 +85,15 @@ def test_malformed_principles_warns(project: Project) -> None:
     text = context(start(project).stdout)
     assert "docs/alpha/principles.toml is not valid TOML" in text
     assert "git checkout" in text
+
+
+def test_principles_that_arent_utf_8_warn(project: Project) -> None:
+    sha = commit(project)
+    install_shim(project)
+    (project.root / "docs/alpha/principles.toml").write_bytes(b'name = "\xff"\n')
+    text = context(start(project).stdout)
+    assert "docs/alpha/principles.toml is not valid TOML" in text
+    assert baseline(project) == sha
 
 
 def test_multiple_warnings_are_combined(project: Project) -> None:

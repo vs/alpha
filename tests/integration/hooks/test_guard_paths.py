@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from .conftest import HOOKS, Project
+from .conftest import HOOKS, PRINCIPLES, Project
 
 
 def run(
@@ -103,6 +103,25 @@ def test_other_tools_ignored(project: Project) -> None:
     assert proc.returncode == 0
 
 
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        None,
+        [],
+        "api/a.py",
+        {"old_string": "x", "new_string": "x  # type: ignore"},
+        {"file_path": 5, "old_string": "x", "new_string": "x  # type: ignore"},
+        {"file_path": "", "old_string": "x", "new_string": "x  # type: ignore"},
+    ],
+)
+def test_an_edit_that_names_no_file_is_ignored(
+    project: Project, tool_input: Any
+) -> None:
+    proc = run(project, "Edit", tool_input)
+    assert proc.returncode == 0
+    assert proc.stdout == proc.stderr == ""
+
+
 def test_non_alpha_project_passes(tmp_path: Any) -> None:
     proc = subprocess.run(
         [sys.executable, str(HOOKS / "guard_paths.py")],
@@ -178,6 +197,9 @@ ESLINT_NEXT = "eslint-" + "disable-next-line"
 BIOME_IGNORE = "biome-" + "ignore"
 TS_IGNORE = "@ts-" + "ignore"
 SKIP_MARK = "@pytest.mark." + "skip"
+RUFF_FILE = "# ruff: no" + "qa"
+FLAKE8_FILE = "# flake8: no" + "qa"
+TS_NOCHECK = "@ts-no" + "check"
 
 
 @pytest.mark.parametrize(
@@ -281,6 +303,198 @@ def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) ->
     ):
         proc = edit(project, rel, "x", line)
         assert proc.returncode == 0 and proc.stdout == "", (line, proc.stderr)
+
+
+@pytest.mark.parametrize(
+    ("rel", "added", "named", "row"),
+    [
+        ("api/a.py", RUFF_FILE, RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"{RUFF_FILE} generated", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"{RUFF_FILE}: F401", "F401", "ruff F401"),
+        ("api/a.py", f"import os\n    #ruff:{NOQA[2:]}:E711,F401", "E711, F401", ""),
+        ("api/a.py", f"# it's # {RUFF_FILE}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        (
+            "api/a.py",
+            f's = \'"""\'\n{RUFF_FILE}\nt = \'"""\'',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f"s = \"'''\"\n{RUFF_FILE}\nt = \"'''\"",
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f's = \'\\\'"""\'\n{RUFF_FILE}\nt = \'"""\'',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f'x = 1  # """\n{RUFF_FILE}\ny = 2  # """',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        ("api/a.py", f"# ruff : {NOQA[2:]} : F401", "F401", "ruff F401"),
+        ("api/a.py", f"# ruff : {NOQA[2:]}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"\ufeff{RUFF_FILE}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"\ufeff{FLAKE8_FILE}", FLAKE8_FILE, f"`{FLAKE8_FILE}`"),
+        ("web/a.ts", f"\ufeff// {TS_NOCHECK}", TS_NOCHECK, f"`{TS_NOCHECK}`"),
+        ("api/a.py", FLAKE8_FILE, FLAKE8_FILE, f"`{FLAKE8_FILE}`"),
+        ("api/a.py", f"{FLAKE8_FILE}: F401", "F401", "`F401`"),
+        ("web/a.ts", f"// {TS_NOCHECK}", TS_NOCHECK, f"`{TS_NOCHECK}`"),
+        (
+            "web/a.tsx",
+            f"#!/usr/bin/env node\n/* a * b */\n// c\n///{TS_NOCHECK.upper()}: old",
+            TS_NOCHECK,
+            f"`{TS_NOCHECK}`",
+        ),
+    ],
+)
+def test_R21_a_whole_file_opt_out_needs_a_row(
+    project: Project, rel: str, added: str, named: str, row: str
+) -> None:
+    exceptions(project, f"| `{rel}` | `{NOQA}` | a line's opt-out excuses no file |")
+    proc = edit(project, rel, "x", added)
+    assert f"This edit weakens a check ({named}) in {rel}." in reason(proc)
+    exceptions(project, f"| `{rel}` | {row or f'ruff {named}'} | x |")
+    proc = edit(project, rel, "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("rel", "added"),
+    [
+        ("api/a.py", f's = "{RUFF_FILE}"'),
+        ("api/a.py", f'"""Docs.\n\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f"'''Docs.\n{RUFF_FILE}\n'''"),
+        ("api/a.py", f'"""\\"""\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f's = \'\\\\\' + """\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f"import os  {RUFF_FILE}"),
+        ("api/a.py", f"import os  # why {FLAKE8_FILE}: F401"),
+        ("api/a.py", f"{RUFF_FILE}: a reason"),
+        ("api/a.py", f"{RUFF_FILE}, F401"),
+        ("api/a.py", RUFF_FILE.replace("ruff", "Ruff")),
+        ("api/a.py", f"# see {RUFF_FILE[2:]}"),
+        ("web/a.ts", f'const s = "// {TS_NOCHECK}";'),
+        ("web/a.ts", f"/* {TS_NOCHECK} */"),
+        ("web/a.ts", f"/*\n// {TS_NOCHECK}\n*/"),
+        ("web/a.ts", f"let a = 1;\n// {TS_NOCHECK}"),
+        ("web/a.ts", f"// see {TS_NOCHECK}"),
+        ("web/a.ts", f"// {TS_NOCHECK}."),
+        ("docs/notes.md", f"{RUFF_FILE}\n// {TS_NOCHECK}"),
+    ],
+)
+def test_R21_a_whole_file_marker_its_tool_ignores_is_no_opt_out(
+    project: Project, rel: str, added: str
+) -> None:
+    proc = edit(project, rel, "x", added)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("rel", "before", "old", "new", "named"),
+    [
+        (
+            "web/a.ts",
+            "/*\n * MIT\n */\nlet a = 1;\n",
+            " */\nlet a",
+            f" */\n// {TS_NOCHECK}\nlet a",
+            TS_NOCHECK,
+        ),
+        (
+            "api/a.py",
+            '"""Docs.\n"""\nx = 1\n\n\ndef f():\n    """More."""\n',
+            '"""\nx = 1\n\n\ndef f():\n    """',
+            f'"""\n{RUFF_FILE}\nx = 1\n\n\ndef f():\n    """',
+            RUFF_FILE,
+        ),
+        (
+            "api/a.py",
+            f'"""Docs.\n{RUFF_FILE}\n"""\n',
+            "Docs.\n",
+            'Docs."""\n',
+            RUFF_FILE,
+        ),
+        ("api/a.py", '"""Docs.\nMore.\n"""\n', "More.", RUFF_FILE, None),
+        (
+            "web/a.ts",
+            "let a = 1;\nlet b = 2;\n",
+            "let b",
+            f"// {TS_NOCHECK}\nlet b",
+            None,
+        ),
+        ("api/a.py", f"{RUFF_FILE}\nx = 1\n", RUFF_FILE, f"y = 2\n{RUFF_FILE}", None),
+    ],
+    ids=[
+        "after a licence header",
+        "between docstrings",
+        "out of its docstring",
+        "in a docstring",
+        "in mid-file",
+        "moved",
+    ],
+)
+def test_R21_the_whole_file_decides_where_a_marker_stands(
+    project: Project, rel: str, before: str, old: str, new: str, named: str | None
+) -> None:
+    project.write(rel, before)
+    multi = {
+        "file_path": str(project.root / rel),
+        "edits": [{"old_string": old, "new_string": new}],
+    }
+    for proc in (edit(project, rel, old, new), run(project, "MultiEdit", multi)):
+        if named:
+            assert f"This edit weakens a check ({named}) in {rel}." in reason(proc)
+        else:
+            assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+def test_R21_a_replace_all_edit_is_judged_at_every_place(project: Project) -> None:
+    project.write("api/a.py", '"""Docs.\nMARK\n"""\nMARK\n')
+    change = {
+        "file_path": str(project.root / "api/a.py"),
+        "old_string": "MARK",
+        "new_string": RUFF_FILE,
+    }
+    proc = run(project, "Edit", change)
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert RUFF_FILE in reason(run(project, "Edit", {**change, "replace_all": True}))
+
+
+def test_R21_a_later_edit_is_judged_on_what_the_first_made(project: Project) -> None:
+    project.write("api/a.py", '"""Docs.\n"""\nx = 1\n')
+
+    def edits(first: str) -> dict[str, Any]:
+        pairs = [
+            {"old_string": first, "new_string": f"{first}\nMARK"},
+            {"old_string": "MARK", "new_string": RUFF_FILE},
+        ]
+        return {"file_path": str(project.root / "api/a.py"), "edits": pairs}
+
+    proc = run(project, "MultiEdit", edits("Docs."))
+    assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+    assert RUFF_FILE in reason(run(project, "MultiEdit", edits("x = 1")))
+
+
+def test_R21_an_edit_the_guard_cant_place_is_judged_by_its_own_text(
+    project: Project,
+) -> None:
+    """Claude Code may still match an old string that differs in its quotes, and
+    an empty one makes a new file."""
+    project.write("api/a.py", "s = \u2018a\u2019\nx = 1\n")
+    marked = f"{RUFF_FILE}\ns = 'b'"
+    assert RUFF_FILE in reason(edit(project, "api/a.py", "s = 'a'", marked))
+    pairs = [
+        {"old_string": "s = 'a'", "new_string": marked},
+        {"old_string": "x = 1", "new_string": "x = 2"},
+    ]
+    path = str(project.root / "api/a.py")
+    proc = run(project, "MultiEdit", {"file_path": path, "edits": pairs})
+    assert RUFF_FILE in reason(proc)
+    assert RUFF_FILE in reason(edit(project, "api/new.py", "", marked))
 
 
 def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
@@ -446,10 +660,19 @@ def test_principles_file_edit_asks(project: Project) -> None:
 
 
 def test_the_review_state_is_not_editable(project: Project) -> None:
-    path = str(project.root / ".claude/alpha/state/untested.json")
+    path = str(project.root / ".claude/alpha/state/waivers.json")
     proc = run(project, "Write", {"file_path": path})
     assert proc.returncode == 2
     assert "alpha's hooks keep their state there" in proc.stderr
+
+
+@pytest.mark.parametrize("record", ["project.json", "adoption.json"])
+def test_an_edit_of_alphas_records_points_at_answers_write(
+    project: Project, record: str
+) -> None:
+    path = str(project.root / ".claude/alpha" / record)
+    proc = run(project, "Write", {"file_path": path, "content": "{}\n"})
+    assert "Change the answers with alpha answers write" in reason(proc)
 
 
 def test_a_resume_note_beside_the_state_is_writable(project: Project) -> None:
@@ -473,7 +696,7 @@ def _settings(project: Project) -> Path:
     return path
 
 
-def test_R2_3_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
+def test_R17_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     path = _settings(project)
     text = path.read_text()
     for tool, args in (
@@ -507,11 +730,46 @@ def test_R2_3_edits_to_the_hook_wiring_are_blocked(project: Project) -> None:
     ):
         result = run(project, tool, args)
         assert result.returncode == 2, (tool, args, result.stderr)
-        assert "/alpha:uninstall" in result.stderr
+        assert "/alpha:hooks-off" in result.stderr
     assert path.read_text() == text
 
 
-def test_R2_3_a_new_permission_passes(project: Project) -> None:
+def test_R17_settings_that_arent_utf8_keep_their_wiring(project: Project) -> None:
+    path = _settings(project)
+    path.write_bytes(path.read_bytes().replace(b"uv run", b"caf\xe9"))
+    off = {"file_path": str(path), "content": '{"disableAllHooks": true}'}
+    assert "/alpha:hooks-off" in reason(run(project, "Write", off))
+
+
+def test_R17_the_guards_hold_with_an_invalid_principles_file(
+    unreadable: Project,
+) -> None:
+    hook = ".claude/alpha/hooks/stop_checks.py"
+    assert "/alpha:hooks-off" in reason(edit(unreadable, hook, "a", "b"))
+    settings = str(unreadable.root / ".claude/settings.json")
+    off = {"file_path": settings, "content": '{"disableAllHooks": true}'}
+    assert "/alpha:hooks-off" in reason(run(unreadable, "Write", off))
+    skipped = edit(unreadable, "api/tests/test_a.py", "a", "@pytest.mark.skip")
+    assert "weakens a check" in reason(skipped)
+    fixed = {"file_path": str(unreadable.root / PRINCIPLES), "content": "schema = 1\n"}
+    assert "single source of truth" in asked(run(unreadable, "Write", fixed))
+    proc = edit(unreadable, "api/src/app.py", "a", "b")
+    assert proc.returncode == 0 and proc.stdout == proc.stderr == ""
+
+
+@pytest.mark.parametrize("typo", ['not_code = "x"', "components = 3"])
+def test_R17_a_wrong_type_elsewhere_keeps_the_protected_paths(
+    project: Project, typo: str
+) -> None:
+    text = f'{typo}\n[protected]\npaths = ["**/.env"]\n'
+    project.write(PRINCIPLES, text)
+    written = run(project, "Write", {"file_path": str(project.root / ".env")})
+    assert ".env is protected" in reason(written)
+    command = {"tool_name": "Bash", "tool_input": {"command": "echo x > .env"}}
+    assert ".env is protected" in reason(project.run_hook("guard_bash.py", command))
+
+
+def test_R17_a_new_permission_passes(project: Project) -> None:
     path = _settings(project)
     result = run(
         project,
@@ -525,7 +783,7 @@ def test_R2_3_a_new_permission_passes(project: Project) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_R17_1_not_code_may_suppress_checks(project: Project) -> None:
+def test_R35_not_code_may_suppress_checks(project: Project) -> None:
     project.set_not_code("api/examples")
     proc = edit(project, "api/examples/a.py", "x = f()", "x = f()  # type: ignore")
     assert proc.returncode == 0 and proc.stderr == ""
@@ -552,7 +810,7 @@ def by_agent(
     return project.run_hook("guard_paths.py", payload, env=env, python=python)
 
 
-def test_R12_6_a_subagent_never_edits_claude_settings(
+def test_R21_a_subagent_never_edits_claude_settings(
     project: Project, isolated_home: Path
 ) -> None:
     local = project.write(
@@ -642,7 +900,7 @@ def test_R12_6_a_subagent_never_edits_claude_settings(
         assert proc.returncode == 0 and proc.stdout == "", (rel, proc.stderr)
 
 
-def test_R12_6_the_user_config_is_found_through_a_linked_home(
+def test_R21_the_user_config_is_found_through_a_linked_home(
     project: Project, isolated_home: Path
 ) -> None:
     real = isolated_home / "real"
@@ -673,7 +931,7 @@ RESOLVE_312 = [
 ]
 
 
-def test_R12_6_a_subagent_path_that_cant_be_resolved_is_refused(
+def test_R21_a_subagent_path_that_cant_be_resolved_is_refused(
     project: Project,
 ) -> None:
     """Python 3.11 and 3.12 raise on a symlink loop where 3.13 doesn't;

@@ -1,20 +1,13 @@
 import json
 import os
 import re
-import tempfile
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from alpha import core_areas
 from alpha.areas import AREAS, PRODUCT_AREAS
-from alpha.baseline import (
-    BASELINE_STEPS,
-    NOT_BASELINED,
-    REPO_BASELINED,
-    REPO_NOT_BASELINED,
-)
 from alpha.core_areas import (
     Accessibility,
     Architecture,
@@ -29,16 +22,28 @@ from alpha.core_areas import (
     Testing,
     Ui,
 )
-from alpha.project_json import OLD_KIT_STEPS, PROJECT_JSON, read_project_json
+from alpha.plan_check import ITEM_NAME
 from alpha.recipes import (
+    BASELINABLE,
+    COMPONENT_STEPS,
+    Origin,
     Recipe,
     RecipeBook,
-    adopted_data,
+    merged_recipe,
+    module_name,
     read_proofs,
     recipe_from_data,
     recipe_hash,
 )
+from alpha.records import (
+    ADOPTION_JSON,
+    PROJECT_JSON,
+    read_installed,
+    read_record,
+    write_json,
+)
 from alpha.render.ci import REPO_JOB
+from alpha.repo_checks import CATALOG
 from alpha.validate import (
     NAME,
     as_list,
@@ -46,6 +51,7 @@ from alpha.validate import (
     choice,
     fail,
     get,
+    known_keys,
     match_parts,
     obj,
     paths,
@@ -62,7 +68,7 @@ from alpha.validate import AnswersError as AnswersError
 PRINCIPLES_FILE = "docs/alpha/principles.toml"
 DEPENDENCY_LOG = "docs/alpha/dependencies.md"
 DESIGN_LANGUAGE_DOC = "docs/alpha/design-language.md"
-_DESIGN = "design_language"
+T = TypeVar("T")
 _COMPONENTS_FIELDS = (
     "layout",
     "workspace",
@@ -138,17 +144,21 @@ _TOP_KEYS = frozenset(
         "auth",
         "overrides",
         "recipes",
-        "installed",
         "adoption",
     }
 )
 
 
+CHECKED_BY_REVIEW = "Checked by: review"
+
+
 @dataclass(frozen=True)
 class Requirement:
     id: str
+    name: str
     text: str
     acceptance: str
+    test: str  # its test files or CHECKED_BY_REVIEW; "" when it has no test yet
 
 
 @dataclass(frozen=True)
@@ -347,7 +357,8 @@ class Answers:
     # The compliance plan of an adopted repo, in order.
     steps: tuple["Step", ...] = ()
     # Whether a monorepo's components of a stack whose recipe has a workspace
-    # share it; None takes `defaults.components.workspace`.
+    # share it; None takes `defaults.components.workspace`. False also says that
+    # components of one stack may call each other in a cycle, over the wire.
     workspace: bool | None = None
     requirements: ProductRequirements | None = None
     auth: Auth | None = None
@@ -357,6 +368,63 @@ class Answers:
 
     def book(self) -> RecipeBook:
         return RecipeBook(self.recipes)
+
+
+def workspace_members(a: Answers, defaults: dict[str, Any]) -> frozenset[str]:
+    """The components that share their stack's workspace at the repository
+    root: in a monorepo, those whose recipe has one, unless
+    the answers or the kit's default switch it off. Where the recipe joins only
+    components that call each other, one call within the stack joins them all."""
+    on = a.workspace
+    if on is None:
+        on = defaults.get("components", {}).get("workspace") is True
+    if not on or a.layout != "monorepo":
+        return frozenset()
+    book = a.book()
+    stacks = {c.name: c.stack for c in a.components}
+    calling = {
+        stacks[name] for name in core_areas.same_stack_calls(a.architecture, stacks)
+    }
+    return frozenset(
+        c.name
+        for c in a.components
+        if c.path != "."
+        and (workspace := book.get(c.stack).workspace) is not None
+        and (c.stack in calling or not workspace.only_with_calls)
+    )
+
+
+def _extended(
+    fields: Mapping[str, Any], where: str, kit: Collection[str]
+) -> Mapping[str, Any]:
+    """An adopted recipe with what it takes from the kit's recipe it extends;
+    any other as it is."""
+    base = fields.get("extends")
+    if base is None or fields.get("adopted") is not True:
+        return fields
+    if not isinstance(base, str) or base not in kit:
+        raise fail(
+            f"{where}.extends",
+            f"{base!r} isn't a kit recipe",
+            f"Use one of: {', '.join(sorted(kit))}, or leave extends out",
+        )
+    for key in ("commands", "baseline", "vars"):
+        obj(fields.get(key, {}), f"{where}.{key}")
+    return merged_recipe(fields)
+
+
+def _drafted_recipe(
+    stack: str, fields: Mapping[str, Any], kit: Collection[str], generated: bool
+) -> Recipe:
+    where = f"recipes.{stack}"
+    if "proven" in fields:
+        raise fail(
+            f"{where}.proven",
+            "is set, but a drafted recipe is always less proven than the kit's",
+            'Remove "proven"; alpha marks drafted recipes itself',
+        )
+    resolved = _extended(fields, where, kit)
+    return recipe_from_data(stack, resolved, where, Origin(None, generated))
 
 
 def drafted_recipes(
@@ -388,38 +456,16 @@ def drafted_recipes(
         if stack in kit:
             raise fail(
                 where,
-                f"the kit already has a {stack} recipe",
-                "Remove this one; the kit's recipe is used",
+                f"the kit or your own recipes already have a {stack} recipe",
+                "Remove this one; that recipe is used",
             )
-        if "proven_hash" in fields:
-            raise fail(
-                f"{where}.proven_hash",
-                "is kept in alpha's local state now, not in the answers",
-                f'Remove it and run "alpha recipe try <target> {stack}"',
-            )
-        if "proven" in fields:
-            raise fail(
-                f"{where}.proven",
-                "is set, but a drafted recipe is always less proven than the kit's",
-                'Remove "proven"; alpha marks drafted recipes itself',
-            )
-        resolved: Mapping[str, Any] = fields
-        base = fields.get("extends")
-        if base is not None and fields.get("adopted") is True:
-            if not isinstance(base, str) or base not in kit:
-                raise fail(
-                    f"{where}.extends",
-                    f"{base!r} isn't a kit recipe",
-                    f"Use one of: {', '.join(sorted(kit))}, or leave extends out",
-                )
-            resolved = adopted_data(fields, RecipeBook().data(base))
-        drafted[stack] = recipe_from_data(
-            stack, resolved, where, None, generated=generated
-        )
+        drafted[stack] = _drafted_recipe(stack, fields, kit, generated)
         if require_proven and (proofs or {}).get(stack) != recipe_hash(fields):
+            base = fields.get("extends")
+            kit_too = f", or the kit's {base} recipe did" if base else ""
             raise fail(
                 where,
-                "not proven since it last changed (or not in this clone yet)",
+                f"not proven since it last changed{kit_too} (or not in this clone yet)",
                 f'Run "alpha recipe try <target> {stack}" until it prints ok, or '
                 "remove it from recipes if no component uses it",
             )
@@ -434,6 +480,13 @@ def _moved(d: Mapping[str, Any], where: str, keys: tuple[str, ...], why: str) ->
     for key in keys:
         if key in d:
             raise fail(f"{where}.{key}", why, "Remove it")
+
+
+def _links_out(path: Path, base: Path) -> bool:
+    """Whether `path` is, or is under, a symlink that leaves `base`: git keeps
+    the link, not what it points to."""
+    real = Path(os.path.realpath(path))
+    return not real.is_relative_to(os.path.realpath(base))
 
 
 def _identity(raw: object, base: Path) -> Identity:
@@ -458,14 +511,18 @@ def _identity(raw: object, base: Path) -> Identity:
     license_ = string(d, "license", where)
     if license_file is not None:
         relative = PurePosixPath(license_file)
-        if relative.is_absolute() or ".." in relative.parts:
+        resolved = base / license_file
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or _links_out(resolved, base)
+        ):
             raise fail(
                 "identity.license_file",
                 f"{license_file!r} is outside the project",
                 "Copy the license text into the project (e.g. LICENSE) and give "
                 "its path relative to the project root",
             )
-        resolved = base / license_file
         if not resolved.is_file():
             raise fail(
                 "identity.license_file",
@@ -473,6 +530,14 @@ def _identity(raw: object, base: Path) -> Identity:
                 "Point it at an existing file, or set it to null and pick MIT, "
                 "Apache-2.0 or Proprietary",
             )
+        try:
+            resolved.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            raise fail(
+                "identity.license_file",
+                f"{resolved} isn't UTF-8 text",
+                "Convert it, e.g. with iconv -f latin1 -t utf-8",
+            ) from None
     elif license_ not in LICENSES:
         raise fail(
             "identity.license",
@@ -490,6 +555,27 @@ def _identity(raw: object, base: Path) -> Identity:
     )
 
 
+def _test_cell(d: Mapping[str, Any], where: str) -> str:
+    if "test" not in d:
+        return ""
+    test = d["test"]
+    listed = test.split(",") if isinstance(test, str) else [""]
+    files = [f.strip() for f in listed]
+    if test != CHECKED_BY_REVIEW and not all(
+        PurePosixPath(f).suffix and not unmatchable(f) and not re.search("[`:*|]", f)
+        for f in files
+    ):
+        raise fail(
+            f"{where}.test",
+            f"{test!r} names no test file",
+            "Write each test file's path from the project root, with a comma "
+            'between two ("tests/unit/test_links.py"), or '
+            f'"{CHECKED_BY_REVIEW}" for what no program can test; while there is '
+            'no test, leave "test" out and the table shows it as planned',
+        )
+    return cast(str, test)
+
+
 def _requirements(raw: object) -> ProductRequirements:
     where = "requirements"
     d = obj(raw, where)
@@ -497,11 +583,35 @@ def _requirements(raw: object) -> ProductRequirements:
     for i, r in enumerate(as_list(get(d, "items", where), f"{where}.items")):
         rw = f"{where}.items[{i}]"
         ro = obj(r, rw)
+        rid = string(ro, "id", rw)
+        if not re.fullmatch("R[1-9][0-9]*", rid):
+            raise fail(
+                f"{rw}.id",
+                f"{rid!r} isn't a requirement id",
+                "Write R and a number, such as R1",
+            )
+        first = next((k for k, item in enumerate(items) if item.id == rid), None)
+        if first is not None:
+            raise fail(
+                f"{rw}.id",
+                f"{rid} is also {where}.items[{first}]'s id",
+                "Give this requirement a number of its own, the next one free",
+            )
+        name = ro.get("name")
+        if not isinstance(name, str) or not re.fullmatch(ITEM_NAME, name):
+            raise fail(
+                f"{rw}.name",
+                f"{rid} has no name of two or three lowercase words joined by hyphens",
+                f"Name each requirement as in {rid} (share-links): "
+                "/alpha:update requirements names the saved ones with the user",
+            )
         items.append(
             Requirement(
-                string(ro, "id", rw),
+                rid,
+                name,
                 string(ro, "text", rw),
                 string(ro, "acceptance", rw),
+                _test_cell(ro, rw),
             )
         )
     return ProductRequirements(
@@ -542,6 +652,15 @@ def _component(raw: object, i: int, stacks: set[str], drafted: set[str]) -> Comp
             'Use a folder like "api" or "apps/api": no leading "/" or "./", '
             'no trailing "/", no ".." or "//"',
         )
+    if set(path) & set("*?[\\"):
+        raise fail(
+            f"{where}.path",
+            f"{path!r} has a character (one of * ? [ \\) that means something else "
+            "in the glob patterns alpha writes this folder into, so git and the "
+            "checks would miss its files",
+            "Rename the folder without it (git mv, committed), then write the new "
+            "path here",
+        )
     stack = string(d, "stack", where)
     if stack not in stacks:
         kit = ", ".join(sorted(stacks - drafted))
@@ -571,15 +690,7 @@ def _run(d: Mapping[str, Any], where: str) -> str | None:
     return run
 
 
-def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, ...]:
-    stacks = {*book.kit_stacks(), *book.drafted}
-    drafted = set(book.drafted)
-    comps = [
-        _component(c, i, stacks, drafted)
-        for i, c in enumerate(as_list(raw, "components"))
-    ]
-    if not comps:
-        raise fail("components", "is empty", "Add at least one component")
+def _distinct_names(comps: Sequence[Component]) -> None:
     seen: dict[str, int] = {}
     for i, c in enumerate(comps):
         if c.name in seen:
@@ -589,6 +700,33 @@ def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, 
                 "Give each component its own name",
             )
         seen[c.name] = i
+        twin = next(
+            (
+                o.name
+                for o in comps[:i]
+                if module_name("", o.name) == module_name("", c.name)
+            ),
+            None,
+        )
+        if twin is not None:
+            raise fail(
+                f"components[{i}].name",
+                f"{c.name!r} and {twin!r} differ only in repeated hyphens, which "
+                "package managers read as one",
+                "Give each component its own name",
+            )
+
+
+def _components(raw: object, layout: str, book: RecipeBook) -> tuple[Component, ...]:
+    stacks = {*book.kit_stacks(), *book.drafted}
+    drafted = set(book.drafted)
+    comps = [
+        _component(c, i, stacks, drafted)
+        for i, c in enumerate(as_list(raw, "components"))
+    ]
+    if not comps:
+        raise fail("components", "is empty", "Add at least one component")
+    _distinct_names(comps)
     if layout == "single":
         if len(comps) != 1:
             raise fail(
@@ -657,17 +795,33 @@ def _git_prefs(raw: object) -> GitPrefs:
 def _workflow(raw: object) -> AgentWorkflow:
     w = "agent_workflow"
     d = obj(raw, w)
-    _moved(
-        d,
-        w,
-        ("review_mode", "max_lines", "max_files"),
-        "is gone: the principles review runs at set points, before work reaches "
-        "main and at a full-track plan's checkpoints, never by size",
-    )
+    known_keys(d, ("extra_risk_paths",), w)
     return AgentWorkflow(strings(d, "extra_risk_paths", w))
 
 
+# Every doc alpha writes (`render.docs.render_docs`).
+RENDERED_DOCS: frozenset[str] = frozenset(
+    {
+        "README.md",
+        "LICENSE",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "CLAUDE.md",
+        "docs/alpha/specification.md",
+        "docs/alpha/glossary.md",
+        "docs/alpha/adoption.md",
+        DEPENDENCY_LOG,
+        DESIGN_LANGUAGE_DOC,
+    }
+)
 EXISTING_DOC_KEYS: tuple[str, ...] = (*PRODUCT_AREAS, "glossary", "dependencies")
+
+
+def _alpha_wrote(doc: str, base: Path) -> bool:
+    """Whether a doc alpha renders is its own here: one the repo had before
+    alpha is the user's."""
+    installed = read_installed(base)
+    return installed is not None and doc not in installed.preexisting
 
 
 def _existing_docs(raw: object, base: Path) -> dict[str, str]:
@@ -691,6 +845,18 @@ def _existing_docs(raw: object, base: Path) -> dict[str, str]:
                 f"{where}.{key}",
                 f"{value} doesn't exist",
                 "Name a file the repo has, or leave the area out",
+            )
+        if _links_out(base / value, base):
+            raise fail(
+                f"{where}.{key}",
+                f"{value} is a link to a file outside the project",
+                "Copy the doc into the project, or leave the area out",
+            )
+        if value in RENDERED_DOCS and _alpha_wrote(value, base):
+            raise fail(
+                f"{where}.{key}",
+                f"alpha writes {value} itself, so it can't stand in for alpha's doc",
+                "Name a doc of the project's own, or leave the area out",
             )
         found[key] = value
     return found
@@ -828,6 +994,114 @@ def _check_protected(
                 )
 
 
+_MISSING_PACKAGE = "Add it, correct the name, or take the package off the list"
+
+
+def _check_packages(
+    architecture: Architecture,
+    comps: Sequence[Component],
+    book: RecipeBook,
+    base: Path | None,
+) -> None:
+    """Each package is one its component's import contract can name: a missing
+    one stops import-linter, and dependency-cruiser passes it unread. Without
+    `base`, only that the component's recipe has such a contract."""
+    by_name = {c.name: c for c in comps}
+    for i, entry in enumerate(architecture.components):
+        if not entry.packages:
+            continue
+        where = f"architecture.components[{i}].packages"
+        component = by_name[entry.name]
+        recipe = book.get(component.stack)
+        edges = recipe.component_edges
+        if edges is None:
+            raise fail(
+                where,
+                "is set, but alpha writes import contracts only for its kit's "
+                f"recipes, and {recipe.stack} isn't one",
+                'Remove "packages", and keep these imports apart with the '
+                "project's own tools",
+            )
+        if "${unlisted}" in edges.check:
+            raise fail(
+                where,
+                f"is set, but the {recipe.stack} check reads which crates a "
+                "component depends on, not the modules inside one",
+                'Make the part a component of its own, or remove "packages"',
+            )
+        if base is None:
+            continue
+        for j, package in enumerate(entry.packages):
+            _check_package(package.name, f"{where}[{j}].name", component, recipe, base)
+
+
+def _check_package(
+    name: str, where: str, component: Component, recipe: Recipe, base: Path
+) -> None:
+    if any(match_parts(name.split("/"), g.split("/")) for g in recipe.exclude_globs):
+        raise fail(
+            where,
+            f"{name!r} can't be checked: alpha's checks leave a folder of this name "
+            "out",
+            "Rename it, or take the package off the list",
+        )
+    folder = base / component.path
+    if any(g.endswith(".py") for g in recipe.source_globs):
+        _check_python_package(name, where, component.path, folder)
+    elif not (folder / name).is_dir():
+        shown = prefixed(component.path, name)
+        raise fail(where, f"{shown} isn't a folder", _MISSING_PACKAGE)
+
+
+def _check_python_package(name: str, where: str, path: str, folder: Path) -> None:
+    """`folder` is the component's, at `path`. import-linter reads a package by
+    one import name, and passes code that imports it by another."""
+    parts = name.removeprefix("src/").split("/")
+    source = name.removesuffix("/".join(parts))
+    module = ".".join(parts)
+    for part in parts:
+        if not part.isidentifier():
+            raise fail(
+                where,
+                f"{part!r} can't be imported in Python",
+                "Write the folder's or module's import name, with no .py; "
+                "rename one with a hyphen or a dot in it",
+            )
+    if source and (folder / "src/__init__.py").is_file():
+        raise fail(
+            where,
+            f"{prefixed(path, 'src/__init__.py')} makes src a package, and an import "
+            f"of src.{module} would go unchecked",
+            f"Import it as {module} and delete that file, or take the package off "
+            "the list",
+        )
+    for k in range(1, len(parts)):
+        above = source + "/".join(parts[:k])
+        if not (folder / above / "__init__.py").is_file():
+            inner = "/".join(parts[k:])
+            raise fail(
+                where,
+                f"{prefixed(path, above)}/__init__.py doesn't exist",
+                f"Add it if the code imports {module}. If it imports "
+                f"{'.'.join(parts[k:])}, move {prefixed(path, name)} to "
+                f"{prefixed(path, f'src/{inner}')}, put {prefixed(path, 'src')} on "
+                f"the import path instead of {prefixed(path, above)}, and list "
+                f"src/{inner}. Or take the package off the list",
+            )
+    if (folder / name / "__init__.py").is_file():
+        return
+    if not (folder / f"{name}.py").is_file():
+        missing = prefixed(path, f"{name}/__init__.py")
+        raise fail(where, f"{missing} doesn't exist", _MISSING_PACKAGE)
+    if len(parts) == 1:
+        raise fail(
+            where,
+            f"{prefixed(path, name)}.py is a module in no package, which "
+            "import-linter can't check",
+            "Make it a folder with an __init__.py, or take it off the list",
+        )
+
+
 def _override(raw: object, i: int, names: set[str] | None) -> Override:
     where = f"overrides[{i}]"
     d = obj(raw, where)
@@ -868,24 +1142,8 @@ def _override(raw: object, i: int, names: set[str] | None) -> Override:
     )
 
 
-def _old_manifest() -> AnswersError:
-    return fail(
-        "manifest",
-        "is from an alpha before 1.0, which this alpha doesn't upgrade on its own",
-        f"Follow {OLD_KIT_STEPS}: they replace it with an installed record",
-    )
-
-
-def _no_decisions() -> AnswersError:
-    return fail(
-        "decisions",
-        "isn't part of the answers: a decision updates the docs it governs",
-        "Remove it, after putting each rule still in force into docs/alpha/ or "
-        "CONTRIBUTING.md",
-    )
-
-
-_ADOPTION_KEYS = ("baselines", "survey", "git_hooks", "steps")
+_ADOPTION_KEYS = ("baselines", "git_hooks")
+_PLAN_KEYS = ("survey", "steps")
 GIT_HOOKS = ("alpha", "chain")
 
 
@@ -896,29 +1154,30 @@ def _baseline_id(
         raise fail(where, "must be a check id", 'Write e.g. "typecheck:api" or "typos"')
     step, sep, name = check.partition(":")
     if not sep:
-        if check in REPO_NOT_BASELINED:
-            raise fail(
-                where,
-                f"{check} can't be baselined: {REPO_NOT_BASELINED[check]}",
-                "Remove it",
-            )
-        if check not in REPO_BASELINED:
+        if check not in CATALOG:
+            baselinable = [c for c, listed in CATALOG.items() if not listed.unbaselined]
             raise fail(
                 where,
                 f"{check!r} isn't a check a baseline can hold",
                 "Use <step>:<component> (steps: "
-                f"{', '.join(BASELINE_STEPS)}) or one of: {', '.join(REPO_BASELINED)}",
+                f"{', '.join(BASELINABLE)}) or one of: {', '.join(baselinable)}",
+            )
+        if CATALOG[check].unbaselined:
+            raise fail(
+                where,
+                f"{check} can't be baselined: {CATALOG[check].unbaselined}",
+                "Remove it",
             )
         return check
-    if step in NOT_BASELINED:
+    if COMPONENT_STEPS.get(step):
         raise fail(
-            where, f"{step} can't be baselined: {NOT_BASELINED[step]}", "Remove it"
+            where, f"{step} can't be baselined: {COMPONENT_STEPS[step]}", "Remove it"
         )
-    if step not in BASELINE_STEPS:
+    if step not in BASELINABLE:
         raise fail(
             where,
             f"{step!r} isn't a step a baseline can hold",
-            f"Use one of: {', '.join(BASELINE_STEPS)}",
+            f"Use one of: {', '.join(BASELINABLE)}",
         )
     if comps is None:
         return check
@@ -940,11 +1199,9 @@ def _baseline_id(
     return check
 
 
-def _hook_files(raw: object) -> tuple[str, ...]:
-    survey: object = obj(raw, "adoption").get("survey", {})
-    git: object = (
-        cast(dict[str, Any], survey).get("git", {}) if isinstance(survey, dict) else {}
-    )
+def _hook_files(plan: Mapping[str, Any]) -> tuple[str, ...]:
+    survey = obj(plan.get("survey", {}), "adoption.survey")
+    git: object = survey.get("git", {})
     found: object = (
         cast(dict[str, Any], git).get("hook_managers", [])
         if isinstance(git, dict)
@@ -963,14 +1220,7 @@ def _adoption(
     raw: object, comps: tuple[Component, ...] | None, book: RecipeBook
 ) -> tuple[str, ...]:
     d = obj(raw, "adoption")
-    for key in d:
-        if key not in _ADOPTION_KEYS:
-            raise fail(
-                f"adoption.{key}",
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(_ADOPTION_KEYS)}",
-            )
-    obj(d.get("survey", {}), "adoption.survey")  # alpha adopt survey writes it
+    known_keys(d, _ADOPTION_KEYS, "adoption")
     checks = as_list(d.get("baselines", []), "adoption.baselines")
     out: list[str] = []
     for i, check in enumerate(checks):
@@ -1028,26 +1278,13 @@ def _condition(
 
 
 def _steps(
-    raw: object, comps: tuple[Component, ...] | None, book: RecipeBook
+    plan: Mapping[str, Any], comps: tuple[Component, ...] | None, book: RecipeBook
 ) -> tuple[Step, ...]:
-    d = obj(raw, "adoption")
     steps: list[Step] = []
-    for i, entry in enumerate(as_list(d.get("steps", []), "adoption.steps")):
+    for i, entry in enumerate(as_list(plan.get("steps", []), "adoption.steps")):
         where = f"adoption.steps[{i}]"
         e = obj(entry, where)
-        for key in e:
-            if key == "decision":
-                raise fail(
-                    f"{where}.decision",
-                    "is gone: alpha keeps no decision records to link a step to",
-                    "Remove it",
-                )
-            if key not in _STEP_KEYS:
-                raise fail(
-                    f"{where}.{key}",
-                    "unknown key",
-                    f"Use only: {', '.join(sorted(_STEP_KEYS))}",
-                )
+        known_keys(e, _STEP_KEYS, where)
         sid = string(e, "id", where)
         if not NAME.fullmatch(sid):
             raise fail(
@@ -1112,6 +1349,18 @@ def _steps(
     return tuple(steps)
 
 
+def _compliance_plan(
+    base: Path, comps: tuple[Component, ...] | None, book: RecipeBook
+) -> tuple[tuple[str, ...], tuple[Step, ...]]:
+    """adoption.json's hook files and steps; an error in it is located at
+    that record."""
+    try:
+        plan = read_record(base, ADOPTION_JSON) or {}
+        return _hook_files(plan), _steps(plan, comps, book)
+    except AnswersError as e:
+        raise AnswersError(str(e), ADOPTION_JSON) from None
+
+
 FINISHED = ("done", "dropped")
 
 
@@ -1126,7 +1375,7 @@ def next_step(steps: Sequence[Step]) -> tuple[Step | None, str]:
             return s, ""
     if not steps:
         return None, "The plan has no steps: run alpha adopt gaps --save first."
-    return None, "Every step of the adoption plan is done or dropped."
+    return None, "Every step of the compliance plan is done or dropped."
 
 
 def load_answers(path: Path, require_areas: Sequence[str] = AREAS) -> Answers:
@@ -1154,35 +1403,10 @@ def load_answers(path: Path, require_areas: Sequence[str] = AREAS) -> Answers:
     return parse_answers(top, _project_root(path), require_areas)
 
 
-def parse_answers(
-    top: Mapping[str, Any],
-    base: Path,
-    require_areas: Sequence[str] = AREAS,
-    generated: bool | None = None,
-    former: Collection[str] = (),
-    proven: bool = True,
-) -> Answers:
-    """`proven`: a drafted recipe must be proven in this clone, as anything
-    that renders and runs its commands needs; purge, which runs none, doesn't."""
-    for key in top:
-        if key == "decisions":
-            raise _no_decisions()
-        if key == "manifest":
-            raise _old_manifest()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
-            )
-    for area in require_areas:
-        if area not in AREAS:
-            raise fail(
-                "area", f"{area!r} is not an area", f"Use one of: {', '.join(AREAS)}"
-            )
-    schema = get(top, "schema", "")
-    if schema != 1:
-        raise fail("schema", f"{schema!r} is not supported", "Set schema to 1")
+def _area_states(
+    top: Mapping[str, Any], require_areas: Sequence[str]
+) -> dict[str, str]:
+    """Each area's status, once every one of `require_areas` is far enough."""
     areas_raw = obj(get(top, "areas", ""), "areas")
     areas: dict[str, str] = {
         a: choice(areas_raw, a, "areas", _STATUSES) if a in areas_raw else "pending"
@@ -1211,154 +1435,156 @@ def parse_answers(
         else:
             fix = f"Finish the {area} part of the interview, then retry"
         raise fail(f"areas.{area}", f"is {status}, not done", fix)
+    return areas
 
-    def active(area: str) -> bool:
-        return areas[area] == "done"
 
-    drafted = drafted_recipes(
-        top.get("recipes", {}),
-        require_proven=proven and active("components"),
-        proofs=read_proofs(base),
-        generated="installed" in top if generated is None else generated,
-    )
-    identity = _identity(get(top, "identity", ""), base) if active("identity") else None
-    layout: str | None = None
-    comps: tuple[Component, ...] = ()
-    not_code: tuple[str, ...] = ()
-    if active("components"):
-        layout = choice(top, "layout", "", _LAYOUTS)
-        comps = _components(get(top, "components", ""), layout, RecipeBook(drafted))
-        not_code = _not_code(top, comps)
-    git = _git_prefs(get(top, "git", "")) if active("git") else None
-    workflow = (
-        _workflow(get(top, "agent_workflow", "")) if active("agent_workflow") else None
-    )
-    names = {c.name for c in comps} | set(former) if active("components") else None
-    overrides = tuple(
-        _override(o, i, names)
-        for i, o in enumerate(as_list(top.get("overrides", []), "overrides"))
-    )
+def _components_talk(
+    top: Mapping[str, Any], comps: tuple[Component, ...] | None
+) -> bool:
     talk = top.get("components_talk", False)
     if not isinstance(talk, bool):
         raise fail("components_talk", "must be true or false", "Use true or false")
-    if talk and active("components") and len(comps) == 1:
+    if talk and comps is not None and len(comps) == 1:
         raise fail(
             "components_talk",
             "is true but there is only one component",
             "Set components_talk to false",
         )
-    comps_or_none = comps if active("components") else None
-    requirements = (
-        _requirements(get(top, "requirements", "")) if active("requirements") else None
+    return talk
+
+
+def _needs_glossary(
+    requirements: ProductRequirements | None, documentation: Documentation | None
+) -> bool:
+    """Whether the architecture area must list the domain's terms: the domain
+    has its own, and no doc of the project's defines them."""
+    linked = documentation is not None and "glossary" in documentation.existing
+    return requirements is not None and requirements.domain_jargon and not linked
+
+
+def parse_answers(
+    top: Mapping[str, Any],
+    base: Path,
+    require_areas: Sequence[str] = AREAS,
+    former: Collection[str] = (),
+    proven: bool = True,
+) -> Answers:
+    """`proven`: a drafted recipe must be proven in this clone, and a listed
+    package be on disk where its contract can check it, as anything that renders
+    and runs the commands needs; purge, which runs none, doesn't."""
+    known_keys(top, _TOP_KEYS)
+    for name in require_areas:
+        if name not in AREAS:
+            raise fail(
+                "area", f"{name!r} is not an area", f"Use one of: {', '.join(AREAS)}"
+            )
+    schema = get(top, "schema", "")
+    if schema != 1:
+        raise fail("schema", f"{schema!r} is not supported", "Set schema to 1")
+    areas = _area_states(top, require_areas)
+
+    def area(name: str, parse: Callable[[object], T]) -> T | None:
+        return parse(get(top, name, "")) if areas[name] == "done" else None
+
+    drafted = drafted_recipes(
+        top.get("recipes", {}),
+        require_proven=proven and areas["components"] == "done",
+        proofs=read_proofs(base),
+        generated=read_installed(base) is not None,
     )
-    auth = _auth(get(top, "auth", "")) if active("auth") else None
-    jargon = requirements.domain_jargon if requirements else False
-    architecture = (
-        core_areas.architecture(
-            get(top, "architecture", ""), comps_or_none, talk, jargon
-        )
-        if active("architecture")
-        else None
+    book = RecipeBook(drafted)
+    identity = area("identity", lambda raw: _identity(raw, base))
+    layout: str | None = None
+    comps: tuple[Component, ...] | None = None
+    not_code: tuple[str, ...] = ()
+    if areas["components"] == "done":
+        layout = choice(top, "layout", "", _LAYOUTS)
+        comps = _components(get(top, "components", ""), layout, book)
+        not_code = _not_code(top, comps)
+    git = area("git", _git_prefs)
+    workflow = area("agent_workflow", _workflow)
+    names = None if comps is None else {*(c.name for c in comps), *former}
+    overrides = tuple(
+        _override(o, i, names)
+        for i, o in enumerate(as_list(top.get("overrides", []), "overrides"))
     )
-    errors = (
-        core_areas.errors(get(top, "errors", ""), comps_or_none)
-        if active("errors")
-        else None
+    talk = _components_talk(top, comps)
+    workspace = boolean(top, "workspace", "") if "workspace" in top else None
+    requirements = area("requirements", _requirements)
+    auth = area("auth", _auth)
+    documentation = area("documentation", lambda raw: _documentation(raw, base))
+    architecture = area(
+        "architecture",
+        lambda raw: core_areas.architecture(
+            raw,
+            comps,
+            talk,
+            _needs_glossary(requirements, documentation),
+            separate=workspace is False,
+        ),
     )
-    testing = (
-        core_areas.testing(get(top, "testing", ""), comps_or_none, talk)
-        if active("testing")
-        else None
+    if architecture is not None and comps is not None:
+        _check_packages(architecture, comps, book, base if proven else None)
+    errors = area("errors", lambda raw: core_areas.errors(raw, comps))
+    contracts = core_areas.has_contracts(architecture, talk)
+    testing = area("testing", lambda raw: core_areas.testing(raw, comps, contracts))
+    build = area("build", lambda raw: _build(raw, comps, overrides))
+    security = area("security", lambda raw: core_areas.security(raw, comps))
+    if security is not None and comps is not None:
+        _check_protected(security, comps, documentation, book)
+    dependencies = area("dependencies", core_areas.dependencies)
+    observability = area(
+        "observability", lambda raw: core_areas.observability(raw, comps)
     )
-    documentation = (
-        _documentation(get(top, "documentation", ""), base)
-        if active("documentation")
-        else None
+    design_language = area("design_language", core_areas.design_language)
+    ui = area("ui", lambda raw: core_areas.ui(raw, comps))
+    releases = area("releases", lambda raw: core_areas.releases(raw, comps))
+    data = area("data", lambda raw: core_areas.data(raw, comps))
+    accessibility = area(
+        "accessibility", lambda raw: core_areas.accessibility(raw, comps)
     )
-    build = (
-        _build(
-            get(top, "build", ""), comps if active("components") else None, overrides
-        )
-        if active("build")
-        else None
-    )
-    security = (
-        core_areas.security(get(top, "security", ""), comps_or_none)
-        if active("security")
-        else None
-    )
-    if security is not None and active("components"):
-        _check_protected(security, comps, documentation, RecipeBook(drafted))
-    dependencies = (
-        core_areas.dependencies(get(top, "dependencies", ""))
-        if active("dependencies")
-        else None
-    )
-    observability = (
-        core_areas.observability(get(top, "observability", ""), comps_or_none)
-        if active("observability")
-        else None
-    )
-    design_language: DesignLanguage | None = None
-    if active(_DESIGN):
-        design_language = core_areas.design_language(get(top, _DESIGN, ""))
-    ui = core_areas.ui(get(top, "ui", ""), comps_or_none) if active("ui") else None
-    releases = (
-        core_areas.releases(get(top, "releases", ""), comps_or_none)
-        if active("releases")
-        else None
-    )
-    data_area = (
-        core_areas.data(get(top, "data", ""), comps_or_none) if active("data") else None
-    )
-    accessibility = (
-        core_areas.accessibility(get(top, "accessibility", ""), comps_or_none)
-        if active("accessibility")
-        else None
-    )
-    performance = (
-        core_areas.performance(get(top, "performance", ""), comps_or_none)
-        if active("performance")
-        else None
-    )
-    baselines = _adoption(top.get("adoption", {}), comps_or_none, RecipeBook(drafted))
+    performance = area("performance", lambda raw: core_areas.performance(raw, comps))
+    hook_files, steps = _compliance_plan(base, comps, book)
+    adoption = top.get("adoption", {})
     return Answers(
-        1,
-        areas,
-        identity,
-        layout,
-        talk,
-        comps,
-        git,
-        workflow,
-        architecture,
-        errors,
-        testing,
-        documentation,
-        build,
-        security,
-        dependencies,
-        observability,
-        design_language,
-        ui,
-        releases,
-        data_area,
-        accessibility,
-        performance,
-        overrides,
-        drafted,
-        baselines,
-        _git_hooks(top.get("adoption", {})),
-        _hook_files(top.get("adoption", {})),
-        _steps(top.get("adoption", {}), comps_or_none, RecipeBook(drafted)),
-        boolean(top, "workspace", "") if "workspace" in top else None,
-        requirements,
-        auth,
-        not_code,
+        schema=1,
+        areas=areas,
+        identity=identity,
+        layout=layout,
+        components_talk=talk,
+        components=comps or (),
+        git=git,
+        agent_workflow=workflow,
+        architecture=architecture,
+        errors=errors,
+        testing=testing,
+        documentation=documentation,
+        build=build,
+        security=security,
+        dependencies=dependencies,
+        observability=observability,
+        design_language=design_language,
+        ui=ui,
+        releases=releases,
+        data=data,
+        accessibility=accessibility,
+        performance=performance,
+        overrides=overrides,
+        recipes=drafted,
+        baselines=_adoption(adoption, comps, book),
+        git_hooks=_git_hooks(adoption),
+        hook_files=hook_files,
+        steps=steps,
+        workspace=workspace,
+        requirements=requirements,
+        auth=auth,
+        not_code=not_code,
     )
 
 
 def write_answers(target: Path, text: str) -> Path:
+    """Save the JSON object `text`: each key replaces that key in project.json,
+    but `adoption`'s survey and steps each replace theirs in adoption.json."""
     try:
         update: object = json.loads(text)
     except json.JSONDecodeError as e:
@@ -1374,35 +1600,30 @@ def write_answers(target: Path, text: str) -> Path:
             f"expected a JSON object, got {type(update).__name__}",
             'Send the keys to save as one object, e.g. {"layout": "single"}',
         )
-    for key in cast(dict[str, Any], update):
-        if key == "installed":
-            raise fail(
-                key,
-                "is written by alpha apply, not by the interview",
-                "Leave it out",
-            )
-        if key == "decisions":
-            raise _no_decisions()
-        if key == "manifest":
-            raise _old_manifest()
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are "
-                f"{', '.join(sorted(_TOP_KEYS - {'installed'}))}",
-            )
-    data = read_project_json(target) or {}
     fields = cast(dict[str, Any], update)
-    if "adoption" in fields:
-        _keep_step_records(data.get("adoption"), fields["adoption"])
+    known_keys(fields, _TOP_KEYS)
+    data = read_record(target, PROJECT_JSON) or {}
+    sent: object = fields.get("adoption")
+    if isinstance(sent, dict):
+        adoption = cast(dict[str, Any], sent)
+        saved = read_record(target, ADOPTION_JSON) or {}
+        _keep_step_records(saved, adoption)
+        plan = {key: adoption.pop(key) for key in _PLAN_KEYS if key in adoption}
+        if plan:
+            save_adoption(target, {**saved, **plan})
+        if not adoption:
+            del fields["adoption"]
     data.update(fields)
-    return save_answers(target, data)
+    return _save(target / PROJECT_JSON, data)
 
 
-def save_answers(target: Path, data: Mapping[str, Any]) -> Path:
-    """Replace `target`'s project.json with `data`, or stop saying why not."""
-    path = target / PROJECT_JSON
+def save_adoption(target: Path, data: Mapping[str, Any]) -> Path:
+    """Replace `target`'s compliance plan, its survey and steps, with `data`."""
+    return _save(target / ADOPTION_JSON, data)
+
+
+def _save(path: Path, data: Mapping[str, Any]) -> Path:
+    """Replace the record at `path` with `data`, or stop saying why not."""
     try:
         write_json(path, data)
     except OSError as e:
@@ -1451,28 +1672,3 @@ def _keep_step_records(saved: object, update: object) -> None:
                     "Keep it as saved, and run alpha adopt start, done or drop "
                     "for the step",
                 )
-
-
-def write_json(path: Path, data: Mapping[str, Any]) -> None:
-    """Replace `path` with `data` in one step: an interrupted write leaves the
-    old file as it was."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-        # mkstemp makes the file owner-only; keep the mode the file had, or the
-        # one any other new file would get.
-        os.chmod(tmp, _mode_for(path))
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
-def _mode_for(path: Path) -> int:
-    if path.exists():
-        return path.stat().st_mode & 0o777
-    umask = os.umask(0)
-    os.umask(umask)
-    return 0o666 & ~umask

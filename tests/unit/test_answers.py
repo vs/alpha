@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -16,12 +17,12 @@ from alpha.answers import (
     load_answers,
     parse_answers,
     write_answers,
-    write_json,
 )
 from alpha.areas import AREAS, INSTALL_AREAS, PRODUCT_AREAS
+from alpha.records import ADOPTION_JSON, write_json
 from alpha.validate import fail
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 
 
 def write(tmp_path: Path, data: dict[str, Any], proven: bool = True) -> Path:
@@ -53,12 +54,6 @@ def test_valid_fixture_loads():
     assert a.overrides[0].scope == "component:api"
 
 
-def test_installed_key_is_alphas_own(tmp_path: Path):
-    d = valid()
-    d["installed"] = {"kit_version": "1.0.0"}
-    assert check(tmp_path, d).identity
-
-
 def test_unknown_top_level_key(tmp_path: Path):
     d = valid()
     d["colour"] = 1
@@ -82,7 +77,7 @@ def test_pending_area_fails_by_default(tmp_path: Path):
         check(tmp_path, d)
 
 
-def test_R5_1_an_install_area_cant_stay_open(tmp_path: Path):
+def test_R5_an_install_area_cant_stay_open(tmp_path: Path):
     d = valid()
     d["areas"]["ui"] = "open"
     assert check(tmp_path, d).ui is None
@@ -115,7 +110,7 @@ def test_every_area_is_either_setup_or_spec():
     assert not set(INSTALL_AREAS) & set(PRODUCT_AREAS)
 
 
-def test_R5_1_install_needs_only_the_install_areas(tmp_path: Path):
+def test_R5_install_needs_only_the_install_areas(tmp_path: Path):
     """Install settles name, purpose and license; the target users,
     requirements and auth wait in product areas for /alpha:update."""
     d = valid()
@@ -126,7 +121,7 @@ def test_R5_1_install_needs_only_the_install_areas(tmp_path: Path):
     assert all(a.areas[area] == "open" for area in PRODUCT_AREAS)
 
 
-def test_R5_1_a_product_area_may_be_settled_at_install(tmp_path: Path):
+def test_R5_a_product_area_may_be_settled_at_install(tmp_path: Path):
     """A product area the user picks in the install interview is done
     while the others stay open."""
     full = valid()
@@ -147,13 +142,7 @@ def test_R5_1_a_product_area_may_be_settled_at_install(tmp_path: Path):
         ("identity", "target_users", "Teams", "belongs to the requirements area"),
         ("identity", "requirements", [], "belongs to the requirements area"),
         ("security", "auth", "none", "belongs to the auth area"),
-        (
-            "agent_workflow",
-            "max_lines",
-            200,
-            "the principles review runs at set points",
-        ),
-        ("testing", "run", "at-merge", "full suite runs once before main"),
+        ("agent_workflow", "max_lines", 200, "unknown key"),
     ],
 )
 def test_a_field_that_moved_says_where(
@@ -217,7 +206,7 @@ def test_bad_component_path(tmp_path: Path, path: str):
         check(tmp_path, d)
 
 
-def test_R17_2_a_component_s_run_command_is_one_line(tmp_path: Path):
+def test_R49_a_component_s_run_command_is_one_line(tmp_path: Path):
     d = valid()
     assert check(tmp_path, d).components[0].run is None
     d["components"][0]["run"] = "uv run api serve"
@@ -229,6 +218,24 @@ def test_R17_2_a_component_s_run_command_is_one_line(tmp_path: Path):
         message = str(e.value)
         assert "components[0].run" in message
         assert "one line" in message and 'leave "run" out' in message
+
+
+@pytest.mark.parametrize("path", ["libs/a[kit]", "a*b", "a?b", "a\\b"])
+def test_a_component_folder_has_no_glob_characters(tmp_path: Path, path: str):
+    """alpha writes the folder into globs. A [slug] folder inside a component,
+    or in a not-code glob, stays as it is."""
+    d = valid()
+    folder = d["components"][0]["path"]
+    d["not_code"] = [f"{folder}/pages/[slug]/fixtures"]
+    assert check(tmp_path, d).not_code == (f"{folder}/pages/[slug]/fixtures",)
+    d["components"][0]["path"] = path
+    with pytest.raises(AnswersError) as e:
+        check(tmp_path, d)
+    message = str(e.value)
+    assert message.startswith("components[0].path: ")
+    assert repr(path) in message and "Rename the folder" in message
+    d["components"][0]["path"] = "libs/a (v1.0) {x}"
+    assert check(tmp_path, d).components[0].path == "libs/a (v1.0) {x}"
 
 
 def test_nested_paths(tmp_path: Path):
@@ -281,7 +288,7 @@ def test_a_drafted_recipe_makes_its_stack_usable(tmp_path: Path):
     [
         ("Rust", "isn't a valid stack name"),
         ("c++", "isn't a valid stack name"),
-        ("python", "the kit already has"),
+        ("python", "the kit or your own recipes already have"),
     ],
 )
 def test_drafted_recipe_names(tmp_path: Path, name: str, problem: str):
@@ -296,6 +303,14 @@ def test_an_unproven_drafted_recipe_says_it_can_be_removed(tmp_path: Path):
     d["recipes"] = {"shell": shell_recipe()}
     with pytest.raises(AnswersError, match=r"recipes\.shell: .*or remove it"):
         check(tmp_path, d, proven=False, require_areas=["components"])
+
+
+def test_an_unproven_drafted_recipe_waits_for_its_components(tmp_path: Path):
+    """The interview drafts the recipe before it can prove it."""
+    top = with_shell(valid())
+    top["areas"]["components"] = "in_progress"
+    a = parse_answers(top, tmp_path, require_areas=["identity"])
+    assert a.recipes["shell"].proven is False
 
 
 def test_drafted_recipe_errors_name_the_field(tmp_path: Path):
@@ -369,27 +384,84 @@ def test_agent_workflow_rules(tmp_path: Path):
         check(tmp_path, d)
 
 
-def test_a_decisions_list_is_refused(tmp_path: Path):
-    """R15.1: decisions live in the docs, never in the answers."""
-    d = valid()
-    d["decisions"] = [{"area": "git", "title": "Trunk"}]
-    with pytest.raises(AnswersError, match=r"decisions: isn't part of the answers"):
-        check(tmp_path, d)
-
-
-def test_a_pre_1_0_manifest_points_to_the_by_hand_steps(tmp_path: Path):
-    d = valid()
-    d["manifest"] = {"kit_version": "0.8.0"}
-    with pytest.raises(AnswersError, match=r"manifest: is from an alpha before 1\.0"):
-        check(tmp_path, d)
-
-
 def test_missing_field_names_path(tmp_path: Path):
     d = valid()
     del d["requirements"]["items"][1]["acceptance"]
     with pytest.raises(
         AnswersError, match=r"requirements\.items\[1\]\.acceptance: .*missing"
     ):
+        check(tmp_path, d)
+
+
+@pytest.mark.parametrize(
+    "name", [None, "share", "a-user-shares-links", "Share-links", "share links", 3]
+)
+def test_R36_a_product_requirement_needs_a_name(tmp_path: Path, name: object):
+    d = valid()
+    item = d["requirements"]["items"][1]
+    if name is None:
+        del item["name"]
+    else:
+        item["name"] = name
+    with pytest.raises(AnswersError) as refused:
+        check(tmp_path, d)
+    message = str(refused.value)
+    assert message.startswith("requirements.items[1].name: R2 has no name of two or")
+    assert "R2 (share-links)" in message and "/alpha:update requirements" in message
+
+
+@pytest.mark.parametrize(
+    ("id_", "problem"),
+    [
+        ("R0", r"'R0' isn't a requirement id\. Write R and a number"),
+        ("R1.2", r"'R1\.2' isn't a requirement id"),
+        ("F2", r"'F2' isn't a requirement id"),
+        ("R1", r"R1 is also requirements\.items\[0\]'s id\. .* number of its own"),
+    ],
+)
+def test_R36_a_product_requirement_needs_an_id_of_its_own(
+    tmp_path: Path, id_: str, problem: str
+):
+    d = valid()
+    d["requirements"]["items"][1]["id"] = id_
+    with pytest.raises(AnswersError, match=rf"requirements\.items\[1\]\.id: {problem}"):
+        check(tmp_path, d)
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "tests/unit/test_links.py",
+        "web/src/links.test.ts, api/tests/test_links.py",
+        "ios/App Tests/LinkTests.swift",
+        "Checked by: review",
+    ],
+)
+def test_R36_a_product_requirement_may_name_its_test_files(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    named = check(tmp_path, d).requirements
+    assert named is not None and [r.test for r in named.items] == ["", test]
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        "",
+        "planned",
+        "`tests/test_links.py`",
+        "tests/test_links.py::test_R2_share",
+        "/tests/test_links.py",
+        "tests/test_links.py,",
+        "a test of the links",
+        "tests/test_*.py",
+        "tests/a|b_test.py",
+    ],
+)
+def test_R36_a_requirements_test_is_files_or_a_review(tmp_path: Path, test: str):
+    d = valid()
+    d["requirements"]["items"][1]["test"] = test
+    with pytest.raises(AnswersError, match=r"items\[1\]\.test: .*leave \"test\" out"):
         check(tmp_path, d)
 
 
@@ -417,6 +489,33 @@ def test_license_file_must_be_relative_to_project_root(
         AnswersError,
         match=r"identity\.license_file: .* is outside the project\. Copy the license",
     ):
+        check(tmp_path, d)
+
+
+def test_a_named_file_must_not_link_out_of_the_project(tmp_path: Path):
+    """git keeps the link, not the text, so a clone couldn't read it."""
+    root = tmp_path / "project"
+    (tmp_path / "theirs.md").write_text("Theirs.\n")
+    root.mkdir()
+    (root / "ours.md").symlink_to(tmp_path / "theirs.md")
+    licence, linked = valid(), valid()
+    licence["identity"]["license_file"] = "ours.md"
+    linked["documentation"]["existing"] = {"requirements": "ours.md"}
+    for d in (licence, linked):
+        with pytest.raises(AnswersError, match=r"ours\.md'? .*outside the project"):
+            check(root, d)
+    (root / "ours.md").unlink()
+    (root / "kept.md").write_text("Ours.\n")
+    (root / "ours.md").symlink_to("kept.md")
+    for d in (licence, linked):
+        check(root, d)
+
+
+def test_a_license_file_must_be_utf8_text(tmp_path: Path):
+    d = valid()
+    d["identity"]["license_file"] = "LICENSE"
+    (tmp_path / "LICENSE").write_bytes(b"\xa9 Ours.\n")
+    with pytest.raises(AnswersError, match=r"license_file: .*isn't UTF-8 text.*iconv"):
         check(tmp_path, d)
 
 
@@ -498,7 +597,6 @@ def test_answers_write_replaces_only_the_keys_it_is_given(
         ("[1, 2]", "a JSON object", "{"),
         ("{", "not valid JSON", "one line in single quotes"),
         ('{"colour": 1}', "colour: unknown key", "allowed keys are"),
-        ('{"installed": {}}', "installed", "alpha apply"),
     ],
 )
 def test_answers_write_rejects_bad_input_and_keeps_the_file(
@@ -825,6 +923,113 @@ def test_parse_answers_matches_load_answers(tmp_path: Path):
     assert parse_answers(top, tmp_path) == load_answers(path)
 
 
+# A mistake in each area and in each check between areas, in the order
+# `parse_answers` reports them: where it says the mistake is, and the answers
+# that make it.
+MISTAKES: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("colour", {"colour": 1}),
+    ("schema", {"schema": 2}),
+    ("areas.git", {"areas": {"git": "half"}}),
+    ("areas.build", {"areas": {"build": "open"}}),
+    ("areas.ui", {"areas": {"ui": "pending"}}),
+    ("recipes.Go", {"recipes": {"Go": {}}}),
+    ("identity.slug", {"identity": {"slug": "Pico Trust"}}),
+    ("layout", {"layout": "flat"}),
+    ("components", {"components": []}),
+    ("not_code[0]", {"not_code": ["api"]}),
+    ("git.scopes[0]", {"git": {"scopes": ["Api"]}}),
+    ("agent_workflow.max_lines", {"agent_workflow": {"max_lines": 9}}),
+    ("overrides[0].change", {"overrides": [{"change": "raise"}]}),
+    ("components_talk", {"components_talk": "yes"}),
+    ("workspace", {"workspace": "yes"}),
+    ("requirements.items", {"requirements": {"items": {}}}),
+    ("auth.method", {"auth": {"method": ""}}),
+    ("documentation.external", {"documentation": {"external": "wiki"}}),
+    ("architecture.contracts.format", {"architecture": {"contracts": {"format": ""}}}),
+    (
+        "architecture.glossary",
+        {"requirements": {"domain_jargon": True}, "architecture": {"glossary": []}},
+    ),
+    (
+        "architecture.components[0].packages[0].name",
+        {
+            "architecture": {
+                "components": [
+                    {
+                        "name": "api",
+                        "responsibility": "Verifies payloads.",
+                        "calls": [],
+                        "packages": [
+                            {"name": "routes", "calls": []},
+                            {"name": "store", "calls": []},
+                        ],
+                    },
+                    {"name": "web", "responsibility": "Shows them.", "calls": ["api"]},
+                ]
+            }
+        },
+    ),
+    ("errors.categories", {"errors": {"categories": []}}),
+    ("testing.components", {"testing": {"components": []}}),
+    ("build.ci", {"build": {"ci": "jenkins"}}),
+    ("security.secret_store", {"security": {"secret_store": ""}}),
+    (
+        "security.extra_protected[0]",
+        {"security": {"extra_protected": ["docs/alpha/principles.toml"]}},
+    ),
+    ("dependencies.updates", {"dependencies": {"updates": "by hand"}}),
+    ("observability.components", {"observability": {"components": []}}),
+    ("design_language.defined", {"design_language": {"defined": "yes"}}),
+    ("ui.components", {"ui": {"components": []}}),
+    ("releases.scheme", {"releases": {"scheme": "dates"}}),
+    ("data.ml", {"data": {"ml": "none"}}),
+    ("accessibility.level", {"accessibility": {"level": "AA"}}),
+    ("performance.components", {"performance": {"components": []}}),
+    (ADOPTION_JSON, {"adoption": {"steps": [{}]}}),
+    ("adoption.baselines[0]", {"adoption": {"baselines": ["nope"]}}),
+    ("adoption.git_hooks", {"adoption": {"git_hooks": "husky"}}),
+)
+
+
+def with_mistakes(root: Path, *mistakes: dict[str, Any]) -> dict[str, Any]:
+    """The valid answers with each mistake made in them, and a compliance
+    plan's steps in the record of their own at `root`."""
+    top = valid()
+    for mistake in mistakes:
+        for key, value in copy.deepcopy(mistake).items():
+            both = isinstance(value, dict) and key in top
+            top[key] = {**top[key], **value} if both else value
+    steps = top.get("adoption", {}).pop("steps", [])
+    write_json(root / ADOPTION_JSON, {"steps": steps})
+    return top
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    list(pairwise(MISTAKES)),
+    ids=[f"{a} before {b}" for (a, _), (b, _) in pairwise(MISTAKES)],
+)
+def test_the_first_problem_reported_stays_first(
+    tmp_path: Path,
+    first: tuple[str, dict[str, Any]],
+    second: tuple[str, dict[str, Any]],
+):
+    """The skills fix the problems in the order alpha reports them."""
+    with pytest.raises(AnswersError) as both:
+        parse_answers(with_mistakes(tmp_path, first[1], second[1]), tmp_path)
+    assert both.value.where == first[0]
+    with pytest.raises(AnswersError) as alone:
+        parse_answers(with_mistakes(tmp_path, second[1]), tmp_path)
+    assert alone.value.where == second[0]
+
+
+def test_an_unknown_required_area_is_reported_before_the_schema(tmp_path: Path):
+    top = with_mistakes(tmp_path, {"schema": 2})
+    with pytest.raises(AnswersError) as unknown:
+        parse_answers(top, tmp_path, ["colours"])
+    assert unknown.value.where == "area"
+
+
 def test_write_json_keeps_old_file_when_write_fails(tmp_path: Path):
     path = tmp_path / "project.json"
     write_json(path, {"schema": 1})
@@ -899,7 +1104,42 @@ def test_answers_write_keeps_a_steps_status_as_saved(tmp_path: Path):
     write_answers(tmp_path, json.dumps(plan))
 
 
-def test_R17_1_not_code_folders_are_checked(tmp_path: Path):
+def test_answers_write_keeps_the_compliance_plan_in_adoption_json(tmp_path: Path):
+    """Sending only the plan leaves the answers' part of `adoption` as saved."""
+    write_answers(tmp_path, '{"adoption": {"git_hooks": "chain", "steps": []}}')
+    write_answers(tmp_path, '{"adoption": {"survey": {"tracked": 1}}}')
+    folder = tmp_path / ".claude" / "alpha"
+    answers = json.loads((folder / "project.json").read_text())
+    assert answers == {"adoption": {"git_hooks": "chain"}}
+    plan = json.loads((folder / "adoption.json").read_text())
+    assert plan == {"steps": [], "survey": {"tracked": 1}}
+
+
+def test_answers_write_refused_by_the_answers_leaves_the_plan(tmp_path: Path):
+    """A refusal changes nothing: the plan isn't saved before project.json
+    turns out unreadable."""
+    write_answers(tmp_path, '{"adoption": {"steps": []}}')
+    folder = tmp_path / ".claude" / "alpha"
+    (folder / "project.json").write_text("{not json")
+    before = (folder / "adoption.json").read_bytes()
+    step = {"id": "p4-a", "phase": "P4", "status": "pending"}
+    sent = json.dumps({"adoption": {"git_hooks": "chain", "steps": [step]}})
+    with pytest.raises(AnswersError, match="can't be read as the interview answers"):
+        write_answers(tmp_path, sent)
+    assert (folder / "adoption.json").read_bytes() == before
+
+
+def test_a_compliance_plan_in_the_answers_is_refused(tmp_path: Path):
+    """2.x kept the plan in project.json; nothing reads it there now."""
+    d = valid()
+    d["adoption"] = {"git_hooks": "alpha", "steps": []}
+    with pytest.raises(
+        AnswersError, match=r"adoption\.steps: unknown key.*baselines, git_hooks$"
+    ):
+        check(tmp_path, d)
+
+
+def test_R35_not_code_folders_are_checked(tmp_path: Path):
     d = valid()
     assert check(tmp_path, d).not_code == ()
     d["not_code"] = ["examples/report-jobs", "docs/research/*/experiments"]

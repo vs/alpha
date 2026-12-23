@@ -12,35 +12,13 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
 
-from alpha.shell import Ran, git, git_output, run_command
+from alpha.records import INSTALLED_JSON, RESTORE_PRINCIPLES
+from alpha.shell import Ran, git, run_command
 
-# The component steps a baseline may hold. format_check is fixed once (plan
-# step P1), and setup isn't a check of the code.
-BASELINE_STEPS = ("lint", "typecheck", "structure", "test")
 RATCHET_TIMEOUT = 1800.0  # seconds: a check that runs longer is stuck
-NOT_BASELINED = {
-    "setup": "setup installs the toolchain; it isn't a check of the code",
-    "format_check": "formatting is fixed once, in one commit, instead of baselined",
-}
-# Repository checks whose tool can name each finding's file and rule (the
-# registry pin's `baseline`, or for drift, alpha's own check, DRIFT_BASELINE
-# in alpha.repo_checks), by the check id the answers use.
-REPO_BASELINED = ("actions", "typos", "markdown", "links", "agent-config", "drift")
-REPO_NOT_BASELINED = {
-    "secrets": "a secret is rotated, or a false positive goes in .betterleaksignore",
-    "vulns": "a known vulnerability gets an osv-scanner.toml exception with a "
-    "reason and a review date",
-    "links-online": "it runs on the schedule only; baseline `links` instead",
-    "migrations": "it checks only a pull request's own changes",
-    "squawk": "it checks only a pull request's own migrations",
-    "palette": 'set design_language.palette_check to "advise" while legacy '
-    "colors remain",
-    "review-dates": "a lapsed suppression is reviewed, not baselined",
-    "toolchain": "an outdated tool is upgraded, not baselined",
-    "baselines": "it is the check that keeps baselines from growing",
-}
-# Where projects keep the ratchet and the baselines.
-RATCHET_SCRIPT = ".claude/alpha/checks/ratchet.py"
+# Where projects keep the checks, the ratchet among them, and the baselines.
+CHECKS_DIR = ".claude/alpha/checks"
+RATCHET_SCRIPT = f"{CHECKS_DIR}/ratchet.py"
 BASELINE_DIR = ".claude/alpha/baselines"
 BASELINE_GLOB = f"{BASELINE_DIR}/**"
 _KEYS = frozenset({"command", "pattern", "json", "file_command"})
@@ -99,20 +77,24 @@ def _text(d: Mapping[str, object], key: str, where: str, fail: Fail) -> str:
     return value
 
 
-def _pattern(value: str, where: str, fail: Fail) -> str:
+def checked_pattern(
+    value: str, where: str, fail: Fail, groups: tuple[str, ...] = _GROUPS
+) -> str:
     try:
         compiled = re.compile(value)
     except re.error as e:
         raise fail(
             where, f"isn't a valid regular expression ({e})", "Fix the expression"
         ) from None
-    missing = [g for g in _GROUPS if g not in compiled.groupindex]
+    missing = [g for g in groups if g not in compiled.groupindex]
     if missing:
         raise fail(
             where,
             f"has no {' or '.join(f'(?P<{g}>…)' for g in missing)} group",
-            "Name the file and the rule with (?P<file>…) and (?P<rule>…); make a "
-            "group optional with (…)? when some findings lack it",
+            f"Name the {', the '.join(groups[:-1])} and the {groups[-1]} with "
+            f"{', '.join(f'(?P<{g}>…)' for g in groups[:-1])} and "
+            f"(?P<{groups[-1]}>…); make a group optional with (…)? when some "
+            "findings lack it",
         )
     return value
 
@@ -231,7 +213,7 @@ def baseline_from_data(
         )
     return Baseline(
         command=command,
-        pattern=_pattern(pattern, f"{where}.pattern", fail) if pattern else "",
+        pattern=checked_pattern(pattern, f"{where}.pattern", fail) if pattern else "",
         json=_json(d["json"], f"{where}.json", fail) if has_json else None,
         file_command=file_command,
     )
@@ -282,7 +264,7 @@ def baselined(target: Path) -> list[str]:
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise BaselineError(
             f"{path} can't be read ({e}). Run this in a project alpha generated or "
-            "adopted, or restore the file with git checkout docs/alpha/principles.toml."
+            f"adopted. {RESTORE_PRINCIPLES}"
         ) from None
     entries = cast("list[object]", data.get("baselines", []))
     return [
@@ -387,36 +369,53 @@ def excepted_on_branch(target: Path, check: str) -> bool:
         now = (target / contributing).read_text(encoding="utf-8")
     except OSError:
         return False
-    point = _branch_point(target)
-    if point is None:
-        return common.newly_excepted(now, "", check)
-    shown = git(target, "show", f"{point}:{contributing}")
-    before = shown.stdout if shown.returncode == 0 else ""
+    before = _at_branch_point(target, contributing)
     return common.newly_excepted(now, before, check)
 
 
-def _branch_point(target: Path) -> str | None:
-    """Where HEAD left the default branch (origin's, else main or master)."""
-    for ref in ("origin/HEAD", "main", "master"):
-        point = git_output(target, "merge-base", ref, "HEAD")
-        if point is not None:
-            return point
-    return None
+def _at_branch_point(target: Path, path: str) -> str:
+    """The file's text where the branch started, "" where it had none."""
+    point = ratchet().branch_point(target)
+    if point is None:
+        return ""
+    shown = git(target, "show", f"{point}:{path}")
+    return shown.stdout if shown.returncode == 0 else ""
+
+
+def _counts_at_branch_point(target: Path, check: str) -> dict[str, dict[str, int]]:
+    rel = baseline_file(target, check).relative_to(target).as_posix()
+    text = _at_branch_point(target, rel)
+    try:
+        return ratchet().parse_baseline(text) if text else {}
+    except ValueError as e:
+        raise BaselineError(
+            f"{rel} can't be read where this branch started ({e}). Fix it on the "
+            "default branch, then rebase this branch on it."
+        ) from None
 
 
 def capture(target: Path, check: str) -> str:
     """Record the check's findings as its baseline. A baseline that already
-    exists may only grow with a new Exceptions row naming the check."""
+    exists grows only with a new Exceptions row naming the check, but for the
+    findings of a tool's rule that a kit update on this branch turned on: one
+    that neither it nor the branch's start holds."""
     _known(target, check)
     before = counts(target, check)
+    started = _counts_at_branch_point(target, check)
     path = baseline_file(target, check)
     old = path.read_bytes() if path.is_file() else None
     done = _run_ratchet(target, check, "--capture")
     if done.code != 0:
         raise BaselineError(done.err.strip() or done.out.strip())
+    if before is None:
+        return done.out.strip()
     now = counts(target, check) or {}
-    grown, _ = ratchet().compare(now, before or {})
-    if before is not None and grown and not excepted_on_branch(target, check):
+    module = ratchet()
+    grown, _ = module.compare(now, before)
+    record = _at_branch_point(target, INSTALLED_JSON)
+    updated = module.kit_updated(target, record)
+    grown = module.held_growth(check, grown, updated, before, started)
+    if grown and not excepted_on_branch(target, check):
         assert old is not None
         path.write_bytes(old)
         lines = [f"  {f} {r}: {n} now, {b} in the baseline" for f, r, n, b in grown]

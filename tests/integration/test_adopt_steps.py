@@ -12,6 +12,7 @@ from helpers import (
     PLUGIN_ROOT,
     adoption_answers,
     existing_repo,
+    facts,
     git,
     prove,
     run_cli,
@@ -21,14 +22,15 @@ from alpha import adopt, apply, cli, shell
 from alpha.adopt import AdoptError, done, drop, gaps, merge_steps
 from alpha.answers import AnswersError, load_answers, next_step
 from alpha.defaults import Source, load_defaults
-from alpha.generate import load_project_principles, render_project
+from alpha.generate import GenerateError, load_project_principles, render_project
 from alpha.gitops import PROPOSALS, commit
 from alpha.principles import build_principles
 from alpha.registry import default_registry
-from alpha.repo_checks import DRIFT_BASELINE
+from alpha.repo_checks import CONSISTENCY_BASELINE
 from alpha.shell import GitError
 
 PROJECT = ".claude/alpha/project.json"
+PLAN = ".claude/alpha/adoption.json"
 
 
 def step(sid: str = "p2-lint-ml", **fields: Any) -> dict[str, Any]:
@@ -103,8 +105,11 @@ def test_steps_load(tmp_path: Path):
         ),
         ([step(status="dropped")], r"reason: is missing for a dropped step"),
         ([step(component="ghost")], r"steps\[0\]\.component: no component named"),
-        ([step(owner="me")], r"steps\[0\]\.owner: unknown key"),
-        ([step(decision=3)], r"steps\[0\]\.decision: is gone"),
+        (
+            [step(owner="me")],
+            r"steps\[0\]\.owner: unknown key\. Remove it; allowed keys are acceptance,",
+        ),
+        ([step(decision=3)], r"steps\[0\]\.decision: unknown key"),
     ],
 )
 def test_bad_steps_are_named(tmp_path: Path, steps: list[dict[str, Any]], message: str):
@@ -154,22 +159,30 @@ def test_gaps_from_baselines_and_recipe(tmp_path: Path):
         {"run": "mise run check:component:ml"},
     ]
     # They're valid steps as they stand.
-    data["adoption"]["steps"] = found
+    (tmp_path / PLAN).write_text(json.dumps({"steps": found}))
     assert [s.id for s in _load(tmp_path, data).steps] == list(by_id)
 
 
-def test_R18_1_F9_a_drift_baseline_gets_a_plan_step(tmp_path: Path):
-    a = _load(tmp_path, gap_answers(tmp_path, baselines=["drift"]))
+def test_R29_F9_a_consistency_baseline_gets_a_compliance_step(tmp_path: Path):
+    a = _load(tmp_path, gap_answers(tmp_path, baselines=["consistency"]))
     principles = build_principles(DEFAULTS, a, "0.1.0")
     assert principles["baselines"] == [
-        {"id": "drift", "dir": ".", **DRIFT_BASELINE.to_data()}
+        {"id": "consistency", "dir": ".", **CONSISTENCY_BASELINE.to_data()}
     ]
-    assert DRIFT_BASELINE.pattern == (
-        r"^(?P<file>[^:\n]+):\d+: drift/(?P<rule>[\w-]+):"
+    assert CONSISTENCY_BASELINE.pattern == (
+        r"^(?P<file>[^:\n]+):\d+: consistency/(?P<rule>[\w-]+):"
     )
     found = {s["id"]: s for s in gaps(a, DEFAULTS)}
-    assert found["p5-baseline-drift"]["acceptance"] == [{"no_baseline": "drift"}]
-    assert found["p5-baseline-drift"]["principles"] == ["docs-with-code"]
+    assert found["p5-baseline-consistency"]["acceptance"] == [
+        {"no_baseline": "consistency"}
+    ]
+    assert found["p5-baseline-consistency"]["principles"] == ["docs-with-code"]
+
+
+def test_R32_a_dead_code_baseline_gets_a_compliance_step(tmp_path: Path):
+    a = _load(tmp_path, gap_answers(tmp_path, baselines=["dead-code"]))
+    found = {s["id"]: s for s in gaps(a, DEFAULTS)}
+    assert found["p5-baseline-dead-code"]["principles"] == ["no-dead-code"]
 
 
 def test_chain_gap(tmp_path: Path):
@@ -203,8 +216,9 @@ def test_gaps_cli_prints_and_saves(tmp_path: Path):
     done = run_cli("adopt", "gaps", str(tmp_path), "--save")
     assert done.returncode == 0, done.stderr
     assert "Added 2 steps to adoption.steps." in done.stdout  # coverage, typos
-    saved = json.loads((tmp_path / PROJECT).read_text())["adoption"]
-    assert saved["baselines"] == ["typos"] and len(saved["steps"]) == 2
+    assert len(json.loads((tmp_path / PLAN).read_text())["steps"]) == 2
+    answers = json.loads((tmp_path / PROJECT).read_text())
+    assert answers["adoption"]["baselines"] == ["typos"]
     again = run_cli("adopt", "gaps", str(tmp_path), "--save")
     assert "Added 0 steps" in again.stdout
 
@@ -219,7 +233,7 @@ def plan_repo(tmp_path: Path, steps: list[dict[str, Any]], **adoption: Any) -> P
 
 
 def statuses(root: Path) -> dict[str, str]:
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"]
+    saved = json.loads((root / PLAN).read_text())["steps"]
     return {s["id"]: s["status"] for s in saved}
 
 
@@ -254,7 +268,7 @@ def test_next_when_all_done_or_empty(tmp_path: Path, git_env: None):
         ],
     )
     _, why = next_step(load_answers(root / PROJECT).steps)
-    assert why == "Every step of the adoption plan is done or dropped."
+    assert why == "Every step of the compliance plan is done or dropped."
     root = plan_repo(tmp_path / "empty", [])
     _, why = next_step(load_answers(root / PROJECT).steps)
     assert "alpha adopt gaps --save" in why
@@ -295,7 +309,7 @@ def test_run_condition_times_out(
     assert statuses(root) == {"p2-lint-ml": "pending"}
 
 
-def test_R12_3_a_step_is_done_only_when_its_acceptance_holds(
+def test_R4_a_step_is_done_only_when_its_acceptance_holds(
     tmp_path: Path, git_env: None
 ):
     root = plan_repo(tmp_path, [ok("p2-a")])
@@ -321,7 +335,7 @@ def test_drop_needs_a_reason_and_keeps_it(tmp_path: Path, git_env: None):
     with pytest.raises(AdoptError, match="--reason"):
         drop(root, "p2-a", "  ")
     drop(root, "p2-a", " The repo has no stored data. ")
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"][0]
+    saved = json.loads((root / PLAN).read_text())["steps"][0]
     assert saved["status"] == "dropped"
     assert saved["reason"] == "The repo has no stored data."
 
@@ -330,7 +344,7 @@ def test_start_sets_in_progress_and_branch(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [ok("p2-a")])
     result = run_cli("adopt", "start", str(root), "p2-a")
     assert "p2-a is in progress on alpha/p2-a" in result.stdout
-    saved = json.loads((root / PROJECT).read_text())["adoption"]["steps"][0]
+    saved = json.loads((root / PLAN).read_text())["steps"][0]
     assert saved["status"] == "in_progress" and saved["branch"] == "alpha/p2-a"
 
 
@@ -346,17 +360,79 @@ def test_a_step_that_cant_be_saved_says_why(tmp_path: Path, git_env: None):
     assert "Check the folder's permissions and free space" in result.stderr
 
 
+def test_R4_answers_write_keeps_step_records_in_adoption_json(
+    tmp_path: Path, git_env: None
+):
+    """A step started by alpha adopt start can be reworded with answers write,
+    but only alpha adopt done marks it done, after checking its acceptance."""
+    root = plan_repo(tmp_path, [])
+    plan = root / PLAN
+    started = ok("p2-a", status="in_progress", branch="alpha/p2-a")
+    plan.write_text(json.dumps({"survey": {}, "steps": [started]}))
+    reworded = {**started, "title": "Lint ml"}
+    sent = json.dumps({"adoption": {"steps": [reworded]}})
+    saved = run_cli("answers", "write", str(root), "--json", sent)
+    assert saved.returncode == 0, saved.stderr
+    assert json.loads(plan.read_text())["steps"] == [reworded]
+    before = plan.read_bytes()
+    sent = json.dumps({"adoption": {"steps": [{**reworded, "status": "done"}]}})
+    refused = run_cli("answers", "write", str(root), "--json", sent)
+    assert refused.returncode == 3
+    assert "adoption.steps[0].status: is 'done'" in refused.stderr
+    assert plan.read_bytes() == before
+
+
 def test_unknown_step_lists_the_ids(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [ok("p2-a")])
     result = run_cli("adopt", "done", str(root), "p9")
     assert result.returncode == 1 and "steps: p2-a" in result.stderr
 
 
+def _steps_left_in_answers(root: Path) -> None:
+    """A 2.x project.json, which kept the compliance plan."""
+    path = root / PROJECT
+    data = json.loads(path.read_text())
+    data["adoption"]["steps"] = []
+    path.write_text(json.dumps(data))
+
+
+def _unreadable_plan(root: Path) -> None:
+    (root / PLAN).write_text("{not json")
+
+
+@pytest.mark.parametrize("command", ["apply", "adopt drop"])
+@pytest.mark.parametrize(
+    ("spoil", "record", "problem"),
+    [
+        (_steps_left_in_answers, PROJECT, "adoption.steps: unknown key"),
+        (_unreadable_plan, PLAN, "can't be read as the compliance plan"),
+    ],
+)
+def test_an_answers_error_names_the_record_it_is_in(
+    tmp_path: Path,
+    git_env: None,
+    command: str,
+    spoil: Any,
+    record: str,
+    problem: str,
+):
+    root = plan_repo(tmp_path, [ok("p2-a")])
+    spoil(root)
+    with pytest.raises((GenerateError, AdoptError)) as err:
+        if command == "apply":
+            apply.plan(root, PLUGIN_ROOT, SOURCE, TODAY)
+        else:
+            drop(root, "p2-a", "Not needed.")
+    message = str(err.value)
+    assert message.startswith(f"Fix {record}: ")
+    assert problem in message
+
+
 # --- docs/alpha/adoption.md ---
 
 SOURCE = Source(PLUGIN_ROOT, True)
 TODAY = date(2026, 11, 11)
-PLAN_STEPS = [
+COMPLIANCE_STEPS = [
     step("p1-format-ml", phase="P1", status="done", title="Format ml in one commit"),
     step("p2-lint-ml", depends_on=["p1-format-ml"], status="in_progress"),
     step(
@@ -372,13 +448,13 @@ PLAN_STEPS = [
 
 def rendered(root: Path) -> dict[str, str]:
     a = load_answers(root / PROJECT)
-    return render_project(root, a, DEFAULTS, 2026, TODAY).texts
+    return render_project(a, DEFAULTS, facts(root), default_registry()).texts
 
 
 def test_adoption_doc_lists_steps_by_phase(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
     doc = rendered(root)["docs/alpha/adoption.md"]
-    assert doc.startswith("# Adoption plan\n")
+    assert doc.startswith("# Compliance plan\n")
     assert "| P1 Normalize | 1 | 1 |" in doc and "| P4 Rework | 1 | 1 |" in doc
     assert doc.index("## P1 Normalize") < doc.index("## P2 Close tool gaps")
     assert "| `p2-lint-ml` | ml | in progress |" in doc
@@ -394,12 +470,12 @@ def test_no_adoption_doc_without_steps(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [])
     texts = rendered(root)
     assert "docs/alpha/adoption.md" not in texts
-    assert "Adoption plan" not in texts["CLAUDE.md"]
+    assert "Compliance plan" not in texts["CLAUDE.md"]
 
 
 def test_claude_md_points_to_the_plan(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
-    assert "- [Adoption plan](docs/alpha/adoption.md)" in rendered(root)["CLAUDE.md"]
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
+    assert "- [Compliance plan](docs/alpha/adoption.md)" in rendered(root)["CLAUDE.md"]
 
 
 def test_update_refreshes_the_doc(tmp_path: Path, git_env: None):
@@ -419,7 +495,7 @@ def test_update_refreshes_the_doc(tmp_path: Path, git_env: None):
 
 @pytest.mark.slow
 def test_adoption_doc_passes_rumdl(tmp_path: Path, git_env: None):
-    root = plan_repo(tmp_path, PLAN_STEPS)
+    root = plan_repo(tmp_path, COMPLIANCE_STEPS)
     texts = rendered(root)
     for rel in (
         "docs/alpha/adoption.md",
@@ -465,11 +541,15 @@ def _husky(root: Path, line: str) -> None:
     git(root, "config", "core.hooksPath", ".husky/_")
 
 
-def test_commit_hook_runs_through_a_hook_manager(tmp_path: Path, git_env: None):
+@pytest.mark.parametrize("before", ["", "printf 'caf\\351\\n'; "])
+def test_commit_hook_runs_through_a_hook_manager(
+    tmp_path: Path, git_env: None, before: str
+):
+    """The manager's own output may not be UTF-8."""
     root = plan_repo(
         tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
     )
-    _husky(root, 'sh .claude/alpha/githooks/commit-msg "$1"')
+    _husky(root, before + 'sh .claude/alpha/githooks/commit-msg "$1"')
     done(root, "p2-lint-ml")
     assert statuses(root) == {"p2-lint-ml": "done"}
 
@@ -481,6 +561,21 @@ def test_commit_hook_missing_from_the_hook_manager(tmp_path: Path, git_env: None
     _husky(root, "exit 0")
     with pytest.raises(AdoptError, match="doesn't run alpha's commit check"):
         done(root, "p2-lint-ml")
+
+
+@pytest.mark.parametrize("hook", ["#!/bin/sh\nsleep 30\n", "#!/no/such/shell\n"])
+def test_a_commit_hook_that_hangs_or_cant_start_leaves_the_step_open(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, hook: str
+):
+    monkeypatch.setattr(adopt, "HOOK_TIMEOUT", 0.1)
+    root = plan_repo(
+        tmp_path, [step(acceptance=[{"commit_hook": True}])], git_hooks="chain"
+    )
+    _husky(root, "exit 0")
+    (root / ".husky/_/commit-msg").write_text(hook)
+    with pytest.raises(AdoptError, match="doesn't run alpha's commit check"):
+        done(root, "p2-lint-ml")
+    assert statuses(root) == {"p2-lint-ml": "pending"}
 
 
 def test_survey_hook_files_reach_the_principles(tmp_path: Path, git_env: None):

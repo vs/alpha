@@ -3,16 +3,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import SCENARIOS, TODAY, single_component
+from helpers import (
+    SCENARIOS,
+    add_packages,
+    clone_component,
+    facts,
+    single_component,
+)
 
 from alpha.answers import Answers, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
-D = load_defaults(Source(PLUGIN_ROOT, True))
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
+SOURCE = Source(PLUGIN_ROOT, True)
+D = load_defaults(SOURCE)
+REGISTRY = load_registry(SOURCE)
 
 
 def load(tmp_path: Path, source: Path = FIXTURE, mutate: Any = None) -> Answers:
@@ -26,7 +35,8 @@ def load(tmp_path: Path, source: Path = FIXTURE, mutate: Any = None) -> Answers:
 
 
 def render(a: Answers) -> dict[str, str]:
-    return render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY)
+    principles = build_principles(D, a, "0.1.0")
+    return render_docs(a, principles, facts(Path()), REGISTRY, {})
 
 
 def section(text: str, title: str) -> str:
@@ -77,12 +87,109 @@ def test_single_component_has_no_contracts(tmp_path: Path):
     )
 
 
+def same_stack(data: dict[str, Any]) -> None:
+    clone_component(data, "api", "core", "core")
+    for entry in data["architecture"]["components"]:
+        entry["calls"] = ["core"] if entry["name"] == "api" else []
+    data["architecture"]["contracts"] = {"format": "none", "paths": []}
+    for entry in data["testing"]["components"]:
+        entry["levels"] = ["unit"]
+
+
+def test_R31_no_contract_is_explained(tmp_path: Path):
+    out = render(load(tmp_path, mutate=same_stack))
+    assert section(spec(out), "Contracts").strip() == (
+        "No contracts: components of one stack import each other, and no call "
+        "crosses stacks."
+    )
+    components = section(contributing(out), "Components")
+    assert "Components of one stack communicate by importing each other." in components
+    assert "contract" not in components
+
+
+def test_R31_separate_services_are_not_said_to_import_each_other(tmp_path: Path):
+    def services(data: dict[str, Any]) -> None:
+        same_stack(data)
+        data["workspace"] = False
+
+    out = render(load(tmp_path, mutate=services))
+    assert section(spec(out), "Contracts").strip() == (
+        "No contracts: components of one stack call each other without one, and no "
+        "call crosses stacks."
+    )
+    components = section(contributing(out), "Components")
+    assert "Components of one stack call each other without a contract." in components
+
+    def with_a_contract(data: dict[str, Any]) -> None:
+        services(data)
+        data["architecture"]["contracts"] = {"format": "openapi", "paths": ["a.yaml"]}
+
+    out = render(load(tmp_path / "contract", mutate=with_a_contract))
+    components = section(contributing(out), "Components")
+    assert "keep their contract explicit" in components
+
+
+def test_R31_the_specification_lists_package_calls(tmp_path: Path):
+    def packaged(data: dict[str, Any]) -> None:
+        calls = {"src/billing": ["src/utils"], "src/utils": []}
+        add_packages(tmp_path, data, "api", calls)
+
+    listed = section(spec(render(load(tmp_path, mutate=packaged))), "Responsibilities")
+    assert listed.split("### Packages\n")[1].strip().splitlines() == [
+        "Inside a component, these packages import each other only as listed.",
+        "",
+        "| Component | Package | Calls |",
+        "|---|---|---|",
+        "| api | `src/billing` | `src/utils` |",
+        "| api | `src/utils` | - |",
+    ]
+    assert "Packages" not in spec(render(load(tmp_path / "none")))
+
+
+def test_R31_an_open_architecture_keeps_the_contract_reminder(tmp_path: Path):
+    def undecided(data: dict[str, Any]) -> None:
+        data["areas"]["architecture"] = "open"
+        del data["architecture"]
+
+    components = section(
+        contributing(render(load(tmp_path, mutate=undecided))), "Components"
+    )
+    assert "keep their contract explicit" in components
+
+
 def test_glossary_written_when_terms_exist(tmp_path: Path):
     out = render(load(tmp_path))
     glossary = out["docs/alpha/glossary.md"]
     assert glossary.startswith("# Glossary\n")
     assert glossary.index("| Intact |") < glossary.index("| Payload |")
     assert "- [Glossary](docs/alpha/glossary.md)" in out["CLAUDE.md"]
+
+
+def test_R29_the_glossary_lists_avoid_and_code(tmp_path: Path):
+    def named(data: dict[str, Any]) -> None:
+        data["architecture"]["glossary"] = [
+            {"term": "Payload", "meaning": "Data.", "avoid": ["blob", "a|b"]},
+            {"term": "Intact", "meaning": "Verifies.", "code": ["is_intact", "a/"]},
+            {"term": "Key", "meaning": "Signs."},
+        ]
+
+    glossary = render(load(tmp_path / "named", mutate=named))["docs/alpha/glossary.md"]
+    assert glossary.endswith(
+        "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+        "| Intact | Verifies. |  | `is_intact`, `a/` |\n"
+        "| Key | Signs. |  |  |\n"
+        "| Payload | Data. | blob, a\\|b |  |\n"
+    )
+    assert "reports a word under Avoid" in glossary
+    for key in ("avoid", "code"):
+
+        def only(data: dict[str, Any], key: str = key) -> None:
+            data["architecture"]["glossary"][0][key] = ["blob"]
+
+        one = render(load(tmp_path / key, mutate=only))["docs/alpha/glossary.md"]
+        assert "| Term | Meaning | Avoid | Code |\n" in one
+    plain = render(load(tmp_path / "plain"))["docs/alpha/glossary.md"]
+    assert "| Term | Meaning |\n|---|---|\n" in plain and "Avoid" not in plain
 
 
 def test_no_glossary_for_one_component_without_jargon(tmp_path: Path):
@@ -108,7 +215,7 @@ def test_contributing_testing_section(tmp_path: Path):
     testing = section(text, "Testing")
     assert "| api | unit, integration, contract |" in testing
     assert "`tests/<level>/`" in testing
-    assert "names its requirement id (e.g. `R1`)" in testing
+    assert "is named for its requirement: `test_R1_<words>`" in testing
     order = [text.index(f"## {t}") for t in ("Testing", "Documentation", "Branching")]
     assert order == sorted(order)
     assert "Exhaustive testing" not in text

@@ -1,7 +1,8 @@
-"""The mechanical part of a plan's self-review: every path a task lists exists
-or is new as its verb says, every task reference names a task the plan has,
-in an order the build can follow, and every task's commit subject passes the
-project's commit-msg hook. What `alpha plan check` prints."""
+"""The mechanical part of a plan's self-review: every task has a name, every
+path a task lists exists or is new as its verb says, every task reference
+names a task the plan has, in an order the build can follow, and every task's
+commit subject passes the project's commit-msg hook. What `alpha plan check`
+prints."""
 
 import re
 import sys
@@ -12,22 +13,31 @@ from pathlib import Path
 
 from alpha.shell import git_output, run_command
 
+ITEM_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"
+TASK_HEADING = re.compile(
+    rf"^## Task (?P<number>R?\d+) \((?P<name>{ITEM_NAME})\): (?P<title>.+)$", re.M
+)
 _SECTION = re.compile(r"^## (.+)$", re.M)
-_TASK_HEADING = re.compile(r"^Task (R?\d+): ")
+_ANY_TASK = re.compile(r"##\s+Task\s+(?P<number>R?\d+)\b", re.I)
+_UNNAMED_TASK = re.compile(r"## Task R?\d+: (?P<title>.+)")
 _FIELD = re.compile(r"^- (Files|Interfaces):(.*?)(?=^- |\Z)", re.M | re.S)
 _FILES_TOKEN = re.compile(r"`([^`]+)`|\b(create|change|test)s?\b")
 _PATH = re.compile(r"[\w.@+/-]+")
-_REFS = re.compile(r"\bTasks? (R?\d+(?:(?:,? and |, | or | to |-)R?\d+)*)")
-_ID = re.compile(r"R?\d+")
+_NAMED = r"(?: \([\w-]+\))?"  # a reference may carry the task's name
+_REFS = re.compile(
+    rf"\bTasks? (R?\d+{_NAMED}(?:(?:,? and |, | or | to |-)R?\d+{_NAMED})*)"
+)
+_ID = re.compile(rf"(R?\d+){_NAMED}")
+_NAMED_ID = re.compile(rf"(R?\d+) \(({ITEM_NAME})\)")
 _NAME = re.compile(r"`([^`]+)`")
-_FROM = re.compile(r"\((Tasks? [^)]*)\)")
-_POSSESSIVE = re.compile(r"\bTask (R?\d+)'s ((?:`[^`]+`(?:,? and |, )?)+)")
+_FROM = re.compile(r"\((Tasks? (?:[^()]|\([^)]*\))*)\)")
+_POSSESSIVE = re.compile(rf"\bTask (R?\d+){_NAMED}'s ((?:`[^`]+`(?:,? and |, )?)+)")
 _PRODUCES = re.compile(r"\b(?:produces|defines)\b", re.I)
 _CONSUMES = re.compile(r"\bconsumes\b", re.I)
 _PRODUCING = re.compile(
     rf"{_PRODUCES.pattern}.*?(?={_CONSUMES.pattern}|\Z)", re.I | re.S
 )
-_CHECKPOINT = re.compile(r"^- After Task (R?\d+):", re.M)
+_CHECKPOINT = re.compile(rf"^- After Task (R?\d+){_NAMED}:", re.M)
 _SUBJECT = re.compile(r"^`([^`\n]+)`[ \t]*$", re.M)
 _HOOK = ".claude/alpha/hooks/commit_msg.py"
 _HOOK_SECONDS = 10
@@ -37,6 +47,7 @@ _HOOK_SECONDS = 10
 class _Section:
     where: str  # "Task 3", "Review Focus", or "The plan's introduction"
     task: str | None  # the task's id, for a task section
+    heading: str  # its whole line, empty for the introduction
     text: str
 
 
@@ -44,21 +55,71 @@ def _sections(plan: str) -> list[_Section]:
     heads = list(_SECTION.finditer(plan))
     found = [
         _Section(
-            "The plan's introduction", None, plan[: heads[0].start()] if heads else plan
+            "The plan's introduction",
+            None,
+            "",
+            plan[: heads[0].start()] if heads else plan,
         )
     ]
     for i, head in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(plan)
-        title = head.group(1).strip()
-        task = _TASK_HEADING.match(title)
+        task = _ANY_TASK.match(head.group())
+        number = task["number"].upper() if task else None
         found.append(
             _Section(
-                f"Task {task.group(1)}" if task else title,
-                task.group(1) if task else None,
+                f"Task {number}" if number else head.group(1).strip(),
+                number,
+                head.group().strip(),
                 plan[head.end() : end],
             )
         )
     return found
+
+
+def _is_malformed(heading: str) -> bool:
+    """Whether a `##` line starts as a task's heading but isn't one."""
+    return bool(_ANY_TASK.match(heading)) and not TASK_HEADING.match(heading)
+
+
+def malformed_headings(plan: str) -> list[str]:
+    """Each line of `plan` that starts as a task's heading but isn't one."""
+    lines = [head.group().strip() for head in _SECTION.finditer(plan)]
+    return [line for line in lines if _is_malformed(line)]
+
+
+def task_names(plan: str) -> dict[str, str]:
+    """The name of each task, by its number."""
+    return {head["number"]: head["name"] for head in TASK_HEADING.finditer(plan)}
+
+
+def task_numbers(text: str) -> list[str]:
+    """The number of each task `text` names."""
+    return [i for ref in _REFS.findall(text) for i in _ID.findall(ref)]
+
+
+def _heading_problems(section: _Section) -> list[str]:
+    if not _is_malformed(section.heading):
+        return []
+    if unnamed := _UNNAMED_TASK.match(section.heading):
+        return [
+            f"{section.where} has no name: write ## {section.where} "
+            f"(<two-or-three-words>): {unnamed['title']}"
+        ]
+    return [
+        f"{section.where}'s heading `{section.heading}` isn't of its form: write "
+        f"## {section.where} (<name>): <title>, the name two or three kebab-case words"
+    ]
+
+
+def _wrong_names(section: _Section, names: dict[str, str]) -> list[str]:
+    """Each reference whose name is another task's than its number."""
+    named = [n for ref in _REFS.findall(section.text) for n in _NAMED_ID.findall(ref)]
+    return [
+        f"{section.where} names Task {i} ({name}), but Task {i} is ({names[i]}); "
+        "fix the number or the name."
+        for i, name in dict.fromkeys(named)
+        if name != names.get(i, name)
+    ]
 
 
 def _field(section: _Section, name: str) -> str:
@@ -200,14 +261,16 @@ def check_plan(plan: str, exists: Callable[[str], bool]) -> list[str]:
     order = {str(s.task): i for i, s in enumerate(tasks)}
     produced = {str(s.task): _produced(s) for s in tasks}
     paths = _path_problems(tasks, exists)
+    names = task_names(plan)
     problems: list[str] = []
     for section in sections:
+        problems += _heading_problems(section)
+        problems += _wrong_names(section, names)
         problems += paths.get(section.where, [])
         if section.where != "Checkpoints":
-            named = [i for r in _REFS.findall(section.text) for i in _ID.findall(r)]
             problems += [
                 f"{section.where} names Task {i}, which the plan doesn't have."
-                for i in dict.fromkeys(named)
+                for i in dict.fromkeys(task_numbers(section.text))
                 if i not in order
             ]
         if section.task is not None:

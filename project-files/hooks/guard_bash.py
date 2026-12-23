@@ -33,7 +33,7 @@ COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--te
 COMMIT_VALUE_LETTERS = "mFCct"
 HOOKS_CONFIG_MESSAGE = (
     "Changing core.hooksPath switches off the project's commit checks. Keep it "
-    "at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. "
+    "at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. "
     "If the hook itself is wrong, tell the user."
 )
 HOOKS_PATH = ".claude/alpha/githooks"
@@ -152,30 +152,47 @@ def short_flags(arg: str, sub: str) -> str:
     return letters
 
 
-def git_output(root: Path, *args: str) -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
-        )
-    except OSError:
-        return None
-    return proc.stdout if proc.returncode == 0 else None
+def ask_git(root: Path, question: str, *args: str, limit: float | None = None) -> str:
+    """git's answer, "" for the plain no of a `-q` command: exit 1. Refuses the
+    command when git can't answer, which `question` then names."""
+    limit = limit or _common.GIT_TIMEOUT
+    proc = _common.run_git(root, *args, limit=limit)
+    if proc is not None and (
+        proc.returncode == 0 or (proc.returncode == 1 and "-q" in args)
+    ):
+        return proc.stdout.strip()
+    _common.block(
+        f"git can't tell alpha {question} ({_common.git_error(proc, limit)}), so "
+        "alpha can't check what this command does to the main branch. "
+        f"{_common.git_advice(root, *args)}"
+    )
 
 
 def main_branches(root: Path) -> set[str]:
     names = {"main", "master"}
-    head = git_output(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if head and "/" in head:
-        names.add(head.strip().split("/", 1)[1])
+    head = ask_git(
+        root,
+        "which branch origin/HEAD names",
+        *("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"),
+    )
+    if "/" in head:
+        names.add(head.split("/", 1)[1])
     return names
 
 
+def commit_of(root: Path, ref: str) -> str:
+    """The commit `ref` names, or "" when there is no such ref."""
+    question = f"which commit {ref.removeprefix('refs/heads/')} names"
+    return ask_git(root, question, "rev-parse", "--verify", "-q", ref)
+
+
 def current_branch(root: Path) -> str:
-    return (git_output(root, "branch", "--show-current") or "").strip()
+    """The branch checked out, or "" on a detached HEAD."""
+    return ask_git(root, "which branch is checked out", "branch", "--show-current")
 
 
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
-PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches"}
+PUSH_EVERY_BRANCH = {"--all", "--mirror", "--branches", ":", "+:"}
 
 
 def pushed_to(root: Path, raw_args: list[str]) -> set[str] | None:
@@ -202,16 +219,36 @@ def pushed_to(root: Path, raw_args: list[str]) -> set[str] | None:
     return targets
 
 
+def wildcard_part(dst: str, name: str) -> str | None:
+    """What the `*` of a refspec's destination stands for when it is the branch
+    `name`, "" without a `*`; None when it isn't that branch."""
+    before, star, after = dst.partition("*")
+    if not star:
+        return "" if dst == name else None
+    for ref in (name, f"refs/heads/{name}"):
+        fits = len(ref) >= len(before) + len(after)
+        if fits and ref.startswith(before) and ref.endswith(after):
+            return ref[len(before) : len(ref) - len(after)]
+    return None
+
+
 def touches_main(root: Path, raw_args: list[str]) -> bool:
     targets = pushed_to(root, raw_args)
-    return targets is None or bool(targets & main_branches(root))
+    if targets is None:
+        return True
+    main = main_branches(root)
+    return any(wildcard_part(t, name) is not None for t in targets for name in main)
 
 
 def on_main_remote(root: Path) -> list[str]:
-    out = git_output(root, "branch", "-r", "--contains", "HEAD") or ""
-    remotes = [line.strip() for line in out.splitlines() if "->" not in line]
+    if not commit_of(root, "HEAD"):
+        return []
+    names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
+    question = "which remote branches hold HEAD"
+    limit = _common.GIT_READ_TIMEOUT  # git may walk the whole history
+    out = ask_git(root, question, "for-each-ref", *names, limit=limit)
     main = main_branches(root)
-    return [r for r in remotes if r and r.split("/", 1)[-1] in main]
+    return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 
 
 def git_folder(segment: list[str]) -> str | None:
@@ -248,9 +285,36 @@ def review_notes_written(raw: list[str], sub: str, args: list[str]) -> bool:
     return False
 
 
+RECORD_HOOKS = {"review_record", "consistency_record"}
+RECORD_HOOK_MESSAGE = (
+    "This hook records what a reviewer reports when it stops, so only Claude Code "
+    "runs it. Start the reviewer instead."
+)
+LAUNCHER = re.compile(
+    r"env|uv|run|mise|nohup|timeout|nice|sudo|xargs|-.*|\d+[smhd]?|\w+=.*"
+)
+INTERPRETER = re.compile(r"python[\d.]*|bash|dash|zsh|sh|source|\.")
+
+
+def script_run(segment: list[str]) -> str:
+    """The name, without its suffix, of the program, script or Python module
+    the segment runs."""
+    words = segment
+    while words and LAUNCHER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+    if words and INTERPRETER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+        while words and words[0].startswith("-") and words[0] != "-m":
+            words = words[2 if words[0] in ("-W", "-X") else 1 :]
+        words = words[1:] if words[:1] == ["-m"] else words
+    return posixpath.basename(words[0]).removesuffix(".py") if words else ""
+
+
 def check_command(command: str, root: Path, here: Path) -> None:
     for raw in split_segments(command) or []:
         segment = strip_prefix(raw)
+        if script_run(segment) in RECORD_HOOKS:
+            _common.block(RECORD_HOOK_MESSAGE)
         invocation = git_invocation(segment)
         if invocation is not None and review_notes_written(
             raw, invocation[0], invocation[1]
@@ -278,7 +342,11 @@ def _redirect(token: str) -> str | None:
     return None
 
 
-OPERATOR_CHARS = set("();<>|&")
+_BASH_TOKEN = re.compile(
+    r"(?P<skipped>[ \t]+|#[^\n]*)|(?P<newline>\n)|(?P<operators>[();<>|&]+)"
+    r"""|(?P<word>(?:[^ \t\n();<>|&'"\\]|\\.?|'[^']*'|"(?:[^"\\]|\\.)*")+)""",
+    re.DOTALL,
+)
 
 
 def bash_words(command: str) -> list[str] | None:
@@ -287,51 +355,16 @@ def bash_words(command: str) -> list[str] | None:
     None when a quote doesn't close. A quote anywhere in a word belongs to it
     (x"y " is one word), which Python's shlex gets wrong mid-word."""
     tokens: list[str] = []
-    word: list[str] = []
-    quote = ""
-    i = 0
-
-    def flush() -> None:
-        if word:
-            tokens.append("".join(word))
-            word.clear()
-
-    while i < len(command):
-        ch = command[i]
-        if quote:
-            word.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < len(command):
-                word.append(command[i + 1])
-                i += 1
-            elif ch == quote:
-                quote = ""
-        elif ch == "\\":
-            word.append(command[i : i + 2])
-            i += 1
-        elif ch in "'\"":
-            quote = ch
-            word.append(ch)
-        elif ch == "#" and not word:
-            while i + 1 < len(command) and command[i + 1] != "\n":
-                i += 1  # a comment runs to the end of the line
-        elif ch == "\n":
-            flush()
+    end = 0
+    while end < len(command):
+        token = _BASH_TOKEN.match(command, end)
+        if token is None:
+            return None
+        if token["newline"]:
             tokens.append(";")
-        elif ch in " \t":  # bash splits only on these and newline
-            flush()
-        elif ch in OPERATOR_CHARS:
-            flush()
-            end = i
-            while end < len(command) and command[end] in OPERATOR_CHARS:
-                end += 1
-            tokens.append(command[i:end])
-            i = end - 1
-        else:
-            word.append(ch)
-        i += 1
-    if quote:
-        return None
-    flush()
+        elif not token["skipped"]:
+            tokens.append(token[0])
+        end = token.end()
     return tokens
 
 
@@ -469,10 +502,16 @@ def changes_hooks_path(args: list[str]) -> bool:
 
 
 def check_review(root: Path) -> None:
-    principles = _common.load_principles(root)
-    if principles is None:
-        return
-    reason = review.gate(root, principles) or stop_checks.untested_blocker(
+    principles, problem = _common.guard_principles(root)
+    if problem:
+        _common.block(
+            _common.unreadable_message(
+                root,
+                problem,
+                "it can't check that what reaches main is reviewed and tested",
+            )
+        )
+    reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
     )
     if reason:
@@ -517,6 +556,7 @@ def pr_branch(root: Path, target: str | None) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -528,9 +568,9 @@ def pr_branch(root: Path, target: str | None) -> str | None:
 
 def checkout_with(root: Path, branch: str) -> Path | None:
     path: Path | None = None
-    for line in (
-        git_output(root, "worktree", "list", "--porcelain") or ""
-    ).splitlines():
+    question = f"which checkout has {branch}"
+    listed = ask_git(root, question, "worktree", "list", "--porcelain")
+    for line in listed.splitlines():
         if line.startswith("worktree "):
             path = Path(line.removeprefix("worktree "))
         elif line == f"branch refs/heads/{branch}" and path is not None:
@@ -546,6 +586,7 @@ def pr_head(root: Path, target: str) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -581,7 +622,7 @@ def check_merge(root: Path, words: list[str]) -> None:
             "is what was reviewed and tested. Check gh auth status and the "
             "network, then merge again."
         )
-    local = (git_output(checkout, "rev-parse", "HEAD") or "").strip()
+    local = commit_of(checkout, "HEAD")
     if remote != local:
         _common.block(
             f"The pull request's head on GitHub ({remote[:12]}) isn't this "
@@ -619,13 +660,25 @@ def git_wiring_paths(sub: str, raw_args: list[str], args: list[str]) -> list[str
     return []
 
 
+def from_head(sub: str, raw_args: list[str]) -> bool:
+    """Whether the command brings its paths back as HEAD has them."""
+    if sub == "checkout":
+        before = raw_args[: raw_args.index("--")]
+        return [a for a in before if not a.startswith("-")] == ["HEAD"]
+    words = " ".join(raw_args).replace("--source ", "--source=").split()
+    sources = [w for w in words if w.startswith(("--source", "-s"))]
+    return sub == "restore" and sources == ["--source=HEAD"]
+
+
 def check_git_wiring(
     sub: str, raw_args: list[str], args: list[str], root: Path
 ) -> None:
-    principles = _common.load_principles(root) or {}
+    principles, problem = _common.guard_principles(root)
     for path in git_wiring_paths(sub, raw_args, args):
         rel = _common.rel_to_root(root, str(root / path))
         if rel is None:
+            continue
+        if problem and rel == _common.PRINCIPLES and from_head(sub, raw_args):
             continue
         glob = _common.protected_glob(rel, principles, shell=True)
         if (
@@ -708,7 +761,7 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
             return sorted(
                 name
                 for name in main_branches(root)
-                if git_output(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")
+                if commit_of(root, f"refs/heads/{name}")
             )
         elif arg in PUSH_VALUE_FLAGS:
             skip = True
@@ -722,18 +775,25 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
         )
         src = src or dst
         target = dst if dst not in ("", "HEAD") else current_branch(root)
-        if target.removeprefix("refs/heads/") in main:
-            sources.append(src)
+        for name in sorted(main):
+            part = wildcard_part(target.removeprefix("refs/heads/"), name)
+            if part is None:
+                continue
+            source = src.replace("*", part)
+            if "*" not in target or commit_of(root, source):
+                sources.append(source)
     return sources
 
 
 def is_head(root: Path, ref: str) -> bool:
-    here = (git_output(root, "rev-parse", "HEAD") or "").strip()
-    there = (git_output(root, "rev-parse", "--verify", "-q", ref) or "").strip()
-    return ref == "HEAD" or (bool(there) and there == here)
+    if ref == "HEAD":
+        return True
+    there = commit_of(root, ref)
+    return bool(there) and there == commit_of(root, "HEAD")
 
 
-REVIEWER = "principles-reviewer"
+# The read-only reviewers, and what each may run besides git.
+REVIEWERS = {"principles-reviewer": "the brief, ", "consistency-reviewer": ""}
 READ_ONLY_GIT = {
     "diff",
     "log",
@@ -756,20 +816,19 @@ UNPARSED_MESSAGE = (
     "commit -F <file>), then run it again."
 )
 
-REVIEWER_MESSAGE = (
-    "The principles-reviewer only reads: it may run the brief, git diff, log, "
-    "show and status, and read files, but not write, delete or commit. Report "
-    "the problem as a finding instead."
-)
 
-
-def check_read_only(command: str, cwd: Path) -> None:
+def check_read_only(command: str, cwd: Path, reviewer: str) -> None:
+    message = (
+        f"The {reviewer} only reads: it may run {REVIEWERS[reviewer]}git diff, log, "
+        "show and status, and read files, but not write, delete or commit. Report "
+        "the problem as a finding instead."
+    )
     if write_targets(command, cwd):
-        _common.block(REVIEWER_MESSAGE)
+        _common.block(message)
     for segment in split_segments(command) or []:
         invocation = git_invocation(strip_prefix(segment))
         if invocation is not None and invocation[0] not in READ_ONLY_GIT:
-            _common.block(REVIEWER_MESSAGE)
+            _common.block(message)
 
 
 def main() -> None:
@@ -778,10 +837,11 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    principles = _common.load_principles(root) or {}
+    principles, _ = _common.guard_principles(root)
     if inp.get("tool_name") != "Bash":
         sys.exit(0)
     _common.beat(root)
+    _common.limit_git(500)
     tool_input: object = inp.get("tool_input")
     command: object = None
     if isinstance(tool_input, dict):
@@ -796,8 +856,9 @@ def main() -> None:
             _common.refuse_settings_write(target)
     if split_segments(command) is None or redirect_segments(command) is None:
         _common.block(UNPARSED_MESSAGE)
-    if inp.get("agent_type") == REVIEWER:
-        check_read_only(command, cwd)
+    kind = inp.get("agent_type")
+    if isinstance(kind, str) and kind in REVIEWERS:
+        check_read_only(command, cwd, kind)
     check_command(command, root, here=cwd)
     check_writes(command, root, cwd, principles)
     sys.exit(0)

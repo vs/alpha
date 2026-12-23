@@ -2,7 +2,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -10,11 +9,12 @@ from typing import Any
 
 import pytest
 import stop_checks
-from test_repo_checks import REGISTRY, scenario
+from test_repo_checks import REGISTRY
 
 from alpha.defaults import (
     CONDITIONS,
     DefaultsError,
+    Setting,
     Source,
     list_gap,
     load_defaults,
@@ -22,8 +22,7 @@ from alpha.defaults import (
     locate_source,
     set_default,
 )
-from alpha.principles import build_principles
-from alpha.repo_checks import CI_STEPS, repo_checks
+from alpha.repo_checks import CATALOG, CI_STEPS
 
 ROOT = Path(__file__).resolve().parents[2]
 SHIM = ROOT / "bin" / "alpha"
@@ -162,20 +161,10 @@ def test_checked_by_names_the_hooks_that_check_each_principle():
     assert unreviewed == []
 
 
-def catalog_ids() -> set[str]:
-    """Every repository check id, from a project with every conditional on."""
-    with tempfile.TemporaryDirectory() as tmp:
-        a, _ = scenario(Path(tmp), "web-ts-plus-python-api")
-        principles = build_principles(
-            load_defaults(Source(ROOT, True)), a, "0.1.0", registry=REGISTRY
-        )
-        return {c.id for c in repo_checks(a, principles, REGISTRY)}
-
-
 def test_checked_by_prefixes_are_known():
     """`reviewer`, `hook:<script>` (checked above) or `ci:<check>`."""
     d = load_defaults(Source(ROOT, True))
-    ci_checks = catalog_ids() | set(CI_STEPS)
+    ci_checks = set(CATALOG) | set(CI_STEPS)
     for p in d["principles"]:
         for who in p["checked_by"]:
             kind, _, name = who.partition(":")
@@ -186,7 +175,7 @@ def test_checked_by_prefixes_are_known():
                 assert not name
 
 
-def test_R12_1_a_user_default_wins(tmp_path: Path):
+def test_R46_a_user_default_wins(tmp_path: Path):
     src = make_source(tmp_path / "src")
     assert src.user is not None
     src.user.mkdir()
@@ -228,7 +217,9 @@ def test_set_default_writes_your_defaults_and_their_log(tmp_path: Path):
     src = make_source(tmp_path / "src")
     kit = (src.path / "defaults/defaults.toml").read_text()
     saved = set_default(
-        src, "testing.diff_coverage", "90", "demo", "small CLIs", date(2026, 10, 19)
+        src,
+        Setting("testing.diff_coverage", "90", "demo", "small CLIs"),
+        date(2026, 10, 19),
     )
     overrides, log = user_files(src)
     assert saved == overrides
@@ -245,8 +236,8 @@ def test_set_default_writes_your_defaults_and_their_log(tmp_path: Path):
 def test_set_default_keeps_the_changelog_a_valid_list(tmp_path: Path):
     src = make_source(tmp_path / "src")
     day = date(2026, 10, 19)
-    set_default(src, "testing.diff_coverage", "90", "demo", "r1", day)
-    set_default(src, "testing.exhaustive", "true", "demo", "r2", day)
+    set_default(src, Setting("testing.diff_coverage", "90", "demo", "r1"), day)
+    set_default(src, Setting("testing.exhaustive", "true", "demo", "r2"), day)
     assert (
         user_files(src)[1]
         .read_text()
@@ -262,7 +253,9 @@ def test_set_default_on_a_whitespace_only_changelog(tmp_path: Path):
     log = user_files(src)[1]
     log.parent.mkdir()
     log.write_text("  \n\n")
-    set_default(src, "testing.diff_coverage", "90", "demo", "r1", date(2026, 10, 19))
+    set_default(
+        src, Setting("testing.diff_coverage", "90", "demo", "r1"), date(2026, 10, 19)
+    )
     assert log.read_text().endswith(
         "\n- 2026-10-19 · testing.diff_coverage = 90 · from demo · r1\n"
     )
@@ -279,8 +272,8 @@ def test_list_gap_without_text_adds_no_blank_line(existing: str, gap: str):
 def test_changelog_with_entries_passes_rumdl(tmp_path: Path):
     src = make_source(tmp_path / "src")
     day = date(2026, 10, 19)
-    set_default(src, "testing.diff_coverage", "90", "demo", "r1", day)
-    set_default(src, "testing.exhaustive", "true", "demo", "r2", day)
+    set_default(src, Setting("testing.diff_coverage", "90", "demo", "r1"), day)
+    set_default(src, Setting("testing.exhaustive", "true", "demo", "r2"), day)
     pin = REGISTRY.tool("rumdl").pin
     assert pin is not None
     run = subprocess.run(
@@ -295,9 +288,9 @@ def test_changelog_with_entries_passes_rumdl(tmp_path: Path):
 def test_set_default_merges_with_existing_overrides_and_parses_values(tmp_path: Path):
     src = make_source(tmp_path / "src")
     day = date(2026, 10, 19)
-    set_default(src, "testing.diff_coverage", "90", "demo", "r", day)
-    set_default(src, "testing.exhaustive", "true", "demo", "r", day)
-    set_default(src, "protected.paths", '["a", "b"]', "demo", "r", day)
+    set_default(src, Setting("testing.diff_coverage", "90", "demo", "r"), day)
+    set_default(src, Setting("testing.exhaustive", "true", "demo", "r"), day)
+    set_default(src, Setting("protected.paths", '["a", "b"]', "demo", "r"), day)
     got = tomllib.loads(user_files(src)[0].read_text())
     assert got["testing"] == {"diff_coverage": 90, "exhaustive": True}
     assert got["protected"]["paths"] == ["a", "b"]
@@ -305,19 +298,25 @@ def test_set_default_merges_with_existing_overrides_and_parses_values(tmp_path: 
 
 def test_set_default_restores_files_when_a_write_fails(tmp_path: Path):
     src = make_source(tmp_path / "src")
-    set_default(src, "testing.diff_coverage", "90", "demo", "r", date(2026, 10, 19))
+    set_default(
+        src, Setting("testing.diff_coverage", "90", "demo", "r"), date(2026, 10, 19)
+    )
     overrides, log = user_files(src)
     before = [overrides.read_text(), log.read_text()]
     log.unlink()
     log.mkdir()
     with pytest.raises(DefaultsError, match="retry"):
-        set_default(src, "testing.diff_coverage", "95", "demo", "r", date.today())
+        set_default(
+            src, Setting("testing.diff_coverage", "95", "demo", "r"), date.today()
+        )
     assert overrides.read_text() == before[0]
 
 
 def test_set_default_needs_a_folder_for_your_defaults(tmp_path: Path):
     with pytest.raises(DefaultsError, match="ALPHA_CONFIG_DIR"):
-        set_default(Source(tmp_path, False), "a.b", "1", "p", "r", date.today())
+        set_default(
+            Source(tmp_path, False), Setting("a.b", "1", "p", "r"), date.today()
+        )
 
 
 def run_cli(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -359,6 +358,8 @@ def test_cli_show_json_and_set(tmp_path: Path):
     assert done.stdout == (
         f"saved: testing.diff_coverage = 70 in {mine}; new projects use it\n"
     )
+    log = (tmp_path / "config/CHANGELOG.md").read_text()
+    assert log.endswith(" · testing.diff_coverage = 70 · from demo · why\n")
     text = run_cli("defaults", "show", env=env)
     assert text.stdout.startswith(
         f"kit defaults from the alpha plugin at {ROOT}\n"
@@ -375,6 +376,14 @@ def test_cli_names_an_alpha_source_checkout(tmp_path: Path):
     assert text.stdout.startswith(
         f"kit defaults from the alpha checkout (ALPHA_SOURCE) at {src.path}\n"
     )
+
+
+@pytest.mark.parametrize("command", ["registry list", "adopt next ."])
+def test_cli_refuses_a_wrong_alpha_source_with_exit_3(tmp_path: Path, command: str):
+    env = {**cli_env(tmp_path), "ALPHA_SOURCE": str(tmp_path)}
+    done = run_cli(*command.split(), env=env)
+    assert done.returncode == 3
+    assert done.stderr.startswith(f"ALPHA_SOURCE is {tmp_path}, which has no ")
 
 
 @pytest.mark.parametrize(
@@ -404,7 +413,7 @@ def test_set_default_rejects_unknown_keys_and_wrong_types(
 ):
     src = make_source(tmp_path / "src")
     with pytest.raises(DefaultsError) as e:
-        set_default(src, key, value, "demo", "r", date(2026, 10, 19))
+        set_default(src, Setting(key, value, "demo", "r"), date(2026, 10, 19))
     assert str(e.value).startswith(expected)
     assert "testing.diff_coverage" in str(e.value) or "--value" in str(e.value)
     assert not any(f.exists() for f in user_files(src))

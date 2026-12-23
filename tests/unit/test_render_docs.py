@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import json
 from collections.abc import Callable
 from datetime import date
@@ -6,16 +7,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import TODAY, clone_component, single_component
+from helpers import TODAY, clone_component, facts, single_component
 
-from alpha.answers import Answers, AnswersError, load_answers
+from alpha.answers import RENDERED_DOCS, Answers, AnswersError, Step, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.records import INSTALLED_JSON, Installed, write_installed
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
-D = load_defaults(Source(PLUGIN_ROOT, True))
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
+SOURCE = Source(PLUGIN_ROOT, True)
+D = load_defaults(SOURCE)
+REGISTRY = load_registry(SOURCE)
 
 
 def load(
@@ -25,13 +30,14 @@ def load(
     if mutate:
         mutate(data)
     path = tmp_path / ".claude" / "alpha" / "project.json"
-    path.parent.mkdir(parents=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data))
     return load_answers(path)
 
 
-def render(a: Answers) -> dict[str, str]:
-    return render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY)
+def render(a: Answers, root: Path = Path()) -> dict[str, str]:
+    principles = build_principles(D, a, "0.1.0")
+    return render_docs(a, principles, facts(root), REGISTRY, {})
 
 
 def cli_only(data: dict[str, Any]) -> None:
@@ -146,18 +152,35 @@ def test_apache_and_proprietary_and_custom_license(tmp_path: Path):
         d["identity"]["license_file"] = "MY-LICENSE"
 
     a = load(custom.parent, own)
-    rendered = render_docs(
-        a, build_principles(D, a, "0.1.0"), 2026, TODAY, custom.parent
-    )
+    rendered = render(a, custom.parent)
     assert rendered["LICENSE"] == "Do what thou wilt.\n"
 
 
-def test_specification_requirements_table(tmp_path: Path):
-    md = render(load(tmp_path))["docs/alpha/specification.md"]
-    assert "| ID | Requirement | Acceptance check |" in md
-    assert "| R1 | A user can embed a signed trust payload into an image. |" in md
-    assert "returned image decodes back to the same payload" in md
-    assert "Journalists and fact-checkers" in md
+def test_R6_the_requirements_table_names_tests(tmp_path: Path):
+    def tested(data: dict[str, Any]) -> None:
+        first, second = data["requirements"]["items"]
+        first["test"] = "api/tests/test_a.py, ios/App Tests/A.swift"
+        second["test"] = "Checked by: review"
+
+    planned = render(load(tmp_path))["docs/alpha/specification.md"]
+    head = "| ID | Requirement | Acceptance check | Test |\n|---|---|---|---|\n"
+    assert f"{head}| R1 (embed-payload) | A user can embed a signed trust" in planned
+    assert planned.count("same payload. | planned |") == 1
+    assert "| R2 (verify-image) | A user can verify" in planned
+    assert "Journalists and fact-checkers" in planned
+    named = render(load(tmp_path, tested))["docs/alpha/specification.md"]
+    assert "same payload. | `api/tests/test_a.py`, `ios/App Tests/A.swift` |" in named
+    assert "it is intact. | Checked by: review |" in named
+
+
+def test_R6_contributing_says_how_a_test_names_its_requirement(tmp_path: Path):
+    testing = render(load(tmp_path))["CONTRIBUTING.md"].split("## Testing\n")[1]
+    for form in (
+        "`test_R1_<words>`",
+        "`test_r1_<words>`",
+        "starts with `R1` and a space",
+    ):
+        assert form in testing.split("\n## ")[0]
 
 
 def test_contributing_lists_the_components_and_tools(tmp_path: Path):
@@ -194,12 +217,12 @@ WORKFLOW = [
     "/alpha:install",
     "/alpha:update [request]",
     "/alpha:do <task>",
-    "/alpha:uninstall",
+    "/alpha:hooks-off",
     "/alpha:purge",
 ]
 
 
-def with_a_plan(data: dict[str, Any]) -> None:
+def adopted_with_a_plan(tmp_path: Path) -> Answers:
     step = {
         "id": "p4-tests",
         "phase": "P4",
@@ -209,14 +232,17 @@ def with_a_plan(data: dict[str, Any]) -> None:
         "acceptance": [{"run": "uv run pytest"}],
         "status": "pending",
     }
-    data["adoption"] = {"git_hooks": "alpha", "steps": [step]}
+    plan = tmp_path / ".claude" / "alpha" / "adoption.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(json.dumps({"steps": [step]}))
+    return load(tmp_path, lambda data: data.update(adoption={"git_hooks": "alpha"}))
 
 
 def workflow(contributing: str) -> str:
     return contributing.split("## Working with alpha\n")[1].split("\n## ")[0]
 
 
-def test_R17_2_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
+def test_R49_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
     def api_runs(data: dict[str, Any]) -> None:
         data["components"][0]["run"] = "uv run api serve"
 
@@ -234,7 +260,7 @@ def test_R17_2_the_docs_show_the_run_command_or_the_placeholder(tmp_path: Path):
     assert "# run: add the command once the entry point exists" in web_block
 
 
-def test_R8_3_the_docs_name_both_tracks(tmp_path: Path):
+def test_R6_the_docs_name_both_tracks(tmp_path: Path):
     out = render(load(tmp_path))
     section = workflow(out["CONTRIBUTING.md"])
     light = next(line for line in section.splitlines() if "`/alpha:do <task>`" in line)
@@ -250,7 +276,7 @@ def test_R8_3_the_docs_name_both_tracks(tmp_path: Path):
         assert f"`docs/alpha/{folder}/`" in spec, folder
 
 
-def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
+def test_R6_contributing_describes_the_alpha_workflow(tmp_path: Path):
     """The first section tells a reader how alpha runs the project; every
     line names an /alpha: command, so purge's line remover takes it out."""
     new = render(load(tmp_path / "new"))["CONTRIBUTING.md"]
@@ -262,13 +288,13 @@ def test_R6_1_contributing_describes_the_alpha_workflow(tmp_path: Path):
     assert lines and all("/alpha:" in line for line in lines)
     assert "adoption.md" not in section
     adopted = workflow(
-        render(load(tmp_path / "adopted", with_a_plan))["CONTRIBUTING.md"]
+        render(adopted_with_a_plan(tmp_path / "adopted"))["CONTRIBUTING.md"]
     )
     assert "adopted this repo on `chore/adopt-alpha`" in adopted
     assert "next step of `docs/alpha/adoption.md`" in adopted
 
 
-def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
+def test_R47_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     def two_crates(data: dict[str, Any]) -> None:
         for name in ("core", "cli"):
             clone_component(data, "api", name, name)
@@ -278,7 +304,8 @@ def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0")
 
     def insta_rows(locked: dict[str, dict[str, str]]) -> list[str]:
-        md = render_docs(a, principles, 2026, TODAY, locked=locked)
+        read = dataclasses.replace(facts(tmp_path), locked=locked)
+        md = render_docs(a, principles, read, REGISTRY, {})
         rows = md["docs/alpha/dependencies.md"].splitlines()
         return [r for r in rows if r.startswith("| cargo-insta |")]
 
@@ -288,12 +315,13 @@ def test_R12_1_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     assert row.endswith(f" | {TODAY.isoformat()} |")
 
 
-def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
+def test_R47_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
     tmp_path: Path,
 ):
     a = load(tmp_path)
     logged = {("pytest", "api"): date(2026, 1, 5)}
-    md = render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY, logged=logged)
+    read = dataclasses.replace(facts(tmp_path), logged=logged)
+    md = render_docs(a, build_principles(D, a, "0.1.0"), read, REGISTRY, {})
     rows = md["docs/alpha/dependencies.md"].splitlines()
     api = [r for r in rows if r.startswith("| ") and " | api | " in r]
     assert "| pytest | api | Test runner | 2026-01-05 |" in api
@@ -301,7 +329,7 @@ def test_R12_1_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
     assert others and all(r.endswith(f"| {TODAY.isoformat()} |") for r in others)
 
 
-def test_R12_2_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
+def test_R33_contributing_says_how_to_run_diff_coverage_locally(tmp_path: Path):
     on = render(load(tmp_path / "on"))["CONTRIBUTING.md"]
     assert (
         "`mise run coverage:diff` checks locally what `ci:diff-coverage` checks, "
@@ -440,10 +468,10 @@ WORKING_RULES = [
     "changes in the tree may be the user's or another session's, so don't stage, "
     "stash or reset them.",
     "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
     "- Before you report work as done, re-read every changed file top to bottom "
     "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge guard asks for it "
+    "- Run the principles-reviewer agent when the merge gate asks for it "
     "(before a push to main or a pull request merge), at a checkpoint of the plan "
     "`/alpha:execute` builds, or when the user asks, not after each change; it "
     "reviews only what changed since its last review. Run "
@@ -456,7 +484,7 @@ WORKING_RULES = [
     "- Never disable a lint rule to pass; an exception names one path and one "
     "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
     "the rule and the reason.",
-    "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
     "review date: in the `osv-scanner.toml` next to the lockfile it applies "
     "to, `effectiveUntil` and `reason`; in "
     "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -486,7 +514,7 @@ def test_claude_md_has_working_rules(tmp_path: Path):
     assert order == sorted(order)
 
 
-def test_contributing_names_the_review_checkpoint(tmp_path: Path):
+def test_contributing_says_when_the_review_runs(tmp_path: Path):
     text = render(load(tmp_path))["CONTRIBUTING.md"]
     branching = text.split("## Branching\n")[1]
     assert (
@@ -533,7 +561,7 @@ def _cells(row: str) -> int:
 
 
 def test_pipes_and_line_breaks_in_answers_stay_inside_table_cells(tmp_path: Path):
-    odd = "a | b\nc"
+    odd = "a | b\nc\u2028d\x85e\x0bf\x0cg"
 
     def mutate(data: dict[str, Any]) -> None:
         data["requirements"]["items"][0]["text"] = odd
@@ -576,10 +604,9 @@ def test_claude_md_lists_each_stacks_rules_once(tmp_path: Path):
         "environment, requests) into dataclasses or typed models at the "
         "boundary; don't pass `dict[str, Any]` inward.",
         "- **python:import-contracts**: Once a component has more than one "
-        "package, add import-linter contracts for the layers "
-        "the architecture in `docs/alpha/specification.md` names, and add "
-        "`lint-imports` to its "
-        "`structure` command.",
+        "package, list its packages and their calls with "
+        "`/alpha:update architecture`; alpha renders them into import contracts, "
+        "which its `structure` check runs.",
         "",
         "### typescript (web)",
         "",
@@ -601,7 +628,7 @@ def test_claude_md_has_no_stack_rules_section_without_rules(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0")
     for comp in principles["components"]:
         comp["rules"] = []
-    md = render_docs(a, principles, 2026, TODAY)["CLAUDE.md"]
+    md = render_docs(a, principles, facts(tmp_path), REGISTRY, {})["CLAUDE.md"]
     assert "## Stack rules" not in md
     assert "## Communication" in md and "## Commands" in md
 
@@ -613,7 +640,7 @@ def test_claude_md_says_how_to_run_every_check(tmp_path: Path):
     assert md.index("Run every check") < md.index("## Definition of done")
 
 
-def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
+def test_claude_md_rules_for_generators_lint_and_scanner_ignores(tmp_path: Path):
     md = render(load(tmp_path))["CLAUDE.md"]
     for line in (
         "- When you add a code generator, add a `generate` task to `mise.toml` and "
@@ -621,7 +648,7 @@ def test_claude_md_rules_for_generators_lint_and_suppressions(tmp_path: Path):
         "- Never disable a lint rule to pass; an exception names one path and one "
         "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
         "the rule and the reason.",
-        "- A security suppression (osv-scanner, betterleaks) needs a reason and a "
+        "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
         "review date: in the `osv-scanner.toml` next to the lockfile it applies "
         "to, `effectiveUntil` and `reason`; in "
         "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
@@ -681,7 +708,7 @@ def test_claude_md_points_visual_work_at_the_design_language(tmp_path: Path):
     assert md.count("design-language.md") == 1
 
 
-def test_R6_2_an_existing_doc_is_referred_to(tmp_path: Path):
+def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
     for rel in ("docs/design.md", "docs/GLOSSARY.md", "docs/deps.md"):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("# Theirs\n")
@@ -695,7 +722,7 @@ def test_R6_2_an_existing_doc_is_referred_to(tmp_path: Path):
 
     a = load(tmp_path, existing)
     principles = build_principles(D, a, "0.1.0")
-    out = render_docs(a, principles, 2026, TODAY)
+    out = render_docs(a, principles, facts(tmp_path), REGISTRY, {})
     spec = out["docs/alpha/specification.md"]
     assert "## Responsibilities\n\nSee [docs/design.md](../../docs/design.md)." in spec
     assert "## Contracts" not in spec
@@ -707,6 +734,57 @@ def test_R6_2_an_existing_doc_is_referred_to(tmp_path: Path):
     assert principles["dependency_log"] == "docs/deps.md"
 
 
+def test_R6_a_link_to_a_doc_with_a_space_in_its_name_works(tmp_path: Path):
+    doc = "docs/our own.md"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / doc).write_text("# Theirs\n")
+
+    def existing(data: dict[str, Any]) -> None:
+        keys = ("requirements", "glossary", "dependencies", "ui")
+        data["documentation"]["existing"] = dict.fromkeys(keys, doc)
+        data["areas"]["ui"] = "open"
+        del data["ui"]
+
+    out = render(load(tmp_path, existing))
+    link = f"[{doc}](<../../{doc}>)"
+    assert out["docs/alpha/specification.md"].count(link) == 2
+    assert link in out["docs/alpha/glossary.md"]
+    assert link in out["docs/alpha/dependencies.md"]
+
+
+@pytest.mark.parametrize("items", ["none", "saved"])
+def test_R6_linked_requirements_render_as_a_link(tmp_path: Path, items: str):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def linked(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        if items == "none":
+            data["requirements"]["items"] = []
+
+    out = render(load(tmp_path, linked))
+    spec = out["docs/alpha/specification.md"]
+    link = "See [docs/specification.md](../../docs/specification.md)."
+    assert f"## Requirements\n\n{link}\n\n## " in spec
+    assert "Acceptance check |" not in spec and "None yet" not in spec
+    assert "Journalists and fact-checkers" in spec  # target users stay
+    assert "each check in docs/specification.md traces" in out["CONTRIBUTING.md"]
+
+
+def test_open_requirements_name_the_projects_own_doc(tmp_path: Path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/specification.md").write_text("# Theirs\n")
+
+    def still_open(data: dict[str, Any]) -> None:
+        data["documentation"]["existing"] = {"requirements": "docs/specification.md"}
+        data["areas"]["requirements"] = "open"
+        del data["requirements"]
+
+    spec = render(load(tmp_path, still_open))["docs/alpha/specification.md"]
+    assert "## Requirements\n\nNot settled yet" in spec
+    assert "so far in [docs/specification.md](../../docs/specification.md)" in spec
+
+
 def test_an_existing_doc_must_be_there(tmp_path: Path):
     def missing(data: dict[str, Any]) -> None:
         data["documentation"]["existing"] = {"architecture": "docs/nope.md"}
@@ -715,7 +793,37 @@ def test_an_existing_doc_must_be_there(tmp_path: Path):
         load(tmp_path, missing)
 
 
-def test_R6_4_root_docs_are_generated(tmp_path: Path):
+def test_R6_a_linked_doc_is_the_projects_own(tmp_path: Path):
+    """A file alpha writes would link to itself; one the repo had before alpha
+    is the user's."""
+    a = load(tmp_path)
+    step = Step(
+        "p4-b", "P4", "Step", "Why.", None, (), (), (), "not_started", None, None
+    )
+    written = set(render(dataclasses.replace(a, steps=(step,))))
+    assert written == RENDERED_DOCS
+    for doc in RENDERED_DOCS:
+        path = tmp_path / doc
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# Ours\n")
+
+        def link(data: dict[str, Any], doc: str = doc) -> None:
+            data["documentation"]["existing"] = {"architecture": doc}
+
+        def record(*preexisting: str) -> None:
+            installed = Installed("3.0.0", TODAY, (), preexisting, ())
+            write_installed(tmp_path, installed)
+
+        (tmp_path / INSTALLED_JSON).unlink(missing_ok=True)
+        load(tmp_path, link)
+        record(doc)
+        load(tmp_path, link)
+        record()
+        with pytest.raises(AnswersError, match=rf"architecture: alpha writes {doc}"):
+            load(tmp_path, link)
+
+
+def test_R6_root_docs_are_generated(tmp_path: Path):
     out = render(load(tmp_path))
     readme = out["README.md"]
     assert readme.startswith("# Pico Trust\n\nHide short trust signals")
@@ -727,7 +835,7 @@ def test_R6_4_root_docs_are_generated(tmp_path: Path):
     assert out["CLAUDE.md"].startswith("# Pico Trust")
 
 
-def test_R17_1_docs_name_the_not_code_folders(tmp_path: Path):
+def test_R35_docs_name_the_not_code_folders(tmp_path: Path):
     plain = render(load(tmp_path / "plain"))
     assert "Not code" not in plain["CLAUDE.md"]
     assert "Not code" not in plain["CONTRIBUTING.md"]
@@ -742,6 +850,7 @@ def test_R17_1_docs_name_the_not_code_folders(tmp_path: Path):
         line = next(x for x in section.splitlines() if x.startswith("Not code:"))
         assert "`examples/`, `fixtures/`" in line
         assert "principles review" in line and "secrets" in line
+        assert "duplication" in line and "dead-code" in line
 
 
 def test_F16_claude_md_says_to_review_in_parts(tmp_path: Path):

@@ -156,12 +156,10 @@ def test_survey_refusals(tmp_path: Path):
     root = _repo(tmp_path, {"sub/a.txt": "x"})
     with pytest.raises(AdoptError, match="from its root"):
         survey(root / "sub", SOURCE)
-    project = root / ".claude/alpha/project.json"
-    project.parent.mkdir(parents=True)
-    project.write_text(json.dumps({"manifest": {}}))
-    with pytest.raises(AdoptError, match="An older alpha .* by-hand steps"):
-        survey(root, SOURCE)
-    project.write_text(json.dumps({"installed": {}}))
+    record = {"kit_version": "1.0.0", "on": "2026-11-11"}
+    installed = root / ".claude/alpha/installed.json"
+    installed.parent.mkdir(parents=True)
+    installed.write_text(json.dumps({**record, "components": [], "preexisting": []}))
     with pytest.raises(AdoptError, match="/alpha:update"):
         survey(root, SOURCE)
 
@@ -191,18 +189,20 @@ def test_survey_reads_one_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert len(calls) < 15  # a fixed number of git calls, whatever the repo's size
 
 
-def test_survey_save_keeps_other_adoption_keys(tmp_path: Path):
+def test_survey_save_keeps_the_answers_and_the_steps(tmp_path: Path):
     root = _repo(tmp_path, {"pyproject.toml": ""})
     project = root / ".claude/alpha/project.json"
     project.parent.mkdir(parents=True)
-    keep: dict[str, Any] = {"schema": 1, "adoption": {"baselines": ["typos"]}}
-    project.write_text(json.dumps(keep))
+    answers = '{"schema": 1, "adoption": {"baselines": ["typos"]}}'
+    project.write_text(answers)
+    plan = root / ".claude/alpha/adoption.json"
+    steps: list[dict[str, Any]] = [{"id": "p2-a", "status": "in_progress"}]
+    plan.write_text(json.dumps({"steps": steps}))
     done = run_cli("adopt", "survey", str(root), "--save")
     assert done.returncode == 0, done.stderr
-    saved = json.loads(project.read_text())
-    assert saved["adoption"]["baselines"] == ["typos"]
-    assert saved["adoption"]["survey"] == json.loads(done.stdout)
-    assert saved["schema"] == 1
+    assert project.read_text() == answers
+    saved = json.loads(plan.read_text())
+    assert saved == {"steps": steps, "survey": json.loads(done.stdout)}
 
 
 def test_survey_cli_refusal_exit_code(tmp_path: Path):
@@ -210,7 +210,7 @@ def test_survey_cli_refusal_exit_code(tmp_path: Path):
     assert done.returncode == 1 and "git init" in done.stderr
 
 
-def test_R17_1_the_survey_skips_not_code(tmp_path: Path):
+def test_R35_the_survey_skips_not_code(tmp_path: Path):
     root = _repo(
         tmp_path,
         {
