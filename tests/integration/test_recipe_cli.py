@@ -441,6 +441,15 @@ def test_R44_a_malformed_adopted_recipe_is_refused_by_name(
     assert f"recipes.shell.{key}: must be an object" in capsys.readouterr().err
 
 
+def test_R44_an_extends_that_isnt_text_is_refused_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    target = project(tmp_path, {"adopted": True, "extends": 3})
+    assert cli.main(["recipe", "check", str(target), "shell"]) == 1
+    problem = "recipes.shell.extends: 3 isn't a kit recipe"
+    assert capsys.readouterr().err.startswith(problem)
+
+
 @pytest.mark.parametrize("command", ["check", "try", "save"])
 @pytest.mark.parametrize(
     ("key", "value"),
@@ -680,6 +689,10 @@ def test_R44_every_command_names_a_broken_recipe_an_entry_extends(
         done = run_cli(*args)
         assert done.returncode == 1, (args, done.stdout, done.stderr)
         assert done.stderr.startswith(start + problem), (args, done.stderr)
+    mine.write_text("rules = [\n")
+    done = run_cli("apply", str(repo))
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stderr.startswith(f"Fix {mine}: {mine}: can't be read"), done.stderr
 
 
 def test_R44_a_fault_in_the_entry_itself_names_the_answers(tmp_path: Path):

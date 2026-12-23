@@ -305,6 +305,14 @@ def test_an_unproven_drafted_recipe_says_it_can_be_removed(tmp_path: Path):
         check(tmp_path, d, proven=False, require_areas=["components"])
 
 
+def test_an_unproven_drafted_recipe_waits_for_its_components(tmp_path: Path):
+    """The interview drafts the recipe before it can prove it."""
+    top = with_shell(valid())
+    top["areas"]["components"] = "in_progress"
+    a = parse_answers(top, tmp_path, require_areas=["identity"])
+    assert a.recipes["shell"].proven is False
+
+
 def test_drafted_recipe_errors_name_the_field(tmp_path: Path):
     d = with_shell(valid())
     d["recipes"]["shell"]["commands"]["setup"] = ""
