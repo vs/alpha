@@ -206,6 +206,33 @@ def test_try_adopted_failing_check_without_a_reader(tmp_path: Path, git_env: Non
     assert "Add [baseline.typecheck]" in problem and "nope" in problem
 
 
+@pytest.mark.parametrize(
+    ("commands", "problem"),
+    [
+        ({"setup": "echo no network; exit 3"}, "failed in svc (exit 3)"),
+        ({"lint": "false"}, 'svc: "false" fails'),
+    ],
+    ids=["setup", "check"],
+)
+def test_a_command_that_fails_leaves_an_adopted_recipe_unproven(
+    tmp_path: Path, git_env: None, commands: dict[str, str], problem: str
+):
+    root = _repo_with(tmp_path, commands)
+    found = _try(root)
+    assert found is not None and problem in found
+    assert read_proofs(root) == {}
+
+
+def test_a_setup_that_hangs_leaves_an_adopted_recipe_unproven(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(recipe_cli, "_TIMEOUT_SECONDS", 0.5)
+    root = _repo_with(tmp_path, {"setup": "sleep 5"})
+    found = _try(root)
+    assert found is not None and '"sleep 5" took longer than 0.5s' in found
+    assert read_proofs(root) == {}
+
+
 def test_try_adopted_unformatted(tmp_path: Path, git_env: None):
     root = _repo_with(tmp_path, {"format_check": "false"})
     problem = _try(root)

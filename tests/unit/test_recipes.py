@@ -279,6 +279,9 @@ def test_recipes_name_no_stack_outside_recipes():
     assert found == []
 
 
+PINNED = {"uses": "x/y@" + "a" * 40, "version": "v4"}
+
+
 def drafted(**changes: Any) -> dict[str, Any]:
     data = copy.deepcopy(shell_recipe())
     for dotted, value in changes.items():
@@ -483,6 +486,20 @@ def test_allow_rules_are_narrow_and_name_the_recipes_tools(rule: str):
         recipe_from_data("shell", drafted(allow=[rule]), "recipes.shell", Origin(None))
 
 
+def test_an_allow_rule_may_name_a_tool_only_the_bootstrap_runs():
+    raw = drafted(bootstrap=["make init"], allow=["Bash(make init:*)"])
+    recipe = recipe_from_data("shell", raw, "recipes.shell", Origin(None))
+    assert recipe.allow == ["Bash(make init:*)"]
+
+
+def test_a_drafted_recipe_s_files_are_not_read_from_disk():
+    """Only a kit's or a saved recipe has template files; `alpha recipe save`
+    moves a drafted one's templates there."""
+    raw = drafted(files={"tests/setup.sh": "no-such-file.tmpl"})
+    recipe = recipe_from_data("shell", raw, "recipes.shell", Origin(None))
+    assert recipe.templates == raw["templates"]
+
+
 def test_kit_allow_rules_pass_the_same_check():
     for stack in ("python", "rust", "typescript"):
         assert load_recipe(stack).allow
@@ -498,6 +515,17 @@ def test_kit_allow_rules_pass_the_same_check():
         ({"ci__step": []}, r"recipes\.shell\.ci: .*step"),
         ({"comands": {}}, r"recipes\.shell: .*comands"),
         ({"commands__tst": "x"}, r"recipes\.shell\.commands: .*tst"),
+        ({"commands__lint": 3}, r"commands\.lint: must be text"),
+        ({"ci__steps": 3}, r"ci\.steps: must be a list"),
+        ({"ci__steps": [{**PINNED, "run": "x"}]}, r"ci\.steps\[0\]: unknown key run"),
+        ({"ci__steps": [{**PINNED, "with": {"x": 1.5}}]}, r"\[0\]: has a value that"),
+        ({"ci__steps": [{**PINNED, "version": 4}]}, r"\[0\]: `version` must be text"),
+        ({"ci__steps": [{**PINNED, "version": "v\n4"}]}, r"\[0\]\.version: .*break"),
+        ({"coverage_report": "c.xml"}, r"shell\.coverage: is empty"),
+        (
+            {"coverage": "sh c.sh", "coverage_report": "../c.xml"},
+            r"coverage_report: .* must be relative",
+        ),
     ],
 )
 def test_recipe_shape_is_strict(changes: dict[str, Any], where: str):
@@ -515,7 +543,8 @@ MISTAKES: tuple[tuple[str, dict[str, Any]], ...] = (
     ("recipe.vars: 'dir'", {"vars": {"dir": "x"}}),
     ("recipe.adopted: must be true", {"adopted": "yes"}),
     ("recipe.extends: is set", {"extends": "python"}),
-    ("recipe.bootstrap: must be a list", {"bootstrap": "make"}),
+    ("recipe.bootstrap[0]: must be non-empty", {"bootstrap": [" "]}),
+    ("recipe.bootstrap: must be empty", {"adopted": True, "bootstrap": ["sh x"]}),
     ("recipe.commands.setup: is empty", {"commands": {"setup": ""}}),
     ("recipe.commands.lint_file: doesn't", {"commands": {"lint_file": "x"}}),
     ("recipe.lockfiles: must be a list", {"lockfiles": "x"}),
@@ -549,8 +578,12 @@ def reported(*mistakes: dict[str, Any]) -> str:
     raw = drafted()
     for mistake in mistakes:
         for key, value in mistake.items():
-            both = isinstance(value, dict) and key in ("commands", "ci")
-            raw[key] = {**raw[key], **value} if both else value
+            if key == "bootstrap":
+                raw[key] = [*raw[key], *value]
+            elif key in ("commands", "ci"):
+                raw[key] = {**raw[key], **value}
+            else:
+                raw[key] = value
     with pytest.raises(RecipeError) as e:
         recipe_from_data("sh", raw, "recipe", Origin(None))
     return str(e.value)
