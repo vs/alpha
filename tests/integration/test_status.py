@@ -443,6 +443,24 @@ def test_R13_update_branch_says_where_an_update_commits(tmp_path: Path, git_env:
     assert answer(pick) == "new release/v2"
 
 
+def test_R13_update_branch_starts_from_origin_heads_branch(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(
+        tmp_path / "p", "python-ml-single", branching("feature-branches")
+    )
+    git(target, "update-ref", "refs/remotes/origin/develop", "main")
+    git(
+        target,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/develop",
+    )
+    assert answer(target) == "new main"
+    git(target, "branch", "develop")
+    assert answer(target) == "new develop"
+
+
 def test_R13_update_branch_refuses_what_would_bury_work(tmp_path: Path, git_env: None):
     target = generated_repo(
         tmp_path / "p", "python-ml-single", branching("feature-branches")

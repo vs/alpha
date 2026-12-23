@@ -56,13 +56,13 @@ def update_waiting(target: Path, then: str) -> str:
 
 
 def main_branches(target: Path) -> list[str]:
-    """The local main branches an update can start from: main, master and
-    origin/HEAD's branch, those that exist, in that order."""
+    """The local main branches an update can start from: origin/HEAD's branch,
+    main and master, those that exist, in that order."""
     remote = git_output(target, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     tracked = (remote or "").partition("/")[2]
     return [
         name
-        for name in dict.fromkeys(["main", "master", tracked])
+        for name in dict.fromkeys([tracked, "main", "master"])
         if name and _branch_exists(target, name)
     ]
 
@@ -116,8 +116,8 @@ def update_branch_plan(
         )
     if not mains:
         raise GenerateError(
-            "No local main branch (looked for main, master and origin/HEAD's "
-            "branch): the update starts its branch from one. Create or fetch it, "
+            "No local main branch (looked for origin/HEAD's branch, main and "
+            "master): the update starts its branch from one. Create or fetch it, "
             f"{again}"
         )
     if dirty:
