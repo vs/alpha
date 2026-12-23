@@ -527,7 +527,8 @@ def _bootstrap(target: Path, only: list[str], capture: bool) -> None:
 
 
 def _show_commits(target: Path, hashes: list[str]) -> None:
-    print(f"Committed {len(hashes)} commits in {target}:")
+    noun = "commit" if len(hashes) == 1 else "commits"
+    print(f"Committed {len(hashes)} {noun} in {target}:")
     if hashes:
         print(git(target, "show", "-s", "--format=%h %s", *hashes).stdout, end="")
 

@@ -60,7 +60,7 @@ stderr:
 
 ==> 05 $ alpha commit <tmp>/project --body pin (exit 0) <==
 stdout:
-Committed 1 commits in <tmp>/project:
+Committed 1 commit in <tmp>/project:
 <hash> chore: Update alpha's files
 stderr:
 
@@ -97,7 +97,7 @@ stderr:
 
 ==> 12 $ alpha purge <tmp>/project (exit 0) <==
 stdout:
-Committed 1 commits in <tmp>/project:
+Committed 1 commit in <tmp>/project:
 <hash> chore: Remove alpha
 removed alpha's hook entries from .claude/settings.json
 unset core.hooksPath (.claude/alpha/githooks)
