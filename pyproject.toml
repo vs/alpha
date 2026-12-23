@@ -9,7 +9,7 @@ dependencies = []
 [tool.pytest.ini_options]
 pythonpath = ["src", "project-files/hooks", "project-files/checks"]
 markers = ["slow: needs network and stack tools"]
-addopts = "-m 'not slow' -n 4"
+addopts = "-m 'not slow' -n 4 --dist worksteal"
 
 [tool.pyright]
 include = ["src", "project-files/hooks", "project-files/checks", "tests"]
