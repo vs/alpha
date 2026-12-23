@@ -159,6 +159,23 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | alpha's own code is held to `C901`, `PLR0913` and `PLR0915`, the three rules it gives Python projects, not to `PLR0911` and `PLR0912`; its tests stay outside, with one Exceptions row | every function over the branch count is over `C901` too, and those over only the return count are plain lists of early returns; the user on 2026-12-23 (Q63 (return-counts)): "Only the three (Recommended)" | User |
 | The 3.0.0 notes are `release-notes.md` in this folder, published as the GitHub release | this repo has no `CHANGELOG.md`, and CONTRIBUTING.md puts release notes on GitHub; the user on 2026-12-23 (Q64 (release-notes-home)): "GitHub release (Recommended)" | User |
 | Stage 5 fixes three of the small gaps earlier stages left: opt-outs of a whole file, a broken recipe an entry extends, and the count of one commit; the rest are known limits in its plan | the others are rare; the user on 2026-12-23 (Q65 (small-leftovers)): "Fix the three (Recommended)" | User |
+| The `testing` and `agent_workflow` answers refuse an unknown key | a typo shows at once; the user on 2026-12-23 (Q66 (testing-unknown-keys)): "Yes, refuse it (Recommended)" | User |
+| alpha says so when git can't list what a shell command changed | those files go unchecked at Stop; the user on 2026-12-23 (Q67 (unrecorded-command)): "Yes, tell me (Recommended)" | User |
+| The project's session-start hook, like the plugin's, stays silent about the commit hook when git can't answer | it only advises; the user on 2026-12-23 (Q68 (silent-hook-advice)): "Yes, stay silent (Recommended)" | User |
+| A command guard that crashes or runs out of time lets the command run, as in 2.x | blocking needs a recent Claude Code, and a bug in the guard could block every command; the user on 2026-12-23 (Q69 (guard-on-failure)): "Not in 3.0.0 (Recommended)" | User |
+| 3.0.0 leaves the pushes that reach main only through git's settings or a rare spelling | ordinary pushes are guarded; the user on 2026-12-23 (Q70 (push-by-config)): "After 3.0.0 (Recommended)" | User |
+| 3.0.0 doesn't read ruff's newer opt-out comments, `# mypy: ignore-errors` or `# pyright: <rule>=false` | only the markers of C80 (file-opt-outs) were approved; the user on 2026-12-23 (Q71 (unread-markers)): "After 3.0.0 (Recommended)" | User |
+| A recipe with a fault anywhere can't be extended | the message names the file and the key to fix; the user on 2026-12-23 (Q72 (whole-recipe-valid)): "Yes, refuse it (Recommended)" | User |
+| C81 (commit-count) covers `alpha purge` too | it prints the same sentence through the same code; the user on 2026-12-23 (Q73 (purge-count)): "Yes, both (Recommended)" | User |
+| `alpha apply` and `alpha update` exit 0 or 1 | the code does; the user on 2026-12-23 (Q74 (apply-exit-codes)): "Fix the spec (Recommended)" | User |
+| `alpha answers check` takes the answers file | the code does; the user on 2026-12-23 (Q75 (answers-check-path)): "Fix the spec (Recommended)" | User |
+| Only the checks that share the finding format are said to | `review_dates.py` and outside tools print their own; the user on 2026-12-23 (Q76 (finding-line-format)): "Fix the spec (Recommended)" | User |
+| An autopilot build that dies in its final review while a task is blocked can lose that review | it takes two failures at once, and the merge gate still asks for one; the user on 2026-12-23 (Q77 (blocked-final-review)): "Known limit (Recommended)" | User |
+| A hook writes the ledger's line on an API failure, `alpha build record` every other | the hooks run without the alpha command; the user on 2026-12-23 (Q78 (ledger-line-writer)): "Fix the spec (Recommended)" | User |
+| In 3.0.0 the generated CI and the coverage check name `main`, whatever the default branch | another name is new behavior; the user on 2026-12-23 (Q79 (ci-main-name)): "After 3.0.0 (Recommended)" | User |
+| The release notes give the split of 2.x records as a script to run in a terminal | 3.0 has no command for it; the user on 2026-12-23 (Q80 (split-script)): "Yes, keep it (Recommended)" | User |
+| The release notes send whoever won't upgrade to a 2.14.1 checkout to switch off or remove alpha | 3.0 refuses both on a 2.x project; the user on 2026-12-23 (Q81 (old-version-exit)): "Yes, keep it (Recommended)" | User |
+| 3.0 takes a 2.x project for an unfinished interview, and only the release notes warn | no code for old formats; the user on 2026-12-23 (Q82 (misread-old-projects)): "No, notes only" | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope

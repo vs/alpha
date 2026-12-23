@@ -327,8 +327,13 @@ Closed without a fix, with Q65 (small-leftovers); each is rare and shows itself:
 - A component name ending in a hyphen is accepted; a component heading over 80 columns is a Markdown finding.
 - A misspelt id in a kit recipe's `[[adopt.rules]]` is ignored; only alpha's own recipes have that table.
 - A merge proposal for `mise.toml` can show one tool twice, for the hand merge to settle.
-- The command guard misses a push that reaches main only through git's settings or a rare spelling, unless Q70 (push-by-config) says otherwise, and asks for a review of a few wildcard pushes that can't reach it.
+- The command guard misses a push that reaches main only through git's settings or a rare spelling (Q70 (push-by-config)), and asks for a review of a few wildcard pushes that can't reach it.
 - Purge refuses answers without requirement names; no project will have such answers after mental's upgrade.
 - A check that floods its output can hold a stop past its time limit, since alpha keeps all of it in memory.
 - Nothing ties an Exceptions row to the lint config entry it explains; the review checks that by reading.
 - `alpha commit` fails when `.claude/alpha/baselines/` was emptied by hand; delete the folder.
+- A command guard that crashes or runs out of time lets the command run (Q69 (guard-on-failure)).
+- Ruff's newer opt-out comments, `# mypy: ignore-errors` and `# pyright: <rule>=false` need no Exceptions row (Q71 (unread-markers)).
+- An autopilot build that dies in its final review while a task is blocked can lose that review; the merge gate still asks for one (Q77 (blocked-final-review)).
+- The generated CI and the coverage check name `main`, whatever the project's default branch (Q79 (ci-main-name)).
+- `alpha status` takes a 2.x project for an unfinished interview; the release notes warn (Q82 (misread-old-projects)).

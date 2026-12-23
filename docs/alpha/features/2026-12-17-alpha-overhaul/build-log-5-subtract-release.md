@@ -129,3 +129,20 @@ Plan: plan-5-subtract-release.md · built with subagents · 2026-12-23 to 2026-1
 - 2026-12-23T20:26Z Task 18 (release-notes): Ruling 8 (empty-baseline-folder) [build low]: not fixed: `alpha commit` fails on git's pathspec error when `.claude/alpha/baselines/` exists and is empty — only deleting the last baseline by hand leaves it so, 2.14.1 does the same, and the notes' script removes the folder — whoever empties it by hand reads git's message and must delete the folder
 - 2026-12-23T20:26Z Task 18 (release-notes): Delta: plan Known limits: "" -> "`alpha commit` fails when `.claude/alpha/baselines/` was emptied by hand; delete the folder."
 - 2026-12-23T20:36Z Final: review — none — recorded
+- 2026-12-23T21:49Z Q66: answered — (testing-unknown-keys) the user on 2026-12-23: "Yes, refuse it (Recommended)" — kept
+- 2026-12-23T21:49Z Q67: answered — (unrecorded-command) the user on 2026-12-23: "Yes, tell me (Recommended)" — kept
+- 2026-12-23T21:49Z Q68: answered — (silent-hook-advice) the user on 2026-12-23: "Yes, stay silent (Recommended)" — Rule 24 corrected
+- 2026-12-23T21:49Z Q69: answered — (guard-on-failure) the user on 2026-12-23: "Not in 3.0.0 (Recommended)" — known limit
+- 2026-12-23T21:49Z Q70: answered — (push-by-config) the user on 2026-12-23: "After 3.0.0 (Recommended)" — known limit
+- 2026-12-23T21:49Z Q71: answered — (unread-markers) the user on 2026-12-23: "After 3.0.0 (Recommended)" — known limit
+- 2026-12-23T21:49Z Q72: answered — (whole-recipe-valid) the user on 2026-12-23: "Yes, refuse it (Recommended)" — kept
+- 2026-12-23T21:49Z Q73: answered — (purge-count) the user on 2026-12-23: "Yes, both (Recommended)" — the row names purge
+- 2026-12-23T21:49Z Q74: answered — (apply-exit-codes) the user on 2026-12-23: "Fix the spec (Recommended)" — Commands table corrected
+- 2026-12-23T21:49Z Q75: answered — (answers-check-path) the user on 2026-12-23: "Fix the spec (Recommended)" — Commands table corrected
+- 2026-12-23T21:49Z Q76: answered — (finding-line-format) the user on 2026-12-23: "Fix the spec (Recommended)" — Checks section corrected
+- 2026-12-23T21:49Z Q77: answered — (blocked-final-review) the user on 2026-12-23: "Known limit (Recommended)" — known limit
+- 2026-12-23T21:49Z Q78: answered — (ledger-line-writer) the user on 2026-12-23: "Fix the spec (Recommended)" — Ledger lines corrected
+- 2026-12-23T21:49Z Q79: answered — (ci-main-name) the user on 2026-12-23: "After 3.0.0 (Recommended)" — known limit
+- 2026-12-23T21:49Z Q80: answered — (split-script) the user on 2026-12-23: "Yes, keep it (Recommended)" — kept
+- 2026-12-23T21:49Z Q81: answered — (old-version-exit) the user on 2026-12-23: "Yes, keep it (Recommended)" — kept
+- 2026-12-23T21:49Z Q82: answered — (misread-old-projects) the user on 2026-12-23: "No, notes only" — kept, known limit

@@ -43,6 +43,12 @@ alpha 3.0 checks more of what it asks for: how complex a function gets, copied a
 - The secrets scan at stop works when git's `diff.noprefix` is set.
 - `alpha recipe save` no longer crashes on a recipe without templates.
 
+## Known limits
+
+- The generated CI runs on pushes to `main`. A project whose default branch has another name gets no run on a push to it.
+- The command guard blocks an unreviewed push to main, but misses one that reaches main only through git's own settings or a rare spelling of the command.
+- Some comments that switch a check off still need no Exceptions row: ruff's `# ruff: file-ignore[X]`, `disable[X]` and `ignore[X]`, `# mypy: ignore-errors` and `# pyright: <rule>=false`.
+
 ## Upgrading
 
 1. **Bring each project to 2.14.1.** Finish any running build and any open review findings, and commit your work. `kit_version` in `.claude/alpha/project.json` says which version the project is on. If it is older, clone 2.14.1, start Claude Code in the project with that clone, whichever version of the plugin is installed, run `/alpha:update` and merge it:
@@ -156,7 +162,7 @@ Each entry of the overhaul's change list that changed, dropped or renamed someth
 - C78 (finished-state): a quiet build with no task left is `finished`, not `stopped`.
 - C79 (suites-sentence): `CLAUDE.md` says the full test suites run at one "moment", not one "checkpoint".
 - C80 (file-opt-outs): `# ruff: noqa`, `# flake8: noqa` and `@ts-nocheck` need an Exceptions row.
-- C81 (commit-count): `alpha commit` prints `Committed 1 commit`.
+- C81 (commit-count): `alpha commit` and `alpha purge` print `Committed 1 commit`.
 
 ### Dropped
 
