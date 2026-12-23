@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,21 +9,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
 HOOKS_PATH = ".claude/alpha/githooks"
-
-
-def git_out(root: Path, *args: str) -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return None
-    return proc.stdout.strip() if proc.returncode == 0 else None
 
 
 def principles_problem(path: Path) -> str | None:
@@ -78,23 +62,27 @@ def _lenient_principles(root: Path) -> dict[str, Any]:
 def runs_alphas_hooks(root: Path) -> bool:
     """Whether core.hooksPath names alpha's hooks folder: this checkout's, or
     the main checkout's, which Claude Code's worktrees name by absolute path."""
-    value = git_out(root, "config", "core.hooksPath")
+    value = (_common.git_output(root, "config", "core.hooksPath") or "").strip()
     if not value:
         return False
-    common = git_out(root, "rev-parse", "--git-common-dir") or ".git"
-    checkouts = {root, (root / common).resolve().parent}
+    common = _common.git_output(root, "rev-parse", "--git-common-dir") or ""
+    checkouts = {root, (root / (common.strip() or ".git")).resolve().parent}
     configured = (root / Path(value).expanduser()).resolve()
     return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
 
 
 def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Whether alpha's commit check runs: through core.hooksPath, or, when the
-    project's own hook manager is in charge, from its commit-msg hook."""
+    project's own hook manager is in charge, from its commit-msg hook. Says
+    nothing when git can't tell which hooks it runs."""
+    found = _common.git_output(root, "rev-parse", "--git-path", "hooks")
+    if found is None:
+        return None
     if principles.get("git", {}).get("hooks") != "chain":
         if runs_alphas_hooks(root):
             return None
         return f"commit hook not active. Run: git config core.hooksPath {HOOKS_PATH}"
-    hooks = Path(git_out(root, "rev-parse", "--git-path", "hooks") or ".git/hooks")
+    hooks = Path(found.strip())
     hook = (hooks if hooks.is_absolute() else root / hooks) / "commit-msg"
     # Git's own hook file, then the hook manager's (husky's .husky/commit-msg,
     # .pre-commit-config.yaml, lefthook.yml), whose launcher git runs.
@@ -112,6 +100,33 @@ def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
     )
 
 
+def _warnings(root: Path, unreadable: str | None) -> list[str]:
+    """What is wrong with the checkout's commit check, then with its principles
+    file, whose problem `unreadable` is."""
+    unchecked = None
+    if (root / HOOKS_PATH / "commit-msg").is_file():
+        unchecked = hook_problem(root, _lenient_principles(root))
+    return [problem for problem in (unchecked, unreadable) if problem]
+
+
+def _start_session(root: Path, inp: dict[str, Any]) -> None:
+    """Record the commit the session starts from, and count its Stop's blocks
+    from zero. A resumed session that has such a record keeps it."""
+    session = _common.session_of(inp)
+    if inp.get("source") == "startup":
+        _common.prune_state(root)
+    elif _common.read_baseline(root, session) is not None:
+        return
+    found = _common.git_output(root, "rev-parse", "--verify", "-q", "HEAD")
+    head = (found or "").strip()
+    if head:
+        _common.write_baseline(root, head, session)
+        _common.session_state(root, "session-start", session).write_text(head + "\n")
+    _common.session_state(root, "stop-blocks", session).write_text(
+        json.dumps({"count": 0})
+    )
+
+
 def main() -> None:
     inp = _common.read_input()
     root = _common.project_root(inp)
@@ -122,29 +137,11 @@ def main() -> None:
     if problem:
         old_python_warning(problem)
         sys.exit(0)
-    warnings: list[str] = []
-    if (root / HOOKS_PATH / "commit-msg").is_file():
-        problem = hook_problem(root, _lenient_principles(root))
-        if problem:
-            warnings.append(problem)
-    problem = principles_problem(principles)
-    if problem:
-        warnings.append(problem)
-    session = _common.session_of(inp)
-    if inp.get("source") == "startup":
-        _common.prune_state(root)
-    if inp.get("source") == "startup" or _common.read_baseline(root, session) is None:
-        head = git_out(root, "rev-parse", "--verify", "-q", "HEAD")
-        if head:
-            _common.write_baseline(root, head, session)
-            _common.session_state(root, "session-start", session).write_text(
-                head + "\n"
-            )
-        _common.session_state(root, "stop-blocks", session).write_text(
-            json.dumps({"count": 0})
-        )
+    unreadable = principles_problem(principles)
+    warnings = _warnings(root, unreadable)
+    _start_session(root, inp)
     parts: list[str] = []
-    if problem is None:
+    if unreadable is None:
         loaded = _common.load_principles(root)
         if loaded is not None:
             parts.append(_common.context_text(root, loaded))

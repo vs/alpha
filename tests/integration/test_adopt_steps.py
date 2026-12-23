@@ -12,6 +12,7 @@ from helpers import (
     PLUGIN_ROOT,
     adoption_answers,
     existing_repo,
+    facts,
     git,
     prove,
     run_cli,
@@ -104,8 +105,11 @@ def test_steps_load(tmp_path: Path):
         ),
         ([step(status="dropped")], r"reason: is missing for a dropped step"),
         ([step(component="ghost")], r"steps\[0\]\.component: no component named"),
-        ([step(owner="me")], r"steps\[0\]\.owner: unknown key"),
-        ([step(decision=3)], r"steps\[0\]\.decision: is gone"),
+        (
+            [step(owner="me")],
+            r"steps\[0\]\.owner: unknown key\. Remove it; allowed keys are acceptance,",
+        ),
+        ([step(decision=3)], r"steps\[0\]\.decision: unknown key"),
     ],
 )
 def test_bad_steps_are_named(tmp_path: Path, steps: list[dict[str, Any]], message: str):
@@ -444,7 +448,7 @@ COMPLIANCE_STEPS = [
 
 def rendered(root: Path) -> dict[str, str]:
     a = load_answers(root / PROJECT)
-    return render_project(root, a, DEFAULTS, 2026, TODAY).texts
+    return render_project(a, DEFAULTS, facts(root), default_registry()).texts
 
 
 def test_adoption_doc_lists_steps_by_phase(tmp_path: Path, git_env: None):

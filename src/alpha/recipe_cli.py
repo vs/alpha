@@ -2,7 +2,10 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import Any, cast
 
 from alpha import toml_write
@@ -213,6 +216,62 @@ def _prove_step(
     return None, f"{step}: {len(found)} findings in {files} files"
 
 
+@contextmanager
+def _scratch_tree(target: Path) -> Generator[tuple[Path, CompletedProcess[str]]]:
+    """A worktree of the repo's HEAD, removed at the end, and how git's making
+    of it went."""
+    scratch = tempfile.TemporaryDirectory(prefix="alpha-try-")
+    tree = Path(scratch.name) / "repo"
+    add = ("worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+    # git finds a worktree whose folder is gone only by its path without links.
+    remove = ("worktree", "remove", "--force", "--force", str(tree.resolve()))
+    try:
+        with scratch:
+            try:
+                yield tree, git(target, *add)
+            finally:
+                git(target, *remove)
+    finally:
+        # git keeps the record of a worktree it couldn't remove, or was stopped
+        # removing, until its folder is gone; `git worktree prune` would also
+        # forget the user's own.
+        git(target, *remove)
+
+
+def _prove_component(
+    path: str, recipe: Recipe, tree: Path, again: str, report: list[str]
+) -> str | None:
+    """Why the recipe doesn't pass on the component at `path`, or None;
+    `report` gets the findings of each check that has a baseline reader."""
+    cwd = tree / path
+    if not cwd.is_dir():
+        return (
+            f"{path} has no committed files, so there are no tools to "
+            "adopt. Set the component's stack to the kit's recipe "
+            "(alpha recipe list) or to one drafted without "
+            '"adopted", and remove this recipe: alpha apply '
+            "then writes its skeleton."
+        )
+    for check in component_checks({"path": path, "commands": recipe.commands}, recipe):
+        if check.id == "setup":
+            ran = _run(check.command, cwd)
+            if ran is None:
+                return _timed_out(check.command, check.id, again)
+            if ran.code != 0:
+                tail = "\n".join(ran.out.splitlines()[-_TAIL_LINES:])
+                return (
+                    f'"{check.command}" failed in {path} (exit {ran.code}). Last '
+                    f"lines:\n{tail}\nFix the recipe's setup command, then {again}"
+                )
+            continue
+        problem, line = _prove_step(check, cwd, tree, again)
+        if problem:
+            return f"{path}: {problem}"
+        if line:
+            report.append(f"{path}: {line}")
+    return None
+
+
 def _try_adopted(
     target: Path, stack: str, recipe: Recipe, report: list[str]
 ) -> str | None:
@@ -230,56 +289,16 @@ def _try_adopted(
             f"{target} has no commit to prove the recipe on "
             f"({head.stderr.strip()}). Commit the code, then " + again
         )
-    with tempfile.TemporaryDirectory(prefix="alpha-try-") as scratch:
-        tree = Path(scratch) / "repo"
-        added = git(
-            target,
-            "worktree",
-            "add",
-            "--detach",
-            "--quiet",
-            str(tree),
-            "HEAD",
-        )
+    with _scratch_tree(target) as (tree, added):
         if added.returncode != 0:
             return (
                 f"git couldn't make a worktree of {target} to prove the recipe on "
                 f"({added.stderr.strip()}). Fix that, then " + again
             )
-        try:
-            for path in paths:
-                cwd = tree if path == "." else tree / path
-                if not cwd.is_dir():
-                    return (
-                        f"{path} has no committed files, so there are no tools to "
-                        "adopt. Set the component's stack to the kit's recipe "
-                        "(alpha recipe list) or to one drafted without "
-                        '"adopted", and remove this recipe: alpha apply '
-                        "then writes its skeleton."
-                    )
-                comp = {"path": path, "commands": recipe.commands}
-                for check in component_checks(comp, recipe):
-                    if check.id == "setup":
-                        command = check.command
-                        ran = _run(command, cwd)
-                        if ran is None:
-                            return _timed_out(command, check.id, again)
-                        if ran.code != 0:
-                            tail = "\n".join(ran.out.splitlines()[-_TAIL_LINES:])
-                            return (
-                                f'"{command}" failed in {path} (exit {ran.code}). Last '
-                                f"lines:\n{tail}\nFix the recipe's setup command, "
-                                "then " + again
-                            )
-                        continue
-                    problem, line = _prove_step(check, cwd, tree, again)
-                    if problem:
-                        return f"{path}: {problem}"
-                    if line:
-                        report.append(f"{path}: {line}")
-        finally:
-            git(target, "worktree", "remove", "--force", str(tree))
-            git(target, "worktree", "prune")
+        for path in paths:
+            problem = _prove_component(path, recipe, tree, again, report)
+            if problem:
+                return problem
     report.insert(0, f"on {', '.join(paths)} at {head.stdout.strip()}")
     return None
 

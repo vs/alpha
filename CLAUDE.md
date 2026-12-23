@@ -6,7 +6,7 @@ alpha is a Claude Code plugin that puts a development process into a project: pr
 
 - `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, consistency, duplication, dead code, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
 - `uv run pytest`, `uv run ruff check`, `uv run ruff format`, `uv run pyright`.
-- `bin/alpha status <folder>`: the folder's state, which `/alpha:install` routes on (empty, interview, existing, adopting, uncommitted, not-a-repo, hooks-off, installed). `bin/alpha status [<folder>] --build [<slug>]`: how a full-track build is going (tasks, current task and its age, last commit, heartbeat, running agents, scratch folder, open questions, rulings for the user, blocked tasks) and whether it is `live`, `stopped` or `interrupted`.
+- `bin/alpha status <folder>`: the folder's state, which `/alpha:install` routes on (empty, interview, existing, adopting, uncommitted, not-a-repo, hooks-off, installed). `bin/alpha status [<folder>] --build [<slug>]`: how a full-track build is going (tasks, current task and its age, last commit, heartbeat, running agents, scratch folder, open questions, rulings for the user, blocked tasks) and whether it is `live`, `stopped`, `finished` or `interrupted`.
 - `bin/alpha session-start <folder>`: what the plugin's SessionStart hook prints for a project behind or ahead of the plugin (a `systemMessage` for the user and an `additionalContext` for Claude, as JSON), or nothing. A behind project gets a question before the first request; one whose update waits on `chore/update-alpha` gets that branch named instead.
 - `bin/alpha update-branch <folder>`: where `/alpha:update` commits (`here`, or `new`/`renew` `chore/update-alpha` from main, printed as `new <main>` or `renew <main>`), refusing what would bury work: a detached HEAD, that branch in another worktree or waiting unmerged, no local main branch, uncommitted changes to tracked files. It changes no branch, file or ref.
 - `bin/alpha build clean <folder> <slug> [--scratch]`: removes a finished build's ledger folder and scratch with its check trees, and the worktree's agent records and heartbeat once no other ledger there needs them; other notes, the worktree and its branch stay. `--scratch` removes only the check trees and scratch, keeping the ledger, reports, heartbeat and agent records, so a running build frees its disk.
@@ -132,7 +132,7 @@ Code: `**/*.py`. Tests: `tests/**/*.py`, `**/test_*.py`, `**/*_test.py`, `**/con
 
 Run every check: `mise run check` (CI runs the same checks).
 
-The hooks leave the full test suites to one checkpoint: before your work reaches main (a push to main, or merging a pull request), run `python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite of each component you changed and remembers a pass until those files change. While you work, run the tests your change touches.
+The hooks leave the full test suites to one moment: before your work reaches main (a push to main, or merging a pull request), run `python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite of each component you changed and remembers a pass until those files change. While you work, run the tests your change touches.
 
 ## Definition of done
 

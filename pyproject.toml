@@ -1,6 +1,6 @@
 [project]
 name = "alpha-kit"
-version = "2.14.1"
+version = "3.0.0"
 description = "A development process for new and existing projects: principles, docs, hooks, CI and checks that agents follow"
 license = "MIT"
 requires-python = ">=3.11"
@@ -9,7 +9,7 @@ dependencies = []
 [tool.pytest.ini_options]
 pythonpath = ["src", "project-files/hooks", "project-files/checks"]
 markers = ["slow: needs network and stack tools"]
-addopts = "-m 'not slow' -n 4"
+addopts = "-m 'not slow' -n 4 --dist worksteal"
 
 [tool.pyright]
 include = ["src", "project-files/hooks", "project-files/checks", "tests"]
@@ -20,7 +20,12 @@ extraPaths = ["src", "project-files/hooks", "project-files/checks"]
 [tool.ruff.lint]
 # BLE: no catch-all except. ERA: no commented-out code. PGH, RUF100: no blanket
 # or stale opt-outs. PLC0415: imports at the top. TRY002: raise specific types.
-select = ["E", "F", "I", "UP", "B", "BLE", "ERA", "PGH", "RUF100", "PLC0415", "TRY002"]
+# C901, PLR0913, PLR0915: a function's complexity, arguments and statements, at
+# ruff's limits (10, 5, 50).
+select = ["E", "F", "I", "UP", "B", "BLE", "ERA", "PGH", "RUF100", "PLC0415", "TRY002", "C901", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0913", "PLR0915"]
 
 [dependency-groups]
 dev = [

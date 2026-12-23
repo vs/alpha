@@ -130,22 +130,9 @@ def _next_step(target: Path, answers: dict[str, Any]) -> str:
     return f"the compliance plan's next step is {found.id}" if found else ""
 
 
-def status(target: Path) -> Status:
-    if not target.is_dir():
-        return Status("missing", f"{target} isn't a folder; create it first")
-    try:
-        answers = read_record(target, PROJECT_JSON)
-        installed = read_installed(target)
-    except AnswersError:
-        # Routes like a folder without them; install says why.
-        answers = installed = None
-    if answers is not None and installed is not None:
-        off = hooks_off(target)
-        if off:
-            return Status("hooks-off", "switched off: " + ", ".join(off))
-        return Status("installed", _next_step(target, answers))
-    if answers is not None or (target / ADOPTION_JSON).is_file():
-        return Status("interview", "an interview is under way; it resumes")
+def _repo_state(target: Path) -> Status:
+    """The state of a folder with no alpha in it: whether install can set up a
+    new project there or adopt a repo's code, or what must come first."""
     held = contents(target)
     top = git_output(target, "rev-parse", "--show-toplevel")
     in_repo = top is not None
@@ -173,6 +160,25 @@ def status(target: Path) -> Status:
             "adopting", f"switch to it (git switch {ADOPT_BRANCH}) and install again"
         )
     return Status("existing")
+
+
+def status(target: Path) -> Status:
+    if not target.is_dir():
+        return Status("missing", f"{target} isn't a folder; create it first")
+    try:
+        answers = read_record(target, PROJECT_JSON)
+        installed = read_installed(target)
+    except AnswersError:
+        # Routes like a folder without them; install says why.
+        answers = installed = None
+    if answers is not None and installed is not None:
+        off = hooks_off(target)
+        if off:
+            return Status("hooks-off", "switched off: " + ", ".join(off))
+        return Status("installed", _next_step(target, answers))
+    if answers is not None or (target / ADOPTION_JSON).is_file():
+        return Status("interview", "an interview is under way; it resumes")
+    return _repo_state(target)
 
 
 def numeric_version(text: object) -> tuple[int, ...] | None:

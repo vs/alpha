@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from helpers import TODAY
+from helpers import facts
 
 from alpha.answers import load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -26,6 +26,7 @@ from alpha.purge import (
     unratcheted,
     unwrapped_secret_scan,
 )
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
@@ -45,8 +46,9 @@ def rendered(tmp_path: Path, doc: str) -> str:
     path.parent.mkdir(parents=True)
     path.write_text(FIXTURE.read_text())
     a = load_answers(path)
-    defaults = load_defaults(Source(PLUGIN_ROOT, True))
-    return render_docs(a, build_principles(defaults, a, "0.1.0"), 2026, TODAY)[doc]
+    source = Source(PLUGIN_ROOT, True)
+    principles = build_principles(load_defaults(source), a, "0.1.0")
+    return render_docs(a, principles, facts(tmp_path), load_registry(source), {})[doc]
 
 
 def test_R18_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:

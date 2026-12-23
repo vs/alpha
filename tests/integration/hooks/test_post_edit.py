@@ -1,8 +1,10 @@
+import io
 import json
 import subprocess
 from typing import Any
 
 import post_edit
+import pytest
 from helpers import complex_function, kit_ruff
 
 from .conftest import Project
@@ -137,6 +139,27 @@ def test_timeout_blocks_naming_command(project: Project, monkeypatch: Any) -> No
     except post_edit.TimedOut:
         code = "timeout"
     assert code == "timeout"
+
+
+def test_a_file_command_that_times_out_blocks(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project.set_commands("api", format_file="sleep 600")
+    target = project.write("api/src/app.py", "x = 1\n")
+    call = {
+        "tool_name": "Edit",
+        "tool_input": {"file_path": str(target)},
+        "cwd": str(project.root),
+    }
+    monkeypatch.setattr(post_edit, "TIMEOUT", 1)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(call)))
+    with pytest.raises(SystemExit) as stopped:
+        post_edit.main()
+    assert stopped.value.code == 2
+    said = capsys.readouterr().err
+    assert "sleep 600 took longer than 1s on api/src/app.py." in said
 
 
 def test_flat_layout_file_is_formatted(project: Project) -> None:

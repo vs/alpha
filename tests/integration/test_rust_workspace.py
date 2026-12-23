@@ -9,12 +9,11 @@ import pytest
 import yaml
 from helpers import (
     TODAY,
-    clone_component,
     git,
     install,
+    install_calling_crates,
     place_answers,
     place_rust_monorepo,
-    set_calls,
 )
 
 from alpha import apply
@@ -44,6 +43,13 @@ def jobs(target: Path) -> dict[str, dict[str, Any]]:
         name: {s.get("name", s.get("uses", "")): s for s in job["steps"]}
         for name, job in workflow["jobs"].items()
     }
+
+
+def test_the_workspace_s_files_are_committed_with_its_first_member(tmp_path: Path):
+    place_rust_monorepo(tmp_path)
+    groups = apply.plan(tmp_path, PLUGIN_ROOT, SOURCE, TODAY).groups
+    assert {groups[file] for file in ROOT_FILES} == {"build:cli"}
+    assert groups["core/Cargo.toml"] == "build:core"
 
 
 def test_rust_components_of_a_monorepo_form_one_workspace(tmp_path: Path):
@@ -190,13 +196,7 @@ def test_R31_rust_calls_reach_the_structure_check(
     tmp_path: Path, workspace: bool | None
 ):
     """Separate crates depend on each other by path as members do."""
-    answers = place_rust_monorepo(tmp_path, workspace)
-    data = json.loads(answers.read_text())
-    data["components"][1]["path"] = "crates/core"
-    clone_component(data, "cli", "extra", "crates/extra")
-    set_calls(data, {"cli": ["core", "extra"]})
-    answers.write_text(json.dumps(data))
-    install(tmp_path)
+    install_calling_crates(tmp_path, workspace)
     components = by_name(load_project_principles(tmp_path))
     check = "python3 ../../.claude/alpha/checks/crate_edges.py core cli extra"
     core = f"{check} && cargo machete"

@@ -270,6 +270,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
         '    reason = "the report goes to stdout",\n)]\nfn report() {}\n',
         "mentalc/src/generated/out.rs": "#[allow(clippy::all)]\nfn g() {}\n",
         "tools/gen.py": f"import os  {NOQA}: F401\n",
+        "tools/old.py": f"import os\n\n# ruff: {NOQA[2:]}\n",
     }
     principles = PRINCIPLES + PYTHON_COMPONENT
 
@@ -286,6 +287,8 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
     assert "clippy::print_stdout" in multi_line
     [python] = on_line(none.stdout, "tools/gen.py:1", "opt-out-without-row")
     assert "F401" in python
+    [whole_file] = on_line(none.stdout, "tools/old.py:3", "opt-out-without-row")
+    assert f"`# ruff: {NOQA[2:]}` suppressed here" in whole_file
     assert "mentalc/src/text.rs" not in none.stdout
     assert "mentalc/src/generated" not in none.stdout
 
@@ -306,6 +309,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
             [
                 "`mentalc/src/backend/api.rs` | `clippy::cast_precision_loss`",
                 "`tools/gen.py` | ruff F401",
+                f"`tools/old.py` | ruff `# ruff: {NOQA[2:]}`",
             ],
             principles=principles,
         )
@@ -314,6 +318,7 @@ def test_R29_F3_an_opt_out_without_a_row_fails(tmp_path: Path, git_env: None) ->
         right.stdout, "mentalc/src/backend/api.rs:3", "opt-out-without-row"
     )
     assert not on_line(right.stdout, "tools/gen.py:1", "opt-out-without-row")
+    assert "tools/old.py" not in right.stdout
 
 
 def test_R29_F4_rows_that_name_no_lint_need_only_a_path(
@@ -1038,7 +1043,7 @@ def id_findings(out: str, rule: str) -> list[str]:
 
 def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     files = {
-        "docs/specification.md": requirements(FRESH_CLONE.format("planned: stage 2")),
+        "docs/specification.md": requirements(FRESH_CLONE.format("planned")),
         "CLAUDE.md": "# Project\n\nThe pins follow R7 (pin-graph).\n"
         "A clone updates (R3 (fresh-clone-update)); see R3, not `R5`.\n"
         "Not R3 (wrong-name), and R3 (the clone) is R3.\n",
@@ -1046,7 +1051,7 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
         "tests/test_x.py": "def test_R9_x():\n    pass\n\n\n"
         "def test_R3_x():\n    pass\n",
         "docs/alpha/features/2026-01-01-x/specification.md": requirements(
-            "| R7 (pin-graph) | Pins. | Given pins. | planned: stage 1 |"
+            "| R7 (pin-graph) | Pins. | Given pins. | planned |"
         )
         + "R8 and R1.2.\n",
         "CHANGELOG.md": "- R8 (gone-id) went.\n",
@@ -1112,11 +1117,10 @@ def test_R29_an_untested_requirement_is_a_finding(
     done = consistency(project(tmp_path / "tested", tested, [], None, principles))
     assert findings(done.stdout) == []
 
-    for cell in ("Checked by: review", "`a.py`; planned: stage 2"):
-        spec = requirements(FRESH_CLONE.format(cell))
-        exempt = {**untested, "docs/specification.md": spec}
-        done = consistency(project(tmp_path / cell[:3], exempt, [], None, principles))
-        assert findings(done.stdout) == []
+    spec = requirements(FRESH_CLONE.format("Checked by: review"))
+    reviewed = {**untested, "docs/specification.md": spec}
+    done = consistency(project(tmp_path / "reviewed", reviewed, [], None, principles))
+    assert findings(done.stdout) == []
 
     escaped = (
         "| R3 (fresh-clone-update) | A clone. | Given `a \\| b`. | Checked by: review |"
@@ -1157,20 +1161,22 @@ def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
 
 
 def test_R29_a_planned_requirement_needs_no_test(tmp_path: Path, git_env: None) -> None:
-    """Only the words count, not a file named for them; a requirement found in
-    a project's own doc is held alike."""
+    """Only the word alone counts, not a file named for it or a stage after it;
+    a requirement found in a project's own doc is held alike."""
     rows = requirements(
         "| R1 (share-links) | A user shares. | Given a link. | planned |",
         "| R2 (plan-trips) | A user plans. | Given a trip. | `tests/test_planned.py` |",
         "| R3 (sort-trips) | A user sorts. | Given trips. | `planned` |",
         "| R4 (drop-trips) | A user drops. | Given trips. | `tests/x.py` planned |",
+        "| R5 (copy-trips) | A user copies. | Given a trip. | planned: stage 2 |",
+        "| R6 (move-trips) | It moves. | Given trips. | `a.py`; planned: stage 2 |",
     )
     files = {"docs/our needs.md": rows, "CLAUDE.md": "Serves R7 (gone-need).\n"}
     principles = PRINCIPLES + KIT
     done = consistency(project(tmp_path, files, [], None, principles))
     assert id_findings(done.stdout, "dead-id") == ["CLAUDE.md:1"]
     assert id_findings(done.stdout, "untested-requirement") == [
-        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3)
+        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3, 4, 5)
     ]
 
 

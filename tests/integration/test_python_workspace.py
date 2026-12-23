@@ -15,9 +15,11 @@ from helpers import (
     entries,
     git,
     install,
+    kinds,
     place_python_monorepo,
     prove,
     set_calls,
+    text_of,
 )
 
 from alpha import apply
@@ -51,16 +53,6 @@ def installed(target: Path, calls: bool = True) -> Path:
     install(target)
     commit(target, load_project_principles(target), [])
     return answers
-
-
-def kinds(p: Plan) -> dict[str, str]:
-    return {c.path: c.kind for c in p.changes}
-
-
-def text_of(p: Plan, path: str) -> str:
-    text = next(c.text for c in p.changes if c.path == path)
-    assert text is not None
-    return text
 
 
 def save(target: Path, path: str, text: str) -> None:

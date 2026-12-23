@@ -17,6 +17,7 @@ from helpers import (
     generated_repo,
     git,
     install,
+    kinds,
     place_answers,
     place_rust_monorepo,
     prove,
@@ -25,6 +26,7 @@ from helpers import (
     set_kit_version,
     shell_recipe,
     show_signatures,
+    text_of,
 )
 
 from alpha import VERSION, apply, gitops
@@ -59,16 +61,6 @@ def save(target: Path, data: dict[str, Any]) -> None:
 
 def plan(target: Path) -> Plan:
     return apply.plan(target, PLUGIN_ROOT, SOURCE, TODAY)
-
-
-def kinds(p: Plan) -> dict[str, str]:
-    return {c.path: c.kind for c in p.changes}
-
-
-def text_of(p: Plan, path: str) -> str:
-    text = next(c.text for c in p.changes if c.path == path)
-    assert text is not None
-    return text
 
 
 def commit(target: Path, message: str) -> None:
@@ -186,15 +178,6 @@ def test_R31_a_cycle_in_an_installed_project_names_the_area(
     )
 
 
-def test_answers_that_still_hold_decisions_are_refused(tmp_path: Path, git_env: None):
-    generated_repo(tmp_path, SCENARIO)
-    data = answers(tmp_path)
-    data["decisions"] = [{"area": "git", "title": "x"}]
-    (tmp_path / PROJECT_JSON).write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(GenerateError, match="decisions: isn't part of the answers"):
-        plan(tmp_path)
-
-
 def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     """An answer change lands and the user's edit in CLAUDE.md survives."""
     target = generated_repo(tmp_path, SCENARIO)
@@ -213,6 +196,16 @@ def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     text = claude_md.read_text()
     assert text.endswith("Team rule: ask before deploys.\n")
     assert "scopes: api, web, deps," in text
+
+
+def test_an_update_in_a_later_year_keeps_the_license_s_year(
+    tmp_path: Path, git_env: None
+):
+    target = generated_repo(tmp_path, SCENARIO)
+    assert "(c) 2026 " in (target / "LICENSE").read_text()
+    p = apply.plan(target, PLUGIN_ROOT, SOURCE, date(2028, 1, 2))
+    assert "(c) 2026 " in p.texts["LICENSE"]
+    assert "LICENSE" not in kinds(p)
 
 
 @pytest.mark.parametrize("tracked", [False, True])
@@ -729,46 +722,6 @@ def test_cli_dry_run_prints_changes_and_writes_nothing(tmp_path: Path, git_env: 
     assert git(target, "status", "--porcelain") == f"M {PROJECT_JSON}"
 
 
-OSV_OLD = """\
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0057"
-ignoreUntil = 2026-12-31 # the old key
-reason = "no fix released yet; ignoreUntil = in a string stays"
-
-[[IgnoredVulns]]
-  ignoreUntil=2026-12-30
-id = "GHSA-aaaa-bbbb-cccc"
-reason = "not reachable from our code"
-"""
-
-
-def test_update_renames_osv_ignore_until(tmp_path: Path, git_env: None):
-    target = generated_repo(tmp_path, SCENARIO)
-    (target / "api/osv-scanner.toml").write_text(OSV_OLD)
-    both = '[[IgnoredVulns]]\nid = "X-1"\nignoreUntil = 2026-12-31\n'
-    both += 'effectiveUntil = 2026-12-31\nreason = "no fix yet"\n'
-    (target / "web/osv-scanner.toml").write_text(both)
-    in_a_string = OSV_OLD.split("\n\n")[0].replace("ignoreUntil", "effectiveUntil")
-    in_a_string += 'note = "renewed, ignoreUntil = 2025-01-01 before"\n'
-    (target / "osv-scanner.toml").write_text(in_a_string)
-    commit(target, "chore: Ignore two vulnerabilities")
-    p = plan(target)
-    assert kinds(p) == {"api/osv-scanner.toml": "change"}
-    assert text_of(p, "api/osv-scanner.toml") == OSV_OLD.replace(
-        "ignoreUntil = 2026", "effectiveUntil = 2026"
-    ).replace("ignoreUntil=", "effectiveUntil=")
-    assert "api/osv-scanner.toml: ignoreUntil renamed to effectiveUntil." in p.notes
-    assert any(
-        n.startswith("web/osv-scanner.toml: rename each ignoreUntil") for n in p.notes
-    )
-    assert not any(n.startswith("osv-scanner.toml") for n in p.notes)
-    apply.write(target, p)
-    commit_the_update(target)
-    assert git(target, "status", "--porcelain") == ""
-    assert "effectiveUntil" in git(target, "show", "HEAD:api/osv-scanner.toml")
-    assert plan(target).changes == ()
-
-
 def add_worker(target: Path) -> None:
     data = answers(target)
     clone_component(data, "api", "worker", "worker")
@@ -1117,6 +1070,35 @@ def test_R11_an_unmerged_proposal_refuses_the_commit(
     assert plan(target).changes == ()
 
 
+def test_R11_a_failed_commit_keeps_its_state(tmp_path: Path, git_env: None):
+    target = generated_repo(tmp_path / "project", SCENARIO)
+    principles = conflicting_update(target)
+    proposal = target / PROPOSALS / "docs/alpha/principles.toml"
+    merge_the_proposal(principles, proposal)
+    offered = proposal.read_text()
+    waiting = (target / UPDATE_STATE).read_bytes()
+    base = git(target, "for-each-ref")
+    hooks = git(target, "config", "core.hooksPath")
+    refusing = tmp_path / "hooks/commit-msg"
+    refusing.parent.mkdir()
+    refusing.write_text("#!/bin/sh\necho 'not today' >&2\nexit 1\n")
+    refusing.chmod(0o755)
+    git(target, "config", "core.hooksPath", str(refusing.parent))
+
+    done = run_cli("commit", str(target), "--body", WHY)
+    assert done.returncode == 1
+    assert "not today" in done.stderr
+    assert (target / UPDATE_STATE).read_bytes() == waiting
+    assert proposal.read_text() == offered
+    assert git(target, "for-each-ref") == base  # no commit and no render base
+
+    git(target, "config", "core.hooksPath", hooks)
+    hashes, notes = commit_the_update(target)
+    assert hashes == [git(target, "rev-parse", "HEAD")] and notes == []
+    assert not (target / UPDATE_STATE).exists() and not proposal.exists()
+    assert plan(target).changes == ()
+
+
 @pytest.mark.parametrize("left", ["<<<<<<< yours", "||||||| before", ">>>>>>> alpha\r"])
 def test_R11_a_conflict_marker_left_in_a_file_refuses_the_commit(
     tmp_path: Path, git_env: None, left: str
@@ -1291,6 +1273,25 @@ def test_a_failed_git_status_says_to_rerun_the_update(tmp_path: Path, git_env: N
     (target / ".claude/alpha/project.json").write_text(json.dumps(data))
     with pytest.raises(GenerateError, match=r'then rerun "alpha update'):
         apply.plan(target, PLUGIN_ROOT, SOURCE, TODAY)
+
+
+def test_a_failed_git_status_in_a_new_component_names_the_update(
+    tmp_path: Path, git_env: None
+):
+    """The user already committed every file the component adds, so only its
+    folder is left to look at."""
+    target = generated_repo(tmp_path, SCENARIO)
+    add_worker(target)
+    p = plan(target)
+    for change in p.changes:
+        path = target / change.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text_of(p, change.path), encoding="utf-8")
+    commit(target, "feat: Add the worker by hand")
+    assert plan(target).changes == ()
+    (target / ".git" / "index").write_bytes(b"not an index")
+    with pytest.raises(GenerateError, match=r'git status failed .*rerun "alpha update'):
+        plan(target)
 
 
 def test_an_open_design_language_area_can_be_settled_later(

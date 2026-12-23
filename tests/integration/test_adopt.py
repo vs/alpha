@@ -191,7 +191,7 @@ def test_R3_apply_refuses_an_uncommitted_baseline(repo: Path):
 
 def test_apply_refuses_when_git_status_fails(repo: Path):
     (repo / ".git" / "index").write_bytes(b"not an index")
-    with pytest.raises(GenerateError, match=r"git status failed in .*, so alpha"):
+    with pytest.raises(GenerateError, match=r'git status failed .*rerun "alpha apply'):
         _plan(repo)
 
 
@@ -377,6 +377,13 @@ def test_update_after_adoption(repo: Path):
         apply.write(repo, plan)
         readme = (repo / "README.md").read_text()
         assert EXISTING["README.md"].strip() in readme  # the repo's lines stay
+
+
+def test_a_failed_git_status_with_nothing_to_change_names_the_update(repo: Path):
+    _adopted(repo)
+    (repo / ".git" / "index").write_bytes(b"not an index")
+    with pytest.raises(GenerateError, match=r'git status failed .*rerun "alpha update'):
+        _plan(repo)
 
 
 def _reword_purpose(repo: Path) -> None:

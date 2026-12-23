@@ -34,14 +34,17 @@ WEAKENING: list[tuple[str, re.Pattern[str]]] = (
 )
 
 
-def texts(tool: str, tool_input: dict[str, Any], current: Path) -> tuple[str, str]:
+def current_text(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace") if path.is_file() else ""
+    except OSError:
+        return ""
+
+
+def texts(tool: str, tool_input: dict[str, Any], current: str) -> tuple[str, str]:
     if tool == "Write":
-        try:
-            old = current.read_text(errors="replace") if current.is_file() else ""
-        except OSError:
-            old = ""
         content = tool_input.get("content")
-        return old, content if isinstance(content, str) else ""
+        return current, content if isinstance(content, str) else ""
     pairs: list[Any] = [tool_input] if tool == "Edit" else []
     edits = tool_input.get("edits")
     if tool == "MultiEdit" and isinstance(edits, list):
@@ -58,24 +61,29 @@ def texts(tool: str, tool_input: dict[str, Any], current: Path) -> tuple[str, st
     return "\n".join(olds), "\n".join(news)
 
 
-def edited(tool: str, tool_input: dict[str, Any], current: str) -> str:
-    """The whole file as the edit would leave it."""
+def edited(tool: str, tool_input: dict[str, Any], current: str) -> tuple[str, bool]:
+    """The whole file as the edit would leave it, and whether every text it
+    replaces was found."""
     if tool == "Write":
         content = tool_input.get("content")
-        return content if isinstance(content, str) else ""
+        return content if isinstance(content, str) else "", True
     pairs: list[Any] = [tool_input] if tool == "Edit" else []
     edits = tool_input.get("edits")
     if tool == "MultiEdit" and isinstance(edits, list):
         pairs = list(cast("list[Any]", edits))
     text = current
+    found = True
     for pair in pairs:
         if not isinstance(pair, dict):
             continue
         fields = cast("dict[str, object]", pair)
         old, new = fields.get("old_string"), fields.get("new_string")
-        if isinstance(old, str) and isinstance(new, str) and old:
+        if not isinstance(old, str) or not isinstance(new, str):
+            continue
+        found = found and bool(old) and old in text
+        if old:
             text = text.replace(old, new, -1 if fields.get("replace_all") else 1)
-    return text
+    return text, found
 
 
 def wiring_problem(rel: str, before: str, after: str) -> str | None:
@@ -132,17 +140,57 @@ def ask(reason: str) -> NoReturn:
     sys.exit(0)
 
 
+def _guard_wiring(rel: str, tool: str, args: dict[str, Any], current: str) -> None:
+    """Block an edit of a settings file that would switch alpha's hooks off."""
+    if rel not in (_common.SETTINGS, _common.LOCAL_SETTINGS):
+        return
+    after, _ = edited(tool, args, current)
+    problem = wiring_problem(rel, current, after)
+    if problem:
+        _common.block(
+            f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
+            "ask the user to run it if that is what they want."
+        )
+
+
+def _holds_checks(rel: str, principles: dict[str, Any]) -> bool:
+    """Whether the file is code whose checks an edit may not weaken."""
+    comp = _common.component_for(rel, principles)
+    name = None if comp is None else str(comp.get("name"))
+    return (
+        not rel.lower().endswith(_common.PROSE_SUFFIXES)
+        and not _common.not_code(rel, principles)
+        and _common.principle_applies(principles, "never-weaken-checks", name)
+    )
+
+
+def _guard_checks(
+    root: Path, rel: str, tool: str, args: dict[str, Any], current: str
+) -> None:
+    """Block an edit that weakens a check without an Exceptions row for it."""
+    old, new = texts(tool, args, current)
+    after, placed = edited(tool, args, current)
+    before, after = (current, after) if placed else (old, new)
+    rows = _common.exception_rows(root)
+    file_row = any(rel in _common.row_paths(r) for r in rows)
+    found = [
+        *([] if file_row else weakened(old, new)),
+        *unexcused_opt_outs(before, after, _common.rows_for(rows, rel)),
+    ]
+    if found:
+        _common.block(
+            f"This edit weakens a check ({', '.join(found)}) in {rel}. Principle "
+            "never-weaken-checks: fix the cause instead. If the check is wrong "
+            "here, add a row to CONTRIBUTING.md's Exceptions table naming the "
+            f"path {rel}, the rule and why, then retry; the principles-reviewer "
+            "checks that reason."
+        )
+
+
 def main() -> None:
     _common.check_python()
     inp = _common.read_input()
-    tool = inp.get("tool_name")
-    tool_input: object = inp.get("tool_input")
-    if tool not in TOOLS or not isinstance(tool_input, dict):
-        sys.exit(0)
-    args = cast("dict[str, Any]", tool_input)
-    file_path = args.get("file_path")
-    if not isinstance(file_path, str) or not file_path:
-        sys.exit(0)
+    args, file_path = _common.edited_path(inp, TOOLS)
     agent = inp.get("agent_id")
     if isinstance(agent, str) and agent:
         cwd = inp.get("cwd")
@@ -158,47 +206,17 @@ def main() -> None:
     glob = _common.protected_glob(rel, principles)
     if glob is not None:
         _common.block(_common.protected_message(rel, glob, principles))
-    if rel in (_common.SETTINGS, _common.LOCAL_SETTINGS):
-        current = root / rel
-        try:
-            before = current.read_text(errors="replace") if current.is_file() else ""
-        except OSError:
-            before = ""
-        problem = wiring_problem(rel, before, edited(str(tool), args, before))
-        if problem:
-            _common.block(
-                f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
-                "ask the user to run it if that is what they want."
-            )
+    tool = str(inp.get("tool_name"))
+    current = current_text(root / rel)
+    _guard_wiring(rel, tool, args, current)
     if rel == _common.PRINCIPLES:
         ask(
             f"{_common.PRINCIPLES} is the project's single source of truth: every "
             "alpha check reads its principles, commands, globs and protected paths. "
             "Approve only if the user asked for this change."
         )
-    comp = _common.component_for(rel, principles)
-    name = None if comp is None else str(comp.get("name"))
-    if (
-        rel.lower().endswith(_common.PROSE_SUFFIXES)
-        or _common.not_code(rel, principles)
-        or not _common.principle_applies(principles, "never-weaken-checks", name)
-    ):
-        sys.exit(0)
-    old, new = texts(str(tool), args, root / rel)
-    rows = _common.exception_rows(root)
-    file_row = any(rel in _common.row_paths(r) for r in rows)
-    found = [
-        *([] if file_row else weakened(old, new)),
-        *unexcused_opt_outs(old, new, _common.rows_for(rows, rel)),
-    ]
-    if found:
-        _common.block(
-            f"This edit weakens a check ({', '.join(found)}) in {rel}. Principle "
-            "never-weaken-checks: fix the cause instead. If the check is wrong "
-            "here, add a row to CONTRIBUTING.md's Exceptions table naming the "
-            f"path {rel}, the rule and why, then retry; the principles-reviewer "
-            "checks that reason."
-        )
+    if _holds_checks(rel, principles):
+        _guard_checks(root, rel, tool, args, current)
     sys.exit(0)
 
 

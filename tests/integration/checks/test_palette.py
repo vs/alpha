@@ -2,8 +2,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import palette
 import pytest
-from helpers import track_latin1_name
+from helpers import stand_in_git, track_latin1_name
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "palette.py"
 PRINCIPLES = """\
@@ -212,3 +213,29 @@ def test_an_unreadable_principles_file_stops_with_a_fix(
     assert done.returncode == 2
     assert "docs/alpha/principles.toml can't be read" in done.stdout
     assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("does", "said"),
+    [
+        ("exec /bin/sleep 10", "didn't finish in 0.5 s"),
+        (None, "it is missing"),
+        ("echo 'fatal: index file corrupt' >&2; exit 128", "index file corrupt"),
+    ],
+)
+def test_a_git_that_gives_no_list_fails_the_check_with_a_fix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    does: str | None,
+    said: str,
+) -> None:
+    monkeypatch.chdir(repo(tmp_path, {}))
+    monkeypatch.setattr(sys, "argv", ["palette.py"])
+    stand_in_git(tmp_path / "bin", monkeypatch, does)
+    with pytest.raises(SystemExit) as stopped:
+        sys.exit(palette.main())
+    out = capsys.readouterr().out
+    assert stopped.value.code == 2
+    assert "palette: git ls-files failed: " in out and said in out
+    assert f"Run git ls-files in {tmp_path} to see git's error" in out

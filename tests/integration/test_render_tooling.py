@@ -14,9 +14,9 @@ import pytest
 import yaml
 from helpers import (
     SCENARIOS,
-    TODAY,
     add_packages,
     clone_component,
+    facts,
     place_answers,
     place_python_monorepo,
     place_rust_monorepo,
@@ -37,9 +37,9 @@ from alpha.recipes import (
     load_recipe,
 )
 from alpha.registry import load_registry
-from alpha.render.ci import WORKFLOW
+from alpha.render.ci import DEPENDABOT, WORKFLOW
 from alpha.render.component_edges import UNLISTED, unlisted_calls
-from alpha.render.tooling import render_tooling
+from alpha.render.tooling import Toolchain, render_tooling
 from alpha.repo_checks import repo_checks
 
 SOURCE = Source(PLUGIN_ROOT, True)
@@ -59,7 +59,7 @@ def answers(tmp_path: Path, name: str) -> Answers:
 
 def texts(tmp_path: Path, name: str) -> dict[str, str]:
     a = answers(tmp_path, name)
-    return render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    return render_project(a, D, facts(tmp_path), REGISTRY).texts
 
 
 def mise(tmp_path: Path, name: str) -> dict[str, Any]:
@@ -68,7 +68,7 @@ def mise(tmp_path: Path, name: str) -> dict[str, Any]:
 
 def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
     a = answers(tmp_path, "rust-cli")
-    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path), REGISTRY)
     checks = repo_checks(a, rendered.principles, REGISTRY)
     components = rendered.principles["components"]
     out = render_tooling(
@@ -76,11 +76,7 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
         REGISTRY,
         ["target/"],
         ["Cargo.lock"],
-        components=components,
-        book=a.book(),
-        ci=True,
-        pins={},
-        diff_coverage=[],
+        Toolchain(components, a.book(), ci=True, pins={}, diff_coverage=[]),
     )
     assert set(out) == {
         "mise.toml",
@@ -96,7 +92,7 @@ def test_render_tooling_returns_the_tool_configs(tmp_path: Path):
 
 def test_mise_pins_registry_versions(tmp_path: Path):
     a = answers(tmp_path, "web-ts-plus-python-api")
-    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path), REGISTRY)
     checks = repo_checks(a, rendered.principles, REGISTRY)
     data = tomllib.loads(rendered.texts["mise.toml"])
     expected: dict[str, str] = {}
@@ -116,11 +112,13 @@ def test_mise_pins_registry_versions(tmp_path: Path):
         REGISTRY,
         [],
         [],
-        components=rendered.principles["components"],
-        book=a.book(),
-        ci=True,
-        pins={INSTA: "1.49.0"},
-        diff_coverage=[],
+        Toolchain(
+            rendered.principles["components"],
+            a.book(),
+            ci=True,
+            pins={INSTA: "1.49.0"},
+            diff_coverage=[],
+        ),
     )
     tools = tomllib.loads(with_pins["mise.toml"])["tools"]
     assert tools == {**expected, "uv": gate["uv"], INSTA: "1.49.0"}
@@ -148,7 +146,7 @@ def cargo_lock(folder: Path, insta: str | None) -> None:
 def pinned(target: Path, a: Answers) -> dict[str, str]:
     """mise.toml's tools, rendered from the locks in `target`."""
     locked = locked_versions(target, a, D)
-    out = render_project(target, a, D, 2026, TODAY, registry=REGISTRY, locked=locked)
+    out = render_project(a, D, replace(facts(target), locked=locked), REGISTRY)
     return tomllib.loads(out.texts["mise.toml"])["tools"]
 
 
@@ -198,7 +196,15 @@ def rendered_with(folder: Path, change: dict[str, dict[str, Any]]) -> dict[str, 
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(data))
     a = load_answers(path)
-    return render_project(folder, a, D, 2026, TODAY, registry=REGISTRY).texts
+    return render_project(a, D, facts(folder), REGISTRY).texts
+
+
+def test_an_answered_cooldown_of_0_beats_the_default(tmp_path: Path):
+    default = D["dependencies"]["cooldown_days"]
+    out = rendered_with(tmp_path / "default", {})
+    assert f"default-days: {default}\n" in out[DEPENDABOT]
+    out = rendered_with(tmp_path / "none", {"dependencies": {"cooldown_days": 0}})
+    assert "cooldown" not in out[DEPENDABOT]
 
 
 def test_R33_diff_coverage_runs_from_mise(tmp_path: Path):
@@ -263,7 +269,7 @@ def test_R33_mise_can_install_vulture_without_diff_coverage(
     a = answers(tmp_path, name)
     assert a.testing is not None
     a = replace(a, testing=replace(a.testing, diff_coverage=0, exhaustive=False))
-    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    out = render_project(a, D, facts(tmp_path), REGISTRY).texts
     tools = tomllib.loads(out["mise.toml"])["tools"]
     assert "pipx:diff-cover" not in tools
     assert ("pipx:vulture" in tools) is pinned
@@ -279,7 +285,7 @@ def test_mise_tasks_install_no_global_tools(tmp_path: Path):
 
 def test_mise_tasks_follow_the_catalog(tmp_path: Path):
     a = answers(tmp_path, "web-ts-plus-python-api")
-    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path), REGISTRY)
     checks = repo_checks(a, rendered.principles, REGISTRY)
     tasks = tomllib.loads(rendered.texts["mise.toml"])["tasks"]
     for check in checks:
@@ -397,7 +403,7 @@ def test_secrets_allowlist_holds_only_the_lockfiles(tmp_path: Path):
 
 def test_secrets_check_reads_the_config(tmp_path: Path):
     a = answers(tmp_path, "rust-cli")
-    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path), REGISTRY)
     tasks = tomllib.loads(rendered.texts["mise.toml"])["tasks"]
     pin = REGISTRY.tool("betterleaks").pin
     assert pin is not None
@@ -496,9 +502,7 @@ def test_no_ci_wording_without_ci(tmp_path: Path):
     path = tmp_path / ".claude" / "alpha" / "project.json"
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(data))
-    out = render_project(
-        tmp_path, load_answers(path), D, 2026, TODAY, registry=REGISTRY
-    )
+    out = render_project(load_answers(path), D, facts(tmp_path), REGISTRY)
     assert not re.search(r"\bCI\b", out.texts["mise.toml"])
     assert "CI runs" not in out.texts["CLAUDE.md"]
     assert "CI fails" not in out.texts["CLAUDE.md"]
@@ -536,7 +540,7 @@ def python_monorepo(
     data.update(changes)
     path.write_text(json.dumps(data))
     a = load_answers(path)
-    return dict(render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts)
+    return dict(render_project(a, D, facts(tmp_path), REGISTRY).texts)
 
 
 def structure_checks(out: dict[str, str]) -> dict[str, set[str]]:
@@ -681,7 +685,7 @@ def test_R31_each_stack_has_its_own_contracts(
 
     monkeypatch.setattr(RecipeBook, "get", patched)
     assert unlisted_calls(a, D) == unlisted
-    rendered = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path), REGISTRY)
     commands = {c["name"]: c["commands"] for c in rendered.principles["components"]}
     assert commands["core"]["structure"] == (
         "crate-edges && cargo machete" if "core" in unlisted else "cargo machete"
@@ -697,52 +701,11 @@ EDGES_CHECK = (
     "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
 )
 # As Biome formats it, or the component's format check fails.
-UI_CONTRACT = r"""/** @type {import("dependency-cruiser").IConfiguration} */
-module.exports = {
-  forbidden: [
-    {
-      name: "ui-calls-web",
-      severity: "error",
-      comment:
-        "UNLISTED",
-      from: {},
-      to: {
-        path: "^\\.\\./\\.\\./apps/web/",
-      },
-    },
-    {
-      name: "ui-calls-web-admin",
-      severity: "error",
-      comment:
-        "UNLISTED",
-      from: {},
-      to: {
-        path: "^\\.\\./\\.\\./apps/web\\-admin/",
-      },
-    },
-  ],
-  options: {
-    // A sibling's own imports are its own check's.
-    doNotFollow: { path: "^\\.\\./" },
-    // Only of this component: an import of a sibling's dist/ counts.
-    exclude: {
-      path: [
-        "^(?!\\.\\./)(|.*/)(\\.[^/]+|node_modules|dist|build|coverage)/",
-        "^(?!\\.\\./).*\\.config\\.m?ts$",
-      ],
-    },
-    parser: "swc",
-    tsPreCompilationDeps: true,
-    tsConfig: { fileName: "tsconfig.json" },
-    // Finds a linked sibling's file as tsc does, its build output or not.
-    enhancedResolveOptions: {
-      exportsFields: ["exports"],
-      conditionNames: ["types", "import", "require", "node", "default"],
-      mainFields: ["types", "main"],
-    },
-  },
-};
-""".replace("UNLISTED", UNLISTED)
+UI_CONTRACT = (
+    (PLUGIN_ROOT / "tests/fixtures/component-edges/web.cjs.txt")
+    .read_text("utf-8")
+    .replace("UNLISTED", UNLISTED)
+)
 
 
 def typescript_monorepo(
@@ -758,7 +721,7 @@ def typescript_monorepo(
     data.update(changes)
     path.write_text(json.dumps(data))
     a = load_answers(path)
-    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    out = render_project(a, D, facts(tmp_path), REGISTRY)
     return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
 
 
@@ -800,7 +763,7 @@ def test_R31_a_typescript_rule_escapes_a_siblings_path(tmp_path: Path):
     data["components"][1]["path"] = "libs/c++ {kit} (v1.0)/" + "x" * 40
     path.write_text(json.dumps(data))
     a = load_answers(path)
-    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY).texts
+    out = render_project(a, D, facts(tmp_path), REGISTRY).texts
     # Biome keeps a short key and its value on one line at any width.
     assert (
         r'        path: "^\\.\\./\\.\\./libs/c\\+\\+\\ \\{kit\\}\\ \\(v1\\.0\\)/'
@@ -878,7 +841,7 @@ def packaged(
     add_packages(tmp_path, data, component, calls)
     answers.write_text(json.dumps(data))
     a = load_answers(answers)
-    out = render_project(tmp_path, a, D, 2026, TODAY, registry=REGISTRY)
+    out = render_project(a, D, facts(tmp_path), REGISTRY)
     return out.texts, {c["name"]: c["commands"] for c in out.principles["components"]}
 
 

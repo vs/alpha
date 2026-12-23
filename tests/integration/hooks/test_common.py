@@ -1,8 +1,10 @@
 import ast
+import contextlib
 import fcntl
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -20,7 +22,7 @@ from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
 from alpha.records import RESTORE_PRINCIPLES
 
-from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
+from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project, stub_git
 
 
 def test_malformed_principles_explains_and_exits_zero(project: Project):
@@ -87,6 +89,51 @@ def test_a_clean_filter_may_print_any_bytes(project: Project):
     assert waiver.waivers(project.root) == {"a.py": "a constant"}
 
 
+def test_git_output_is_none_when_git_fails_or_is_missing(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+):
+    prints_then_fails = ("-c", "alias.half=!echo half; exit 3", "half")
+    assert _common.git_output(project.root, *prints_then_fails) is None
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    assert _common.git_output(project.root, "version") is None
+
+
+def test_a_git_that_hangs_is_given_up(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    path = stub_git(project.root.parent / f"{project.root.name}-bin", "exec sleep 30")
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 0.5)
+    monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
+    assert _common.git_output(project.root, "version") is None
+    assert _common.changed_files(project.root) is None
+    err = capsys.readouterr().err
+    assert "git status didn't finish in 0.5 s" in err
+
+
+@pytest.mark.parametrize(
+    ("script", "agent"),
+    [
+        ("review_record.py", "principles-reviewer"),
+        ("consistency_record.py", "consistency-reviewer"),
+    ],
+)
+def test_a_record_hook_ignores_a_folder_that_is_no_checkout(
+    project: Project, tmp_path_factory: pytest.TempPathFactory, script: str, agent: str
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    ended = {
+        "cwd": str(elsewhere),
+        "agent_id": "a1",
+        "agent_type": agent,
+        "last_assistant_message": "Done.",
+    }
+    r = project.run_hook(script, ended, env={"CLAUDE_PROJECT_DIR": None})
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
 def test_matches_double_star():
     g = ["api/src/**/*.py"]
     assert _common.matches("api/src/x/y.py", g)
@@ -94,6 +141,7 @@ def test_matches_double_star():
     assert not _common.matches("api/tests/t.py", g)
     assert _common.matches("any/deep/openapi.yaml", ["**/openapi*.yaml"])
     assert _common.matches("docs/alpha/principles.toml", ["docs/alpha/principles.toml"])
+    assert not _common.matches("api/a/b.py", ["api/*"])
 
 
 def test_block_exits_2(capsys: pytest.CaptureFixture[str]):
@@ -384,6 +432,25 @@ def test_ci_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert not (tmp_path / ".cache").exists()
 
 
+def test_no_fcntl_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _slot_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_common, "fcntl", None)
+    with _common.heavy_slot(time.monotonic() + 1) as got:
+        assert got is True
+    assert not (tmp_path / ".cache").exists()
+
+
+def test_a_slot_file_that_cant_be_opened_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _slot_env(monkeypatch, tmp_path, "2")
+    slots = tmp_path / ".cache" / "alpha" / "slots"
+    (slots / "0.lock").mkdir(parents=True)
+    with _common.heavy_slot(time.monotonic() + 5) as got:
+        assert got is True
+        assert (slots / "1.lock").is_file()
+
+
 def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _slot_env(monkeypatch, tmp_path)
     with _common.heavy_slot(time.monotonic() + 5):
@@ -439,6 +506,21 @@ def test_slot_released_after_timed_out(tmp_path: Path, monkeypatch: pytest.Monke
     assert _lock_is_free(tmp_path)
 
 
+def test_R20_a_command_past_its_limit_isnt_waited_for_through_its_daemon(
+    tmp_path: Path,
+):
+    """The kill misses a child in a process group of its own, which `set -m`
+    gives a background job and which keeps stdout."""
+    start = "bash -c 'set -m; sleep 30 & echo $! > pid'"
+    started = time.monotonic()
+    with pytest.raises(_common.TimedOut):
+        _common.run_command(start, tmp_path, 1.5)
+    waited = time.monotonic() - started
+    with contextlib.suppress(ProcessLookupError):  # it ended while we waited
+        os.kill(int((tmp_path / "pid").read_text()), signal.SIGKILL)
+    assert waited < 15
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "abc"])
 def test_bad_alpha_slots_falls_back_to_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
@@ -456,3 +538,36 @@ def test_R31_the_missing_tool_is_named_past_its_environment():
     assert _common.first_word("PYTHONPATH=src uv run --with a==1 b") == "uv"
     assert _common.first_word("cargo clippy -- -D warnings") == "cargo"
     assert _common.first_word("A=1") == "A=1"
+
+
+def test_a_whole_file_opt_out_is_read_once_with_its_line_and_rules():
+    noqa = "no" + "qa"
+    text = (
+        f"x = 1  # {noqa}: E501\n"
+        f"# ruff: {noqa}: F401, E711\n"
+        f"# flake8: {noqa}\n"
+        f'S = """\n# ruff: {noqa}\n"""\n'
+    )
+    assert _common.opt_outs(text) == [
+        (1, f"# {noqa}", ("E501",)),
+        (2, f"# ruff: {noqa}", ("F401", "E711")),
+        (3, f"# flake8: {noqa}", ()),
+    ]
+    marker = "@ts-no" + "check"
+    assert _common.opt_outs(f"/* a */\n// {marker}\nlet a = 1;\n// {marker}\n") == [
+        (2, marker, ())
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ("x = 1  # ruff: no" + "qa\n") * 5000,
+        "'" + "\\'" * 30000 + "\nx = 1  # ruff: no" + "qa\n",
+    ],
+    ids=["many markers", "an unclosed quote"],
+)
+def test_whole_file_markers_are_read_in_linear_time(text: str):
+    started = time.monotonic()
+    assert _common.opt_outs(text) == []
+    assert time.monotonic() - started < 2

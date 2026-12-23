@@ -2,6 +2,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
+from alpha.core_areas import Dependencies
 from alpha.recipes import Recipe, RecipeBook, component_checks
 from alpha.registry import Registry, default_registry
 from alpha.repo_checks import TOOLCHAIN
@@ -248,16 +249,16 @@ def render_ci(
 
 def render_dependabot(
     principles: dict[str, Any],
-    updates: str,
-    schedule: str,
+    dependencies: Dependencies,
     ci: str,
-    book: RecipeBook | None = None,
-    cooldown_days: int = 0,
+    book: RecipeBook,
+    cooldown_days: int,
 ) -> dict[str, str]:
-    if updates != "dependabot":
+    """`cooldown_days` stands apart from `dependencies`, whose own is None when
+    the answers leave it to the kit's default."""
+    if dependencies.updates != "dependabot":
         return {}
-    interval = {"interval": schedule}
-    book = book or RecipeBook()
+    interval = {"interval": dependencies.schedule}
     cooldown = {"cooldown": {"default-days": cooldown_days}} if cooldown_days else {}
     # A workspace's members share one entry, at the root that holds their
     # lockfile.

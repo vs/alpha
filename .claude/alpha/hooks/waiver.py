@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -23,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
 WAIVERS = "waivers.json"
-GIT_TIMEOUT = 30
 USAGE = (
     'Run it as: python3 .claude/alpha/hooks/waiver.py [--docs] "<why>" <path> '
     "..., from the root of an alpha project (--docs: no doc change needed)."
@@ -39,19 +37,11 @@ def _blob(root: Path, rel: str) -> str:
     "unknown" when git can't say, which matches no waiver."""
     if not (root / rel).is_file():
         return "deleted"
-    try:
-        proc = subprocess.run(
-            ["git", "hash-object", "--", rel],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-            timeout=GIT_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    limit = _common.GIT_READ_TIMEOUT
+    proc = _common.run_git(root, "hash-object", "--", rel, limit=limit)
+    if proc is None or proc.returncode != 0:
         return "unknown"
-    return proc.stdout.strip() if proc.returncode == 0 else "unknown"
+    return proc.stdout.strip()
 
 
 def _waivers(root: Path) -> list[dict[str, Any]]:

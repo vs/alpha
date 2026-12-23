@@ -5,6 +5,7 @@ import shlex
 import textwrap
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -56,13 +57,13 @@ def update_waiting(target: Path, then: str) -> str:
 
 
 def main_branches(target: Path) -> list[str]:
-    """The local main branches an update can start from: main, master and
-    origin/HEAD's branch, those that exist, in that order."""
+    """The local main branches an update can start from: origin/HEAD's branch,
+    main and master, those that exist, in that order."""
     remote = git_output(target, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     tracked = (remote or "").partition("/")[2]
     return [
         name
-        for name in dict.fromkeys(["main", "master", tracked])
+        for name in dict.fromkeys([tracked, "main", "master"])
         if name and _branch_exists(target, name)
     ]
 
@@ -73,59 +74,64 @@ def _branch_exists(target: Path, name: str) -> bool:
     )
 
 
-def update_branch_plan(
-    branching: str | None,
-    current: str | None,
-    pending: bool,
-    mains: list[str],
-    exists: bool,
-    merged: bool,
-    checked_out_at: Path | None,
-    dirty: list[str],
-) -> str:
+@dataclass(frozen=True)
+class UpdateState:
+    """What decides where an update commits. `current` is None on a detached
+    HEAD, `pending` says an applied update waits for its commit (UPDATE_STATE),
+    `exists` and `merged` say UPDATE_BRANCH does and its tip is in one of
+    `mains`, and `checked_out_at` is another worktree that has it checked out,
+    never the current one: on it, `current` is UPDATE_BRANCH."""
+
+    branching: str | None
+    current: str | None
+    pending: bool
+    mains: list[str]
+    exists: bool
+    merged: bool
+    checked_out_at: Path | None
+    dirty: list[str]
+
+
+def update_branch_plan(state: UpdateState) -> str:
     """Where an update commits: `here`, or `new`/`renew` UPDATE_BRANCH from a
     main branch; refuses what would reset, bury or sit beside another update.
-    `current` is None on a detached HEAD, `pending` says an applied update
-    waits for its commit (UPDATE_STATE), `merged` says UPDATE_BRANCH's tip is
-    in one of `mains`, and `checked_out_at` is another worktree that has it
-    checked out, never the current one: on it, `current` is UPDATE_BRANCH and
-    the answer is `here`."""
-    if branching in (None, "trunk") or current == UPDATE_BRANCH:
+    On UPDATE_BRANCH itself the answer is `here`."""
+    if state.branching in (None, "trunk") or state.current == UPDATE_BRANCH:
         return "here"
     again = "then run /alpha:update again."
-    if pending:
+    if state.pending:
         raise GenerateError(
             f"An update is applied and waits for its commit ({UPDATE_STATE}): "
             "finish it on the branch it was applied on (merge or delete its proposals, "
             f"then commit it as /alpha:update's step 8 says), {again}"
         )
-    if current is None:
+    if state.current is None:
         raise GenerateError(f"HEAD is detached: switch to a branch, {again}")
-    if checked_out_at is not None:
-        remove = f"git worktree remove {shlex.quote(str(checked_out_at))}"
+    if state.checked_out_at is not None:
+        remove = f"git worktree remove {shlex.quote(str(state.checked_out_at))}"
         raise GenerateError(
-            f"{UPDATE_BRANCH} is checked out in {checked_out_at}: finish or remove "
-            f"the update there ({remove}), {again}"
+            f"{UPDATE_BRANCH} is checked out in {state.checked_out_at}: finish or "
+            f"remove the update there ({remove}), {again}"
         )
-    main = mains[0] if mains else "main"
-    if exists and not merged:
+    main = state.mains[0] if state.mains else "main"
+    if state.exists and not state.merged:
         raise GenerateError(
             f"An update waits on {UPDATE_BRANCH}: merge its pull request and pull "
             f"{main}, {again} If a squash or rebase merge merged it already, pull "
             f"{main} and delete it with git branch -D {UPDATE_BRANCH}."
         )
-    if not mains:
+    if not state.mains:
         raise GenerateError(
-            "No local main branch (looked for main, master and origin/HEAD's "
-            "branch): the update starts its branch from one. Create or fetch it, "
+            "No local main branch (looked for origin/HEAD's branch, main and "
+            "master): the update starts its branch from one. Create or fetch it, "
             f"{again}"
         )
-    if dirty:
+    if state.dirty:
         raise GenerateError(
-            f"Commit or stash your changes to {', '.join(dirty)} first: the update "
-            f"builds on its own branch, {UPDATE_BRANCH}, from {main}."
+            f"Commit or stash your changes to {', '.join(state.dirty)} first: the "
+            f"update builds on its own branch, {UPDATE_BRANCH}, from {main}."
         )
-    return f"{'renew' if exists else 'new'} {main}"
+    return f"{'renew' if state.exists else 'new'} {main}"
 
 
 def update_branch(target: Path) -> str:
@@ -158,14 +164,16 @@ def update_branch(target: Path) -> str:
     )
     dirty = status_paths(target, command=command, untracked="no")
     return update_branch_plan(
-        branching if isinstance(branching, str) else None,
-        current,
-        (target / UPDATE_STATE).exists(),
-        mains,
-        exists,
-        merged,
-        checked_out_at,
-        dirty,
+        UpdateState(
+            branching=branching if isinstance(branching, str) else None,
+            current=current,
+            pending=(target / UPDATE_STATE).exists(),
+            mains=mains,
+            exists=exists,
+            merged=merged,
+            checked_out_at=checked_out_at,
+            dirty=dirty,
+        )
     )
 
 
@@ -428,6 +436,143 @@ def _refuse_unmerged(
     )
 
 
+@dataclass(frozen=True)
+class _Pending:
+    """What `alpha apply` or `alpha update` wrote and left to commit."""
+
+    by_group: dict[str, str]
+    new_components: list[str]
+    left_workspace: list[str]
+    conflicts: dict[str, str]
+    render_tree: str
+    kind: str | None  # "new", "adopt" or "update"
+
+    def paths_of(self, group: str) -> list[str]:
+        return sorted(p for p, g in self.by_group.items() if g == group)
+
+
+def _pending_commit(target: Path) -> _Pending:
+    state_file = target / UPDATE_STATE
+    if not state_file.is_file():
+        raise GenerateError(f"Nothing to commit: run alpha apply {target} first.")
+    try:
+        state: dict[str, Any] = json.loads(state_file.read_text(encoding="utf-8"))
+        return _Pending(
+            by_group=state["groups"],
+            new_components=state["new_components"],
+            left_workspace=state.get("left_workspace", []),
+            conflicts=state["conflicts"],
+            render_tree=state["render_tree"],
+            kind=state.get("kind"),
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        raise GenerateError(
+            f"{state_file} is unreadable. Delete it and {target / PROPOSALS}, "
+            f"then run alpha update {target} again."
+        ) from None
+
+
+def _component_paths(target: Path, c: dict[str, Any], pending: _Pending) -> list[str]:
+    """The files of one component's group, and the lockfiles its setup command
+    wrote. That rewrote a workspace's lockfile, which is outside the members'
+    folders, when the update changed its root files or added or renamed a
+    member; it wrote one for a component that left."""
+    own = pending.paths_of(f"build:{c['name']}")
+    workspace = c.get("workspace", [])
+    rewritten = set(own) & set(workspace) or (
+        workspace and c["name"] in pending.new_components
+    )
+    left = c["name"] in pending.left_workspace
+    return own + [
+        lock
+        for lock in c["lockfiles"]
+        if lock not in own and (rewritten or (left and _new(target, lock)))
+    ]
+
+
+def _component_group(
+    c: dict[str, Any], own: list[str], new: bool, scopes: list[str]
+) -> tuple[str, list[str]]:
+    """One component's commit of its files `own`: a new one's takes its whole
+    folder, but at the project's root only its lockfiles."""
+    if not new:
+        return _adopted_subject(c["name"], scopes), own
+    if c["path"] == ".":
+        return _build_subject(c, scopes), [*own, *c["lockfiles"]]
+    return _build_subject(c, scopes), [c["path"], *own]
+
+
+def _groups(
+    target: Path, principles: dict[str, Any], pending: _Pending
+) -> tuple[list[tuple[str, list[str]]], list[str]]:
+    """The commits an install or an adoption makes, in order, each its subject
+    and paths; and a note for each new component at the project's root."""
+    scopes = [str(s) for s in principles.get("git", {}).get("scopes", [])]
+    # Captured or tightened baselines are alpha's writes too.
+    baselines = [BASELINE_DIR] if (target / BASELINE_DIR).is_dir() else []
+    records = [PROJECT_JSON, INSTALLED_JSON, ADOPTION_JSON]
+    groups: list[tuple[str, list[str]]] = [
+        (_DOCS_SUBJECT, pending.paths_of("docs")),
+        (_CLAUDE_SUBJECT, [*pending.paths_of("chore"), *baselines, *records]),
+        (_TOOLING_SUBJECT, pending.paths_of("tooling")),
+    ]
+    notes: list[str] = []
+    new_members = Counter(
+        c["stack"]
+        for c in principles["components"]
+        if c["name"] in pending.new_components and c.get("workspace")
+    )
+    workspaces: dict[str, list[str]] = {}
+    for c in principles["components"]:
+        own = _component_paths(target, c, pending)
+        stack = c["stack"]
+        new = c["name"] in pending.new_components
+        at_root = c["path"] == "."
+        if new and not at_root and new_members[stack] > 1:
+            # One commit: the workspace's root files list every member, so they
+            # pass their checks only together.
+            if stack not in workspaces:
+                workspaces[stack] = []
+                groups.append((_workspace_subject(stack), workspaces[stack]))
+            workspaces[stack] += [c["path"], *own]
+        else:
+            groups.append(_component_group(c, own, new, scopes))
+        if new and at_root and pending.kind != "new":
+            notes.append(
+                f"{c['name']} is at the project root, so only alpha's files and "
+                "its lockfile were committed; commit any other files its "
+                "bootstrap made yourself."
+            )
+    groups += [
+        (_CI_SUBJECT, pending.paths_of("ci")),
+        (_DEPENDABOT_SUBJECT, pending.paths_of("dependabot")),
+    ]
+    return groups, notes
+
+
+def _settle(
+    target: Path,
+    conflicts: Mapping[str, str],
+    unmerged: list[str],
+    marked: Mapping[str, str],
+) -> list[str]:
+    """Remove the proposals the commit took in; a note for each one left and
+    for each file with conflict markers left."""
+    notes: list[str] = []
+    for path in sorted(conflicts):
+        if path in unmerged:
+            notes.append(
+                f"{path}: alpha's change wasn't merged in (proposal: "
+                f"{PROPOSALS}/{path})."
+            )
+        else:
+            _remove_proposal(target, path)
+    return notes + [
+        f"{path}: conflict markers left: {found}. Finish the merge and commit it."
+        for path, found in marked.items()
+    ]
+
+
 def commit(
     target: Path,
     principles: dict[str, Any],
@@ -436,23 +581,10 @@ def commit(
 ) -> tuple[list[str], list[str]]:
     """Commit what `alpha apply` or `alpha update` wrote, an install or an
     adoption in groups and an update in one commit whose body is `body`, then
-    record the render as alpha's base for the next update."""
-    state_file = target / UPDATE_STATE
-    if not state_file.is_file():
-        raise GenerateError(f"Nothing to commit: run alpha apply {target} first.")
-    try:
-        state: dict[str, Any] = json.loads(state_file.read_text(encoding="utf-8"))
-        by_group: dict[str, str] = state["groups"]
-        new_components: list[str] = state["new_components"]
-        left_workspace: list[str] = state.get("left_workspace", [])
-        conflicts: dict[str, str] = state["conflicts"]
-        render_tree: str = state["render_tree"]
-    except (OSError, ValueError, KeyError, TypeError):
-        raise GenerateError(
-            f"{state_file} is unreadable. Delete it and {target / PROPOSALS}, "
-            f"then run alpha update {target} again."
-        ) from None
-    in_groups = state.get("kind") in ("new", "adopt")
+    record the render as alpha's base for the next update. The state file goes
+    last, so a rerun picks up a commit that failed."""
+    pending = _pending_commit(target)
+    in_groups = pending.kind in ("new", "adopt")
     if in_groups and body is not None:
         raise GenerateError(
             "--body is for an update's one commit; an install or adoption commits "
@@ -462,113 +594,33 @@ def commit(
         raise GenerateError(
             "an update's commit needs --body '<why>': say why the change was made"
         )
-    unedited = _unedited(target, conflicts)
+    unedited = _unedited(target, pending.conflicts)
     unmerged = [path for path in unedited if (target / PROPOSALS / path).is_file()]
     marked = {
         path: ", ".join(found)
-        for path in sorted(conflicts)
+        for path in sorted(pending.conflicts)
         if path not in unedited
         and (target / path).is_file()
         and (found := markers_left((target / path).read_bytes()))
     }
     _refuse_unmerged(target, unmerged, marked)
     _check_identity(target, "commit")
-
-    def paths_of(group: str) -> list[str]:
-        return sorted(p for p, g in by_group.items() if g == group)
-
-    scopes = [str(s) for s in principles.get("git", {}).get("scopes", [])]
-    # Captured or tightened baselines are alpha's writes too.
-    baselines = [BASELINE_DIR] if (target / BASELINE_DIR).is_dir() else []
-    groups: list[tuple[str, list[str]]] = [
-        (_DOCS_SUBJECT, paths_of("docs")),
-        (
-            _CLAUDE_SUBJECT,
-            [
-                *paths_of("chore"),
-                *baselines,
-                PROJECT_JSON,
-                INSTALLED_JSON,
-                ADOPTION_JSON,
-            ],
-        ),
-        (_TOOLING_SUBJECT, paths_of("tooling")),
-    ]
-    notes: list[str] = []
-    new_members = Counter(
-        c["stack"]
-        for c in principles["components"]
-        if c["name"] in new_components and c.get("workspace")
-    )
-    workspaces: dict[str, list[str]] = {}
-    for c in principles["components"]:
-        own = paths_of(f"build:{c['name']}")
-        # The setup command rewrote a workspace's lockfile, which is outside
-        # the members' folders, when the update changed its root files or added
-        # or renamed a member; it wrote one for a component that left.
-        workspace = c.get("workspace", [])
-        rewritten = set(own) & set(workspace) or (
-            workspace and c["name"] in new_components
-        )
-        left = c["name"] in left_workspace
-        own += [
-            lock
-            for lock in c["lockfiles"]
-            if lock not in own and (rewritten or (left and _new(target, lock)))
-        ]
-        if c["name"] in new_components and c["path"] == ".":
-            groups.append((_build_subject(c, scopes), [*own, *c["lockfiles"]]))
-            if state.get("kind") != "new":
-                notes.append(
-                    f"{c['name']} is at the project root, so only alpha's files and "
-                    "its lockfile were committed; commit any other files its "
-                    "bootstrap made yourself."
-                )
-        elif new_members[c["stack"]] > 1 and c["name"] in new_components:
-            # One commit: the workspace's root files
-            # list every member, so they pass their checks only together.
-            stack = c["stack"]
-            if stack not in workspaces:
-                workspaces[stack] = []
-                groups.append((_workspace_subject(stack), workspaces[stack]))
-            workspaces[stack] += [c["path"], *own]
-        elif c["name"] in new_components:
-            groups.append((_build_subject(c, scopes), [c["path"], *own]))
-        else:
-            groups.append((_adopted_subject(c["name"], scopes), own))
-    groups += [
-        (_CI_SUBJECT, paths_of("ci")),
-        (_DEPENDABOT_SUBJECT, paths_of("dependabot")),
-    ]
+    groups, notes = _groups(target, principles, pending)
     if not in_groups:
         assert body is not None  # refused above when missing
-        changed = {p: group for p, group in by_group.items() if p not in unedited}
+        changed = {p: g for p, g in pending.by_group.items() if p not in unedited}
         # One commit: a group alone may not build, such as a workspace's root
         # Cargo.toml listing a new member before that member's files.
         message = (
-            f"{_update_subject(new_components)}\n\n"
+            f"{_update_subject(pending.new_components)}\n\n"
             f"{_update_body(body, changed, principles)}"
         )
-        staged = list(
-            dict.fromkeys([*by_group, *(p for _, paths in groups for p in paths)])
-        )
-        groups = [(message, staged)]
+        staged = [*pending.by_group, *(p for _, paths in groups for p in paths)]
+        groups = [(message, list(dict.fromkeys(staged)))]
     hashes = _commit_groups(target, [g for g in groups if g[1]], trailers, "commit")
-
-    for path in sorted(conflicts):
-        if path in unmerged:
-            notes.append(
-                f"{path}: alpha's change wasn't merged in (proposal: "
-                f"{PROPOSALS}/{path})."
-            )
-        else:
-            _remove_proposal(target, path)
-    notes += [
-        f"{path}: conflict markers left: {found}. Finish the merge and commit it."
-        for path, found in marked.items()
-    ]
-    record(target, render_tree)
-    state_file.unlink()
+    notes += _settle(target, pending.conflicts, unmerged, marked)
+    record(target, pending.render_tree)
+    (target / UPDATE_STATE).unlink()
     return hashes, notes
 
 

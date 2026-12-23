@@ -3,11 +3,13 @@ import subprocess
 import time
 from pathlib import Path
 
+import _common
+import guard_bash
 import pytest
 import review
 import stop_checks
 
-from .conftest import PRINCIPLES, Project
+from .conftest import PRINCIPLES, Project, failing_on, stub_git
 
 NO_VERIFY = "--no-verify skips the project's commit checks."
 HOOKS_CONFIG = "Changing core.hooksPath switches off the project's commit checks."
@@ -80,6 +82,46 @@ def test_blocked(project: Project, command: str, needle: str) -> None:
     result = bash(project, command)
     assert result.returncode == 2, result.stderr
     assert needle in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "words"),
+    [
+        ('x"y "z', ['x"y "z']),
+        ("a#b #c", ["a#b"]),
+        ("a # it's\nb", ["a", ";", "b"]),
+        ("'a;b'&&c", ["'a;b'", "&&", "c"]),
+        ("a>>b 2>&1;(c)", ["a", ">>", "b", "2", ">&", "1", ";(", "c", ")"]),
+        ("a\nb\n\nc", ["a", ";", "b", ";", ";", "c"]),
+        ("a;\nb", ["a", ";", ";", "b"]),
+        ("'a\nb' \"c\nd\"", ["'a\nb'", '"c\nd"']),
+        ('"a\\"b" c', ['"a\\"b"', "c"]),
+        ("'a\\' b", ["'a\\'", "b"]),
+        ("a\\ b\\>c\\\nd", ["a\\ b\\>c\\\nd"]),
+        ("a b\\", ["a", "b\\"]),
+        ("a\rb\u00a0c\td", ["a\rb\u00a0c", "d"]),
+        ("a '' \"\"", ["a", "''", '""']),
+        (" \t", []),
+        ("", []),
+        ("a 'b", None),
+        ('a "b\\"', None),
+        ('a "b\\', None),
+        ("a#'b", None),
+    ],
+)
+def test_R21_bash_words_split_as_bash_does(
+    command: str, words: list[str] | None
+) -> None:
+    assert guard_bash.bash_words(command) == words
+
+
+@pytest.mark.parametrize("part", ["'", "\\", "a\"'"])
+def test_R21_bash_words_split_a_long_command_in_time(part: str) -> None:
+    command = (part * 200_000)[:200_000]
+    start = time.monotonic()
+    guard_bash.bash_words(command)
+    guard_bash.bash_words(f"{command}'")
+    assert time.monotonic() - start < 2
 
 
 @pytest.mark.parametrize(
@@ -959,3 +1001,267 @@ def test_R21_a_subagent_never_writes_claude_settings_from_the_shell(
     for command, agent in passing:
         proc = by_agent(project, command, agent)
         assert proc.returncode == 0, (command, agent, proc.stderr)
+
+
+NOT_A_REPOSITORY = "echo 'fatal: not a git repository' >&2; exit 128"
+
+
+def bash_with_git(
+    project: Project, command: str, answer: str
+) -> subprocess.CompletedProcess[str]:
+    """The guard's answer to `command` where git runs the shell line `answer`
+    first."""
+    folder = project.root.parent / f"{project.root.name}-bin"
+    return project.run_hook(
+        "guard_bash.py",
+        {"tool_name": "Bash", "tool_input": {"command": command}},
+        env={"PATH": stub_git(folder, answer)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "unanswered"),
+    [
+        ("git push", "which branch is checked out"),
+        ("git push origin HEAD", "which branch is checked out"),
+        ("git push origin topic:HEAD", "which branch is checked out"),
+        ("git push origin main", "which branch origin/HEAD names"),
+        ("git push origin trunk", "which branch origin/HEAD names"),
+        ("git push --all", "which branch origin/HEAD names"),
+        ("git push --force-with-lease", "which branch is checked out"),
+        ("git push --force-with-lease origin main", "which branch origin/HEAD names"),
+        ("git commit --amend", "which commit HEAD names"),
+        ("gh pr merge", "which branch is checked out"),
+        ("gh pr merge topic", "which checkout has topic"),
+    ],
+)
+def test_R21_a_git_that_cant_answer_refuses(
+    project: Project, command: str, unanswered: str
+) -> None:
+    proc = bash_with_git(project, command, NOT_A_REPOSITORY)
+    assert proc.returncode == 2
+    assert f"git can't tell alpha {unanswered}" in proc.stderr
+    assert "fatal: not a git repository" in proc.stderr
+    assert f" in {project.root} to see git's error" in proc.stderr
+
+
+def test_R21_exit_1_is_an_answer_only_where_git_means_no(project: Project) -> None:
+    """macOS's git exits 1 when its developer tools are gone."""
+    proc = bash_with_git(project, "git push", "exit 1")
+    assert proc.returncode == 2
+    assert "git can't tell alpha which branch is checked out (it exited 1)" in (
+        proc.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "question", "unanswered"),
+    [
+        ("git push origin main", "refs/heads/main|main", "which commit main names"),
+        ("git push --all", "refs/heads/main", "which commit main names"),
+        ("git commit --amend", "--contains", "which remote branches hold HEAD"),
+    ],
+)
+def test_R21_one_question_git_cant_answer_refuses(
+    project: Project, command: str, question: str, unanswered: str
+) -> None:
+    """The answers before it came: a repository with a damaged object."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    proc = bash_with_git(project, command, failing_on(question))
+    assert proc.returncode == 2
+    assert f"git can't tell alpha {unanswered}" in proc.stderr
+    assert "fatal: bad object" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "unanswered"),
+    [
+        ("git push", "which branch is checked out"),
+        ("git push --force-with-lease", "which branch is checked out"),
+        ("git commit --amend", "which commit HEAD names"),
+    ],
+)
+def test_R21_a_git_that_hangs_or_is_missing_refuses(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    unanswered: str,
+) -> None:
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 0.5)
+    folder = project.root.parent / f"{project.root.name}-bin"
+    for path in (stub_git(folder, "exec sleep 30"), str(project.root / "nowhere")):
+        monkeypatch.setenv("PATH", path)
+        with pytest.raises(SystemExit) as e:
+            guard_bash.check_command(command, project.root, here=project.root)
+        assert e.value.code == 2
+        err = capsys.readouterr().err
+        assert f"git can't tell alpha {unanswered}" in err
+        assert "missing, or didn't finish in 0.5 s" in err
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git status",
+        "git commit -m 'feat: Add x'",
+        "git fetch origin",
+        "git rebase main",
+        "git reset --hard",
+        "gh pr view 12",
+        "ls",
+    ],
+)
+def test_R21_commands_that_need_no_answer_pass_without_git(
+    project: Project, command: str
+) -> None:
+    proc = bash_with_git(project, command, NOT_A_REPOSITORY)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push",
+        "git push origin HEAD",
+        "git push origin topic",
+        "git push --force-with-lease",
+        "git commit --amend -m x",
+    ],
+)
+@pytest.mark.parametrize("state", ["no-commits", "no-origin-head", "detached"])
+def test_R21_a_plain_no_from_git_refuses_nothing(
+    project: Project, command: str, state: str
+) -> None:
+    project.git("checkout", "-q", "-b", "topic")
+    if state != "no-commits":
+        project.git("commit", "-q", "--allow-empty", "-m", "chore: Base")
+    if state == "detached":
+        project.git("checkout", "-q", "--detach")
+    proc = bash(project, command)
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize("commits", [0, 1])
+def test_R21_a_source_that_doesnt_exist_is_not_head(
+    project: Project, commits: int
+) -> None:
+    for _ in range(commits):
+        project.git("commit", "-q", "--allow-empty", "-m", "chore: Base")
+    proc = bash(project, "git push origin gone:main")
+    assert proc.returncode == 2
+    assert "git push sends gone to main" in proc.stderr
+
+
+def test_R21_an_amend_waits_for_a_large_history(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Which remote branches hold HEAD took git 20 s on a million commits."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 2)
+    slow = 'case "$*" in *--contains*) sleep 3;; esac'
+    folder = project.root.parent / f"{project.root.name}-bin"
+    monkeypatch.setenv("PATH", stub_git(folder, slow))
+    with pytest.raises(SystemExit):
+        guard_bash.check_command("git commit --amend", project.root, project.root)
+    assert "HEAD is already on origin/main" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "refspec",
+    [
+        "refs/heads/*:refs/heads/*",
+        "+refs/heads/*:refs/heads/*",
+        "refs/heads/*",
+        "refs/heads/m*:refs/heads/m*",
+        "refs/*:refs/*",
+        "refs/heads/feat/*:refs/heads/*",
+    ],
+)
+def test_R21_a_wildcard_that_reaches_main_is_a_push_to_main(
+    project: Project, refspec: str
+) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "feat/main")
+    commit_change(project)
+    assert bash(project, "git push --all origin").returncode == 2
+    proc = bash(project, f"git push origin '{refspec}'")
+    assert proc.returncode == 2, proc.stderr
+    lease = bash(project, f"git push --force-with-lease origin '{refspec}'")
+    assert lease.returncode == 2
+
+
+def test_R21_a_wildcard_sends_main_from_its_own_source(project: Project) -> None:
+    """On main, reviewed and tested, every branch may go as with --all, but not
+    another branch as main."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    mark_reviewed(project)
+    assert project.run_tests().returncode == 0
+    every = bash(project, "git push origin 'refs/heads/*:refs/heads/*'")
+    assert every.returncode == 0, every.stderr
+    project.git("branch", "feat/main", "HEAD~1")
+    proc = bash(project, "git push origin 'refs/heads/feat/*:refs/heads/*'")
+    assert proc.returncode == 2
+    assert "git push sends refs/heads/feat/main to main" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "refspec",
+    [
+        "refs/heads/feat/*:refs/heads/feat/*",
+        "refs/tags/*:refs/tags/*",
+        "refs/heads/*:refs/heads/backup/*",
+        "refs/heads/*:refs/heads/*-old",
+    ],
+)
+def test_R21_a_wildcard_that_misses_main_passes(project: Project, refspec: str) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "feat/main")
+    commit_change(project)
+    for command in ("git push", "git push --force-with-lease"):
+        proc = bash(project, f"{command} origin '{refspec}'")
+        assert proc.returncode == 0, proc.stderr
+
+
+def test_R21_a_matching_push_is_a_push_of_every_branch(project: Project) -> None:
+    """A bare `:` sends each branch both sides have, main included."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "topic")
+    commit_change(project)
+    for command in ("git push origin :", "git push origin topic :"):
+        proc = bash(project, command)
+        assert proc.returncode == 2, command
+        assert "git push sends main to main" in proc.stderr
+    forced = bash(project, "git push origin +:")
+    assert forced.returncode == 2
+    assert "git push +: overwrites the remote branch" in forced.stderr
+    assert guard_bash.pushed_to(project.root, ["origin", "+:"]) is None
+    assert guard_bash.main_sources(project.root, ["origin", "+:"]) == ["main"]
+    lease = bash(project, "git push --force-with-lease origin :")
+    assert lease.returncode == 2
+    assert "would rewrite the main branch" in lease.stderr
+    assert bash(project, "git push origin :feat/x").returncode == 0
+    assert bash(project, "git push -o : origin topic").returncode == 0
+
+
+def test_R21_a_reviewed_main_may_go_with_every_matching_branch(
+    project: Project,
+) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    assert project.run_tests().returncode == 0
+    project.git("branch", "topic")
+    proc = bash(project, "git push origin :")
+    assert proc.returncode == 0, proc.stderr

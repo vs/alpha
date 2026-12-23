@@ -20,7 +20,7 @@ from helpers import (
     shell_recipe,
 )
 
-from alpha.baseline import ratchet
+from alpha.baseline import baseline_file, ratchet
 from alpha.generate import GenerateError, bootstrap
 from alpha.principles import render_principles
 from alpha.recipes import load_recipe
@@ -350,6 +350,14 @@ def test_capture_unknown_check(tmp_path: Path):
     assert done.returncode == 1 and f"baselined: {CHECK}" in done.stderr
 
 
+@pytest.mark.parametrize("command", ["show", "tighten"])
+def test_a_folder_without_principles_exits_1(tmp_path: Path, command: str):
+    done = run_cli("baseline", command, str(tmp_path))
+    assert done.returncode == 1
+    message = f"{tmp_path}/docs/alpha/principles.toml can't be read "
+    assert done.stderr.startswith(message)
+
+
 def test_R3_the_ratchet_only_tightens(tmp_path: Path):
     root = _project(tmp_path)
     run_cli("baseline", "capture", str(root), "--all")
@@ -454,6 +462,52 @@ def test_bootstrap_captures_after_setup(
     (root / "docs" / "alpha" / "principles.toml").write_text(render_principles(data))
     bootstrap(root, data, capture_baselines=True)
     assert _counts(root) == {"api/src/app.py": {"E1": 2}}
+
+
+def test_bootstrap_captures_each_component_s_own_baselines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """web's tool is there only after web's setup, which runs after api's checks."""
+    web = {
+        "name": "web",
+        "path": "web",
+        "stack": "shell",
+        "commands": {"setup": "touch ../web.marker", "test": "true"},
+    }
+    root = _project(tmp_path, [_component("true"), web])
+    (root / "web").mkdir()
+    _fake_mise(root, monkeypatch)
+    _with_recipe(root)
+    data = _principles(root)
+    command = "test -f ../web.marker && python3 ../bin/fake.py ../api/src"
+    data["baselines"].append(
+        {"id": "lint:web", "dir": "web", "command": command, "pattern": PATTERN}
+    )
+    (root / "docs" / "alpha" / "principles.toml").write_text(render_principles(data))
+    bootstrap(root, data, capture_baselines=True)
+    assert _counts(root) == {"api/src/app.py": {"E1": 2}}
+    assert baseline_file(root, "lint:web").is_file()
+
+
+def test_bootstrap_captures_the_repository_checks_baselines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = _project(tmp_path)
+    _fake_mise(root, monkeypatch)
+    _with_recipe(root)
+    data = _principles(root)
+    data["baselines"] = [
+        {
+            "id": "typos",
+            "dir": ".",
+            "command": "python3 bin/fake.py api",
+            "pattern": PATTERN,
+        }
+    ]
+    (root / "docs" / "alpha" / "principles.toml").write_text(render_principles(data))
+    bootstrap(root, data, capture_baselines=True)
+    captured = json.loads(baseline_file(root, "typos").read_text())
+    assert captured["counts"] == {"api/src/app.py": {"E1": 2}}
 
 
 def _fake_mise(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

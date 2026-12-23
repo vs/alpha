@@ -17,10 +17,10 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Collection, Generator
 from pathlib import Path
 from types import ModuleType
-from typing import Any, NamedTuple, NoReturn, cast
+from typing import IO, Any, NamedTuple, NoReturn, cast
 
 STATE_DIR = ".claude/alpha/state"
 ALPHA_DIR = ".claude/alpha"
@@ -71,6 +71,27 @@ def _slot_files() -> list[Path] | None:
     return [folder / f"{n}.lock" for n in range(count)]
 
 
+def _take_slot(files: list[Path], deadline: float) -> IO[str] | None:
+    """The first of the lock files that comes free, locked until it is closed,
+    or None when `deadline` passed first."""
+    assert fcntl is not None  # heavy_slot yields before it takes a slot without it
+    while True:
+        for path in files:
+            try:
+                handle = path.open("a")
+            except OSError:
+                continue
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                handle.close()
+                continue
+            return handle
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(SLOT_POLL)
+
+
 @contextlib.contextmanager
 def heavy_slot(deadline: float) -> Generator[bool]:
     """Hold one machine-wide slot while a heavy command runs.
@@ -91,28 +112,11 @@ def heavy_slot(deadline: float) -> Generator[bool]:
     if files is None:
         yield True
         return
-    held: Any = None
-    try:
-        while held is None:
-            for path in files:
-                try:
-                    handle = path.open("a")
-                except OSError:
-                    continue
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except OSError:
-                    handle.close()
-                    continue
-                held = handle  # assigned at once so the finally closes it
-                break
-            if held is None:
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(SLOT_POLL)
-        if held is None:
-            yield False
-            return
+    held = _take_slot(files, deadline)
+    if held is None:
+        yield False
+        return
+    with held:
         previous = os.environ.get("ALPHA_SLOT_HELD")
         os.environ["ALPHA_SLOT_HELD"] = "1"  # so nested hook calls don't wait
         try:
@@ -122,9 +126,6 @@ def heavy_slot(deadline: float) -> Generator[bool]:
                 os.environ.pop("ALPHA_SLOT_HELD", None)
             else:
                 os.environ["ALPHA_SLOT_HELD"] = previous
-    finally:
-        if held is not None:
-            held.close()
 
 
 def python_problem() -> str | None:
@@ -165,6 +166,21 @@ def read_input() -> dict[str, Any]:
     return cast("dict[str, Any]", data)
 
 
+def edited_path(
+    inp: dict[str, Any], tools: Collection[str], key: str = "file_path"
+) -> tuple[dict[str, Any], str]:
+    """The tool's input and the path it edits, which `key` holds. Exits 0 when
+    the call is none of these tools, or names no path."""
+    tool_input: object = inp.get("tool_input")
+    if inp.get("tool_name") not in tools or not isinstance(tool_input, dict):
+        sys.exit(0)
+    args = cast("dict[str, Any]", tool_input)
+    path = args.get(key)
+    if not isinstance(path, str) or not path:
+        sys.exit(0)
+    return args, path
+
+
 def checkout_of(path: Path) -> Path | None:
     """The alpha project checkout (the main one or a worktree) holding path:
     one with alpha's hooks, even when its principles file is gone."""
@@ -185,6 +201,88 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
         if found is not None:
             return found
     return Path(env) if env else here
+
+
+GIT_TIMEOUT = 10
+GIT_READ_TIMEOUT = 60  # what reads every file, the history or a whole diff
+git_budget = float("inf")  # the seconds all git calls of this hook share
+git_ends = float("inf")  # when the last of them must have ended
+
+
+def limit_git(seconds: float) -> None:
+    """End this hook's git calls, all together, within `seconds`: Claude Code
+    kills a hook at its own limit, and a killed hook refuses nothing."""
+    global git_budget, git_ends
+    git_budget = seconds
+    git_ends = time.monotonic() + seconds
+
+
+def git_limit(limit: float) -> float:
+    """The seconds a git call may take: `limit`, or less near `git_ends`."""
+    return max(0.1, min(limit, git_ends - time.monotonic()))
+
+
+def run_git(
+    root: Path,
+    *args: str,
+    limit: float | None = None,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str] | None:
+    """`git <args>` run in root, or None when git is missing or takes longer
+    than `limit` seconds, GIT_TIMEOUT by default."""
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=root,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=git_limit(limit or GIT_TIMEOUT),
+            check=False,
+            env={**os.environ, **(env or {})},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def git_error(proc: subprocess.CompletedProcess[str] | None, limit: float) -> str:
+    """Why a git call given `limit` seconds has no answer."""
+    if proc is None:
+        return f"it is missing, or didn't finish in {min(limit, git_budget)} s"
+    return proc.stderr.strip() or f"it exited {proc.returncode}"
+
+
+def no_repository(stderr: str) -> bool:
+    """Whether git, run with LC_ALL=C, failed because the folder is in no
+    repository. Of a `.git` file that links to a missing one, it says "not a git
+    repository: <path>"."""
+    return "not a git repository (or any " in stderr
+
+
+def git_advice(root: Path, *args: str) -> str:
+    """How to see that error and go on."""
+    shown = shlex.join(["git", *args])
+    return f"Run {shown} in {root} to see git's error, fix it, then try again."
+
+
+def git_output(root: Path, *args: str) -> str | None:
+    """What `git <args>` printed in root, as git wrote it, or None when git
+    fails, is missing or takes too long."""
+    proc = run_git(root, *args)
+    return proc.stdout if proc is not None and proc.returncode == 0 else None
+
+
+def reviewer_root(inp: dict[str, Any], agent: str) -> Path:
+    """The checkout whose review the reviewer `agent` just ended. Exits 0 when
+    another agent ended, or none of alpha's checkouts holds it."""
+    if inp.get("agent_type") != agent:
+        sys.exit(0)
+    root = project_root(inp)
+    if checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    return root
 
 
 def read_toml(path: Path) -> dict[str, Any]:
@@ -361,10 +459,18 @@ def changed_files(root: Path) -> list[str] | None:
             capture_output=True,
             text=True,
             errors="replace",
+            timeout=git_limit(GIT_READ_TIMEOUT),
             check=False,
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
+        return None
+    except subprocess.TimeoutExpired:
+        print(
+            f"alpha: git status didn't finish in {GIT_READ_TIMEOUT} s in {root}. "
+            "Run it there to see what holds it up.",
+            file=sys.stderr,
+        )
         return None
     if proc.returncode != 0:
         print(
@@ -537,6 +643,9 @@ def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]
     return file_lock(state_path(root, f"{name}.lock"))
 
 
+KILLED_WAIT = 5
+
+
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(
@@ -558,7 +667,9 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             proc.kill()
-        proc.communicate()
+        # A child in a session of its own outlives the kill, its output open.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=KILLED_WAIT)
         raise TimedOut from None
     return proc.returncode, out
 
@@ -714,13 +825,27 @@ class OptOut(NamedTuple):
 
 
 _OPT_OUT = re.compile(
-    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"#\s*(?P<py>(?:(?P<file>ruff|flake8)[ \t]*:[ \t]*)?(?i:noqa)"
+    r"|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
     r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
-    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore)"
+    r"|(?P<nocheck>(?i:@ts-nocheck)))(?![\w-])"
     r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
 )
 _JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
-_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_RUFF_READS = re.compile(r"[ \t]*:[ \t]*[A-Z]+[0-9]|(?![ \t]*:)(?:[\s#]|$)")
+_PYTHON_TOKEN = re.compile(
+    r"""(?P<alone>(?m:^)[ \t\f\ufeff]*#[^\n]*)|#[^\n]*"""
+    r"""|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)"""
+    r"""|(?P<quote>["'])(?:\\.|(?!(?P=quote))[^\\\n])*(?P=quote)?""",
+    re.DOTALL,
+)
+_TS_NOCHECK = re.compile(
+    r"\ufeff?(?:#!.*\n)?(?:\s|//.*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+    r"///?\s*@ts-nocheck(?![^\s:])",
+    re.IGNORECASE,
+)
+_NOQA_CODES = re.compile(r"[ \t]*:\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
 _BRACKETED = re.compile(r"\[([^\]\n]*)\]")
 _BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
 _ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
@@ -730,9 +855,9 @@ _RUST_LINT = re.compile(r"[\w:]+")
 
 def _marker(m: re.Match[str]) -> str:
     if m["py"]:
-        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+        return "# " + re.sub(r"\s*:\s*", ": ", m["py"].lower())
     if m["js"]:
-        return m["js"]
+        return m["js"].lower()
     return f"#{m['bang']}[{m['rs']}]"
 
 
@@ -744,7 +869,7 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
         return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
     newline = text.find("\n", end)
     rest = text[end : None if newline < 0 else newline]
-    if m["py"] and m["py"].lower() == "noqa":
+    if m["py"] and m["py"].lower().endswith("noqa"):
         codes = _NOQA_CODES.match(rest)
         return tuple(codes[1].replace(",", " ").split()) if codes else ()
     if m["py"]:
@@ -780,14 +905,36 @@ def _context(prefix: str, comment: str) -> str:
     return "string" if quote else "code"
 
 
+def _obeyed_ends(text: str, found: list[re.Match[str]]) -> set[int]:
+    """Where the whole-file markers their tools obey end: ruff reads `# ruff:
+    noqa` and `# flake8: noqa` in a comment on its own line, where a colon after
+    them needs codes; TypeScript reads `@ts-nocheck` in a `//` comment above the
+    first statement."""
+    ends: set[int] = set()
+    files = [m for m in found if m["file"]]
+    if files:
+        alone = {t.start() for t in _PYTHON_TOKEN.finditer(text) if t["alone"]}
+        ends = {
+            m.end()
+            for m in files
+            if text.rfind("\n", 0, m.start()) + 1 in alone
+            and _RUFF_READS.match(text, m.end())
+        }
+    head = _TS_NOCHECK.match(text) if any(m["nocheck"] for m in found) else None
+    return ends | {head.end()} if head else ends
+
+
 def opt_outs(text: str) -> list[OptOut]:
     """The opt-outs in a file's text: Python's noqa, type-ignore and
-    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
-    the TypeScript directives and Rust's allow and expect attributes, each at
-    its first line. One inside a string literal isn't one, nor is a Rust
-    attribute inside a comment."""
+    pyright-ignore comments, ruff's whole-file noqa comments, ESLint's disable
+    comments, Biome's ignore comment, the TypeScript directives and Rust's allow
+    and expect attributes, each at its first line. One inside a string literal
+    isn't one, nor is a Rust attribute inside a comment or a whole-file marker
+    its tool ignores."""
+    matches = list(_OPT_OUT.finditer(text))
+    obeyed = _obeyed_ends(text, matches)
     found: list[OptOut] = []
-    for m in _OPT_OUT.finditer(text):
+    for m in matches:
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
         context = _context(prefix, "#" if m["py"] else "//")
@@ -795,6 +942,7 @@ def opt_outs(text: str) -> list[OptOut]:
             context == "string"
             or (m["rs"] and context == "comment")
             or (m["js"] and not _JS_COMMENT.search(prefix))
+            or ((m["file"] or m["nocheck"]) and m.end() not in obeyed)
         ):
             continue
         line = text.count("\n", 0, m.start()) + 1
@@ -1005,9 +1153,6 @@ def newest_ledger(root: Path) -> Path | None:
     """The newest run's ledger in this checkout, by modification time."""
     ledgers = list((root / NOTES_DIR).glob("*/progress.md"))
     return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
-
-
-GIT_TIMEOUT = 10
 
 
 def run_rules(root: Path, ledger: Path) -> str:

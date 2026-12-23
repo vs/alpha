@@ -16,10 +16,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
+import _common
 import pytest
 
 from alpha import apply
-from alpha.apply import plan, write
+from alpha.apply import Plan, plan, write
 from alpha.areas import AREAS, PRODUCT_AREAS
 from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.defaults import Source
@@ -27,6 +28,7 @@ from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
 from alpha.recipes import load_recipe, record_proof, render_template
 from alpha.records import INSTALLED_JSON, PROJECT_JSON
+from alpha.render.docs import Facts
 
 GenerateScenario = Callable[[Path, str], list[str]]
 
@@ -35,11 +37,26 @@ SHIM = PLUGIN_ROOT / "bin" / "alpha"
 TODAY = date(2026, 10, 19)
 
 
+def facts(root: Path) -> Facts:
+    """The facts of a project at `root` that has no dependency log or lock yet."""
+    return Facts(root, TODAY.year, TODAY, logged={}, locked={})
+
+
 def install(target: Path, today: date = TODAY) -> list[str]:
     """`alpha apply` on a folder that holds finished answers: what it wrote."""
     p = plan(target, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), today)
     write(target, p)
     return sorted({*(c.path for c in p.changes), INSTALLED_JSON})
+
+
+def kinds(p: Plan) -> dict[str, str]:
+    return {c.path: c.kind for c in p.changes}
+
+
+def text_of(p: Plan, path: str) -> str:
+    text = next(c.text for c in p.changes if c.path == path)
+    assert text is not None
+    return text
 
 
 def set_kit_version(target: Path, version: str) -> None:
@@ -104,6 +121,27 @@ def track_latin1_name(cwd: Path, name: str) -> None:
     entry = f"100644 {blob}\t".encode() + b"caf\xe9-" + name.encode() + b"\0"
     command = ["git", "update-index", "-z", "--index-info"]
     subprocess.run(command, cwd=cwd, input=entry, check=True)
+
+
+# What git says in a folder that is no repository, translated but in the C locale.
+NO_REPOSITORY = """case $LC_ALL in
+C) echo 'fatal: not a git repository (or any of the parent directories): .git' >&2;;
+*) echo 'Schwerwiegend: Kein Git-Repository' >&2;;
+esac
+exit 128"""
+
+
+def stand_in_git(
+    bindir: Path, monkeypatch: pytest.MonkeyPatch, does: str | None
+) -> None:
+    """Leave only `bindir` on the PATH, holding a `git` that runs the shell line
+    `does`, or no git, and give git's long reads half a second."""
+    bindir.mkdir()
+    if does is not None:
+        (bindir / "git").write_text(f"#!/bin/sh\n{does}\n")
+        (bindir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
 
 
 def fetch_from_origin(what: str, needed: Callable[[], list[str] | None]) -> None:
@@ -443,6 +481,18 @@ def set_calls(data: dict[str, Any], calls: dict[str, list[str]]) -> None:
     data["components_talk"] = bool(calls)
     for entry in data["architecture"]["components"]:
         entry["calls"] = calls.get(entry["name"], [])
+
+
+def install_calling_crates(target: Path, workspace: bool | None = None) -> None:
+    """Installs place_rust_monorepo's components with `core` under crates/
+    beside a third crate, `extra`, and `cli` calling both."""
+    answers = place_rust_monorepo(target, workspace)
+    data = json.loads(answers.read_text())
+    data["components"][1]["path"] = "crates/core"
+    clone_component(data, "cli", "extra", "crates/extra")
+    set_calls(data, {"cli": ["core", "extra"]})
+    answers.write_text(json.dumps(data))
+    install(target)
 
 
 def add_packages(

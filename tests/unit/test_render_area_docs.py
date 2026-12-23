@@ -5,9 +5,9 @@ from typing import Any
 import pytest
 from helpers import (
     SCENARIOS,
-    TODAY,
     add_packages,
     clone_component,
+    facts,
     single_component,
 )
 
@@ -15,10 +15,13 @@ from alpha.answers import Answers, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
-D = load_defaults(Source(PLUGIN_ROOT, True))
+SOURCE = Source(PLUGIN_ROOT, True)
+D = load_defaults(SOURCE)
+REGISTRY = load_registry(SOURCE)
 
 
 def load(tmp_path: Path, source: Path = FIXTURE, mutate: Any = None) -> Answers:
@@ -32,7 +35,8 @@ def load(tmp_path: Path, source: Path = FIXTURE, mutate: Any = None) -> Answers:
 
 
 def render(a: Answers) -> dict[str, str]:
-    return render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY)
+    principles = build_principles(D, a, "0.1.0")
+    return render_docs(a, principles, facts(Path()), REGISTRY, {})
 
 
 def section(text: str, title: str) -> str:

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from alpha.answers import (
     write_answers,
 )
 from alpha.areas import AREAS, INSTALL_AREAS, PRODUCT_AREAS
-from alpha.records import write_json
+from alpha.records import ADOPTION_JSON, write_json
 from alpha.validate import fail
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
@@ -141,13 +142,7 @@ def test_R5_a_product_area_may_be_settled_at_install(tmp_path: Path):
         ("identity", "target_users", "Teams", "belongs to the requirements area"),
         ("identity", "requirements", [], "belongs to the requirements area"),
         ("security", "auth", "none", "belongs to the auth area"),
-        (
-            "agent_workflow",
-            "max_lines",
-            200,
-            "the principles review runs at set points",
-        ),
-        ("testing", "run", "at-merge", "full suite runs once before main"),
+        ("agent_workflow", "max_lines", 200, "unknown key"),
     ],
 )
 def test_a_field_that_moved_says_where(
@@ -310,6 +305,14 @@ def test_an_unproven_drafted_recipe_says_it_can_be_removed(tmp_path: Path):
         check(tmp_path, d, proven=False, require_areas=["components"])
 
 
+def test_an_unproven_drafted_recipe_waits_for_its_components(tmp_path: Path):
+    """The interview drafts the recipe before it can prove it."""
+    top = with_shell(valid())
+    top["areas"]["components"] = "in_progress"
+    a = parse_answers(top, tmp_path, require_areas=["identity"])
+    assert a.recipes["shell"].proven is False
+
+
 def test_drafted_recipe_errors_name_the_field(tmp_path: Path):
     d = with_shell(valid())
     d["recipes"]["shell"]["commands"]["setup"] = ""
@@ -378,14 +381,6 @@ def test_agent_workflow_rules(tmp_path: Path):
     d = valid()
     d["agent_workflow"]["extra_risk_paths"] = "api/keys/**"
     with pytest.raises(AnswersError, match=r"agent_workflow\.extra_risk_paths: "):
-        check(tmp_path, d)
-
-
-def test_a_decisions_list_is_refused(tmp_path: Path):
-    """Decisions live in the docs, never in the answers."""
-    d = valid()
-    d["decisions"] = [{"area": "git", "title": "Trunk"}]
-    with pytest.raises(AnswersError, match=r"decisions: isn't part of the answers"):
         check(tmp_path, d)
 
 
@@ -926,6 +921,113 @@ def test_parse_answers_matches_load_answers(tmp_path: Path):
     path = place_answers(tmp_path, "web-ts-plus-python-api")
     top = json.loads(path.read_text())
     assert parse_answers(top, tmp_path) == load_answers(path)
+
+
+# A mistake in each area and in each check between areas, in the order
+# `parse_answers` reports them: where it says the mistake is, and the answers
+# that make it.
+MISTAKES: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("colour", {"colour": 1}),
+    ("schema", {"schema": 2}),
+    ("areas.git", {"areas": {"git": "half"}}),
+    ("areas.build", {"areas": {"build": "open"}}),
+    ("areas.ui", {"areas": {"ui": "pending"}}),
+    ("recipes.Go", {"recipes": {"Go": {}}}),
+    ("identity.slug", {"identity": {"slug": "Pico Trust"}}),
+    ("layout", {"layout": "flat"}),
+    ("components", {"components": []}),
+    ("not_code[0]", {"not_code": ["api"]}),
+    ("git.scopes[0]", {"git": {"scopes": ["Api"]}}),
+    ("agent_workflow.max_lines", {"agent_workflow": {"max_lines": 9}}),
+    ("overrides[0].change", {"overrides": [{"change": "raise"}]}),
+    ("components_talk", {"components_talk": "yes"}),
+    ("workspace", {"workspace": "yes"}),
+    ("requirements.items", {"requirements": {"items": {}}}),
+    ("auth.method", {"auth": {"method": ""}}),
+    ("documentation.external", {"documentation": {"external": "wiki"}}),
+    ("architecture.contracts.format", {"architecture": {"contracts": {"format": ""}}}),
+    (
+        "architecture.glossary",
+        {"requirements": {"domain_jargon": True}, "architecture": {"glossary": []}},
+    ),
+    (
+        "architecture.components[0].packages[0].name",
+        {
+            "architecture": {
+                "components": [
+                    {
+                        "name": "api",
+                        "responsibility": "Verifies payloads.",
+                        "calls": [],
+                        "packages": [
+                            {"name": "routes", "calls": []},
+                            {"name": "store", "calls": []},
+                        ],
+                    },
+                    {"name": "web", "responsibility": "Shows them.", "calls": ["api"]},
+                ]
+            }
+        },
+    ),
+    ("errors.categories", {"errors": {"categories": []}}),
+    ("testing.components", {"testing": {"components": []}}),
+    ("build.ci", {"build": {"ci": "jenkins"}}),
+    ("security.secret_store", {"security": {"secret_store": ""}}),
+    (
+        "security.extra_protected[0]",
+        {"security": {"extra_protected": ["docs/alpha/principles.toml"]}},
+    ),
+    ("dependencies.updates", {"dependencies": {"updates": "by hand"}}),
+    ("observability.components", {"observability": {"components": []}}),
+    ("design_language.defined", {"design_language": {"defined": "yes"}}),
+    ("ui.components", {"ui": {"components": []}}),
+    ("releases.scheme", {"releases": {"scheme": "dates"}}),
+    ("data.ml", {"data": {"ml": "none"}}),
+    ("accessibility.level", {"accessibility": {"level": "AA"}}),
+    ("performance.components", {"performance": {"components": []}}),
+    (ADOPTION_JSON, {"adoption": {"steps": [{}]}}),
+    ("adoption.baselines[0]", {"adoption": {"baselines": ["nope"]}}),
+    ("adoption.git_hooks", {"adoption": {"git_hooks": "husky"}}),
+)
+
+
+def with_mistakes(root: Path, *mistakes: dict[str, Any]) -> dict[str, Any]:
+    """The valid answers with each mistake made in them, and a compliance
+    plan's steps in the record of their own at `root`."""
+    top = valid()
+    for mistake in mistakes:
+        for key, value in copy.deepcopy(mistake).items():
+            both = isinstance(value, dict) and key in top
+            top[key] = {**top[key], **value} if both else value
+    steps = top.get("adoption", {}).pop("steps", [])
+    write_json(root / ADOPTION_JSON, {"steps": steps})
+    return top
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    list(pairwise(MISTAKES)),
+    ids=[f"{a} before {b}" for (a, _), (b, _) in pairwise(MISTAKES)],
+)
+def test_the_first_problem_reported_stays_first(
+    tmp_path: Path,
+    first: tuple[str, dict[str, Any]],
+    second: tuple[str, dict[str, Any]],
+):
+    """The skills fix the problems in the order alpha reports them."""
+    with pytest.raises(AnswersError) as both:
+        parse_answers(with_mistakes(tmp_path, first[1], second[1]), tmp_path)
+    assert both.value.where == first[0]
+    with pytest.raises(AnswersError) as alone:
+        parse_answers(with_mistakes(tmp_path, second[1]), tmp_path)
+    assert alone.value.where == second[0]
+
+
+def test_an_unknown_required_area_is_reported_before_the_schema(tmp_path: Path):
+    top = with_mistakes(tmp_path, {"schema": 2})
+    with pytest.raises(AnswersError) as unknown:
+        parse_answers(top, tmp_path, ["colours"])
+    assert unknown.value.where == "area"
 
 
 def test_write_json_keeps_old_file_when_write_fails(tmp_path: Path):

@@ -151,6 +151,15 @@ class Run:
     scratch: Path | None
     free_disk: int | None  # bytes free on the worktree's filesystem
 
+    @property
+    def tasks_left(self) -> list[tuple[str, str, str]] | None:
+        """The tasks neither complete nor blocked, in plan order, or None
+        when they can't be counted."""
+        if isinstance(self.tasks, str):
+            return None
+        done = self.ledger.complete | self.ledger.blocked.keys()
+        return [task for task in self.tasks if task[0] not in done]
+
 
 def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
@@ -353,7 +362,8 @@ def _state(run: Run, now: float) -> str:
     quiet = now - run.activity
     if quiet < STOPPED_AFTER:
         return f"live, last activity {_age(quiet)} ago"
-    return f"stopped, no activity for {_age(quiet)}"
+    state = "finished" if run.tasks_left == [] else "stopped"
+    return f"{state}, no activity for {_age(quiet)}"
 
 
 def _disk(run: Run) -> str:
@@ -393,21 +403,16 @@ def describe(run: Run, now: float) -> str:
         if rework:
             redone = sum(n in ledger.complete for n, *_ in rework)
             lines.append(f"Rework: {redone} of {len(rework)} complete")
-        left = [
-            f"Task {n} ({name}): {title}"
-            for n, name, title in planned + rework
-            if n not in ledger.complete and n not in ledger.blocked
-        ]
         since = (
             f", {_age(now - run.task_start[1])} since {run.task_start[0]}"
             if run.task_start
             else ""
         )
-        lines.append(
-            f"Current: {left[0]}{since}"
-            if left
-            else "Current: none, every task is complete or blocked"
-        )
+        if run.tasks_left:
+            n, name, title = run.tasks_left[0]
+            lines.append(f"Current: Task {n} ({name}): {title}{since}")
+        else:
+            lines.append("Current: none, every task is complete or blocked")
     commit = run.last_commit
     lines += [
         f"Last commit: {commit.sha} {commit.subject} ({_age(now - commit.when)} ago)"
@@ -648,6 +653,33 @@ def _remove(path: Path) -> OSError | None:
     return None
 
 
+def _remove_check_trees(
+    tree: Path, scratch: Path, again: str
+) -> tuple[list[Path], list[str]]:
+    """Remove the check trees in `scratch`; return those it removed, and what
+    is wrong with each other one and how to go on, up to the rerun `again`."""
+    removed: list[Path] = []
+    problems: list[str] = []
+    for check, _ in _worktrees(tree):
+        if not check.resolve().is_relative_to(scratch.resolve()):
+            continue
+        # git wants --force twice for a locked tree; this one is the run's.
+        done = git(tree, "worktree", "remove", "--force", "--force", str(check))
+        if done.returncode == 0:
+            removed.append(check)
+            continue
+        why = done.stderr.strip()
+        if check in (listed for listed, _ in _worktrees(tree)):
+            fix = f"{why}; run `git worktree remove --force --force {check}`"
+        else:
+            fix = (
+                "git dropped its registration but couldn't delete its files "
+                f"({why}); fix that and delete {check} by hand"
+            )
+        problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+    return removed, problems
+
+
 def clean_run(
     target: Path, slug: str, scratch_only: bool = False
 ) -> tuple[list[Path], list[str]]:
@@ -666,23 +698,7 @@ def clean_run(
     removed: list[Path] = []
     problems: list[str] = []
     if scratch is not None:
-        for check, _ in _worktrees(tree):
-            if not check.resolve().is_relative_to(scratch.resolve()):
-                continue
-            # git wants --force twice for a locked tree; this one is the run's.
-            done = git(tree, "worktree", "remove", "--force", "--force", str(check))
-            if done.returncode == 0:
-                removed.append(check)
-                continue
-            why = done.stderr.strip()
-            if check in (listed for listed, _ in _worktrees(tree)):
-                fix = f"{why}; run `git worktree remove --force --force {check}`"
-            else:
-                fix = (
-                    "git dropped its registration but couldn't delete its files "
-                    f"({why}); fix that and delete {check} by hand"
-                )
-            problems.append(f"can't remove the check tree {check}: {fix}, then {again}")
+        removed, problems = _remove_check_trees(tree, scratch, again)
     others = [p for p in (tree / NOTES).glob("*/progress.md") if p != ledger]
     shared = [] if others else [tree / AGENTS, tree / HEARTBEAT]
     paths = [] if scratch_only else [*shared, ledger.parent]

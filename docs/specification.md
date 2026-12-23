@@ -45,7 +45,7 @@ One word per concept; a word in a term's Avoid list is used for nothing in alpha
 | component check | A check of one component: format, lint, type check, structure or test suite. | | `commands` |
 | repository check | A check of the whole repository, such as secrets, spelling or consistency. | | `repo_checks.py` |
 | finding | One problem a check or a review reports at a file and line. | | |
-| opt-out | A marker in code that turns a lint rule off at one place: a noqa, type-ignore or disable comment, a Rust `allow` or `expect` attribute. | suppression | `opt_outs` |
+| opt-out | A marker in code that turns a lint rule off at one place or in one file: a noqa, type-ignore or disable comment, a Rust `allow` or `expect` attribute. | suppression | `opt_outs` |
 | scanner ignore | An entry that tells the vulnerability or secrets scan to pass one finding, with a reason and a review date. | | `review_dates.py` |
 | exception | A row of CONTRIBUTING.md's Exceptions table that excuses one path from one rule, with its reason. | | `ExceptionRow` |
 | waiver | Claude's recorded reason that a change needs no test (a test waiver) or no doc update (a doc waiver), valid until the file changes. | untested note | `waiver.py` |
@@ -108,14 +108,14 @@ Each rule holds everywhere alpha acts; the tables and requirements don't repeat 
 21. **A build doesn't wait.** A build stops only for what the Build states and stops table lists; everything else is a ruling.
 22. **Named agents.** Every agent alpha starts has an alpha agent type and a description naming its job.
 23. **Errors say what to do.** Every refusal and error names what is wrong and how to proceed. A refusal changes nothing; a cleanup that can't finish names what is left.
-24. **Outside calls are bounded.** Every call outside the process has a timeout, and an answer alpha can't get counts as a refusal, never a pass, except at the plugin's session start, which only advises and stays silent.
+24. **Outside calls are bounded.** Every outside call has a timeout, and an answer alpha can't get counts as a refusal, never a pass, except at session start, which only advises and stays silent.
 25. **Not code isn't checked as code.** Not-code folders are left out of component checks, waivers, review, the consistency, duplication and dead-code checks, never out of the secrets scan or the other repository checks.
 26. **Complexity only falls.** New code stays under each function measure its recipe sets; a file's legacy findings, under its baseline, may only fall; a tool's rule the baseline has no entry for yet is captured as legacy once, when a kit update turns it on.
 27. **Prompts own procedure.** A skill or agent prompt holds how a job is worked; the product specification holds what a user observes. A test checks that a prompt names only what exists, never its wording.
 
 ## Families
 
-Each table lists every case of its kind; a case not in its table doesn't exist.
+Each table lists every case of its kind.
 
 ### Folder states
 
@@ -170,7 +170,7 @@ A merge's outcome per file is one of `new`, `change`, `merge` (the user's edits 
 | online links, toolchain freshness | in CI weekly |
 | commit message | on each commit (git hook) |
 
-Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wrong and how to fix it>` and exits 1 on any.
+The consistency, duplication, dead-code and Rust crate checks print findings as `<file>:<line>: <check>/<rule>: <what is wrong and how to fix it>` and exit 1.
 
 ### Hooks
 
@@ -195,7 +195,7 @@ Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wron
 |---|---|---|---|---|
 | override | the answers | a principle's demand | the user | the user changes it |
 | exception | CONTRIBUTING.md's Exceptions table | one path from one rule | Claude, judged by review | its path or rule is gone |
-| opt-out | the code | one place from one lint rule | an exception naming it, or a not-code folder | its rule stops firing |
+| opt-out | the code | one place or file from lint rules | an exception naming it, or a not-code folder | its rule stops firing |
 | scanner ignore | `osv-scanner.toml` beside its lockfile, `.betterleaksignore` | one vulnerability or secret finding | Claude, with a reason and a review date | its review date passes |
 | test waiver, doc waiver | `.claude/alpha/state/` | a change from needing a test or a doc | Claude, judged by review | the file changes or reaches main |
 | accepted finding | the review note | one finding | Claude by an `Accepts:` trailer the follow-up review upholds; on a risk path only the user | never |
@@ -219,14 +219,15 @@ Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wron
 | State | When |
 |---|---|
 | `live` | an agent's shell command, a commit, an edit, a ledger line or the heartbeat moved in the last 20 minutes |
-| `stopped` | none moved for 20 minutes and the build isn't finished: autopilot resumes it without asking |
+| `stopped` | none moved for 20 minutes and a task is left: autopilot resumes it without asking |
+| `finished` | quiet as long, with no task left |
 | `interrupted` | the last `Build:` line says so: an API failure, a hand-back, or run needs not yet met |
 
 A build stops for: an irreversible or destructive action, a security-sensitive action, a side effect outside the checkout, a plan broken beyond guessing, a run need not met, a denied action, a task blocked after five fix rounds (with the tasks that consume it), and disk under the 10 GiB floor until its scratch is cleaned.
 
 ### Ledger lines
 
-The first line is `# Ledger: <plan path>`; every later one is written by `alpha build record`, which stamps the UTC time, numbers rulings and refuses a line of no known form.
+The first line is `# Ledger: <plan path>`; a hook writes an API failure's when it can, and `alpha build record` every other, stamping the UTC time, numbering rulings and refusing unknown forms.
 
 | Line | Form |
 |---|---|
@@ -264,7 +265,7 @@ The first line is `# Ledger: <plan path>`; every later one is written by `alpha 
 
 ## Requirements
 
-A Test cell names the files under `tests/` holding the requirement's tests, each named for it: `test_R<n>_…` in Python, `test_r<n>_…` in Rust, a TypeScript title that starts with `R<n>` and a space; `planned` marks one with no test yet, never reported as untested (`planned: stage <n>`: the overhaul builds it then); `Checked by: review` one no program can test.
+A Test cell names the files under `tests/` holding the requirement's tests, each named for it: `test_R<n>_…` in Python, `test_r<n>_…` in Rust, a TypeScript title that starts with `R<n>` and a space; `planned` marks one with no test yet, never reported as untested; `Checked by: review` one no program can test.
 
 ### Install and adoption
 
@@ -350,7 +351,7 @@ A Test cell names the files under `tests/` holding the requirement's tests, each
 
 ## Commands
 
-Exit codes: 0 done, 1 a refusal or a finding, 3 input alpha can't read or an outside service that failed.
+Exit codes: 0 done, 1 a refusal, finding or error, 3 (where listed) unusable input, kit or outside service.
 
 | Command | Arguments | Prints | Exit codes |
 |---|---|---|---|
@@ -362,13 +363,13 @@ Exit codes: 0 done, 1 a refusal or a finding, 3 input alpha can't read or an out
 | `/audit`, `/commit`, `/review-change`, `/decision` | | the project's own skills | |
 | `alpha status` | `<folder> [--build [<name>]]` | the folder state, or a build's progress | 0, 1 |
 | `alpha session-start` | `<folder>` | the plugin's session-start JSON, or nothing | 0 |
-| `alpha apply`, `alpha update` | `<folder> [--dry-run]` | the sync's writes by outcome | 0, 1, 3 |
+| `alpha apply`, `alpha update` | `<folder> [--dry-run]` | the sync's writes by outcome | 0, 1 |
 | `alpha bootstrap` | `<folder> [--component …] [--capture-baselines]` | each component's setup and checks | 0, 1 |
 | `alpha commit` | `<folder> [--body …] [--trailer …]` | the commits | 0, 1 |
 | `alpha update-branch` | `<folder>` | `here`, `new <main>` or `renew <main>` | 0, 1 |
 | `alpha hooks on`, `alpha hooks off` | `<folder>` | what changed in the wiring | 0, 1 |
 | `alpha purge` | `<folder> [--trailer …]` | the commit | 0, 1 |
-| `alpha answers check`, `alpha answers write` | `<folder> [<area> --json …]` | `ok` or the problems | 0, 1, 3 |
+| `alpha answers check`, `alpha answers write` | `<file>`; `<folder> [--json …]` | `ok` or the problems | 0, 1; 0, 1, 3 |
 | `alpha build record`, `alpha build clean` | `<folder> <name> [--scratch]` | the stored line, or what was removed | 0, 1 |
 | `alpha plan check` | `<folder>` | `ok:` or the defects | 0, 1 |
 | `alpha adopt` | `survey, gaps, next, start, done or drop <folder>` | the compliance plan | 0, 1, 3 |

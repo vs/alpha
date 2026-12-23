@@ -258,37 +258,6 @@ def _load(path: Path, name: str):
     return mod
 
 
-def test_glob_matcher_matches_the_hooks():
-    root = SCRIPT.parents[2]
-    ours = _load(SCRIPT, "diff_checks_under_test")
-    hooks = _load(root / "project-files" / "hooks" / "_common.py", "common_under_test")
-    globs = [
-        ["**/migrations/**"],
-        ["api/migrations/*.sql"],
-        ["migrations/**"],
-        ["**"],
-        ["a/**/c.sql"],
-        ["*.sql", "docs/**"],
-    ]
-    paths = [
-        "migrations/0001.sql",
-        "migrations",
-        "api/migrations/0001.sql",
-        "api/migrations/sub/0002.sql",
-        "api/migrations/0001.txt",
-        "other/migrations/x/y.sql",
-        "a/c.sql",
-        "a/b/c.sql",
-        "a/b/d/c.sql",
-        "x.sql",
-        "docs/a/b.md",
-        "",
-    ]
-    for g in globs:
-        for p in paths:
-            assert ours.matches(p, g) == hooks.matches(p, g), (g, p)
-
-
 # --- baselines: they only shrink ---
 
 BASELINE = ".claude/alpha/baselines/typecheck.api.json"

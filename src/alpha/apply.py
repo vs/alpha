@@ -9,7 +9,6 @@ agents and skills) are always replaced, never proposed for a hand merge.
 """
 
 import difflib
-import re
 import shlex
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -54,24 +53,20 @@ from alpha.records import (
     PROJECT_JSON,
     RESTORE_PRINCIPLES,
     Installed,
+    file_to_fix,
     read_installed,
     read_record,
-    record_of,
     write_installed,
     write_json,
 )
 from alpha.registry import load_registry
-from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
+from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG, Facts
 from alpha.rendered import Base, find_base, write_tree
 from alpha.shell import git
 from alpha.status import contents, numeric_version
 from alpha.validate import AnswersError, prefixed
 from alpha.workspace_notes import component_moves, workspace_notes
 
-OSV_CONFIG = "osv-scanner.toml"
-# osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
-# effectiveUntil, and warns on every scan of a file that still has it.
-_IGNORE_UNTIL = re.compile(r"(?m)((?:^|[{,])[ \t]*)ignoreUntil(?=[ \t]*=)")
 _WRITES = ("new", "change", "merge", "conflict")
 _ORDER = ("new", "change", "merge", "conflict", "deleted", "stale", "skipped")
 _NOTES = {
@@ -322,66 +317,6 @@ def _replaced_on_disk(target: Path) -> list[str]:
     return found
 
 
-def _effective_until(text: str) -> str | None:
-    """`text` with each [[IgnoredVulns]] entry's ignoreUntil named
-    effectiveUntil (`text` itself when no entry has one), or None when
-    renaming the keys where they are written would change anything else (an
-    entry with both keys)."""
-    try:
-        before = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return text  # the review-dates check names what's wrong with it
-    raw: object = before.get("IgnoredVulns")
-    entries = cast(list[object], raw) if isinstance(raw, list) else []
-    if not any(isinstance(e, dict) and "ignoreUntil" in e for e in entries):
-        return text
-    expected = {
-        **before,
-        "IgnoredVulns": [
-            {
-                "effectiveUntil" if key == "ignoreUntil" else key: value
-                for key, value in cast(dict[str, Any], entry).items()
-            }
-            if isinstance(entry, dict)
-            else entry
-            for entry in entries
-        ],
-    }
-    renamed = _IGNORE_UNTIL.sub(r"\1effectiveUntil", text)
-    try:
-        after = tomllib.loads(renamed)
-    except tomllib.TOMLDecodeError:
-        return None
-    return renamed if after == expected else None
-
-
-def _osv_renames(target: Path, notes: list[str]) -> list[Change]:
-    """A change for each tracked osv-scanner.toml that still names ignoreUntil."""
-    done = git(target, "ls-files", "-z", "--", f":(glob)**/{OSV_CONFIG}")
-    if done.returncode != 0:
-        raise GenerateError(
-            f"git ls-files failed in {target} ({done.stderr.strip()}), so alpha "
-            f"can't find its {OSV_CONFIG} files. Fix that (is it a git repository "
-            f'with a readable index?), then rerun "alpha update {target}".'
-        )
-    changes: list[Change] = []
-    for rel in sorted(filter(None, done.stdout.split("\0"))):
-        text = read_text(target / rel)
-        if text is None or "ignoreUntil" not in text:
-            continue
-        renamed = _effective_until(text)
-        if renamed is None:
-            notes.append(
-                f"{rel}: rename each ignoreUntil to effectiveUntil by hand "
-                "(osv-scanner 2.7.1 deprecated it); alpha can't rename it here "
-                "without changing anything else."
-            )
-        elif renamed != text:
-            notes.append(f"{rel}: ignoreUntil renamed to effectiveUntil.")
-            changes.append(Change(rel, "change", renamed))
-    return changes
-
-
 def _replaced(path: str, after: str | None, disk: str | None) -> Change | None:
     """alpha's own file brought to the render whole, or deleted once the kit
     no longer ships it."""
@@ -404,14 +339,18 @@ def _proposed(
     return Change(path, "conflict", merge3(before or "", disk, after)[0])
 
 
-def _change(
-    path: str,
-    before: str | None,
-    after: str | None,
-    disk: str | None,
-    row: Row,
-    notes: list[str],
-) -> Change | None:
+@dataclass(frozen=True)
+class Versions:
+    """One file's texts: in alpha's last render, in this one and on disk."""
+
+    path: str
+    before: str | None
+    after: str | None
+    disk: str | None
+
+
+def _change(texts: Versions, row: Row, notes: list[str]) -> Change | None:
+    path, before, after, disk = texts.path, texts.before, texts.after, texts.disk
     if row.sync == "replace":
         return _replaced(path, after, disk)
     if row.sync == "never":
@@ -433,6 +372,32 @@ def _change(
     return classify(path, before, after, disk)
 
 
+def _locked(path: Path, tools: Collection[str]) -> list[tuple[str, str]]:
+    """The name and version of each of `tools` the lockfile at `path` holds,
+    none when there is no such file."""
+    text = read_text(path)
+    if text is None:
+        return []
+    try:
+        packages: object = tomllib.loads(text).get("package", [])
+    except tomllib.TOMLDecodeError as e:
+        raise GenerateError(
+            f"{path} isn't valid TOML: {e}; fix it or run cargo "
+            "generate-lockfile, then run alpha update again."
+        ) from None
+    if not isinstance(packages, list):
+        return []
+    found: list[tuple[str, str]] = []
+    for package in cast(list[object], packages):
+        if not isinstance(package, dict):
+            continue
+        entry = cast(dict[str, object], package)
+        name, version = entry.get("name"), entry.get("version")
+        if name in tools and isinstance(version, str):
+            found.append((cast(str, name), version))
+    return found
+
+
 def locked_versions(
     target: Path, a: Answers, defaults: dict[str, Any]
 ) -> dict[str, dict[str, str]]:
@@ -447,25 +412,8 @@ def locked_versions(
         found: dict[str, list[str]] = {}
         for lock in recipe.lockfiles:
             path = target / prefixed("." if c.name in members else c.path, lock)
-            text = read_text(path)
-            if text is None:
-                continue
-            try:
-                packages: object = tomllib.loads(text).get("package", [])
-            except tomllib.TOMLDecodeError as e:
-                raise GenerateError(
-                    f"{path} isn't valid TOML: {e}; fix it or run cargo "
-                    "generate-lockfile, then run alpha update again."
-                ) from None
-            if not isinstance(packages, list):
-                continue
-            for package in cast(list[object], packages):
-                if not isinstance(package, dict):
-                    continue
-                entry = cast(dict[str, object], package)
-                name, version = entry.get("name"), entry.get("version")
-                if name in recipe.dependency_tools and isinstance(version, str):
-                    found.setdefault(cast(str, name), []).append(version)
+            for name, version in _locked(path, recipe.dependency_tools):
+                found.setdefault(name, []).append(version)
         if found:
             out[c.name] = {name: highest(v) for name, v in found.items()}
     return out
@@ -595,7 +543,7 @@ def _refuse_uncommitted(
 ) -> None:
     """Refuse a sync over uncommitted work: in a file alpha writes or deletes,
     or in the folder of a new component, whose files the user must place."""
-    dirty = status_paths(target, *touched, command="apply") if touched else []
+    dirty = status_paths(target, *touched, command="update") if touched else []
     if dirty:
         raise GenerateError(
             f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
@@ -618,7 +566,7 @@ def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
     path = a.identity.license_file if a.identity else None
     if path is None:
         return []
-    return [path] if mode == "new" else status_paths(target, path, command="apply")
+    return [path] if mode == "new" else status_paths(target, path, command="update")
 
 
 def _refuse_what_a_clone_lacks(target: Path, a: Answers) -> None:
@@ -682,9 +630,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     except AnswersError as e:
         area = area_of(e.where)
         raise GenerateError(
-            f"Revisit the {area} area: {e}"
-            if area
-            else f"Fix {record_of(e.where)}: {e}"
+            f"Revisit the {area} area: {e}" if area else f"Fix {file_to_fix(e)}: {e}"
         ) from None
     if mode == "new":
         _refuse_nonempty(target, a)
@@ -693,16 +639,20 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     branch = adopt.branch_for(target) if mode == "adopt" else None
     defaults = load_defaults(source)
     copies = copied_files(plugin_root)
+    logged = _logged(read_text(target / DEPENDENCY_LOG))
+    registry = load_registry(source)
     after, executable = full_render(
         render_project(
-            target,
             a,
             defaults,
-            prior.on.year,
-            today,
-            _logged(read_text(target / DEPENDENCY_LOG)),
-            registry=load_registry(source),
-            locked=locked_versions(target, a, defaults),
+            Facts(
+                target,
+                prior.on.year,
+                today,
+                logged,
+                locked_versions(target, a, defaults),
+            ),
+            registry,
         ),
         copies,
     )
@@ -725,11 +675,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         row = row_of(path, alphas, keep)
         before = base_texts.get(_written_as(path, after, moves))
         disk = read_text(target / path)
-        change = _change(path, before, texts.get(path), disk, row, notes)
+        change = _change(Versions(path, before, texts.get(path), disk), row, notes)
         if change is not None and (change.text is None or change.text != disk):
             changes.append(change)
-    if mode == "update":
-        changes += _osv_renames(target, notes)
     touched = [c.path for c in changes if c.kind in (*_WRITES, "deleted")]
     fresh = (
         {c.name for c in a.components} - before_comps.keys()
@@ -786,6 +734,18 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="")
 
 
+def _write_change(target: Path, c: Change, executable: Collection[str]) -> None:
+    path = target / c.path
+    if c.kind == "deleted":
+        path.unlink(missing_ok=True)
+    elif c.kind == "conflict" and c.text is not None:
+        _write(target / PROPOSALS / c.path, c.text)
+    elif c.kind in _WRITES and c.text is not None:
+        _write(path, c.text)
+        if c.path in executable:
+            path.chmod(0o755)
+
+
 def write(target: Path, p: Plan) -> list[str]:
     """Write the plan; returns notes for the user."""
     notes: list[str] = []
@@ -794,15 +754,7 @@ def write(target: Path, p: Plan) -> list[str]:
     if p.branch is not None:
         notes.append(f"On branch {adopt.switch_to(target, *p.branch)}.")
     for c in p.changes:
-        path = target / c.path
-        if c.kind == "deleted":
-            path.unlink(missing_ok=True)
-        elif c.kind == "conflict" and c.text is not None:
-            _write(target / PROPOSALS / c.path, c.text)
-        elif c.kind in _WRITES and c.text is not None:
-            _write(path, c.text)
-            if c.path in p.executable:
-                path.chmod(0o755)
+        _write_change(target, c, p.executable)
     tree = write_tree(target, p.texts, set(p.executable))
     write_installed(target, p.installed)
     if p.mode in ("new", "adopt"):

@@ -208,28 +208,29 @@ def _check_setting(merged: dict[str, Any], key: str, value: object) -> None:
         )
 
 
-def set_default(
-    source: Source,
-    key: str,
-    value: str,
-    project: str,
-    reason: str,
-    today: date,
-) -> Path:
+@dataclass(frozen=True)
+class Setting:
+    key: str
+    value: str
+    project: str
+    reason: str
+
+
+def set_default(source: Source, setting: Setting, today: date) -> Path:
     if source.user is None:
         raise DefaultsError(
             "Cannot save a default: there is no folder for your alpha defaults. "
             "Set ALPHA_CONFIG_DIR to one, then retry."
         )
-    parsed = _parse_value(value)
-    _check_setting(load_defaults(source), key, parsed)
+    parsed = _parse_value(setting.value)
+    _check_setting(load_defaults(source), setting.key, parsed)
     overrides_path = source.user / USER_OVERRIDES
     changelog = source.user / USER_CHANGELOG
     before = {
         f: f.read_text() if f.is_file() else None for f in (overrides_path, changelog)
     }
     data: dict[str, Any] = tomllib.loads(before[overrides_path] or "")
-    *parents, leaf = key.split(".")
+    *parents, leaf = setting.key.split(".")
     table: dict[str, Any] = data
     for part in parents:
         child: Any = table.get(part)
@@ -243,8 +244,8 @@ def set_default(
         source.user.mkdir(parents=True, exist_ok=True)
         overrides_path.write_text(_OVERRIDES_HEADER + toml_write.dumps(data))
         changelog.write_text(
-            log + list_gap(log) + f"- {today} · {key} = {value} · from {project} · "
-            f"{reason}\n"
+            log + list_gap(log) + f"- {today} · {setting.key} = {setting.value} · "
+            f"from {setting.project} · {setting.reason}\n"
         )
     except OSError as e:
         _restore(before)

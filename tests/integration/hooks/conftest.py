@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -203,6 +204,25 @@ def project(tmp_path: Path) -> Project:
 
 def put_first_on_path(monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
     monkeypatch.setenv("PATH", folder + os.pathsep + os.environ["PATH"])
+
+
+def stub_git(folder: Path, answer: str) -> str:
+    """A PATH whose git runs the shell line `answer`, then the real git."""
+    real = shutil.which("git")
+    folder.mkdir()
+    exe = folder / "git"
+    exe.write_text(f'#!/bin/sh\n{answer}\nexec "{real}" "$@"\n')
+    exe.chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+
+def failing_on(question: str) -> str:
+    """The shell line of a git that fails when an argument matches the `case`
+    pattern `question`, as on a damaged object."""
+    return (
+        f'for a in "$@"; do case "$a" in {question}) '
+        "echo 'fatal: bad object' >&2; exit 128;; esac; done"
+    )
 
 
 @pytest.fixture(autouse=True)

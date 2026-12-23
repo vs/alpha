@@ -1,5 +1,6 @@
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -7,8 +8,11 @@ import pytest
 from helpers import (
     SCENARIOS,
     adoption_answers,
+    existing_repo,
+    git,
     install,
     prove,
+    run_cli,
     shell_recipe,
     single_component,
 )
@@ -162,11 +166,7 @@ def kit_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The recipes folder of a kit whose Python and Rust recipes a test edits."""
     source = make_source(tmp_path / "kit")
     recipes = source.path / "recipes"
-    recipes.mkdir()
-    for stack in ("python", "rust"):
-        (recipes / f"{stack}.toml").write_text(
-            (RECIPES_DIR / f"{stack}.toml").read_text()
-        )
+    shutil.copytree(RECIPES_DIR, recipes)
     monkeypatch.setenv("ALPHA_SOURCE", str(source.path))
     return recipes
 
@@ -221,7 +221,7 @@ def test_R44_a_kit_recipe_edit_voids_the_proof(
     [
         ("python", "[commands]", "# Reviewed again.\n[commands]"),
         ("python", "import-linter==2.18", "import-linter==2.19"),
-        ("python", "[files]", '[files]\n"extra.toml" = "extra.toml.tmpl"'),
+        ("python", "[files]", '[files]\n"extra.toml" = "pyproject.toml.tmpl"'),
         ("python", "uv add --dev", "uv add --quiet --dev"),
         ("rust", "cargo clippy", "cargo clippy --quiet"),
         ("python", 'UV_LOCKED = "1"', 'UV_FROZEN = "1"'),
@@ -441,6 +441,15 @@ def test_R44_a_malformed_adopted_recipe_is_refused_by_name(
     assert f"recipes.shell.{key}: must be an object" in capsys.readouterr().err
 
 
+def test_R44_an_extends_that_isnt_text_is_refused_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    target = project(tmp_path, {"adopted": True, "extends": 3})
+    assert cli.main(["recipe", "check", str(target), "shell"]) == 1
+    problem = "recipes.shell.extends: 3 isn't a kit recipe"
+    assert capsys.readouterr().err.startswith(problem)
+
+
 @pytest.mark.parametrize("command", ["check", "try", "save"])
 @pytest.mark.parametrize(
     ("key", "value"),
@@ -605,6 +614,94 @@ def test_a_broken_kit_recipe_is_named_with_its_file(
         RecipeBook().get("bad")
     with pytest.raises(RecipeError, match=r"gone\.toml.*setup\.sh\.tmpl"):
         RecipeBook().get("gone")
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ("rules = 3", "rules: must be a list"),
+        ("colour = 1", "unknown key colour"),
+        ("rules = [", "can't be read"),
+        ('coverage = "\xe9"', "can't be read"),
+        ("adopt = 3", "adopt: must be an object"),
+        ("adopt.commands = 3", "adopt.commands: must be an object"),
+        ("adopt.baseline = 3", "adopt.baseline: must be an object"),
+        ("adopt.baseline.lint = 3", "adopt.baseline.lint: must be an object"),
+        ('adopt.rules = ["x"]', "adopt.rules[0]: must be an object"),
+        ('adopt.command.lint = "x"', "adopt: unknown key command"),
+        ('adopt.commands.lnt = "x"', "adopt.commands: unknown key lnt"),
+        ('adopt.commands.lint_file = "x"', "adopt.commands.lint_file: doesn't say"),
+        ("adopt.baseline.test.file = 1", "adopt.baseline.test: unknown key file"),
+    ],
+)
+def test_R44_a_broken_recipe_an_entry_extends_is_named(
+    tmp_path: Path, line: str, problem: str
+):
+    config = tmp_path / "config"
+    broken = config / "recipes/mine.toml"
+    broken.parent.mkdir(parents=True)
+    reader = {"command": "sh lint.sh", "pattern": "^(?P<file>.+):(?P<rule>.+)$"}
+    recipe = {**shell_recipe(), "baseline": {"test": reader}}
+    text = f"{line}\n{toml_write.dumps(recipe)}"
+    broken.write_bytes(text.encode("latin-1"))
+    target = project(tmp_path / "p", {"adopted": True, "extends": "mine"})
+    env = {"ALPHA_CONFIG_DIR": str(config)}
+    done = run_cli("recipe", "check", str(target), "shell", env=env)
+    assert done.returncode == 1, done.stderr
+    assert "Traceback" not in done.stderr
+    assert done.stderr.startswith(str(broken)) and problem in done.stderr
+    listed = run_cli("recipe", "list", env=env)
+    assert "mine (broken: " in listed.stdout, listed.stderr
+
+
+def test_R44_every_command_names_a_broken_recipe_an_entry_extends(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+):
+    config = tmp_path / "config"
+    monkeypatch.setenv("ALPHA_CONFIG_DIR", str(config))
+    mine = config / "recipes/mine.toml"
+    shutil.copytree(RECIPES_DIR / "python", config / "recipes/mine")
+    shutil.copy(RECIPES_DIR / "python.toml", mine)
+    repo = existing_repo(tmp_path / "repo")
+    git(repo, "checkout", "-q", "-b", "chore/adopt-alpha")
+    data = adoption_answers(repo)
+    data["recipes"]["ml-python"]["extends"] = "mine"
+    answers = repo / ".claude/alpha/project.json"
+    answers.write_text(json.dumps(data))
+    prove(repo)
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update")
+    committed = run_cli("commit", str(repo))
+    assert committed.returncode == 0, committed.stderr
+    mine.write_text("rules = 3\n" + toml_write.dumps(shell_recipe()))
+    problem = f"{mine}.rules: must be a list"
+    for start, *args in (
+        ("", "recipe", "check", str(repo), "ml-python"),
+        ("", "recipe", "try", str(repo), "ml-python"),
+        ("", "answers", "check", str(answers)),
+        (f"Fix {mine}: ", "apply", str(repo)),
+        (f"Fix {mine}: ", "update", str(repo)),
+        ("", "adopt", "gaps", str(repo)),
+        ("", "adopt", "next", str(repo)),
+        (f"Fix {mine}: ", "adopt", "start", str(repo), "lint"),
+        (f"Fix {mine}, then rerun alpha purge: ", "purge", str(repo)),
+    ):
+        done = run_cli(*args)
+        assert done.returncode == 1, (args, done.stdout, done.stderr)
+        assert done.stderr.startswith(start + problem), (args, done.stderr)
+    mine.write_text("rules = [\n")
+    done = run_cli("apply", str(repo))
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stderr.startswith(f"Fix {mine}: {mine}: can't be read"), done.stderr
+
+
+def test_R44_a_fault_in_the_entry_itself_names_the_answers(tmp_path: Path):
+    entry = {"adopted": True, "extends": "python", "rules": 3}
+    scenario_with_shell(tmp_path, entry)
+    done = run_cli("apply", str(tmp_path))
+    assert done.returncode == 1
+    fix = "Fix .claude/alpha/project.json: recipes.shell.rules: must be a list"
+    assert done.stderr.startswith(fix)
 
 
 def test_list_keeps_going_past_a_broken_recipe(

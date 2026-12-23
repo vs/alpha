@@ -1,6 +1,7 @@
 """The specification keeps its shape, its Requirements table names tests that
-exist, the overhaul's change list accounts for every id of the old spec, and
-the docs map ties only the CLI to it."""
+exist, the overhaul's change list accounts for every id of the old spec, its
+release notes name every row that changes something, and the docs map ties only
+the CLI to it."""
 
 import json
 import re
@@ -14,7 +15,11 @@ TESTS = PLUGIN_ROOT / "tests"
 REQUIREMENT_ROW = re.compile(r"^\| (R\d+[^|]*?) \|", re.MULTILINE)
 REQUIREMENT_ID = re.compile(r"R(\d+) \([a-z0-9]+(-[a-z0-9]+){1,2}\)")
 GLOSSARY_HEADER = "| Term | Meaning | Avoid |"
-NO_TEST = re.compile(r"planned: stage \d+|Checked by: review")
+OLD_FORMAT = re.compile(
+    r"""ignoreUntil|mutants|proven_hash|review_mode|max_lines|max_files"""
+    r"""|["'](?:manifest|decisions?)["'](?!: "block")"""
+)
+NO_TEST = "Checked by: review"
 
 
 def _cells(line: str) -> list[str]:
@@ -29,6 +34,16 @@ def _glossary_rows(text: str) -> list[list[str]]:
         if not line.startswith("|"):
             break
         rows.append(_cells(line))
+    return rows
+
+
+def _requirement_rows() -> list[list[str]]:
+    rows = [
+        _cells(line)
+        for line in SPEC.read_text("utf-8").splitlines()
+        if REQUIREMENT_ROW.match(line)
+    ]
+    assert rows, "no requirement rows found in docs/specification.md"
     return rows
 
 
@@ -48,20 +63,14 @@ def test_spec_shape():
 
 def test_each_requirement_names_tests_that_exist():
     """A Test cell's parts are separated by `;`; each names test files in
-    backticks, comma-separated, or holds `planned: stage <n>` or `Checked by:
-    review`, where a backticked `.py` name is still a test file it names."""
-    rows = [
-        _cells(line)
-        for line in SPEC.read_text("utf-8").splitlines()
-        if REQUIREMENT_ROW.match(line)
-    ]
-    assert rows, "no requirement rows found in docs/specification.md"
+    backticks, comma-separated, or holds `Checked by: review`, where a
+    backticked `.py` name is still a test file it names."""
     problems: list[str] = []
-    for row in rows:
+    for row in _requirement_rows():
         rid, cell = row[0], row[-1]
         number = rid.split()[0].removeprefix("R")
         for part in cell.split(";"):
-            if NO_TEST.search(part):
+            if NO_TEST in part:
                 files = re.findall(r"`([^`]+\.py)`", part)
             else:
                 files = re.findall(r"`([^`]+)`", part)
@@ -76,6 +85,10 @@ def test_each_requirement_names_tests_that_exist():
                 ):
                     problems.append(f"{rid}: tests/{path} has no test_R{number}_ test")
     assert problems == []
+
+
+def test_nothing_is_planned():
+    assert [row[0] for row in _requirement_rows() if "planned" in row[-1]] == []
 
 
 OVERHAUL = PLUGIN_ROOT / "docs" / "alpha" / "features" / "2026-12-17-alpha-overhaul"
@@ -127,6 +140,24 @@ def test_F2_change_list_accounts_for_every_old_id():
     assert problems == []
 
 
+RENAMED_COMMANDS = (
+    "/alpha:hooks-off",
+    "alpha hooks off",
+    "alpha status --build",
+    "alpha build record",
+    "alpha build clean",
+)
+
+
+def test_release_notes_name_changed_rows():
+    notes = (OVERHAUL / "release-notes.md").read_text("utf-8")
+    rows = change_rows(OVERHAUL / "change-list.md")
+    named = [row[0] for row in rows if row[1] in NEEDS_APPROVAL]
+    assert named, "no changed, dropped or renamed rows found in change-list.md"
+    assert [cid for cid in named if cid not in notes] == []
+    assert [name for name in RENAMED_COMMANDS if f"`{name}`" not in notes] == []
+
+
 def test_docs_map_leaves_skills_out():
     answers = json.loads(
         (PLUGIN_ROOT / ".claude" / "alpha" / "project.json").read_text("utf-8")
@@ -138,3 +169,22 @@ def test_docs_map_leaves_skills_out():
     ]
     assert {"src/alpha/cli.py", "bin/alpha"} <= set(paths)
     assert [path for path in paths if path.startswith("skills/")] == []
+
+
+def test_no_old_formats():
+    """No code reads a key only 1.x or 2.x wrote. `manifest`,
+    `decisions` and `decision` are common words, so only the quoted key counts,
+    and `"decision": "block"` is a hook's answer to Claude Code."""
+    files = [
+        file
+        for folder in ("src", "project-files")
+        for file in sorted((PLUGIN_ROOT / folder).rglob("*.py"))
+    ]
+    assert files, "no code found under src/ and project-files/"
+    found = [
+        f"{file.relative_to(PLUGIN_ROOT)}:{number}: {key}"
+        for file in files
+        for number, line in enumerate(file.read_text("utf-8").splitlines(), 1)
+        for key in OLD_FORMAT.findall(line)
+    ]
+    assert found == []
