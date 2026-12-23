@@ -70,7 +70,7 @@ TS_CALL = re.compile(
     r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
 )
 TS_TITLE = re.compile(r"\s*\"")
-NOT_TESTED_YET = re.compile(r"`?planned`?|.*(?:planned: stage|Checked by: review).*")
+NOT_TESTED_YET = re.compile(r"`?planned`?|.*Checked by: review.*")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 PROSE_WORD = re.compile(r"[^\W_]+")
