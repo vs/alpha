@@ -187,6 +187,81 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+GIT_TIMEOUT = 10
+GIT_READ_TIMEOUT = 60  # what reads every file, the history or a whole diff
+git_budget = float("inf")  # the seconds all git calls of this hook share
+git_ends = float("inf")  # when the last of them must have ended
+
+
+def limit_git(seconds: float) -> None:
+    """End this hook's git calls, all together, within `seconds`: Claude Code
+    kills a hook at its own limit, and a killed hook refuses nothing."""
+    global git_budget, git_ends
+    git_budget = seconds
+    git_ends = time.monotonic() + seconds
+
+
+def git_limit(limit: float) -> float:
+    """The seconds a git call may take: `limit`, or less near `git_ends`."""
+    return max(0.1, min(limit, git_ends - time.monotonic()))
+
+
+def run_git(
+    root: Path,
+    *args: str,
+    limit: float | None = None,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str] | None:
+    """`git <args>` run in root, or None when git is missing or takes longer
+    than `limit` seconds, GIT_TIMEOUT by default."""
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=root,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=git_limit(limit or GIT_TIMEOUT),
+            check=False,
+            env={**os.environ, **(env or {})},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def git_error(proc: subprocess.CompletedProcess[str] | None, limit: float) -> str:
+    """Why a git call given `limit` seconds has no answer."""
+    if proc is None:
+        return f"it is missing, or didn't finish in {min(limit, git_budget)} s"
+    return proc.stderr.strip() or f"it exited {proc.returncode}"
+
+
+def git_advice(root: Path, *args: str) -> str:
+    """How to see that error and go on."""
+    shown = shlex.join(["git", *args])
+    return f"Run {shown} in {root} to see git's error, fix it, then try again."
+
+
+def git_output(root: Path, *args: str) -> str | None:
+    """What `git <args>` printed in root, as git wrote it, or None when git
+    fails, is missing or takes too long."""
+    proc = run_git(root, *args)
+    return proc.stdout if proc is not None and proc.returncode == 0 else None
+
+
+def reviewer_root(inp: dict[str, Any], agent: str) -> Path:
+    """The checkout whose review the reviewer `agent` just ended. Exits 0 when
+    another agent ended, or none of alpha's checkouts holds it."""
+    if inp.get("agent_type") != agent:
+        sys.exit(0)
+    root = project_root(inp)
+    if checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    return root
+
+
 def read_toml(path: Path) -> dict[str, Any]:
     """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
     import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then
@@ -361,10 +436,18 @@ def changed_files(root: Path) -> list[str] | None:
             capture_output=True,
             text=True,
             errors="replace",
+            timeout=git_limit(GIT_READ_TIMEOUT),
             check=False,
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
+        return None
+    except subprocess.TimeoutExpired:
+        print(
+            f"alpha: git status didn't finish in {GIT_READ_TIMEOUT} s in {root}. "
+            "Run it there to see what holds it up.",
+            file=sys.stderr,
+        )
         return None
     if proc.returncode != 0:
         print(
@@ -1005,9 +1088,6 @@ def newest_ledger(root: Path) -> Path | None:
     """The newest run's ledger in this checkout, by modification time."""
     ledgers = list((root / NOTES_DIR).glob("*/progress.md"))
     return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
-
-
-GIT_TIMEOUT = 10
 
 
 def run_rules(root: Path, ledger: Path) -> str:

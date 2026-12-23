@@ -139,15 +139,9 @@ def check_osv(rel: str, today: date) -> list[str]:
             "least two words, or remove the scanner ignore"
         )
         until: Any = entry.get("effectiveUntil")
-        if "ignoreUntil" in entry:
-            problems.append(
-                f"{where}: {vid} uses ignoreUntil, which osv-scanner 2.7.1 "
-                "deprecated. Fix: rename it to effectiveUntil, or delete it "
-                "where the entry has effectiveUntil"
-            )
-        elif until is None:
+        if until is None:
             problems.append(f"{where}: {vid} has no effectiveUntil. {fix}")
-        if until is not None:
+        else:
             if isinstance(until, datetime):
                 until_text = until.date().isoformat()
             elif isinstance(until, date):

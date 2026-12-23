@@ -93,7 +93,10 @@ def known(root: Path) -> dict[str, set[str]]:
             forms[ruling[3]].add(ruling[0])
         for item in _NAMED.finditer(text):
             forms[item[1]].add(item[0])
-    last = review.last_review(root)
+    try:
+        last = review.last_review(root)
+    except review.ReviewError:
+        last = None
     note = last[1] if last else {}
     for finding in cast("list[dict[str, Any]]", note.get("findings", [])):
         if finding.get("name"):  # a closed one of a 2.x review has none
@@ -144,6 +147,7 @@ def main() -> None:
     text = _shown(inp, asking)
     if not _ids(text):
         sys.exit(0)
+    _common.limit_git(8)
     forms = known(_common.project_root(inp))
     ids = unnamed(text, forms)
     if not ids:

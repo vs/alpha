@@ -241,11 +241,7 @@ def refuse(why: str) -> NoReturn:
 def main() -> None:
     _common.check_python()
     inp = _common.read_input()
-    if inp.get("agent_type") != AGENT:
-        sys.exit(0)
-    root = _common.project_root(inp)
-    if _common.checkout_of(root.resolve()) is None:
-        sys.exit(0)
+    root = _common.reviewer_root(inp, AGENT)
     agent = inp.get("agent_id")
     if not isinstance(agent, str) or not agent:
         refuse("Claude Code gave no agent id, which tells one agent from another")

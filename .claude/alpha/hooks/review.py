@@ -60,37 +60,43 @@ class ReviewError(Exception):
 def _run(
     root: Path, *args: str, stdin: str | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str] | None:
-    try:
-        return subprocess.run(  # quotepath off: non-ASCII names as they are;
-            # showSignature off: no signature checks in log output
-            [
-                "git",
-                "-c",
-                "core.quotepath=false",
-                "-c",
-                "log.showSignature=false",
-                *args,
-            ],
-            cwd=root,
-            input=stdin,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-            env={**os.environ, **(env or {})},
-        )
-    except OSError:
-        return None
+    # quotepath off: non-ASCII names as they are; showSignature off: no
+    # signature checks in log output
+    config = ("-c", "core.quotepath=false", "-c", "log.showSignature=false")
+    limit = _common.GIT_READ_TIMEOUT
+    return _common.run_git(root, *config, *args, limit=limit, stdin=stdin, env=env)
+
+
+GIVE_A_PLAIN_NO = {"rev-parse", "merge-base", "notes", "grep"}  # by exit 1
 
 
 def _git(root: Path, *args: str) -> str | None:
+    """What git printed, or None for its plain no: a ref, a common commit, a
+    note or a match that doesn't exist. Raises ReviewError when git can't
+    answer."""
     proc = _run(root, *args)
-    return proc.stdout if proc is not None and proc.returncode == 0 else None
+    if proc is not None and proc.returncode == 0:
+        return proc.stdout
+    if proc is not None and proc.returncode == 1 and args[0] in GIVE_A_PLAIN_NO:
+        return None
+    why = _common.git_error(proc, _common.GIT_READ_TIMEOUT)
+    # The paths after a `--` can be hundreds.
+    shown = args[: args.index("--")] if "--" in args else args
+    raise _unanswered(root, args[0], why, *shown)
+
+
+def _unanswered(root: Path, command: str, why: str, *shown: str) -> ReviewError:
+    return ReviewError(
+        f"git {command} failed ({why}), so alpha can't tell what there is to "
+        f"review. {_common.git_advice(root, *shown)}"
+    )
 
 
 def main_base(root: Path) -> str | None:
     """Where this branch leaves main: the merge base with the first main ref
-    that exists, or None when the repository has none."""
+    that exists, or None when the repository or the branch has none."""
+    if not _git(root, "rev-parse", "--verify", "-q", "HEAD"):
+        return None
     for ref in MAIN_REFS:
         if _git(root, "rev-parse", "--verify", "-q", ref):
             out = _git(root, "merge-base", "HEAD", ref)
@@ -149,8 +155,8 @@ def write_note(root: Path, tree: str, note: dict[str, Any]) -> None:
         env=IDENTITY,
     )
     if proc is None or proc.returncode != 0:
-        detail = proc.stderr.strip() if proc is not None else "git couldn't run"
-        raise ReviewError(f"git couldn't record the review on {tree}: {detail}")
+        detail = "it is missing, or took too long" if proc is None else proc.stderr
+        raise ReviewError(f"git couldn't record the review on {tree}: {detail.strip()}")
 
 
 def waiting_parts(note: dict[str, Any] | None) -> list[int]:
@@ -173,11 +179,15 @@ def _complete_notes(root: Path) -> dict[str, dict[str, Any]]:
             cwd=root,
             input="".join(f"{blob}\n" for blob in noted.values()).encode(),
             capture_output=True,
-            timeout=_common.GIT_TIMEOUT,
+            timeout=_common.git_limit(_common.GIT_READ_TIMEOUT),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return {}
+        why = _common.git_error(None, _common.GIT_READ_TIMEOUT)
+        raise _unanswered(root, "cat-file", why, "fsck") from None
+    if proc.returncode != 0:
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise _unanswered(root, "cat-file", why, "fsck")
     found: dict[str, dict[str, Any]] = {}
     out = proc.stdout
     for obj in noted:
@@ -264,14 +274,18 @@ def _blobs(root: Path, treeish: str) -> dict[str, str]:
 
 def render_blobs(root: Path) -> dict[str, str]:
     """The blobs of alpha's own render at HEAD (alpha.rendered): files equal
-    to it are alpha's writes, not the branch's work."""
-    noted = _noted(root, RENDERED_REF)
-    if not noted:
+    to it are alpha's writes, not the branch's work. None of them when
+    git can't read the render, so a review leaves nothing out."""
+    try:
+        noted = _noted(root, RENDERED_REF)
+        if not noted:
+            return {}
+        for commit in (_git(root, "rev-list", "--topo-order", "HEAD") or "").split():
+            if commit in noted:
+                render = (_git(root, "cat-file", "blob", noted[commit]) or "").strip()
+                return _blobs(root, render) if render else {}
+    except ReviewError:
         return {}
-    for commit in (_git(root, "rev-list", "--topo-order", "HEAD") or "").split():
-        if commit in noted:
-            render = (_git(root, "cat-file", "blob", noted[commit]) or "").strip()
-            return _blobs(root, render) if render else {}
     return {}
 
 
@@ -294,7 +308,8 @@ STEP_RECORDS = ("status", "branch")  # what alpha adopt start and done write
 
 
 def _plan_at(root: Path, tree: str) -> dict[str, Any] | None:
-    text = _git(root, "show", f"{tree}:{COMPLIANCE_PLAN}")
+    blob = _git(root, "rev-parse", "--verify", "-q", f"{tree}:{COMPLIANCE_PLAN}")
+    text = _git(root, "cat-file", "blob", blob.strip()) if blob else None
     try:
         data: object = json.loads(text) if text is not None else None
     except ValueError:
@@ -842,9 +857,10 @@ def _off_palette(root: Path, files: list[str]) -> list[str]:
             capture_output=True,
             text=True,
             errors="replace",
+            timeout=_common.GIT_READ_TIMEOUT,
             check=False,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return []
     return done.stdout.splitlines() if done.returncode == 0 else []
 
@@ -1077,6 +1093,13 @@ def brief(root: Path, part: int | None = None) -> str:
 
 def gate(root: Path, principles: dict[str, Any]) -> str | None:
     """Why the branch can't reach main yet, or None."""
+    try:
+        return _review_due(root, principles)
+    except ReviewError as e:
+        return f"alpha can't tell whether what reaches main is reviewed: {e}"
+
+
+def _review_due(root: Path, principles: dict[str, Any]) -> str | None:
     stale = dirty(root)
     if stale:
         return (

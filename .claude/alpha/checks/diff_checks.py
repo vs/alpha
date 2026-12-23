@@ -6,7 +6,6 @@ Stdlib only. ALPHA_BASE is the base ref (empty outside pull requests) and
 PR_BODY the pull request description.
 """
 
-import fnmatch
 import json
 import os
 import re
@@ -42,21 +41,6 @@ MIN_LINES = 5  # the shortest clone jscpd reports
 GIT_TIMEOUT = 60
 TOOL_TIMEOUT = 300
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-
-
-def _match_parts(path: list[str], pat: list[str]) -> bool:
-    if not pat:
-        return not path
-    if pat[0] == "**":
-        return any(_match_parts(path[k:], pat[1:]) for k in range(len(path) + 1))
-    if not path:
-        return False
-    return fnmatch.fnmatchcase(path[0], pat[0]) and _match_parts(path[1:], pat[1:])
-
-
-def matches(rel_path: str, globs: list[str]) -> bool:
-    parts = rel_path.split("/")
-    return any(_match_parts(parts, g.split("/")) for g in globs)
 
 
 def data_globs(key: str) -> list[str]:
@@ -122,7 +106,11 @@ def immutable_migrations() -> int:
     if base is None:
         return 0
     globs = data_globs("migration_paths")
-    edited = [p for s, p in changes(base) if s in ("M", "D", "T") and matches(p, globs)]
+    edited = [
+        p
+        for s, p in changes(base)
+        if s in ("M", "D", "T") and _common.matches(p, globs)
+    ]
     if not edited:
         return 0
     body_lines = [ln.strip() for ln in os.environ.get("PR_BODY", "").splitlines()]
@@ -147,7 +135,7 @@ def squawk() -> int:
     files = [
         p
         for s, p in changes(base)
-        if s == "A" and p.endswith(".sql") and matches(p, globs)
+        if s == "A" and p.endswith(".sql") and _common.matches(p, globs)
     ]
     if not files:
         return 0
