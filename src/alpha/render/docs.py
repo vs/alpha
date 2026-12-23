@@ -65,7 +65,7 @@ _WORKING_RULES = (
     "prints `all parts recorded`.",
 )
 _TEST_RUN = (
-    "The hooks leave the full test suites to one checkpoint: before your "
+    "The hooks leave the full test suites to one moment: before your "
     "work reaches main (a push to main, or merging a pull request), run "
     "`python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite "
     "of each component you changed and remembers a pass until those files "
