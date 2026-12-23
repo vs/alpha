@@ -1,8 +1,9 @@
 import fnmatch
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, Generic, Protocol, TypeVar, cast
 
 NAME = re.compile(r"[a-z][a-z0-9-]*")
 
@@ -157,17 +158,24 @@ class Named(Protocol):
 C = TypeVar("C", bound=Named)
 
 
+@dataclass(frozen=True)
+class Only(Generic[C]):
+    """The components that need an entry: those it `applies` to. `reason` says
+    of any other why it takes none."""
+
+    applies: Callable[[C], bool]
+    reason: str
+
+
 def per_component(
     targets: Sequence[Named],
     comps: Sequence[C],
     where: str,
     fields: Sequence[str],
-    *,
-    only: Callable[[C], bool] = lambda _: True,
-    reason: str = "",
+    only: Only[C] | None = None,
 ) -> None:
     names = [c.name for c in comps]
-    selected = [c.name for c in comps if only(c)]
+    selected = [c.name for c in comps if only is None or only.applies(c)]
     for i, t in enumerate(targets):
         if t.name not in names:
             raise fail(
@@ -175,10 +183,10 @@ def per_component(
                 f"there is no component named {t.name!r}",
                 f"Use one of: {', '.join(sorted(selected)) or '(none)'}",
             )
-        if t.name not in selected:
+        if only is not None and t.name not in selected:
             raise fail(
                 f"{where}[{i}].name",
-                f"component {t.name!r} {reason}",
+                f"component {t.name!r} {only.reason}",
                 "Remove this entry",
             )
     named = [t.name for t in targets]

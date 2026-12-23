@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from alpha.validate import (
     NAME,
+    Only,
     as_list,
     boolean,
     choice,
@@ -656,8 +657,7 @@ def observability(raw: object, comps: "Sequence[Component] | None") -> Observabi
             comps,
             f"{w}.components",
             ("log_format", "correlation", "telemetry"),
-            only=lambda c: c.traits.deployed,
-            reason="isn't deployed",
+            Only(lambda c: c.traits.deployed, "isn't deployed"),
         )
     if len(entries) > 1:
         for i, e in enumerate(entries):
@@ -756,8 +756,7 @@ def ui(raw: object, comps: "Sequence[Component] | None") -> Ui:
                 "theming",
                 "visual_regression",
             ),
-            only=_has_ui,
-            reason="has no UI",
+            Only(_has_ui, "has no UI"),
         )
     return Ui(tuple(entries))
 
@@ -777,8 +776,7 @@ def accessibility(raw: object, comps: "Sequence[Component] | None") -> Accessibi
             comps,
             f"{w}.components",
             ("checks",),
-            only=_has_ui,
-            reason="has no UI",
+            Only(_has_ui, "has no UI"),
         )
         if any(_has_ui(c) for c in comps):
             if level not in A11Y_LEVELS:
@@ -861,8 +859,7 @@ def data(raw: object, comps: "Sequence[Component] | None") -> Data:
             comps,
             f"{w}.components",
             ("storage", "migration_tool", "migrations:[]", "reversible:true"),
-            only=lambda c: c.traits.persisted_data,
-            reason="doesn't store data",
+            Only(lambda c: c.traits.persisted_data, "doesn't store data"),
         )
     raw_ml = get(d, "ml", w)
     ml: MlData | None = None
