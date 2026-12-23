@@ -1,0 +1,17 @@
+{
+  "kit_version": "2.14.1",
+  "on": "2026-11-16",
+  "components": [
+    "alpha"
+  ],
+  "preexisting": [
+    ".gitignore",
+    ".rumdl.toml",
+    "CLAUDE.md",
+    "LICENSE",
+    "README.md",
+    "_typos.toml",
+    "mise.toml"
+  ],
+  "generated": []
+}

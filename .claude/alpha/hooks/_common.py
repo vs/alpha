@@ -6,6 +6,7 @@ are lazy), so that `check_python()` can print its guard message, not a SyntaxErr
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import fnmatch
 import json
@@ -29,12 +30,14 @@ HEARTBEAT = f"{NOTES_DIR}/heartbeat"
 AGENTS_DIR = f"{NOTES_DIR}/agents"
 SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
-UNINSTALL = "/alpha:uninstall"
+HOOKS_OFF = "/alpha:hooks-off"
 BASELINE_DIR = ".claude/alpha/baselines"  # only shrinks
 PRINCIPLES = "docs/alpha/principles.toml"
+INSTALL_RECORD = ".claude/alpha/installed.json"
 FULL_TRACK_FOLDERS = tuple(
     f"docs/alpha/{kind}/" for kind in ("features", "bug-fixes", "refactorings", "perf")
 )
+ITEM_NAME = r"[a-z0-9]+(?:-[a-z0-9]+){1,2}"  # an item's two or three words
 NOT_FOUND = 127
 TAIL_LINES = 60
 
@@ -167,7 +170,7 @@ def checkout_of(path: Path) -> Path | None:
     one with alpha's hooks, even when its principles file is gone."""
     for folder in (path, *path.parents):
         if (folder / ".git").exists():
-            alpha = (folder / PRINCIPLES).is_file() or (folder / HOOKS_DIR).is_dir()
+            alpha = (folder / HOOKS_DIR).is_dir() or (folder / PRINCIPLES).is_file()
             return folder if alpha else None
     return None
 
@@ -192,6 +195,17 @@ def read_toml(path: Path) -> dict[str, Any]:
         return tomllib.load(f)
 
 
+RESTORE_PRINCIPLES = (
+    f"Fix it with an edit, or restore it with git checkout HEAD -- {PRINCIPLES}, "
+    "which drops uncommitted edits to it and, in a merge, the other branch's side."
+)
+
+
+def not_toml(error: ValueError) -> str:
+    """What a hook says about a principles file that doesn't parse."""
+    return f"{PRINCIPLES} is not valid TOML: {error}. {RESTORE_PRINCIPLES}"
+
+
 def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     path = root / "docs" / "alpha" / "principles.toml"
     if not path.is_file():
@@ -199,13 +213,91 @@ def load_principles(root: Path, fail_code: int = 0) -> dict[str, Any] | None:
     try:
         return read_toml(path)
     except ValueError as e:
-        print(
-            f"docs/alpha/principles.toml is not valid TOML: {e}. Fix the file (it is "
-            "the single source of truth for alpha's checks), or restore it with "
-            '"git checkout docs/alpha/principles.toml".',
-            file=sys.stderr,
-        )
+        print(not_toml(e), file=sys.stderr)
         sys.exit(fail_code)
+
+
+def _all(kind: type, value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, kind) for item in cast("list[object]", value)
+    )
+
+
+def _text_table(value: object) -> bool:
+    return isinstance(value, dict) and _all(
+        str, list(cast("dict[str, object]", value).values())
+    )
+
+
+COMPONENT_LISTS = (
+    "source_globs",
+    "test_globs",
+    "exclude_globs",
+    "manifests",
+    "lockfiles",
+)
+
+
+def _wrong_type(principles: dict[str, Any]) -> str | None:
+    """The first setting the guards read that has another type than alpha
+    writes: a string of globs would be read letter by letter."""
+    for name in ("protected", "review"):
+        if not isinstance(principles.get(name, {}), dict):
+            return f"{name} isn't a table"
+    for name in ("components", "principles"):
+        if not _all(dict, principles.get(name, [])):
+            return f"{name} isn't a list of tables"
+    components: list[dict[str, Any]] = principles.get("components", [])
+    if not all(_text_table(c.get("commands", {})) for c in components):
+        return "a component's commands isn't a table of strings"
+    docs_map: object = principles.get("docs_map", {})
+    if not isinstance(docs_map, dict) or not all(
+        _all(str, docs) for docs in cast("dict[str, object]", docs_map).values()
+    ):
+        return "docs_map isn't a table of lists of strings"
+    for where, table, names in (
+        ("", principles, ("not_code",)),
+        ("protected.", principles.get("protected", {}), ("paths", "extra")),
+        ("review.", principles.get("review", {}), ("risk_paths",)),
+        *(("a component's ", c, COMPONENT_LISTS) for c in components),
+    ):
+        for name in names:
+            if not _all(str, table.get(name, [])):
+                return f"{where}{name} isn't a list of strings"
+    return None
+
+
+def guard_principles(root: Path) -> tuple[dict[str, Any], str | None]:
+    """The principles for a hook that must hold without them: the file's
+    tables, or why it can't be read and, when only another setting has a wrong
+    type, its protected paths, principles and dependency folders."""
+    try:
+        principles = read_toml(root / PRINCIPLES)
+    except FileNotFoundError:
+        return {}, "it is missing"
+    except OSError as e:
+        return {}, str(e.strerror)
+    except ValueError as e:
+        return {}, f"it isn't valid TOML: {e}"
+    problem = _wrong_type(principles)
+    if problem is None:
+        return principles, None
+    kept = {
+        name: principles[name]
+        for name in ("protected", "principles", "dependency_folders")
+        if name in principles and _wrong_type({name: principles[name]}) is None
+    }
+    return kept, problem
+
+
+def unreadable_message(root: Path, problem: str, so: str) -> str:
+    """What a hook that needs the principles says without them."""
+    return (
+        f"alpha can't read {PRINCIPLES} in {root} ({problem}), so {so}. "
+        f"{RESTORE_PRINCIPLES} If HEAD has none, write it back from the last commit "
+        f"that had it (git log -- {PRINCIPLES}). On a branch from before alpha, "
+        "merge main in."
+    )
 
 
 def principle_applies(
@@ -255,7 +347,12 @@ def components_for(rel_path: str, principles: dict[str, Any]) -> list[dict[str, 
     return found
 
 
-def changed_files(root: Path) -> list[str]:
+REPLACED = "\ufffd"  # what a byte of a path that isn't UTF-8 is read as
+
+
+def changed_files(root: Path) -> list[str] | None:
+    """The uncommitted files, or None, with git's error on stderr, when git
+    can't list them."""
     fix = "Make sure this is a git repository (git init) and git is installed."
     try:
         proc = subprocess.run(
@@ -263,17 +360,18 @@ def changed_files(root: Path) -> list[str]:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
-        return []
+        return None
     if proc.returncode != 0:
         print(
             f"alpha: could not list changes in {root}: {proc.stderr.strip()}. {fix}",
             file=sys.stderr,
         )
-        return []
+        return None
     entries = proc.stdout.split("\0")
     files: list[str] = []
     i = 0
@@ -291,6 +389,29 @@ def changed_files(root: Path) -> list[str]:
     return files
 
 
+# `git diff` as the hooks and checks parse it, whatever the user's git config.
+PATCH = (
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--inter-hunk-context=0",
+    "--submodule=short",
+)
+
+
+def patched_path(line: str) -> str:
+    """The path a PATCH's `+++ ` line names: git quotes one that holds a quote,
+    a backslash or a control character, and ends one that holds a space with a
+    tab."""
+    name = line.removeprefix("+++ ").rstrip("\t")
+    if name.startswith('"'):
+        name = str(ast.literal_eval(name))
+    return name.removeprefix("b/")
+
+
 def _match_parts(path: list[str], pat: list[str]) -> bool:
     if not pat:
         return not path
@@ -306,9 +427,15 @@ def matches(rel_path: str, globs: list[str]) -> bool:
     return any(_match_parts(parts, g.split("/")) for g in globs)
 
 
+def not_code_folders(principles: dict[str, Any]) -> list[str]:
+    """The folders the answers list as holding no code; `*` matches within one
+    folder name."""
+    return [str(f) for f in principles.get("not_code", [])]
+
+
 def not_code(rel_path: str, principles: dict[str, Any]) -> bool:
     """Whether the file is in a folder the answers list as holding no code."""
-    folders = [str(f) for f in principles.get("not_code", [])]
+    folders = not_code_folders(principles)
     return matches(rel_path, [*folders, *(f"{f}/**" for f in folders)])
 
 
@@ -419,6 +546,7 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="replace",
             start_new_session=True,
         )
     except OSError as err:
@@ -444,7 +572,7 @@ def first_word(command: str) -> str:
         words = shlex.split(command)
     except ValueError:
         words = command.split()
-    return words[0] if words else command
+    return next((word for word in words if "=" not in word), command)
 
 
 def session_of(inp: dict[str, Any]) -> str:
@@ -531,13 +659,17 @@ def exception_rows(root: Path) -> list[ExceptionRow]:
         return []
 
 
+def added_exceptions(now: str, before: str) -> list[ExceptionRow]:
+    """The rows of the Exceptions table in `now` whose path and check no row in
+    `before` has: rewording an older row's reason doesn't count."""
+    old = {(e.path, e.check) for e in parse_exceptions(before)}
+    return [e for e in parse_exceptions(now) if (e.path, e.check) not in old]
+
+
 def newly_excepted(now: str, before: str, check: str) -> bool:
     """Whether the Exceptions table in `now` names `check` for a path the table
-    in `before` didn't: rewording an older row's reason doesn't count."""
-    old = {(e.path, e.check) for e in parse_exceptions(before)}
-    return any(
-        e.check == check and (e.path, e.check) not in old for e in parse_exceptions(now)
-    )
+    in `before` didn't."""
+    return any(e.check == check for e in added_exceptions(now, before))
 
 
 def covers(path: str, rel: str) -> bool:
@@ -574,7 +706,7 @@ PROSE_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
 
 
 class OptOut(NamedTuple):
-    """A suppression in code: its line, its marker and the rules it names."""
+    """An opt-out in code: its line, its marker and the rules it names."""
 
     line: int
     marker: str
@@ -649,7 +781,7 @@ def _context(prefix: str, comment: str) -> str:
 
 
 def opt_outs(text: str) -> list[OptOut]:
-    """The suppressions in a file's text: Python's noqa, type-ignore and
+    """The opt-outs in a file's text: Python's noqa, type-ignore and
     pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
     the TypeScript directives and Rust's allow and expect attributes, each at
     its first line. One inside a string literal isn't one, nor is a Rust
@@ -689,16 +821,16 @@ def cell_tokens(row: ExceptionRow) -> list[str]:
 
 def row_rules(row: ExceptionRow) -> set[str]:
     """The rules a row's check cell names by a lint's form (`clippy::exit`,
-    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or a
-    suppression marker; an empty set for a row about no lint (a tool's
-    exclude, a slow test, a `drift/<rule>` excuse). A ruff, flake8 or
-    TypeScript code has three digits or more, so a guideline's `T19` isn't
+    `PLC0415`, `reportUnknownMemberType`, a backticked `plugin/rule`) or an
+    opt-out marker; an empty set for a row about no lint (a tool's
+    exclude, a slow test, a `consistency/<rule>` excuse). A ruff, flake8 or
+    TypeScript code has three digits or more, so a cited rule's `T19` isn't
     one, and a link's target (`docs/testing.md`) isn't a `plugin/rule`."""
     plugin = [t for t in cell_tokens(row) if _PLUGIN_RULE.fullmatch(t)]
     tokens = [
         t
         for t in [*_LINT_TOKEN.findall(row.check), *plugin]
-        if not t.startswith("drift/")
+        if not t.startswith("consistency/")
     ]
     markers = [_marker(m) for m in _OPT_OUT.finditer(row.check)]
     return {rule_key(t) for t in [*tokens, *markers]}
@@ -765,6 +897,10 @@ def _safe_id(agent_id: str) -> str:
 
 def agent_files_path(root: Path, agent_id: str) -> Path:
     return state_path(root, f"agent-{_safe_id(agent_id)}.json")
+
+
+def agent_state_path(root: Path, agent_id: str, name: str) -> Path:
+    return state_path(root, f"agent-{_safe_id(agent_id)}-{name}")
 
 
 def session_files_path(root: Path, session: str) -> Path:
@@ -853,7 +989,7 @@ def beat(root: Path) -> None:
 def agent_running(root: Path, agent: str, kind: str) -> None:
     """Record a run's subagent while it works: the file's text is its type,
     its modification time when it started or was resumed. A record that
-    can't be written is skipped: it only feeds `alpha status --run`."""
+    can't be written is skipped: it only feeds `alpha status --build`."""
     folder = root / AGENTS_DIR
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)
@@ -885,6 +1021,7 @@ def run_rules(root: Path, ledger: Path) -> str:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=GIT_TIMEOUT,
             check=False,
         )
@@ -987,24 +1124,24 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
     if glob == ALPHA_GLOB:
         how = (
             " Change the answers with alpha answers write, then alpha update."
-            if rel.endswith("project.json")
+            if rel.endswith(("project.json", "adoption.json"))
             else " alpha update rewrites alpha's own files."
         )
         return (
             f"{rel} is alpha's own ({ALPHA_DIR}/): its hooks, checks and answers, "
-            f"which only {UNINSTALL} switches off.{how} Ask the user if it's wrong."
+            f"which only {HOOKS_OFF} switches off.{how} Ask the user if it's wrong."
         )
     if rel in SHELL_WIRING:
         return (
             f"{rel} wires alpha's hooks, so a shell command may not write it; only "
-            f"{UNINSTALL} switches the hooks off. Edit it with the Edit tool (a "
+            f"{HOOKS_OFF} switches the hooks off. Edit it with the Edit tool (a "
             "permission, say), or ask the user."
         )
     if glob == STATE_GLOB:
         return (
             f"{rel} is protected: alpha's hooks keep their state there "
             f"({STATE_DIR}/), and nothing else may "
-            "write or delete it; only /alpha:uninstall switches alpha's hooks off. "
+            f"write or delete it; only {HOOKS_OFF} switches alpha's hooks off. "
             "Read it if you need to; ask the user if it's wrong."
         )
     head = (
@@ -1016,7 +1153,9 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Baselines shrink by themselves: running the check tightens "
             "the file when findings are fixed, and you commit it. To keep a new "
             "finding, add a row to CONTRIBUTING.md's Exceptions table naming the "
-            "check and why, then run alpha baseline capture <project> --check <id>."
+            "check and why, then run alpha baseline capture <project> --check <id>; "
+            "findings of a rule an alpha update turned on need no row until the update "
+            "is merged, but fix every other new finding first."
         )
     protected = principles.get("protected", {})
     if glob in [str(g) for g in protected.get("extra", [])]:
@@ -1036,3 +1175,109 @@ def protected_message(rel: str, glob: str, principles: dict[str, Any]) -> str:
             f"{head} Lockfiles change only through the package manager (e.g. {hint})."
         )
     return f"{head} Secrets belong in the environment, never in files Claude edits."
+
+
+# --- a reviewer's report, read when it stops ---
+
+# The block ends at a fence that starts or ends a line: one inside a JSON string,
+# which holds no line break, does neither.
+_JSON_BLOCK = re.compile(
+    r"```json[ \t]*\n(.*?)(?:(?<=\n)[ \t]*```|```[ \t]*(?=[\r\n]|\Z))", re.S
+)
+# Claude Code may still be appending the reviewer's last entry to its
+# transcript when the hook starts, so a report not there yet is looked for
+# again this many times, this many seconds apart.
+TRANSCRIPT_TRIES = 5
+TRANSCRIPT_WAIT = 0.25
+
+
+class ReportError(Exception):
+    """A report its hook can't use; the message says what is wrong with it."""
+
+
+def send_back(problem: str, contract: str) -> NoReturn:
+    print(json.dumps({"decision": "block", "reason": f"{problem} {contract}"}))
+    sys.exit(0)
+
+
+def _is_prompt(entry: dict[str, Any]) -> bool:
+    """A message the reviewer was sent: its task, or a later request."""
+    if entry.get("type") != "user" or entry.get("isMeta"):
+        return False
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return True
+    blocks = cast("list[object]", content) if isinstance(content, list) else []
+    return not any(
+        cast("dict[str, Any]", b).get("type") == "tool_result"
+        for b in blocks
+        if isinstance(b, dict)
+    )
+
+
+def _said(entry: dict[str, Any]) -> list[str]:
+    """What an assistant entry says: its text, and the text its tool calls
+    carry, such as the report of a hand-back."""
+    content: object = cast("dict[str, Any]", entry.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return [content]
+    said: list[str] = []
+    for raw in cast("list[object]", content) if isinstance(content, list) else []:
+        block = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if block.get("type") == "text":
+            said.append(str(block.get("text", "")))
+        elif block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+            values = cast("dict[str, object]", block["input"]).values()
+            said += [v for v in values if isinstance(v, str)]
+    return said
+
+
+def _latest_turn(path: object) -> str:
+    """What the reviewer said since it was last asked, from its transcript:
+    the report can end in a hand-back instead of a last message."""
+    if not isinstance(path, str):
+        return ""
+    try:
+        # A line still being written may end mid-character, and won't parse.
+        lines = Path(path).read_bytes().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    said: list[str] = []
+    for line in lines:
+        try:
+            raw: object = json.loads(line)
+        except ValueError:
+            continue
+        entry = cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+        if _is_prompt(entry):
+            said = []
+        elif entry.get("type") == "assistant":
+            said += _said(entry)
+    return "\n".join(said)
+
+
+def report_text(inp: dict[str, Any]) -> str:
+    """The report of the reviewer whose SubagentStop input this is."""
+    message = inp.get("last_assistant_message")
+    text = message if isinstance(message, str) else ""
+    for attempt in range(TRANSCRIPT_TRIES):
+        if _JSON_BLOCK.search(text):
+            break
+        if attempt:
+            time.sleep(TRANSCRIPT_WAIT)
+        text = _latest_turn(inp.get("agent_transcript_path")) or text
+    return text
+
+
+def report_json(text: str) -> dict[str, Any]:
+    """The object in the report's last json block."""
+    blocks = _JSON_BLOCK.findall(text)
+    if not blocks:
+        raise ReportError("Your report has no json block.")
+    try:
+        data: object = json.loads(blocks[-1])
+    except ValueError as e:
+        raise ReportError(f"The json block isn't valid JSON ({e}).") from e
+    if not isinstance(data, dict):
+        raise ReportError("The json block must be an object.")
+    return cast("dict[str, Any]", data)

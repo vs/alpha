@@ -221,6 +221,11 @@ def test_R50_hooks_parse_and_import_on_python_3_9(hook: Path):
     [
         ("guard_bash.py", {"tool_name": "Bash", "tool_input": {"command": "ls"}}),
         ("stop_checks.py", {"hook_event_name": "Stop"}),
+        ("accept.py", {"hook_event_name": "UserPromptSubmit"}),
+        ("subagent_start.py", {"hook_event_name": "SubagentStart"}),
+        ("message_names.py", {"hook_event_name": "Stop"}),
+        ("consistency_record.py", {"hook_event_name": "SubagentStop"}),
+        ("review_record.py", {"hook_event_name": "SubagentStop"}),
     ],
 )
 def test_R50_other_hooks_are_silent_no_ops_on_old_python(

@@ -33,7 +33,7 @@ COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--te
 COMMIT_VALUE_LETTERS = "mFCct"
 HOOKS_CONFIG_MESSAGE = (
     "Changing core.hooksPath switches off the project's commit checks. Keep it "
-    "at .claude/alpha/githooks; only /alpha:uninstall switches alpha's hooks off. "
+    "at .claude/alpha/githooks; only /alpha:hooks-off switches alpha's hooks off. "
     "If the hook itself is wrong, tell the user."
 )
 HOOKS_PATH = ".claude/alpha/githooks"
@@ -155,7 +155,12 @@ def short_flags(arg: str, sub: str) -> str:
 def git_output(root: Path, *args: str) -> str | None:
     try:
         proc = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, text=True, check=False
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
         )
     except OSError:
         return None
@@ -208,10 +213,10 @@ def touches_main(root: Path, raw_args: list[str]) -> bool:
 
 
 def on_main_remote(root: Path) -> list[str]:
-    out = git_output(root, "branch", "-r", "--contains", "HEAD") or ""
-    remotes = [line.strip() for line in out.splitlines() if "->" not in line]
+    names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
+    out = git_output(root, "for-each-ref", *names) or ""
     main = main_branches(root)
-    return [r for r in remotes if r and r.split("/", 1)[-1] in main]
+    return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 
 
 def git_folder(segment: list[str]) -> str | None:
@@ -248,9 +253,36 @@ def review_notes_written(raw: list[str], sub: str, args: list[str]) -> bool:
     return False
 
 
+RECORD_HOOKS = {"review_record", "consistency_record"}
+RECORD_HOOK_MESSAGE = (
+    "This hook records what a reviewer reports when it stops, so only Claude Code "
+    "runs it. Start the reviewer instead."
+)
+LAUNCHER = re.compile(
+    r"env|uv|run|mise|nohup|timeout|nice|sudo|xargs|-.*|\d+[smhd]?|\w+=.*"
+)
+INTERPRETER = re.compile(r"python[\d.]*|bash|dash|zsh|sh|source|\.")
+
+
+def script_run(segment: list[str]) -> str:
+    """The name, without its suffix, of the program, script or Python module
+    the segment runs."""
+    words = segment
+    while words and LAUNCHER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+    if words and INTERPRETER.fullmatch(posixpath.basename(words[0])):
+        words = words[1:]
+        while words and words[0].startswith("-") and words[0] != "-m":
+            words = words[2 if words[0] in ("-W", "-X") else 1 :]
+        words = words[1:] if words[:1] == ["-m"] else words
+    return posixpath.basename(words[0]).removesuffix(".py") if words else ""
+
+
 def check_command(command: str, root: Path, here: Path) -> None:
     for raw in split_segments(command) or []:
         segment = strip_prefix(raw)
+        if script_run(segment) in RECORD_HOOKS:
+            _common.block(RECORD_HOOK_MESSAGE)
         invocation = git_invocation(segment)
         if invocation is not None and review_notes_written(
             raw, invocation[0], invocation[1]
@@ -469,10 +501,16 @@ def changes_hooks_path(args: list[str]) -> bool:
 
 
 def check_review(root: Path) -> None:
-    principles = _common.load_principles(root)
-    if principles is None:
-        return
-    reason = review.gate(root, principles) or stop_checks.untested_blocker(
+    principles, problem = _common.guard_principles(root)
+    if problem:
+        _common.block(
+            _common.unreadable_message(
+                root,
+                problem,
+                "it can't check that what reaches main is reviewed and tested",
+            )
+        )
+    reason = review.gate(root, principles) or stop_checks.untested_problem(
         root, principles
     )
     if reason:
@@ -517,6 +555,7 @@ def pr_branch(root: Path, target: str | None) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -546,6 +585,7 @@ def pr_head(root: Path, target: str) -> str | None:
             cwd=root,
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=30,
         )
@@ -619,13 +659,25 @@ def git_wiring_paths(sub: str, raw_args: list[str], args: list[str]) -> list[str
     return []
 
 
+def from_head(sub: str, raw_args: list[str]) -> bool:
+    """Whether the command brings its paths back as HEAD has them."""
+    if sub == "checkout":
+        before = raw_args[: raw_args.index("--")]
+        return [a for a in before if not a.startswith("-")] == ["HEAD"]
+    words = " ".join(raw_args).replace("--source ", "--source=").split()
+    sources = [w for w in words if w.startswith(("--source", "-s"))]
+    return sub == "restore" and sources == ["--source=HEAD"]
+
+
 def check_git_wiring(
     sub: str, raw_args: list[str], args: list[str], root: Path
 ) -> None:
-    principles = _common.load_principles(root) or {}
+    principles, problem = _common.guard_principles(root)
     for path in git_wiring_paths(sub, raw_args, args):
         rel = _common.rel_to_root(root, str(root / path))
         if rel is None:
+            continue
+        if problem and rel == _common.PRINCIPLES and from_head(sub, raw_args):
             continue
         glob = _common.protected_glob(rel, principles, shell=True)
         if (
@@ -733,7 +785,8 @@ def is_head(root: Path, ref: str) -> bool:
     return ref == "HEAD" or (bool(there) and there == here)
 
 
-REVIEWER = "principles-reviewer"
+# The read-only reviewers, and what each may run besides git.
+REVIEWERS = {"principles-reviewer": "the brief, ", "consistency-reviewer": ""}
 READ_ONLY_GIT = {
     "diff",
     "log",
@@ -756,20 +809,19 @@ UNPARSED_MESSAGE = (
     "commit -F <file>), then run it again."
 )
 
-REVIEWER_MESSAGE = (
-    "The principles-reviewer only reads: it may run the brief, git diff, log, "
-    "show and status, and read files, but not write, delete or commit. Report "
-    "the problem as a finding instead."
-)
 
-
-def check_read_only(command: str, cwd: Path) -> None:
+def check_read_only(command: str, cwd: Path, reviewer: str) -> None:
+    message = (
+        f"The {reviewer} only reads: it may run {REVIEWERS[reviewer]}git diff, log, "
+        "show and status, and read files, but not write, delete or commit. Report "
+        "the problem as a finding instead."
+    )
     if write_targets(command, cwd):
-        _common.block(REVIEWER_MESSAGE)
+        _common.block(message)
     for segment in split_segments(command) or []:
         invocation = git_invocation(strip_prefix(segment))
         if invocation is not None and invocation[0] not in READ_ONLY_GIT:
-            _common.block(REVIEWER_MESSAGE)
+            _common.block(message)
 
 
 def main() -> None:
@@ -778,7 +830,7 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    principles = _common.load_principles(root) or {}
+    principles, _ = _common.guard_principles(root)
     if inp.get("tool_name") != "Bash":
         sys.exit(0)
     _common.beat(root)
@@ -796,8 +848,9 @@ def main() -> None:
             _common.refuse_settings_write(target)
     if split_segments(command) is None or redirect_segments(command) is None:
         _common.block(UNPARSED_MESSAGE)
-    if inp.get("agent_type") == REVIEWER:
-        check_read_only(command, cwd)
+    kind = inp.get("agent_type")
+    if isinstance(kind, str) and kind in REVIEWERS:
+        check_read_only(command, cwd, kind)
     check_command(command, root, here=cwd)
     check_writes(command, root, cwd, principles)
     sys.exit(0)

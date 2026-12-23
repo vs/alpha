@@ -17,7 +17,7 @@ from alpha.recipes import RecipeBook
 
 REPO = Path(__file__).resolve().parents[3]
 HOOKS = REPO / "project-files" / "hooks"
-FIXTURE = REPO / "tests" / "fixtures" / "answers_valid.json"
+FIXTURE = REPO / "tests" / "fixtures" / "answers/valid/project.json"
 
 
 STUB = 'python3 -c "import sys; sys.exit(0)"'

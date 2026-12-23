@@ -119,6 +119,7 @@ def tracked(root: Path) -> list[str]:
         cwd=root,
         capture_output=True,
         text=True,
+        errors="replace",
         check=False,
     )
     if out.returncode != 0:
@@ -170,10 +171,9 @@ def main() -> int:
     try:
         with (root / PRINCIPLES).open("rb") as f:
             visuals: dict[str, Any] = tomllib.load(f).get("visuals", {})
-    except (OSError, tomllib.TOMLDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(
-            f"palette: {PRINCIPLES} can't be read ({e}). Fix it, or restore it "
-            f"with git checkout {PRINCIPLES}."
+            f"palette: {PRINCIPLES} can't be read ({e}). {_common.RESTORE_PRINCIPLES}"
         )
         return 2
     if visuals.get("palette_check", "off") == "off":

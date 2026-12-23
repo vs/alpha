@@ -50,6 +50,12 @@ Audit the repo like the senior developer who just inherited it and will be paged
 6. **Lean:** code that should not exist or should be smaller: dead code, unused options and config, speculative features; a helper the repo already has (name the path); what the standard library, the platform or an installed dependency already does; an abstraction with one implementation; near-copies that must change together; a function doing several unrelated jobs (split by job, never by line count).
 7. **The project's own rules:** anything that breaks a principle in `docs/alpha/principles.toml`, the specification in `docs/alpha/specification.md` or the process in `CONTRIBUTING.md`; name the principle or the section.
 
+When you audit the whole repo in the user's own session, have two agents look for contradictions in its documents too, once. Skip this when you are a subagent.
+
+- `.claude/alpha/state/consistency.json` holds the last such review: the `tree` it read, the confirmed `findings`, and under `waiting` those no second agent has judged. With no such file, or a `tree` git doesn't know, start the first agent below. Otherwise run `git diff --name-only <tree> HEAD -- docs/alpha/specification.md docs/alpha/glossary.md`, adding each document of the project's own that either links to. When it prints nothing and `waiting` is empty, start no agent.
+- Else start one `consistency-reviewer` with the prompt `Find the contradictions.`, then read the file again. When something is under `waiting`, start a second, fresh one with the prompt `Judge the waiting findings.` They read the last commit, not uncommitted edits.
+- Report each of the file's `findings` whose two quotes still stand in their files, numbered with your own, as a contradiction between the two places. When `tree` isn't what `git rev-parse 'HEAD^{tree}'` prints after the first agent, or `waiting` isn't empty after the second, say under `Not checked:` that the documents weren't reviewed for contradictions, or name the findings nobody confirmed. Start neither agent again.
+
 ## 3. Check before you report
 
 - Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.

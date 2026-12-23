@@ -1,4 +1,4 @@
-# Adoption plan
+# Compliance plan
 
 alpha adopted this repo. These steps bring its code up to the principles in [principles.toml](principles.toml), phase by phase. Run `/alpha:install` to pick up the next one: each step gets a branch of its own, and it's done only when everything under its *Done when* holds.
 
@@ -76,7 +76,7 @@ Done when:
 
 ### `p4-merge-gate-fails-closed`: Block a merge when gh cannot report the PR head
 
-pr_head returns None when gh fails or times out and check_merge then skips the head comparison R9.2 requires (project-files/hooks/guard_bash.py:492-527).
+pr_head returns None when gh fails or times out and check_merge then skips the head comparison R22 (merge-gate) requires (project-files/hooks/guard_bash.py:492-527).
 
 Serves `timeouts`.
 
@@ -86,7 +86,7 @@ Done when:
 
 ### `p4-run-slow-suite-in-ci`: Run the end-to-end suite in CI
 
-addopts deselects slow tests and nothing else runs them, so the tests behind R1.1, R1.3, R3.3 and R12.2 run only by hand (pyproject.toml:12).
+addopts deselects slow tests and nothing else runs them, so the tests behind R1 (new-project), R3 (repo-adoption), R18 (purge-removes-alpha) and R33 (checks-wired) run only by hand (pyproject.toml:12).
 
 Serves `tests-first-class`.
 
@@ -180,12 +180,12 @@ Done when:
 | --- | --- | --- |
 | `p6-r9-2-pr-head-test` | alpha | done |
 
-### `p6-r9-2-pr-head-test`: Test R9.2 through the command guard
+### `p6-r9-2-pr-head-test`: Test R22 (merge-gate) through the command guard
 
-No test asserts that gh pr merge is blocked while the PR head on GitHub differs from local HEAD; the only R9.2 test calls review.gate directly.
+No test asserts that gh pr merge is blocked while the PR head on GitHub differs from local HEAD; the only R22 (merge-gate) test calls review.gate directly.
 
 Serves `tests-first-class`.
 
 Done when:
 
-- `uv run pytest tests/integration/hooks/test_worktrees.py::test_R9_2_a_pr_head_that_differs_from_local_head_blocks_the_merge` passes
+- `uv run pytest tests/integration/hooks/test_worktrees.py::test_R22_a_pr_head_that_differs_from_local_head_blocks_the_merge` passes

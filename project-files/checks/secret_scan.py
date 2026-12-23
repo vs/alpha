@@ -7,6 +7,7 @@ its own .gitignore), where local secrets belong. So the scan gets only what
 Stdlib only.
 """
 
+import os
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,8 @@ def listed_files() -> list[str] | None:
         print(f"alpha: git ls-files failed: {why}")
         print("  Run the secrets check from the root of the git repository.")
         return None
-    return [f for f in listed.stdout.decode(errors="surrogateescape").split("\0") if f]
+    names = listed.stdout.decode(errors="surrogateescape").split("\0")
+    return [f for f in names if f and os.path.lexists(f)]
 
 
 def main(command: list[str]) -> int:

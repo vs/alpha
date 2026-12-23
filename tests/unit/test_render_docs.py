@@ -16,7 +16,7 @@ from alpha.principles import build_principles
 from alpha.records import INSTALLED_JSON, Installed, write_installed
 from alpha.render.docs import render_docs
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 D = load_defaults(Source(PLUGIN_ROOT, True))
 
 

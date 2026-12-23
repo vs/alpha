@@ -1,4 +1,4 @@
-"""Fail when a security suppression has no review date or its date passed.
+"""Fail when a scanner ignore has no review date or its date passed.
 
 Usage, from the repo root: review_dates.py [--today YYYY-MM-DD]
 Stdlib only. Reads every osv-scanner.toml git would track (osv-scanner loads
@@ -69,6 +69,7 @@ def osv_files() -> list[str]:
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             capture_output=True,
             text=True,
+            errors="replace",
         )
         listed = done.stdout.split("\0") if done.returncode == 0 else None
     except OSError:
@@ -117,14 +118,14 @@ def check_osv(rel: str, today: date) -> list[str]:
             loc = rel
         return [
             f"{loc}: not valid TOML ({e}). Fix: correct the syntax, or remove "
-            "the suppression"
+            "the scanner ignore"
         ]
     headers = [n for n, line in enumerate(text.splitlines(), 1) if HEADER.match(line)]
     raw_entries: Any = data.get("IgnoredVulns", [])
     if not isinstance(raw_entries, list):
         return [
             f"{rel}: IgnoredVulns must be an array of tables. Fix: write each "
-            "suppression as [[IgnoredVulns]], or remove it"
+            "scanner ignore as [[IgnoredVulns]], or remove it"
         ]
     entries = cast(list[Any], raw_entries)
     aligned = len(headers) == len(entries)
@@ -135,7 +136,7 @@ def check_osv(rel: str, today: date) -> list[str]:
         where = f"{rel}:{headers[i]}" if aligned else f"{rel}: entry {i + 1}"
         fix = (
             "Fix: set effectiveUntil to a new real date and a reason of at "
-            "least two words, or remove the suppression"
+            "least two words, or remove the scanner ignore"
         )
         until: Any = entry.get("effectiveUntil")
         if "ignoreUntil" in entry:
@@ -180,7 +181,7 @@ def check_betterleaks(today: date) -> list[str]:
         where = f"{BETTERLEAKS}:{n}"
         fix = (
             f"Fix: put `{BL_FORM}` on the line above the entry, or remove "
-            "the suppression"
+            "the scanner ignore"
         )
         if re.search(r"[ \t]#", entry):
             problems.append(

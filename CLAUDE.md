@@ -4,7 +4,7 @@ alpha is a Claude Code plugin that puts a development process into a project: pr
 
 ## Dev commands
 
-- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, consistency, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
+- `mise install`, then `mise run check`: every check the kit runs on itself: the repository checks CI runs (`mise run ci`: secrets, vulnerabilities, typos, Markdown, links, agent config, consistency, duplication, dead code, action pins, review dates; the vulnerability scan needs the network), then the component's format, lint, types, deptry and tests.
 - `uv run pytest`, `uv run ruff check`, `uv run ruff format`, `uv run pyright`.
 - `bin/alpha status <folder>`: the folder's state, which `/alpha:install` routes on (empty, interview, existing, adopting, uncommitted, not-a-repo, hooks-off, installed). `bin/alpha status [<folder>] --build [<slug>]`: how a full-track build is going (tasks, current task and its age, last commit, heartbeat, running agents, scratch folder, open questions, rulings for the user, blocked tasks) and whether it is `live`, `stopped` or `interrupted`.
 - `bin/alpha session-start <folder>`: what the plugin's SessionStart hook prints for a project behind or ahead of the plugin (a `systemMessage` for the user and an `additionalContext` for Claude, as JSON), or nothing. A behind project gets a question before the first request; one whose update waits on `chore/update-alpha` gets that branch named instead.
@@ -59,7 +59,8 @@ Kit tests: `uv run pytest` runs the fast suite. `uv run pytest -m slow` also boo
 - **Logic in the middle, side effects at the edges**: Business logic is kept pure and in the middle; side effects live at the edges.
 - **No dead code**: No commented-out code, no speculative options.
 - **Code over comments**: A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose.
-- **Generated files come from their source**: A generated file changes only by changing its source and regenerating it, never by hand.
+- **Generated files come from their source**: A generated file changes only by changing its source and running its generator again, never by hand.
+- **One vocabulary**: A glossary, and consistent names across code, docs, and UI.
 - **One command each to set up, test, and run**: One command each to set up, test, and run, per component, on a fresh machine.
 - **Reproducible**: Pinned dependencies and lockfiles. For ML: seeds, data versions, recorded experiment configs.
 - **Every external call has a timeout and a failure path**: Every external call has a timeout and a failure path. Retries only on safe-to-repeat operations.
@@ -89,12 +90,12 @@ Kit tests: `uv run pytest` runs the fast suite. `uv run pytest -m slow` also boo
 - Remove dead code and replaced internal APIs without asking, but ask before removing code or behavior that looks intentional.
 - Commit only the files you changed for the work, staged by path. Other changes in the tree may be the user's or another session's, so don't stage, stash or reset them.
 - Subagents work under the same principles, docs and checks.
-- Run `/alpha:uninstall` or `/alpha:purge` only when the user asks for it.
+- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
 - Before you report work as done, re-read every changed file top to bottom as a stranger would.
-- Run the principles-reviewer agent when the merge guard asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
+- Run the principles-reviewer agent when the merge gate asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
 - When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
 - Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
-- A security suppression (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
+- A scanner ignore (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
 
 ## Communication
 
@@ -151,4 +152,5 @@ Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs a
 - [Specification](docs/alpha/specification.md): what the product does; `/alpha:update <area>` settles each open part, and each full-track task gets a folder in `docs/alpha/features/`, `docs/alpha/bug-fixes/`, `docs/alpha/refactorings/` or `docs/alpha/perf/`
 - [Contributing](CONTRIBUTING.md): how the project is built, checked, released and kept secure
 - [Dependencies](docs/alpha/dependencies.md)
-- [Adoption plan](docs/alpha/adoption.md): the steps that bring this repo's code up to the principles; `/alpha:install` resumes it
+- [Glossary](docs/alpha/glossary.md)
+- [Compliance plan](docs/alpha/adoption.md): the steps that bring this repo's code up to the principles; `/alpha:install` resumes it

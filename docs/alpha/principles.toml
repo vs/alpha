@@ -63,6 +63,11 @@ format_file = "uv run ruff format {file}"
 lint_file = "uv run ruff check {file}"
 run = ""
 
+[components.complexity]
+command = "uv run ruff check --select C901,PLR0913,PLR0915 --output-format concise {files}"
+pattern = "^(?P<file>.+?):(?P<line>\\d+):\\d+: (?:(?P<rule>C901|PLR0913|PLR0915) |invalid-syntax)"
+config = ["pyproject.toml", "ruff.toml", ".ruff.toml"]
+
 [[components.rules]]
 id = "alpha-python:uv-for-dependencies"
 rule = "Add and remove dependencies with `uv add` and `uv remove`, never by editing the dependency lists in `pyproject.toml` or with `pip`."
@@ -258,7 +263,7 @@ statement = "No commented-out code, no speculative options."
 rationale = "Unused code still has to be read and maintained, and version control already remembers what was removed."
 applies = ["always"]
 core = true
-checked_by = ["reviewer", "hook:stop_checks"]
+checked_by = ["reviewer", "hook:stop_checks", "ci:dead-code"]
 active = true
 components = ["alpha"]
 override = ""
@@ -286,8 +291,8 @@ override = ""
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and regenerating it, never by hand."
-rationale = "A hand edit to generated output is lost on the next regeneration, and the source no longer describes what runs."
+statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+rationale = "A hand edit to generated output is lost the next time its generator runs, and the source no longer describes what runs."
 applies = ["always"]
 core = true
 checked_by = ["reviewer", "ci:tree"]
@@ -323,8 +328,8 @@ rationale = "The same concept under different names causes misunderstandings bet
 applies = ["multi_component", "domain_jargon"]
 core = false
 checked_by = ["reviewer"]
-active = false
-components = []
+active = true
+components = ["alpha"]
 override = ""
 
 [principles.params]
@@ -626,7 +631,7 @@ statement = "Near-copies that must change together are merged into one. A functi
 rationale = "Copies drift apart when only one changes, and a split by size adds layers between a question and its answer."
 applies = ["always"]
 core = true
-checked_by = ["reviewer"]
+checked_by = ["reviewer", "ci:duplication"]
 active = true
 components = ["alpha"]
 override = ""
@@ -710,10 +715,22 @@ globs = ["CLAUDE.md", ".claude/**"]
 stop = true
 
 [[repo_checks]]
-id = "drift"
-command = "mise run check:drift"
+id = "consistency"
+command = "mise run check:consistency"
 globs = ["**"]
 stop = true
+
+[[repo_checks]]
+id = "duplication"
+command = "mise run check:duplication"
+globs = []
+stop = false
+
+[[repo_checks]]
+id = "dead-code"
+command = "mise run check:dead-code"
+globs = []
+stop = false
 
 [[repo_checks]]
 id = "review-dates"

@@ -28,7 +28,7 @@ from alpha.purge import (
 )
 from alpha.render.docs import render_docs
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 REMOVED = Removed(
     frozenset({".claude/skills/commit/SKILL.md", ".claude/agents/committer.md"}),
     ("audit", "commit", "decision", "review-change"),

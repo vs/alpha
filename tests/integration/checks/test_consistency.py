@@ -889,7 +889,7 @@ def test_R29_an_avoided_word_is_a_finding(tmp_path: Path, git_env: None) -> None
 
 def rendered_glossary(tmp_path: Path, *terms: dict[str, object]) -> str:
     """The glossary alpha writes from answers holding `terms`."""
-    data = json.loads((REPO / "tests/fixtures/answers_valid.json").read_text())
+    data = json.loads((REPO / "tests/fixtures/answers/valid/project.json").read_text())
     data["architecture"]["glossary"] = terms
     path = tmp_path / "answers.json"
     path.write_text(json.dumps(data))
@@ -1360,6 +1360,19 @@ const a = <p>a <br /> b</p>; it("R25 shows", () => {}); const b = <p>a <br /> b<
     assert untested(tmp_path, 25, files) == set(range(17, 23))
 
 
+def test_R29_an_id_inside_a_longer_one_is_no_citation(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("planned")),
+        "docs/guide.md": "F-R14 and X_R14 are findings.\nSee R14.\nHeld (R15).\n"
+        "At docs/R16 too.\nR3-R17 is a range.\n",
+    }
+    root = project(tmp_path, files, [], cargo=None, principles=PRINCIPLES + KIT)
+    found = id_findings(consistency(root).stdout, "dead-id")
+    assert found == [f"docs/guide.md:{line}" for line in (2, 3, 4, 5)]
+
+
 def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
     tmp_path: Path, git_env: None
 ) -> None:
@@ -1444,50 +1457,9 @@ def test_R29_an_id_inside_a_word_is_not_an_id(tmp_path: Path, git_env: None) -> 
     assert id_findings(consistency(root).stdout, "dead-id") == ["docs/guide.md:2"]
 
 
-# shortcut: leaves out the files alpha 2.14.1 rendered here, which keep its
-# words and ids, until stage 4 upgrades this repo's install and deletes this.
-RENDERS = (
-    "CLAUDE.md",
-    "CONTRIBUTING.md",
-    "docs/alpha/",
-    "mise.toml",
-    ".github/",
-    ".claude/",
-)
-CHECK_INPUT = "docs/alpha/principles.toml"
-GLOSSARY_RULES = ("avoided-term", "dead-id", "untested-requirement")
-
-
-def test_R29_alpha_uses_its_glossary(tmp_path: Path, git_env: None) -> None:
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    for rel in listed.stdout.split("\0"):
-        if not rel or not (REPO / rel).is_file():
-            continue
-        if rel == CHECK_INPUT or not rel.startswith(RENDERS):
-            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(REPO / rel, tmp_path / rel)
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True, timeout=60)
-    done = subprocess.run(
-        [sys.executable, str(SCRIPT)],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert done.returncode in (0, 1) and done.stderr == "", done.stderr
-    found = [
-        line
-        for line in findings(done.stdout)
-        if any(f": consistency/{rule}:" in line for rule in GLOSSARY_RULES)
-    ]
-    assert found == [], "\n".join(found)
+def test_R29_alpha_passes_its_own_check(git_env: None) -> None:
+    done = consistency(REPO)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_R29_output_that_isnt_utf8_is_read(

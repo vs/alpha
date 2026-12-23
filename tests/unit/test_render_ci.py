@@ -23,7 +23,7 @@ from alpha.render.ci import (
     render_dependabot,
 )
 
-FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers_valid.json"
+FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
 PRINCIPLES = build_principles(
     load_defaults(Source(PLUGIN_ROOT, True)), load_answers(FIXTURE), "0.1.0"
 )

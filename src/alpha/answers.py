@@ -1523,7 +1523,15 @@ def parse_answers(
         _requirements(get(top, "requirements", "")) if active("requirements") else None
     )
     auth = _auth(get(top, "auth", "")) if active("auth") else None
-    jargon = requirements.domain_jargon if requirements else False
+    documentation = (
+        _documentation(get(top, "documentation", ""), base)
+        if active("documentation")
+        else None
+    )
+    linked_glossary = documentation is not None and "glossary" in documentation.existing
+    jargon = (
+        requirements is not None and requirements.domain_jargon and not linked_glossary
+    )
     architecture = (
         core_areas.architecture(
             get(top, "architecture", ""),
@@ -1551,11 +1559,6 @@ def parse_answers(
             core_areas.has_contracts(architecture, talk),
         )
         if active("testing")
-        else None
-    )
-    documentation = (
-        _documentation(get(top, "documentation", ""), base)
-        if active("documentation")
         else None
     )
     build = (
