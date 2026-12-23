@@ -87,6 +87,36 @@ def test_a_clean_filter_may_print_any_bytes(project: Project):
     assert waiver.waivers(project.root) == {"a.py": "a constant"}
 
 
+def test_git_output_is_none_when_git_fails_or_is_missing(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+):
+    prints_then_fails = ("-c", "alias.half=!echo half; exit 3", "half")
+    assert _common.git_output(project.root, *prints_then_fails) is None
+    monkeypatch.setenv("PATH", str(project.root / "nowhere"))
+    assert _common.git_output(project.root, "version") is None
+
+
+@pytest.mark.parametrize(
+    ("script", "agent"),
+    [
+        ("review_record.py", "principles-reviewer"),
+        ("consistency_record.py", "consistency-reviewer"),
+    ],
+)
+def test_a_record_hook_ignores_a_folder_that_is_no_checkout(
+    project: Project, tmp_path_factory: pytest.TempPathFactory, script: str, agent: str
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    ended = {
+        "cwd": str(elsewhere),
+        "agent_id": "a1",
+        "agent_type": agent,
+        "last_assistant_message": "Done.",
+    }
+    r = project.run_hook(script, ended, env={"CLAUDE_PROJECT_DIR": None})
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
 def test_matches_double_star():
     g = ["api/src/**/*.py"]
     assert _common.matches("api/src/x/y.py", g)
@@ -94,6 +124,7 @@ def test_matches_double_star():
     assert not _common.matches("api/tests/t.py", g)
     assert _common.matches("any/deep/openapi.yaml", ["**/openapi*.yaml"])
     assert _common.matches("docs/alpha/principles.toml", ["docs/alpha/principles.toml"])
+    assert not _common.matches("api/a/b.py", ["api/*"])
 
 
 def test_block_exits_2(capsys: pytest.CaptureFixture[str]):
