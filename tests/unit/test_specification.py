@@ -18,7 +18,7 @@ OLD_FORMAT = re.compile(
     r"""ignoreUntil|mutants|proven_hash|review_mode|max_lines|max_files"""
     r"""|["'](?:manifest|decisions?)["'](?!: "block")"""
 )
-NO_TEST = re.compile(r"planned: stage \d+|Checked by: review")
+NO_TEST = "Checked by: review"
 
 
 def _cells(line: str) -> list[str]:
@@ -33,6 +33,16 @@ def _glossary_rows(text: str) -> list[list[str]]:
         if not line.startswith("|"):
             break
         rows.append(_cells(line))
+    return rows
+
+
+def _requirement_rows() -> list[list[str]]:
+    rows = [
+        _cells(line)
+        for line in SPEC.read_text("utf-8").splitlines()
+        if REQUIREMENT_ROW.match(line)
+    ]
+    assert rows, "no requirement rows found in docs/specification.md"
     return rows
 
 
@@ -52,20 +62,14 @@ def test_spec_shape():
 
 def test_each_requirement_names_tests_that_exist():
     """A Test cell's parts are separated by `;`; each names test files in
-    backticks, comma-separated, or holds `planned: stage <n>` or `Checked by:
-    review`, where a backticked `.py` name is still a test file it names."""
-    rows = [
-        _cells(line)
-        for line in SPEC.read_text("utf-8").splitlines()
-        if REQUIREMENT_ROW.match(line)
-    ]
-    assert rows, "no requirement rows found in docs/specification.md"
+    backticks, comma-separated, or holds `Checked by: review`, where a
+    backticked `.py` name is still a test file it names."""
     problems: list[str] = []
-    for row in rows:
+    for row in _requirement_rows():
         rid, cell = row[0], row[-1]
         number = rid.split()[0].removeprefix("R")
         for part in cell.split(";"):
-            if NO_TEST.search(part):
+            if NO_TEST in part:
                 files = re.findall(r"`([^`]+\.py)`", part)
             else:
                 files = re.findall(r"`([^`]+)`", part)
@@ -80,6 +84,10 @@ def test_each_requirement_names_tests_that_exist():
                 ):
                     problems.append(f"{rid}: tests/{path} has no test_R{number}_ test")
     assert problems == []
+
+
+def test_nothing_is_planned():
+    assert [row[0] for row in _requirement_rows() if "planned" in row[-1]] == []
 
 
 OVERHAUL = PLUGIN_ROOT / "docs" / "alpha" / "features" / "2026-12-17-alpha-overhaul"

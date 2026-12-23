@@ -1043,7 +1043,7 @@ def id_findings(out: str, rule: str) -> list[str]:
 
 def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
     files = {
-        "docs/specification.md": requirements(FRESH_CLONE.format("planned: stage 2")),
+        "docs/specification.md": requirements(FRESH_CLONE.format("planned")),
         "CLAUDE.md": "# Project\n\nThe pins follow R7 (pin-graph).\n"
         "A clone updates (R3 (fresh-clone-update)); see R3, not `R5`.\n"
         "Not R3 (wrong-name), and R3 (the clone) is R3.\n",
@@ -1051,7 +1051,7 @@ def test_R29_a_dead_id_is_a_finding(tmp_path: Path, git_env: None) -> None:
         "tests/test_x.py": "def test_R9_x():\n    pass\n\n\n"
         "def test_R3_x():\n    pass\n",
         "docs/alpha/features/2026-01-01-x/specification.md": requirements(
-            "| R7 (pin-graph) | Pins. | Given pins. | planned: stage 1 |"
+            "| R7 (pin-graph) | Pins. | Given pins. | planned |"
         )
         + "R8 and R1.2.\n",
         "CHANGELOG.md": "- R8 (gone-id) went.\n",
@@ -1117,11 +1117,10 @@ def test_R29_an_untested_requirement_is_a_finding(
     done = consistency(project(tmp_path / "tested", tested, [], None, principles))
     assert findings(done.stdout) == []
 
-    for cell in ("Checked by: review", "`a.py`; planned: stage 2"):
-        spec = requirements(FRESH_CLONE.format(cell))
-        exempt = {**untested, "docs/specification.md": spec}
-        done = consistency(project(tmp_path / cell[:3], exempt, [], None, principles))
-        assert findings(done.stdout) == []
+    spec = requirements(FRESH_CLONE.format("Checked by: review"))
+    reviewed = {**untested, "docs/specification.md": spec}
+    done = consistency(project(tmp_path / "reviewed", reviewed, [], None, principles))
+    assert findings(done.stdout) == []
 
     escaped = (
         "| R3 (fresh-clone-update) | A clone. | Given `a \\| b`. | Checked by: review |"
@@ -1162,20 +1161,22 @@ def untested(root: Path, count: int, files: dict[str, str]) -> set[int]:
 
 
 def test_R29_a_planned_requirement_needs_no_test(tmp_path: Path, git_env: None) -> None:
-    """Only the words count, not a file named for them; a requirement found in
-    a project's own doc is held alike."""
+    """Only the word alone counts, not a file named for it or a stage after it;
+    a requirement found in a project's own doc is held alike."""
     rows = requirements(
         "| R1 (share-links) | A user shares. | Given a link. | planned |",
         "| R2 (plan-trips) | A user plans. | Given a trip. | `tests/test_planned.py` |",
         "| R3 (sort-trips) | A user sorts. | Given trips. | `planned` |",
         "| R4 (drop-trips) | A user drops. | Given trips. | `tests/x.py` planned |",
+        "| R5 (copy-trips) | A user copies. | Given a trip. | planned: stage 2 |",
+        "| R6 (move-trips) | It moves. | Given trips. | `a.py`; planned: stage 2 |",
     )
     files = {"docs/our needs.md": rows, "CLAUDE.md": "Serves R7 (gone-need).\n"}
     principles = PRINCIPLES + KIT
     done = consistency(project(tmp_path, files, [], None, principles))
     assert id_findings(done.stdout, "dead-id") == ["CLAUDE.md:1"]
     assert id_findings(done.stdout, "untested-requirement") == [
-        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3)
+        f"docs/our needs.md:{REQUIREMENT_ROW + n}" for n in (1, 3, 4, 5)
     ]
 
 
