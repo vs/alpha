@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from helpers import old_python
 
-from .conftest import OLD_PYTHON, Project
+from .conftest import OLD_PYTHON, Project, stub_git
 
 HOOKS_PATH = ".claude/alpha/githooks"
 
@@ -41,6 +41,14 @@ def test_warns_when_hooks_path_unset(project: Project) -> None:
     text = context(result.stdout)
     assert text.startswith("alpha: ")
     assert f"git config core.hooksPath {HOOKS_PATH}" in text
+
+
+def test_no_warning_when_git_cant_answer(project: Project) -> None:
+    install_shim(project)
+    path = stub_git(project.root.parent / f"{project.root.name}-bin", "exit 128")
+    result = project.run_hook("session_start.py", {}, env={"PATH": path})
+    assert result.returncode == 0
+    assert "hook not active" not in context(result.stdout)
 
 
 def test_no_warning_when_hooks_path_set(project: Project) -> None:

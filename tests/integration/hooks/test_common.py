@@ -20,7 +20,7 @@ from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
 from alpha.records import RESTORE_PRINCIPLES
 
-from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project
+from .conftest import FIXTURE, HOOKS, OLD_PYTHON, STUB, Project, stub_git
 
 
 def test_malformed_principles_explains_and_exits_zero(project: Project):
@@ -94,6 +94,20 @@ def test_git_output_is_none_when_git_fails_or_is_missing(
     assert _common.git_output(project.root, *prints_then_fails) is None
     monkeypatch.setenv("PATH", str(project.root / "nowhere"))
     assert _common.git_output(project.root, "version") is None
+
+
+def test_a_git_that_hangs_is_given_up(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    path = stub_git(project.root.parent / f"{project.root.name}-bin", "exec sleep 30")
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 0.5)
+    assert _common.git_output(project.root, "version") is None
+    assert _common.changed_files(project.root) is None
+    err = capsys.readouterr().err
+    assert "git status didn't finish in 0.5 s" in err
 
 
 @pytest.mark.parametrize(

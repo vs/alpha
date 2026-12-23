@@ -152,18 +152,44 @@ def short_flags(arg: str, sub: str) -> str:
     return letters
 
 
+def ask_git(root: Path, question: str, *args: str) -> str:
+    """git's answer, "" for the plain no of a `-q` command: exit 1. Refuses the
+    command when git can't answer, which `question` then names."""
+    proc = _common.run_git(root, *args)
+    if proc is None:
+        error = f"it is missing, or didn't finish in {_common.GIT_TIMEOUT} s"
+    elif proc.returncode == 0 or (proc.returncode == 1 and "-q" in args):
+        return proc.stdout.strip()
+    else:
+        error = proc.stderr.strip() or f"it exited {proc.returncode}"
+    _common.block(
+        f"git can't tell alpha {question} ({error}), so alpha can't check what "
+        f"this command does to the main branch. Run {shlex.join(['git', *args])} "
+        f"in {root} to see git's error, fix it, then run the command again."
+    )
+
+
 def main_branches(root: Path) -> set[str]:
     names = {"main", "master"}
-    head = _common.git_output(
-        root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
+    head = ask_git(
+        root,
+        "which branch origin/HEAD names",
+        *("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"),
     )
-    if head and "/" in head:
-        names.add(head.strip().split("/", 1)[1])
+    if "/" in head:
+        names.add(head.split("/", 1)[1])
     return names
 
 
+def commit_of(root: Path, ref: str) -> str:
+    """The commit `ref` names, or "" when there is no such ref."""
+    question = f"which commit {ref.removeprefix('refs/heads/')} names"
+    return ask_git(root, question, "rev-parse", "--verify", "-q", ref)
+
+
 def current_branch(root: Path) -> str:
-    return (_common.git_output(root, "branch", "--show-current") or "").strip()
+    """The branch checked out, or "" on a detached HEAD."""
+    return ask_git(root, "which branch is checked out", "branch", "--show-current")
 
 
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -200,8 +226,11 @@ def touches_main(root: Path, raw_args: list[str]) -> bool:
 
 
 def on_main_remote(root: Path) -> list[str]:
+    if not commit_of(root, "HEAD"):
+        return []
     names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
-    out = _common.git_output(root, "for-each-ref", *names) or ""
+    question = "which remote branches hold HEAD"
+    out = ask_git(root, question, "for-each-ref", *names)
     main = main_branches(root)
     return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 
@@ -554,9 +583,9 @@ def pr_branch(root: Path, target: str | None) -> str | None:
 
 def checkout_with(root: Path, branch: str) -> Path | None:
     path: Path | None = None
-    for line in (
-        _common.git_output(root, "worktree", "list", "--porcelain") or ""
-    ).splitlines():
+    question = f"which checkout has {branch}"
+    listed = ask_git(root, question, "worktree", "list", "--porcelain")
+    for line in listed.splitlines():
         if line.startswith("worktree "):
             path = Path(line.removeprefix("worktree "))
         elif line == f"branch refs/heads/{branch}" and path is not None:
@@ -608,7 +637,7 @@ def check_merge(root: Path, words: list[str]) -> None:
             "is what was reviewed and tested. Check gh auth status and the "
             "network, then merge again."
         )
-    local = (_common.git_output(checkout, "rev-parse", "HEAD") or "").strip()
+    local = commit_of(checkout, "HEAD")
     if remote != local:
         _common.block(
             f"The pull request's head on GitHub ({remote[:12]}) isn't this "
@@ -747,9 +776,7 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
             return sorted(
                 name
                 for name in main_branches(root)
-                if _common.git_output(
-                    root, "rev-parse", "--verify", "-q", f"refs/heads/{name}"
-                )
+                if commit_of(root, f"refs/heads/{name}")
             )
         elif arg in PUSH_VALUE_FLAGS:
             skip = True
@@ -769,9 +796,10 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
 
 
 def is_head(root: Path, ref: str) -> bool:
-    here = (_common.git_output(root, "rev-parse", "HEAD") or "").strip()
-    there = (_common.git_output(root, "rev-parse", "--verify", "-q", ref) or "").strip()
-    return ref == "HEAD" or (bool(there) and there == here)
+    if ref == "HEAD":
+        return True
+    there = commit_of(root, ref)
+    return bool(there) and there == commit_of(root, "HEAD")
 
 
 # The read-only reviewers, and what each may run besides git.

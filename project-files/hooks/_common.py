@@ -187,21 +187,28 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
-def git_output(root: Path, *args: str) -> str | None:
-    """What `git <args>` printed in root, as git wrote it, or None when git
-    fails or is missing."""
+def run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    """`git <args>` run in root, or None when git is missing or takes longer
+    than GIT_TIMEOUT."""
     try:
-        proc = subprocess.run(
+        return subprocess.run(
             ["git", *args],
             cwd=root,
             capture_output=True,
             text=True,
             errors="replace",
+            timeout=GIT_TIMEOUT,
             check=False,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    return proc.stdout if proc.returncode == 0 else None
+
+
+def git_output(root: Path, *args: str) -> str | None:
+    """What `git <args>` printed in root, as git wrote it, or None when git
+    fails, is missing or takes too long."""
+    proc = run_git(root, *args)
+    return proc.stdout if proc is not None and proc.returncode == 0 else None
 
 
 def reviewer_root(inp: dict[str, Any], agent: str) -> Path:
@@ -389,10 +396,18 @@ def changed_files(root: Path) -> list[str] | None:
             capture_output=True,
             text=True,
             errors="replace",
+            timeout=GIT_TIMEOUT,
             check=False,
         )
     except OSError as e:
         print(f"alpha: could not run git in {root}: {e}. {fix}", file=sys.stderr)
+        return None
+    except subprocess.TimeoutExpired:
+        print(
+            f"alpha: git status didn't finish in {GIT_TIMEOUT} s in {root}. Run it "
+            "there to see what holds it up.",
+            file=sys.stderr,
+        )
         return None
     if proc.returncode != 0:
         print(

@@ -73,13 +73,16 @@ def runs_alphas_hooks(root: Path) -> bool:
 
 def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
     """Whether alpha's commit check runs: through core.hooksPath, or, when the
-    project's own hook manager is in charge, from its commit-msg hook."""
+    project's own hook manager is in charge, from its commit-msg hook. Says
+    nothing when git can't tell which hooks it runs."""
+    found = _common.git_output(root, "rev-parse", "--git-path", "hooks")
+    if found is None:
+        return None
     if principles.get("git", {}).get("hooks") != "chain":
         if runs_alphas_hooks(root):
             return None
         return f"commit hook not active. Run: git config core.hooksPath {HOOKS_PATH}"
-    found = _common.git_output(root, "rev-parse", "--git-path", "hooks") or ""
-    hooks = Path(found.strip() or ".git/hooks")
+    hooks = Path(found.strip())
     hook = (hooks if hooks.is_absolute() else root / hooks) / "commit-msg"
     # Git's own hook file, then the hook manager's (husky's .husky/commit-msg,
     # .pre-commit-config.yaml, lefthook.yml), whose launcher git runs.
