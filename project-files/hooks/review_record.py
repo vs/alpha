@@ -210,11 +210,7 @@ def record(root: Path, report: dict[str, Any], principles: dict[str, Any]) -> No
 def main() -> None:
     _common.check_python()
     inp = _common.read_input()
-    if inp.get("agent_type") != AGENT:
-        sys.exit(0)
-    root = _common.project_root(inp)
-    if _common.checkout_of(root.resolve()) is None:
-        sys.exit(0)
+    root = _common.reviewer_root(inp, AGENT)
     report = parse(root, _common.report_text(inp))
     try:
         record(root, report, _common.load_principles(root) or {})

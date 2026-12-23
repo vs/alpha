@@ -152,31 +152,18 @@ def short_flags(arg: str, sub: str) -> str:
     return letters
 
 
-def git_output(root: Path, *args: str) -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return None
-    return proc.stdout if proc.returncode == 0 else None
-
-
 def main_branches(root: Path) -> set[str]:
     names = {"main", "master"}
-    head = git_output(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    head = _common.git_output(
+        root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"
+    )
     if head and "/" in head:
         names.add(head.strip().split("/", 1)[1])
     return names
 
 
 def current_branch(root: Path) -> str:
-    return (git_output(root, "branch", "--show-current") or "").strip()
+    return (_common.git_output(root, "branch", "--show-current") or "").strip()
 
 
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -214,7 +201,7 @@ def touches_main(root: Path, raw_args: list[str]) -> bool:
 
 def on_main_remote(root: Path) -> list[str]:
     names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
-    out = git_output(root, "for-each-ref", *names) or ""
+    out = _common.git_output(root, "for-each-ref", *names) or ""
     main = main_branches(root)
     return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 
@@ -568,7 +555,7 @@ def pr_branch(root: Path, target: str | None) -> str | None:
 def checkout_with(root: Path, branch: str) -> Path | None:
     path: Path | None = None
     for line in (
-        git_output(root, "worktree", "list", "--porcelain") or ""
+        _common.git_output(root, "worktree", "list", "--porcelain") or ""
     ).splitlines():
         if line.startswith("worktree "):
             path = Path(line.removeprefix("worktree "))
@@ -621,7 +608,7 @@ def check_merge(root: Path, words: list[str]) -> None:
             "is what was reviewed and tested. Check gh auth status and the "
             "network, then merge again."
         )
-    local = (git_output(checkout, "rev-parse", "HEAD") or "").strip()
+    local = (_common.git_output(checkout, "rev-parse", "HEAD") or "").strip()
     if remote != local:
         _common.block(
             f"The pull request's head on GitHub ({remote[:12]}) isn't this "
@@ -760,7 +747,9 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
             return sorted(
                 name
                 for name in main_branches(root)
-                if git_output(root, "rev-parse", "--verify", "-q", f"refs/heads/{name}")
+                if _common.git_output(
+                    root, "rev-parse", "--verify", "-q", f"refs/heads/{name}"
+                )
             )
         elif arg in PUSH_VALUE_FLAGS:
             skip = True
@@ -780,8 +769,8 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
 
 
 def is_head(root: Path, ref: str) -> bool:
-    here = (git_output(root, "rev-parse", "HEAD") or "").strip()
-    there = (git_output(root, "rev-parse", "--verify", "-q", ref) or "").strip()
+    here = (_common.git_output(root, "rev-parse", "HEAD") or "").strip()
+    there = (_common.git_output(root, "rev-parse", "--verify", "-q", ref) or "").strip()
     return ref == "HEAD" or (bool(there) and there == here)
 
 

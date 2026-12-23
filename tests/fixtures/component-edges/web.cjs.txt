@@ -1,0 +1,45 @@
+/** @type {import("dependency-cruiser").IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: "ui-calls-web",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web/",
+      },
+    },
+    {
+      name: "ui-calls-web-admin",
+      severity: "error",
+      comment:
+        "UNLISTED",
+      from: {},
+      to: {
+        path: "^\\.\\./\\.\\./apps/web\\-admin/",
+      },
+    },
+  ],
+  options: {
+    // A sibling's own imports are its own check's.
+    doNotFollow: { path: "^\\.\\./" },
+    // Only of this component: an import of a sibling's dist/ counts.
+    exclude: {
+      path: [
+        "^(?!\\.\\./)(|.*/)(\\.[^/]+|node_modules|dist|build|coverage)/",
+        "^(?!\\.\\./).*\\.config\\.m?ts$",
+      ],
+    },
+    parser: "swc",
+    tsPreCompilationDeps: true,
+    tsConfig: { fileName: "tsconfig.json" },
+    // Finds a linked sibling's file as tsc does, its build output or not.
+    enhancedResolveOptions: {
+      exportsFields: ["exports"],
+      conditionNames: ["types", "import", "require", "node", "default"],
+      mainFields: ["types", "main"],
+    },
+  },
+};

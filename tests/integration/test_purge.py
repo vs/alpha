@@ -20,12 +20,11 @@ from helpers import (
     generated_repo,
     git,
     install,
+    install_calling_crates,
     place_python_monorepo,
-    place_rust_monorepo,
     place_typescript_monorepo,
     repo_with_a_retired_copy,
     run_cli,
-    set_calls,
     set_kit_version,
 )
 
@@ -52,6 +51,14 @@ KEPT_FILES_ALPHA_WROTE = (
     ".github/workflows/scheduled.yml",
     ".gitignore",
 )
+
+
+def install_and_commit(repo: Path) -> None:
+    """alpha's files on an existing repo, its proposals for the repo's own
+    dropped."""
+    install(repo)
+    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
+    commit(repo, load_project_principles(repo), [])
 
 
 def changed_in_head(repo: Path) -> set[str]:
@@ -371,9 +378,7 @@ def test_R18_purge_keeps_task_folders(
     data = json.loads((SCENARIOS / "web-ts-plus-python-api.json").read_text())
     data["adoption"] = {"git_hooks": "alpha"}
     (repo / ".claude/alpha/project.json").write_text(json.dumps(data))
-    install(repo)
-    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
-    commit(repo, load_project_principles(repo), [])
+    install_and_commit(repo)
     assert (repo / "docs/alpha/specification.md").is_file()
     assert {rel: (repo / rel).read_text() for rel in tasks} == tasks
     assert status(repo).name == "installed"
@@ -456,9 +461,7 @@ def test_R18_purge_keeps_a_doc_the_repo_had_under_docs_alpha(
     spec = "docs/alpha/specification.md"
     repo = existing_repo(tmp_path / "repo", {**EXISTING, spec: "# Ours\n"})
     adoption_answers(repo)
-    install(repo)
-    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
-    commit(repo, load_project_principles(repo), [])
+    install_and_commit(repo)
     done = run_cli("purge", str(repo))
     assert done.returncode == 0, done.stderr
     assert git(repo, "ls-files", "docs/alpha") == spec
@@ -591,9 +594,7 @@ def test_R3_hooks_left_from_an_older_alpha_are_replaced(
     }
     repo = existing_repo(tmp_path / "repo", EXISTING if recorded else EXISTING | old)
     adoption_answers(repo)
-    install(repo)
-    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
-    commit(repo, load_project_principles(repo), [])
+    install_and_commit(repo)
     if recorded:
         path = repo / ".claude/alpha/installed.json"
         data = json.loads(path.read_text())
@@ -731,13 +732,7 @@ def test_R31_purge_keeps_a_typescript_contract(tmp_path: Path, git_env: None) ->
 def test_R31_purge_takes_the_crate_check_out(tmp_path: Path, git_env: None) -> None:
     """The check is alpha's own script: it goes, the recipe's command beside it
     stays, and purge says which components it leaves unchecked."""
-    answers = place_rust_monorepo(tmp_path)
-    data = json.loads(answers.read_text())
-    data["components"][1]["path"] = "crates/core"
-    clone_component(data, "cli", "extra", "crates/extra")
-    set_calls(data, {"cli": ["core", "extra"]})
-    answers.write_text(json.dumps(data))
-    install(tmp_path)
+    install_calling_crates(tmp_path)
     own = "Ours, twice: `make a`, `make a`.\n"
     with (tmp_path / "CONTRIBUTING.md").open("a") as f:
         f.write(f"\n{own}")
@@ -843,9 +838,7 @@ def test_purge_keeps_the_repos_own_permission_rules(
     )
     head = git(repo, "rev-parse", "HEAD")
     adoption_answers(repo, survey={"git": {"head": head}})
-    install(repo)
-    shutil.rmtree(repo / ".claude/alpha/state/update", ignore_errors=True)
-    commit(repo, load_project_principles(repo), [])
+    install_and_commit(repo)
     done = run_cli("purge", str(repo))
     assert done.returncode == 0, done.stderr
     kept = json.loads((repo / ".claude/settings.json").read_text())

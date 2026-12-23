@@ -17,6 +17,7 @@ from helpers import (
     generated_repo,
     git,
     install,
+    kinds,
     place_answers,
     place_rust_monorepo,
     prove,
@@ -25,6 +26,7 @@ from helpers import (
     set_kit_version,
     shell_recipe,
     show_signatures,
+    text_of,
 )
 
 from alpha import VERSION, apply, gitops
@@ -59,16 +61,6 @@ def save(target: Path, data: dict[str, Any]) -> None:
 
 def plan(target: Path) -> Plan:
     return apply.plan(target, PLUGIN_ROOT, SOURCE, TODAY)
-
-
-def kinds(p: Plan) -> dict[str, str]:
-    return {c.path: c.kind for c in p.changes}
-
-
-def text_of(p: Plan, path: str) -> str:
-    text = next(c.text for c in p.changes if c.path == path)
-    assert text is not None
-    return text
 
 
 def commit(target: Path, message: str) -> None:

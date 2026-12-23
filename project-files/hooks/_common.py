@@ -187,6 +187,34 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
+def git_output(root: Path, *args: str) -> str | None:
+    """What `git <args>` printed in root, as git wrote it, or None when git
+    fails or is missing."""
+    try:
+        proc = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def reviewer_root(inp: dict[str, Any], agent: str) -> Path:
+    """The checkout whose review the reviewer `agent` just ended. Exits 0 when
+    another agent ended, or none of alpha's checkouts holds it."""
+    if inp.get("agent_type") != agent:
+        sys.exit(0)
+    root = project_root(inp)
+    if checkout_of(root.resolve()) is None:
+        sys.exit(0)
+    return root
+
+
 def read_toml(path: Path) -> dict[str, Any]:
     """A TOML file's tables. Raises OSError, or ValueError when it isn't TOML."""
     import tomllib  # noqa: PLC0415 - absent on 3.9; check_python() has exited by then

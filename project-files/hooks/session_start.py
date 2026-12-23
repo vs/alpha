@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,21 +9,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 import _common
 
 HOOKS_PATH = ".claude/alpha/githooks"
-
-
-def git_out(root: Path, *args: str) -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", *args],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return None
-    return proc.stdout.strip() if proc.returncode == 0 else None
 
 
 def principles_problem(path: Path) -> str | None:
@@ -78,11 +62,11 @@ def _lenient_principles(root: Path) -> dict[str, Any]:
 def runs_alphas_hooks(root: Path) -> bool:
     """Whether core.hooksPath names alpha's hooks folder: this checkout's, or
     the main checkout's, which Claude Code's worktrees name by absolute path."""
-    value = git_out(root, "config", "core.hooksPath")
+    value = (_common.git_output(root, "config", "core.hooksPath") or "").strip()
     if not value:
         return False
-    common = git_out(root, "rev-parse", "--git-common-dir") or ".git"
-    checkouts = {root, (root / common).resolve().parent}
+    common = _common.git_output(root, "rev-parse", "--git-common-dir") or ""
+    checkouts = {root, (root / (common.strip() or ".git")).resolve().parent}
     configured = (root / Path(value).expanduser()).resolve()
     return any(configured == (c / HOOKS_PATH).resolve() for c in checkouts)
 
@@ -94,7 +78,8 @@ def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
         if runs_alphas_hooks(root):
             return None
         return f"commit hook not active. Run: git config core.hooksPath {HOOKS_PATH}"
-    hooks = Path(git_out(root, "rev-parse", "--git-path", "hooks") or ".git/hooks")
+    found = _common.git_output(root, "rev-parse", "--git-path", "hooks") or ""
+    hooks = Path(found.strip() or ".git/hooks")
     hook = (hooks if hooks.is_absolute() else root / hooks) / "commit-msg"
     # Git's own hook file, then the hook manager's (husky's .husky/commit-msg,
     # .pre-commit-config.yaml, lefthook.yml), whose launcher git runs.
@@ -134,7 +119,8 @@ def main() -> None:
     if inp.get("source") == "startup":
         _common.prune_state(root)
     if inp.get("source") == "startup" or _common.read_baseline(root, session) is None:
-        head = git_out(root, "rev-parse", "--verify", "-q", "HEAD")
+        found = _common.git_output(root, "rev-parse", "--verify", "-q", "HEAD")
+        head = (found or "").strip()
         if head:
             _common.write_baseline(root, head, session)
             _common.session_state(root, "session-start", session).write_text(

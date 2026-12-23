@@ -19,7 +19,7 @@ from typing import Any, cast
 import pytest
 
 from alpha import apply
-from alpha.apply import plan, write
+from alpha.apply import Plan, plan, write
 from alpha.areas import AREAS, PRODUCT_AREAS
 from alpha.cli import PLUGIN_ROOT, build_parser
 from alpha.defaults import Source
@@ -40,6 +40,16 @@ def install(target: Path, today: date = TODAY) -> list[str]:
     p = plan(target, PLUGIN_ROOT, Source(PLUGIN_ROOT, True), today)
     write(target, p)
     return sorted({*(c.path for c in p.changes), INSTALLED_JSON})
+
+
+def kinds(p: Plan) -> dict[str, str]:
+    return {c.path: c.kind for c in p.changes}
+
+
+def text_of(p: Plan, path: str) -> str:
+    text = next(c.text for c in p.changes if c.path == path)
+    assert text is not None
+    return text
 
 
 def set_kit_version(target: Path, version: str) -> None:
@@ -443,6 +453,18 @@ def set_calls(data: dict[str, Any], calls: dict[str, list[str]]) -> None:
     data["components_talk"] = bool(calls)
     for entry in data["architecture"]["components"]:
         entry["calls"] = calls.get(entry["name"], [])
+
+
+def install_calling_crates(target: Path, workspace: bool | None = None) -> None:
+    """Installs place_rust_monorepo's components with `core` under crates/
+    beside a third crate, `extra`, and `cli` calling both."""
+    answers = place_rust_monorepo(target, workspace)
+    data = json.loads(answers.read_text())
+    data["components"][1]["path"] = "crates/core"
+    clone_component(data, "cli", "extra", "crates/extra")
+    set_calls(data, {"cli": ["core", "extra"]})
+    answers.write_text(json.dumps(data))
+    install(target)
 
 
 def add_packages(

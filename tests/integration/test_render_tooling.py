@@ -697,52 +697,11 @@ EDGES_CHECK = (
     "pnpm knip && pnpm depcruise --config .dependency-cruiser.cjs ."
 )
 # As Biome formats it, or the component's format check fails.
-UI_CONTRACT = r"""/** @type {import("dependency-cruiser").IConfiguration} */
-module.exports = {
-  forbidden: [
-    {
-      name: "ui-calls-web",
-      severity: "error",
-      comment:
-        "UNLISTED",
-      from: {},
-      to: {
-        path: "^\\.\\./\\.\\./apps/web/",
-      },
-    },
-    {
-      name: "ui-calls-web-admin",
-      severity: "error",
-      comment:
-        "UNLISTED",
-      from: {},
-      to: {
-        path: "^\\.\\./\\.\\./apps/web\\-admin/",
-      },
-    },
-  ],
-  options: {
-    // A sibling's own imports are its own check's.
-    doNotFollow: { path: "^\\.\\./" },
-    // Only of this component: an import of a sibling's dist/ counts.
-    exclude: {
-      path: [
-        "^(?!\\.\\./)(|.*/)(\\.[^/]+|node_modules|dist|build|coverage)/",
-        "^(?!\\.\\./).*\\.config\\.m?ts$",
-      ],
-    },
-    parser: "swc",
-    tsPreCompilationDeps: true,
-    tsConfig: { fileName: "tsconfig.json" },
-    // Finds a linked sibling's file as tsc does, its build output or not.
-    enhancedResolveOptions: {
-      exportsFields: ["exports"],
-      conditionNames: ["types", "import", "require", "node", "default"],
-      mainFields: ["types", "main"],
-    },
-  },
-};
-""".replace("UNLISTED", UNLISTED)
+UI_CONTRACT = (
+    (PLUGIN_ROOT / "tests/fixtures/component-edges/web.cjs.txt")
+    .read_text("utf-8")
+    .replace("UNLISTED", UNLISTED)
+)
 
 
 def typescript_monorepo(
