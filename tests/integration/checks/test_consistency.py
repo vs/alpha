@@ -1360,6 +1360,19 @@ const a = <p>a <br /> b</p>; it("R25 shows", () => {}); const b = <p>a <br /> b<
     assert untested(tmp_path, 25, files) == set(range(17, 23))
 
 
+def test_R29_an_id_inside_a_longer_one_is_no_citation(
+    tmp_path: Path, git_env: None
+) -> None:
+    files = {
+        "docs/specification.md": requirements(FRESH_CLONE.format("planned")),
+        "docs/guide.md": "F-R14 and X_R14 are findings.\nSee R14.\nHeld (R15).\n"
+        "At docs/R16 too.\nR3-R17 is a range.\n",
+    }
+    root = project(tmp_path, files, [], cargo=None, principles=PRINCIPLES + KIT)
+    found = id_findings(consistency(root).stdout, "dead-id")
+    assert found == [f"docs/guide.md:{line}" for line in (2, 3, 4, 5)]
+
+
 def test_R29_a_rust_or_typescript_test_can_name_a_dead_id(
     tmp_path: Path, git_env: None
 ) -> None:
