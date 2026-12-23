@@ -1,6 +1,6 @@
 # alpha 3.0.0
 
-alpha 3.0 checks more of what it asks for: how complex a function gets, copied and unused code, imports between components, and docs that no longer match the code. **It doesn't read a project set up by 2.x.** Each one is upgraded once, by hand, so read [Upgrading](#upgrading) before you update the plugin.
+alpha 3.0 checks more of what it asks for: how complex a function gets, copied and unused code, imports between components, and docs that no longer match the code. **It doesn't read a project set up by 2.x.** Each one is upgraded once, by hand, so read "Upgrading" below before you update the plugin.
 
 ## What breaks
 
@@ -27,8 +27,8 @@ alpha 3.0 checks more of what it asks for: how complex a function gets, copied a
 ## New
 
 - **Complexity limits.** Python, TypeScript and Rust components on alpha's own recipes limit a function's size and its number of arguments, Python and TypeScript its complexity too. They use each tool's default: for Python, complexity 10, 5 arguments and 50 statements. Python and TypeScript check on every edit; Rust now runs Clippy when Claude stops.
-- **Copied and unused code.** CI fails a pull request that adds a copy of a block of code, and Python code that nothing uses or that can never run.
-- **Import rules from your architecture.** List which components, and which packages inside one, may call each other. An import that isn't on the list fails the component's structure check, which names it. Adopted repos keep their own import rules.
+- **Copied and unused code.** CI fails a pull request that adds a copy of a block of code, a Python function that nothing uses, or Python code that can never run.
+- **Import rules from your architecture.** List which components on the same stack may call each other and, inside a Python or TypeScript component, which packages may. An import that isn't on the list fails the component's structure check, which names it. Adopted repos keep their own import rules.
 - **Docs that match the code.** The `consistency` check also reports words your glossary says to avoid, requirement ids that don't exist, and requirements no test names. A new agent, `consistency-reviewer`, looks for contradictions in the specification and glossary. A second agent must confirm each one, and none blocks a merge.
 - **`/alpha:model`** drafts a project's requirements, component map and glossary from its code and docs, each item with its source. It saves only what you confirm.
 - **Names beside numbers.** Requirements, plan tasks, rulings, questions and review findings all carry a short name. A hook stops Claude from asking you about "Ruling 1" without saying which one that is.
@@ -45,9 +45,12 @@ alpha 3.0 checks more of what it asks for: how complex a function gets, copied a
 
 ## Upgrading
 
-These steps start from 2.14.1.
+1. **Bring each project to 2.14.1.** Finish any running build and any open review findings, and commit your work. `kit_version` in `.claude/alpha/project.json` says which version the project is on. If it is older, clone 2.14.1, start Claude Code in the project with that clone, whichever version of the plugin is installed, run `/alpha:update` and merge it:
 
-1. **Before you update the plugin,** bring each project to 2.14.1 with `/alpha:update` and merge that. Finish any running build and any open review findings, and commit your work.
+   ```sh
+   git clone --branch v2.14.1 https://github.com/vs/alpha ~/alpha-2.14.1
+   claude --plugin-dir ~/alpha-2.14.1
+   ```
 
 2. **Update the plugin:**
 
@@ -56,14 +59,23 @@ These steps start from 2.14.1.
    claude plugin update alpha@alpha
    ```
 
-3. **Split alpha's records.** 3.0 keeps your answers in `project.json`, its install record in `installed.json` and an adopted repo's steps in `adoption.json`. Run this in your own terminal, from the project's root on an up-to-date main; the 2.x hooks don't let Claude write these files.
+3. **Split alpha's records.** 3.0 keeps your answers in `project.json`, its install record in `installed.json` and an adopted repo's steps in `adoption.json`. Do this in your own terminal, since the 2.x hooks don't let Claude write these files. From the project's root, on an up-to-date main:
 
    ```sh
    git switch -c chore/update-alpha
-   python3 - <<'EOF'
+   ```
+
+   If the branch already exists, it is left from an earlier update: once that is merged, run `git branch -D chore/update-alpha` and try again. Then run the script. It also takes out a baseline for `drift`, if the project has one; the update offers one for `consistency` instead.
+
+   ```sh
+   python3 - <<'EOF' &&
    import json
+   import subprocess
    from pathlib import Path
 
+   branch = subprocess.check_output(["git", "branch", "--show-current"], text=True)
+   if branch.strip() != "chore/update-alpha":
+       raise SystemExit("Nothing changed: switch to chore/update-alpha first.")
    folder = Path(".claude/alpha")
    answers = json.loads((folder / "project.json").read_text("utf-8"))
    installed = answers.pop("installed")
@@ -71,6 +83,15 @@ These steps start from 2.14.1.
    installed["components"] = list(installed["components"])
    adoption = answers.get("adoption", {})
    plan = {key: adoption.pop(key) for key in ("survey", "steps") if key in adoption}
+   if "drift" in adoption.get("baselines", []):
+       adoption["baselines"].remove("drift")
+       baseline = folder / "baselines/drift.json"
+       if baseline.exists():
+           baseline.unlink()
+           if not any(baseline.parent.iterdir()):
+               baseline.parent.rmdir()
+       steps = plan.get("steps", [])
+       plan["steps"] = [s for s in steps if s["id"] != "p5-baseline-drift"]
 
 
    def write(name, data):
@@ -83,22 +104,19 @@ These steps start from 2.14.1.
        write("adoption.json", plan)
    write("project.json", answers)
    EOF
-   git add .claude/alpha
+   git add .claude/alpha &&
    git commit -m "chore: Split alpha's records"
    ```
-
-   If `git switch` says the branch exists, delete the old one once it's merged. If `adoption.baselines` in `project.json` lists `drift`, take it out and delete `.claude/alpha/baselines/drift.json` before you commit; the update offers a baseline for `consistency` instead.
 
 4. **Run `/alpha:update`** in a new session on that branch. It asks you to name each requirement, proves your own recipes again, shows what changes and commits it. Then rename the tests to the form `CONTRIBUTING.md` gives, and `drift/<rule>` in its Exceptions table to `consistency/<rule>`.
 
 5. **Check and merge.** Run `mise install` and `mise run ci`, then open a pull request. The new hooks load in the next session.
 
-To switch alpha off or remove it in a project you won't upgrade, use the old version:
+To switch alpha off or remove it in a project you won't upgrade, use step 1's clone of 2.14.1:
 
 ```sh
-git clone --branch v2.14.1 https://github.com/vs/alpha alpha-2.14.1
-alpha-2.14.1/bin/alpha uninstall <project>   # or:
-alpha-2.14.1/bin/alpha purge <project>
+~/alpha-2.14.1/bin/alpha uninstall <project>   # or:
+~/alpha-2.14.1/bin/alpha purge <project>
 ```
 
 `uninstall` only switches the hooks off. `purge` removes alpha, and in 2.14.1 it deletes your task folders under `docs/alpha/` too, so copy out what you want to keep.
