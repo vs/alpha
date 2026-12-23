@@ -149,5 +149,5 @@ Plan: plan-5-subtract-release.md · built with subagents · 2026-12-23 to 2026-1
 - 2026-12-23T21:53Z Final: consistency — answers-exit-codes, api-failure-writer — not recorded: the session started in a checkout without the consistency reviewer, so another agent read the specification by its instructions
 - 2026-12-23T21:53Z Final: fixed consistency (answers-exit-codes) — document corrected, within Q75 (answers-check-path)
 - 2026-12-23T21:53Z Final: fixed consistency (api-failure-writer) — document corrected, within Q78 (ledger-line-writer)
-- 2026-12-23T21:53Z Task 19 (release-bump): Ruling 14 (hooks-path-timeout) [build low]: not fixed: the project's session-start hook says the commit hook is off when git answers its first call and times out on the next — rare, and it only advises — a session starts with one wrong warning
+- 2026-12-23T21:53Z Task 19 (release-bump): Ruling 1 (hooks-path-timeout) [build low]: not fixed: the project's session-start hook says the commit hook is off when git answers its first call and times out on the next — rare, and it only advises — a session starts with one wrong warning
 - 2026-12-23T22:07Z Final: CI — pull request 164: 1 of 3,589 fast tests failed, on git 2.56.1's new wording of an error; the test corrected, no code changed
