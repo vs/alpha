@@ -104,6 +104,7 @@ def test_a_git_that_hangs_is_given_up(
     path = stub_git(project.root.parent / f"{project.root.name}-bin", "exec sleep 30")
     monkeypatch.setenv("PATH", path)
     monkeypatch.setattr(_common, "GIT_TIMEOUT", 0.5)
+    monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
     assert _common.git_output(project.root, "version") is None
     assert _common.changed_files(project.root) is None
     err = capsys.readouterr().err

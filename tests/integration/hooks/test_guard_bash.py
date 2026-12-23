@@ -9,7 +9,7 @@ import pytest
 import review
 import stop_checks
 
-from .conftest import PRINCIPLES, Project, stub_git
+from .conftest import PRINCIPLES, Project, failing_on, stub_git
 
 NO_VERIFY = "--no-verify skips the project's commit checks."
 HOOKS_CONFIG = "Changing core.hooksPath switches off the project's commit checks."
@@ -1028,11 +1028,7 @@ def test_R21_one_question_git_cant_answer_refuses(
     """The answers before it came: a repository with a damaged object."""
     project.git("checkout", "-q", "-B", "main")
     committed(project)
-    answer = (
-        f'for a in "$@"; do case "$a" in {question}) '
-        "echo 'fatal: bad object' >&2; exit 128;; esac; done"
-    )
-    proc = bash_with_git(project, command, answer)
+    proc = bash_with_git(project, command, failing_on(question))
     assert proc.returncode == 2
     assert f"git can't tell alpha {unanswered}" in proc.stderr
     assert "fatal: bad object" in proc.stderr

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -33,16 +32,11 @@ def send_back(problem: str) -> NoReturn:
 
 
 def is_tree(root: Path, sha: str) -> bool:
-    try:
-        proc = subprocess.run(
-            ["git", "cat-file", "-t", sha],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
+    proc = _common.run_git(root, "cat-file", "-t", sha)
+    if proc is None:
+        raise review.ReviewError(
+            "git is missing or took too long to say what the report's tree is"
         )
-    except OSError:
-        return False
     return proc.returncode == 0 and proc.stdout.strip() == "tree"
 
 
@@ -211,11 +205,11 @@ def main() -> None:
     _common.check_python()
     inp = _common.read_input()
     root = _common.reviewer_root(inp, AGENT)
-    report = parse(root, _common.report_text(inp))
     try:
+        report = parse(root, _common.report_text(inp))
         record(root, report, _common.load_principles(root) or {})
     except review.ReviewError as e:
-        send_back(f"{e}.")
+        send_back(f"{str(e).removesuffix('.')}.")
     sys.exit(0)
 
 

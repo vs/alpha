@@ -57,7 +57,12 @@ def main() -> None:
     is_command = _COMMAND.fullmatch(text) is not None
     if not is_command and len(_NAME.sub("", text)) > _NEAR_MISS:
         sys.exit(0)
-    last = review.last_review(root)
+    _common.limit_git(8)
+    try:
+        last = review.last_review(root)
+    except review.ReviewError as e:
+        say(f"alpha: nothing was accepted: {e} Tell the user.")
+        sys.exit(0)
     open_findings = review.open_findings(last[1] if last else None)
     labels = [review.finding_label(f) for f in open_findings]
     label_of = {str(f["id"]): review.finding_label(f) for f in open_findings}
@@ -92,7 +97,11 @@ def main() -> None:
             finding["status"] = "accepted"
             finding["accepted_by"] = "user"
             lines.append(f"{label}: {finding['principle']} {finding['file']}")
-    review.write_note(root, tree, note)
+    try:
+        review.write_note(root, tree, note)
+    except review.ReviewError as e:
+        say(f"alpha: nothing was accepted: {e}. Tell the user.")
+        sys.exit(0)
     say(f"alpha: the user accepted {'; '.join(lines)}.")
     sys.exit(0)
 

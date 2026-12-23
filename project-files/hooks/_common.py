@@ -187,18 +187,43 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
     return Path(env) if env else here
 
 
-def run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+GIT_TIMEOUT = 10
+GIT_READ_TIMEOUT = 60  # what reads every file, the history or a whole diff
+git_ends = float("inf")  # when every git call of this hook must have ended
+
+
+def limit_git(seconds: float) -> None:
+    """End this hook's git calls, all together, within `seconds`: Claude Code
+    kills a hook at its own limit, and a killed hook refuses nothing."""
+    global git_ends
+    git_ends = time.monotonic() + seconds
+
+
+def git_limit(limit: float) -> float:
+    """The seconds a git call may take: `limit`, or less near `git_ends`."""
+    return max(0.1, min(limit, git_ends - time.monotonic()))
+
+
+def run_git(
+    root: Path,
+    *args: str,
+    limit: float | None = None,
+    stdin: str | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str] | None:
     """`git <args>` run in root, or None when git is missing or takes longer
-    than GIT_TIMEOUT."""
+    than `limit` seconds, GIT_TIMEOUT by default."""
     try:
         return subprocess.run(
             ["git", *args],
             cwd=root,
+            input=stdin,
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=GIT_TIMEOUT,
+            timeout=git_limit(limit or GIT_TIMEOUT),
             check=False,
+            env={**os.environ, **(env or {})},
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -396,7 +421,7 @@ def changed_files(root: Path) -> list[str] | None:
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=GIT_TIMEOUT,
+            timeout=git_limit(GIT_READ_TIMEOUT),
             check=False,
         )
     except OSError as e:
@@ -404,8 +429,8 @@ def changed_files(root: Path) -> list[str] | None:
         return None
     except subprocess.TimeoutExpired:
         print(
-            f"alpha: git status didn't finish in {GIT_TIMEOUT} s in {root}. Run it "
-            "there to see what holds it up.",
+            f"alpha: git status didn't finish in {GIT_READ_TIMEOUT} s in {root}. "
+            "Run it there to see what holds it up.",
             file=sys.stderr,
         )
         return None
@@ -1048,9 +1073,6 @@ def newest_ledger(root: Path) -> Path | None:
     """The newest run's ledger in this checkout, by modification time."""
     ledgers = list((root / NOTES_DIR).glob("*/progress.md"))
     return max(ledgers, key=lambda p: p.stat().st_mtime) if ledgers else None
-
-
-GIT_TIMEOUT = 10
 
 
 def run_rules(root: Path, ledger: Path) -> str:

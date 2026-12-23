@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -61,18 +60,8 @@ def fail(rule: str) -> None:
 
 
 def toplevel() -> Path:
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return Path.cwd()
-    out = proc.stdout.strip()
-    return Path(out) if proc.returncode == 0 and out else Path.cwd()
+    out = _common.git_output(Path.cwd(), "rev-parse", "--show-toplevel") or ""
+    return Path(out.strip() or Path.cwd())
 
 
 def clean(text: str) -> list[str]:

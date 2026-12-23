@@ -216,6 +216,15 @@ def stub_git(folder: Path, answer: str) -> str:
     return f"{folder}{os.pathsep}{os.environ['PATH']}"
 
 
+def failing_on(question: str) -> str:
+    """The shell line of a git that fails when an argument matches the `case`
+    pattern `question`, as on a damaged object."""
+    return (
+        f'for a in "$@"; do case "$a" in {question}) '
+        "echo 'fatal: bad object' >&2; exit 128;; esac; done"
+    )
+
+
 @pytest.fixture(autouse=True)
 def no_clones(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch

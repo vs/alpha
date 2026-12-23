@@ -45,9 +45,10 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
             ["git", "-c", "core.quotepath=false", *args],
             cwd=root,
             capture_output=True,
+            timeout=_common.git_limit(_common.GIT_READ_TIMEOUT),
             check=False,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
         return None
@@ -59,18 +60,10 @@ def git_lines(root: Path, *args: str) -> list[str] | None:
 def git_paths(root: Path, *args: str) -> list[str] | None:
     """The NUL-separated entries of a git command's -z output, so a path
     with a space or a quote comes through as it is; None when it failed."""
-    try:
-        proc = subprocess.run(
-            ["git", *args, "-z"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
+    proc = _common.run_git(root, *args, "-z", limit=_common.GIT_READ_TIMEOUT)
+    if proc is None or proc.returncode != 0:
         return None
-    return [e for e in proc.stdout.split("\0") if e] if proc.returncode == 0 else None
+    return [e for e in proc.stdout.split("\0") if e]
 
 
 def is_binary(path: Path) -> bool:
@@ -107,20 +100,18 @@ def is_state(rel: str) -> bool:
     return rel.startswith(_common.STATE_DIR + "/")
 
 
+def in_history(root: Path, commit: str) -> bool:
+    """Whether HEAD's history holds the commit; so too when git doesn't say,
+    so what changed since is asked for and its failure named."""
+    limit = _common.GIT_READ_TIMEOUT
+    asked = ("merge-base", "--is-ancestor", commit, "HEAD")
+    proc = _common.run_git(root, *asked, limit=limit)
+    return proc is None or proc.returncode == 0
+
+
 def session_base(root: Path, session: str) -> str | None:
     base = _common.read_baseline(root, session)
-    if base is None:
-        return None
-    try:
-        proc = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", base, "HEAD"],
-            cwd=root,
-            capture_output=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    return base if proc.returncode == 0 else None
+    return base if base is not None and in_history(root, base) else None
 
 
 def head_sha(root: Path) -> str | None:
@@ -146,10 +137,18 @@ def dependency_folder(
     return None
 
 
-def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[str]]:
+UNTRACKED = ("ls-files", "--others", "--exclude-standard")
+
+
+def untracked(
+    root: Path, principles: dict[str, Any]
+) -> tuple[list[str], list[str]] | None:
     """The untracked files git doesn't ignore, leaving out those in dependency
     folders (node_modules, a virtualenv, cargo's target), which the project
-    wouldn't commit; and those folders."""
+    wouldn't commit; and those folders. None when git can't list them."""
+    listed = git_paths(root, *UNTRACKED)
+    if listed is None:
+        return None
     raw: object = principles.get("dependency_folders")
     markers = (
         {str(k): str(v) for k, v in cast("dict[Any, Any]", raw).items()}
@@ -159,7 +158,7 @@ def untracked(root: Path, principles: dict[str, Any]) -> tuple[list[str], list[s
     seen: dict[str, bool] = {}
     files: list[str] = []
     folders: list[str] = []
-    for rel in git_paths(root, "ls-files", "--others", "--exclude-standard") or []:
+    for rel in listed:
         if is_state(rel):
             continue
         folder = dependency_folder(root, rel, markers, seen)
@@ -184,18 +183,23 @@ def changed_since(
 ) -> tuple[list[str], str | None]:
     """The files changed since `base`, or without one the uncommitted ones;
     and when git can't list them, the command that shows why."""
-    files, folders = untracked(root, principles)
+    loose = untracked(root, principles)
+    unlisted = f"git {' '.join(UNTRACKED)}"
     if base is None:
         uncommitted = _common.changed_files(root)
         if uncommitted is None:
             return [], "git status"
+        if loose is None:
+            return [], unlisted
         return [
-            n for n in uncommitted if not any(n.startswith(f"{f}/") for f in folders)
+            n for n in uncommitted if not any(n.startswith(f"{f}/") for f in loose[1])
         ], None
     names = git_paths(root, "diff", "--name-only", "--no-renames", base)
     if names is None:
         return [], f"git diff --name-only {base}"
-    return [n for n in dict.fromkeys([*names, *files]) if not is_state(n)], None
+    if loose is None:
+        return [], unlisted
+    return [n for n in dict.fromkeys([*names, *loose[0]]) if not is_state(n)], None
 
 
 def unlisted_problem(command: str, so: str) -> str:
@@ -283,13 +287,14 @@ def added_lines(
     if diff is None:  # more binary files than one command line can name
         diff = git_lines(root, *_common.PATCH, *options)
     found = parse_added(diff or [])
-    new = untracked(root, principles)[0]
+    loose = untracked(root, principles)
+    new = loose[0] if loose is not None else []
     for rel in new:
         found.extend(whole_file_lines(root, rel))
     wanted = set(changed)
     unread = [
         rel
-        for rel in (changed if diff is None else [])
+        for rel in (changed if diff is None or loose is None else [])
         if rel not in new and (is_closed(root / rel) or not is_binary(root / rel))
     ]
     unread += [rel for rel in changed if rel in new and _common.REPLACED in rel]
@@ -389,16 +394,21 @@ def tree_hash(
     if base not in ("", "."):
         args += ["--", f":(literal){base}"]
     try:
-        proc = subprocess.run(args, cwd=root, capture_output=True, check=False)
-    except OSError:
+        proc = subprocess.run(
+            args,
+            cwd=root,
+            capture_output=True,
+            timeout=_common.git_limit(_common.GIT_READ_TIMEOUT),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    if proc.returncode != 0:
+    untracked_files = untracked(root, principles)
+    if proc.returncode != 0 or untracked_files is None:
         return None
     tracked = os.fsdecode(proc.stdout).split("\0")
     loose = [
-        f
-        for f in untracked(root, principles)[0]
-        if base in ("", ".") or f.startswith(f"{base}/")
+        f for f in untracked_files[0] if base in ("", ".") or f.startswith(f"{base}/")
     ]
     excluded = [str(g) for g in comp.get("exclude_globs", [])]
     shared = [str(f) for f in [*comp.get("manifests", []), *comp.get("lockfiles", [])]]
@@ -561,12 +571,17 @@ def components_to_test(
     """The components this checkout changed since it left main; every one
     when the repository has no main to compare against. When git can't list the
     changes, none, and a problem that says so."""
-    base = review.main_base(root)
+    try:
+        base = review.main_base(root)
+    except review.ReviewError as e:
+        return [], str(e)
     names, failed = changed_since(root, base, principles)
+    tracked = git_paths(root, "ls-files") if base is None and not failed else []
+    if tracked is None:
+        failed = "git ls-files"
     if failed:
         return [], unlisted_problem(failed, "alpha can't tell which tests must pass")
-    if base is None:
-        tracked = git_paths(root, "ls-files") or names
+    if tracked:
         names = sorted({*tracked, *names})
     by_comp: dict[str, list[str]] = {}
     found: dict[str, dict[str, Any]] = {}
@@ -720,7 +735,8 @@ def repo_check_problems(
     in the tree, whose every file their tools would read: the Stop names the
     folder instead."""
     entries = principles.get("repo_checks")
-    if not isinstance(entries, list) or untracked(root, principles)[1]:
+    loose = untracked(root, principles)
+    if not isinstance(entries, list) or (loose is not None and loose[1]):
         return []
     whole_tree: str | None = None
     results: dict[str, dict[str, Any]] = {}
@@ -789,10 +805,6 @@ def write_count(path: Path, count: int) -> None:
     path.write_text(json.dumps({"count": count}))
 
 
-def existed_at(root: Path, ref: str, rel: str) -> bool:
-    return git_lines(root, "cat-file", "-e", f"{ref}:{rel}") is not None
-
-
 def session_start(root: Path, base: str | None, session: str) -> str | None:
     try:
         start = (
@@ -800,10 +812,7 @@ def session_start(root: Path, base: str | None, session: str) -> str | None:
         )
     except OSError:
         start = ""
-    if (
-        start
-        and git_lines(root, "merge-base", "--is-ancestor", start, "HEAD") is not None
-    ):
+    if start and in_history(root, start):
         return start
     return base or head_sha(root)
 
@@ -825,10 +834,15 @@ def migration_problems(
     ref = session_start(root, base, session)
     if not globs or ref is None:
         return []
-    # Without renames, a moved migration counts as its old path deleted.
-    moved = git_paths(root, "diff", "--name-only", "--no-renames", ref)
+    # Without renames, a moved migration counts as its old path deleted. An
+    # added one didn't exist at `ref`.
+    options = ("--name-only", "--no-renames", "--diff-filter=MDT", ref)
+    moved = git_paths(root, "diff", *options)
+    if moved is None:
+        so = "nothing checked the migrations"
+        return [unlisted_problem(f"git diff {' '.join(options)}", so)]
     problems: list[str] = []
-    for rel in moved or []:
+    for rel in moved:
         if (
             rel not in changed
             or not _common.matches(rel, globs)
@@ -837,13 +851,12 @@ def migration_problems(
             )
         ):
             continue
-        if existed_at(root, ref, rel):
-            problems.append(
-                f"{rel} existed before this session and was changed. Migrations "
-                f"are append-only: put it back (git checkout {ref} -- "
-                f"{shlex.quote(rel)}) and add a new migration instead. Principle "
-                "safe-migrations."
-            )
+        problems.append(
+            f"{rel} existed before this session and was changed. Migrations "
+            f"are append-only: put it back (git checkout {ref} -- "
+            f"{shlex.quote(rel)}) and add a new migration instead. Principle "
+            "safe-migrations."
+        )
     return problems
 
 
@@ -1067,11 +1080,9 @@ def stop_problems(
     if not changed:
         return [], []
     secrets, unread = secret_problems(root, principles, changed, base)
-    others = [
-        *unread,
-        *find_problems(root, principles, changed, base, session),
-        *(folder_problem(f) for f in untracked(root, principles)[1]),
-    ]
+    others = [*unread, *find_problems(root, principles, changed, base, session)]
+    loose = untracked(root, principles)
+    others += [folder_problem(f) for f in (loose[1] if loose is not None else [])]
     return secrets, others
 
 
@@ -1210,6 +1221,7 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
+    _common.limit_git(BUDGET + 50)
     session = _common.session_of(inp)
     if inp.get("hook_event_name") == "SubagentStop":
         agent = inp.get("agent_id")
