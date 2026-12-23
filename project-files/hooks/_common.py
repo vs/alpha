@@ -807,9 +807,9 @@ _OPT_OUT = re.compile(
 _JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
 _RUFF_READS = re.compile(r"[ \t]*:[ \t]*[A-Z]+[0-9]|(?![ \t]*:)(?:[\s#]|$)")
 _PYTHON_TOKEN = re.compile(
-    r"""(?P<comment>#[^\n]*)"""
-    r"""|(?P<quote>"{3}|'{3})(?:\\.|(?!(?P=quote))[^\\])*(?P=quote)"""
-    r"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""",
+    r"""(?P<alone>(?m:^)[ \t\f\ufeff]*#[^\n]*)|#[^\n]*"""
+    r"""|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)"""
+    r"""|(?P<quote>["'])(?:\\.|(?!(?P=quote))[^\\\n])*(?P=quote)?""",
     re.DOTALL,
 )
 _TS_NOCHECK = re.compile(
@@ -817,7 +817,7 @@ _TS_NOCHECK = re.compile(
     r"///?\s*@ts-nocheck(?![^\s:])",
     re.IGNORECASE,
 )
-_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_NOQA_CODES = re.compile(r"[ \t]*:\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
 _BRACKETED = re.compile(r"\[([^\]\n]*)\]")
 _BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
 _ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
@@ -877,21 +877,23 @@ def _context(prefix: str, comment: str) -> str:
     return "string" if quote else "code"
 
 
-def _tool_ignores(m: re.Match[str], text: str) -> bool:
-    """Whether a whole-file marker stands where its tool doesn't read it: ruff
-    reads `# ruff: noqa` and `# flake8: noqa` in a comment on its own line, where
-    a colon after them needs codes; TypeScript reads `@ts-nocheck` in a `//`
-    comment above the first statement."""
-    if m["nocheck"]:
-        head = _TS_NOCHECK.match(text)
-        return head is None or head.end() != m.end()
-    if not m["file"]:
-        return False
-    line = text[text.rfind("\n", 0, m.start()) + 1 : m.end()]
-    first = m.end() - len(line.lstrip())
-    return not _RUFF_READS.match(text, m.end()) or not any(
-        t["comment"] and t.start() == first for t in _PYTHON_TOKEN.finditer(text)
-    )
+def _obeyed_ends(text: str, found: list[re.Match[str]]) -> set[int]:
+    """Where the whole-file markers their tools obey end: ruff reads `# ruff:
+    noqa` and `# flake8: noqa` in a comment on its own line, where a colon after
+    them needs codes; TypeScript reads `@ts-nocheck` in a `//` comment above the
+    first statement."""
+    ends: set[int] = set()
+    files = [m for m in found if m["file"]]
+    if files:
+        alone = {t.start() for t in _PYTHON_TOKEN.finditer(text) if t["alone"]}
+        ends = {
+            m.end()
+            for m in files
+            if text.rfind("\n", 0, m.start()) + 1 in alone
+            and _RUFF_READS.match(text, m.end())
+        }
+    head = _TS_NOCHECK.match(text) if any(m["nocheck"] for m in found) else None
+    return ends | {head.end()} if head else ends
 
 
 def opt_outs(text: str) -> list[OptOut]:
@@ -901,8 +903,10 @@ def opt_outs(text: str) -> list[OptOut]:
     and expect attributes, each at its first line. One inside a string literal
     isn't one, nor is a Rust attribute inside a comment or a whole-file marker
     its tool ignores."""
+    matches = list(_OPT_OUT.finditer(text))
+    obeyed = _obeyed_ends(text, matches)
     found: list[OptOut] = []
-    for m in _OPT_OUT.finditer(text):
+    for m in matches:
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
         context = _context(prefix, "#" if m["py"] else "//")
@@ -910,7 +914,7 @@ def opt_outs(text: str) -> list[OptOut]:
             context == "string"
             or (m["rs"] and context == "comment")
             or (m["js"] and not _JS_COMMENT.search(prefix))
-            or _tool_ignores(m, text)
+            or ((m["file"] or m["nocheck"]) and m.end() not in obeyed)
         ):
             continue
         line = text.count("\n", 0, m.start()) + 1

@@ -521,3 +521,17 @@ def test_a_whole_file_opt_out_is_read_once_with_its_line_and_rules():
     assert _common.opt_outs(f"/* a */\n// {marker}\nlet a = 1;\n// {marker}\n") == [
         (2, marker, ())
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ("x = 1  # ruff: no" + "qa\n") * 5000,
+        "'" + "\\'" * 30000 + "\nx = 1  # ruff: no" + "qa\n",
+    ],
+    ids=["many markers", "an unclosed quote"],
+)
+def test_whole_file_markers_are_read_in_linear_time(text: str):
+    started = time.monotonic()
+    assert _common.opt_outs(text) == []
+    assert time.monotonic() - started < 2

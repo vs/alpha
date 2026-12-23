@@ -294,6 +294,35 @@ def test_F10_strings_and_comments_decide_what_is_an_opt_out(project: Project) ->
         ("api/a.py", f"{RUFF_FILE}: F401", "F401", "ruff F401"),
         ("api/a.py", f"import os\n    #ruff:{NOQA[2:]}:E711,F401", "E711, F401", ""),
         ("api/a.py", f"# it's # {RUFF_FILE}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        (
+            "api/a.py",
+            f's = \'"""\'\n{RUFF_FILE}\nt = \'"""\'',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f"s = \"'''\"\n{RUFF_FILE}\nt = \"'''\"",
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f's = \'\\\'"""\'\n{RUFF_FILE}\nt = \'"""\'',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        (
+            "api/a.py",
+            f'x = 1  # """\n{RUFF_FILE}\ny = 2  # """',
+            RUFF_FILE,
+            f"`{RUFF_FILE}`",
+        ),
+        ("api/a.py", f"# ruff : {NOQA[2:]} : F401", "F401", "ruff F401"),
+        ("api/a.py", f"# ruff : {NOQA[2:]}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"\ufeff{RUFF_FILE}", RUFF_FILE, f"`{RUFF_FILE}`"),
+        ("api/a.py", f"\ufeff{FLAKE8_FILE}", FLAKE8_FILE, f"`{FLAKE8_FILE}`"),
+        ("web/a.ts", f"\ufeff// {TS_NOCHECK}", TS_NOCHECK, f"`{TS_NOCHECK}`"),
         ("api/a.py", FLAKE8_FILE, FLAKE8_FILE, f"`{FLAKE8_FILE}`"),
         ("api/a.py", f"{FLAKE8_FILE}: F401", "F401", "`F401`"),
         ("web/a.ts", f"// {TS_NOCHECK}", TS_NOCHECK, f"`{TS_NOCHECK}`"),
@@ -321,6 +350,9 @@ def test_R21_a_whole_file_opt_out_needs_a_row(
     [
         ("api/a.py", f's = "{RUFF_FILE}"'),
         ("api/a.py", f'"""Docs.\n\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f"'''Docs.\n{RUFF_FILE}\n'''"),
+        ("api/a.py", f'"""\\"""\n{RUFF_FILE}\n"""'),
+        ("api/a.py", f's = \'\\\\\' + """\n{RUFF_FILE}\n"""'),
         ("api/a.py", f"import os  {RUFF_FILE}"),
         ("api/a.py", f"import os  # why {FLAKE8_FILE}: F401"),
         ("api/a.py", f"{RUFF_FILE}: a reason"),
@@ -332,6 +364,7 @@ def test_R21_a_whole_file_opt_out_needs_a_row(
         ("web/a.ts", f"/*\n// {TS_NOCHECK}\n*/"),
         ("web/a.ts", f"let a = 1;\n// {TS_NOCHECK}"),
         ("web/a.ts", f"// see {TS_NOCHECK}"),
+        ("web/a.ts", f"// {TS_NOCHECK}."),
         ("docs/notes.md", f"{RUFF_FILE}\n// {TS_NOCHECK}"),
     ],
 )
@@ -340,6 +373,82 @@ def test_R21_a_whole_file_marker_its_tool_ignores_is_no_opt_out(
 ) -> None:
     proc = edit(project, rel, "x", added)
     assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("rel", "before", "old", "new", "named"),
+    [
+        (
+            "web/a.ts",
+            "/*\n * MIT\n */\nlet a = 1;\n",
+            " */\nlet a",
+            f" */\n// {TS_NOCHECK}\nlet a",
+            TS_NOCHECK,
+        ),
+        (
+            "api/a.py",
+            '"""Docs.\n"""\nx = 1\n\n\ndef f():\n    """More."""\n',
+            '"""\nx = 1\n\n\ndef f():\n    """',
+            f'"""\n{RUFF_FILE}\nx = 1\n\n\ndef f():\n    """',
+            RUFF_FILE,
+        ),
+        (
+            "api/a.py",
+            f'"""Docs.\n{RUFF_FILE}\n"""\n',
+            "Docs.\n",
+            'Docs."""\n',
+            RUFF_FILE,
+        ),
+        ("api/a.py", '"""Docs.\nMore.\n"""\n', "More.", RUFF_FILE, None),
+        (
+            "web/a.ts",
+            "let a = 1;\nlet b = 2;\n",
+            "let b",
+            f"// {TS_NOCHECK}\nlet b",
+            None,
+        ),
+        ("api/a.py", f"{RUFF_FILE}\nx = 1\n", RUFF_FILE, f"y = 2\n{RUFF_FILE}", None),
+    ],
+    ids=[
+        "after a licence header",
+        "between docstrings",
+        "out of its docstring",
+        "in a docstring",
+        "in mid-file",
+        "moved",
+    ],
+)
+def test_R21_the_whole_file_decides_where_a_marker_stands(
+    project: Project, rel: str, before: str, old: str, new: str, named: str | None
+) -> None:
+    project.write(rel, before)
+    multi = {
+        "file_path": str(project.root / rel),
+        "edits": [{"old_string": old, "new_string": new}],
+    }
+    for proc in (edit(project, rel, old, new), run(project, "MultiEdit", multi)):
+        if named:
+            assert f"This edit weakens a check ({named}) in {rel}." in reason(proc)
+        else:
+            assert proc.returncode == 0 and proc.stdout == "", proc.stderr
+
+
+def test_R21_an_edit_the_guard_cant_place_is_judged_by_its_own_text(
+    project: Project,
+) -> None:
+    """Claude Code may still match an old string that differs in its quotes, and
+    an empty one makes a new file."""
+    project.write("api/a.py", "s = \u2018a\u2019\nx = 1\n")
+    marked = f"{RUFF_FILE}\ns = 'b'"
+    assert RUFF_FILE in reason(edit(project, "api/a.py", "s = 'a'", marked))
+    pairs = [
+        {"old_string": "s = 'a'", "new_string": marked},
+        {"old_string": "x = 1", "new_string": "x = 2"},
+    ]
+    path = str(project.root / "api/a.py")
+    proc = run(project, "MultiEdit", {"file_path": path, "edits": pairs})
+    assert RUFF_FILE in reason(proc)
+    assert RUFF_FILE in reason(edit(project, "api/new.py", "", marked))
 
 
 def test_F10_a_skip_mark_needs_a_row_naming_the_file(project: Project) -> None:
