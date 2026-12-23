@@ -1130,3 +1130,64 @@ def test_R21_an_amend_waits_for_a_large_history(
     with pytest.raises(SystemExit):
         guard_bash.check_command("git commit --amend", project.root, project.root)
     assert "HEAD is already on origin/main" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "refspec",
+    [
+        "refs/heads/*:refs/heads/*",
+        "+refs/heads/*:refs/heads/*",
+        "refs/heads/*",
+        "refs/heads/m*:refs/heads/m*",
+        "refs/*:refs/*",
+        "refs/heads/feat/*:refs/heads/*",
+    ],
+)
+def test_R21_a_wildcard_that_reaches_main_is_a_push_to_main(
+    project: Project, refspec: str
+) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "feat/main")
+    commit_change(project)
+    assert bash(project, "git push --all origin").returncode == 2
+    proc = bash(project, f"git push origin '{refspec}'")
+    assert proc.returncode == 2, proc.stderr
+    lease = bash(project, f"git push --force-with-lease origin '{refspec}'")
+    assert lease.returncode == 2
+
+
+def test_R21_a_wildcard_sends_main_from_its_own_source(project: Project) -> None:
+    """On main, reviewed and tested, every branch may go as with --all, but not
+    another branch as main."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    mark_reviewed(project)
+    assert project.run_tests().returncode == 0
+    every = bash(project, "git push origin 'refs/heads/*:refs/heads/*'")
+    assert every.returncode == 0, every.stderr
+    project.git("branch", "feat/main", "HEAD~1")
+    proc = bash(project, "git push origin 'refs/heads/feat/*:refs/heads/*'")
+    assert proc.returncode == 2
+    assert "git push sends refs/heads/feat/main to main" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "refspec",
+    [
+        "refs/heads/feat/*:refs/heads/feat/*",
+        "refs/tags/*:refs/tags/*",
+        "refs/heads/*:refs/heads/backup/*",
+        "refs/heads/*:refs/heads/*-old",
+    ],
+)
+def test_R21_a_wildcard_that_misses_main_passes(project: Project, refspec: str) -> None:
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    project.git("switch", "-q", "-c", "feat/main")
+    commit_change(project)
+    for command in ("git push", "git push --force-with-lease"):
+        proc = bash(project, f"{command} origin '{refspec}'")
+        assert proc.returncode == 0, proc.stderr

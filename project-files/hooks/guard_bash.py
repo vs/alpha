@@ -219,9 +219,25 @@ def pushed_to(root: Path, raw_args: list[str]) -> set[str] | None:
     return targets
 
 
+def wildcard_part(dst: str, name: str) -> str | None:
+    """What the `*` of a refspec's destination stands for when it is the branch
+    `name`, "" without a `*`; None when it isn't that branch."""
+    before, star, after = dst.partition("*")
+    if not star:
+        return "" if dst == name else None
+    for ref in (name, f"refs/heads/{name}"):
+        fits = len(ref) >= len(before) + len(after)
+        if fits and ref.startswith(before) and ref.endswith(after):
+            return ref[len(before) : len(ref) - len(after)]
+    return None
+
+
 def touches_main(root: Path, raw_args: list[str]) -> bool:
     targets = pushed_to(root, raw_args)
-    return targets is None or bool(targets & main_branches(root))
+    if targets is None:
+        return True
+    main = main_branches(root)
+    return any(wildcard_part(t, name) is not None for t in targets for name in main)
 
 
 def on_main_remote(root: Path) -> list[str]:
@@ -790,8 +806,13 @@ def main_sources(root: Path, raw_args: list[str]) -> list[str]:
         )
         src = src or dst
         target = dst if dst not in ("", "HEAD") else current_branch(root)
-        if target.removeprefix("refs/heads/") in main:
-            sources.append(src)
+        for name in sorted(main):
+            part = wildcard_part(target.removeprefix("refs/heads/"), name)
+            if part is None:
+                continue
+            source = src.replace("*", part)
+            if "*" not in target or commit_of(root, source):
+                sources.append(source)
     return sources
 
 
