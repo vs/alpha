@@ -950,8 +950,10 @@ def find_problems(
     changed: list[str],
     base: str | None,
     session: str,
-    run_commands: bool = True,
+    deadline: float | None,
 ) -> list[str]:
+    """The problems of the changed files; without a deadline, only those found
+    without running a command."""
     problems: list[str] = []
     components: list[dict[str, Any]] = []
     by_comp: dict[str, list[str]] = {}
@@ -1030,9 +1032,8 @@ def find_problems(
                     "principles-reviewer checks the reason."
                 )
 
-    if not run_commands:
+    if deadline is None:
         return problems
-    deadline = time.monotonic() + BUDGET
     keys = tuple(key for key in COMMAND_PRINCIPLES if key not in TESTS)
     for comp in components:
         if runs_commands(comp, by_comp[str(comp.get("name"))]):
@@ -1072,6 +1073,7 @@ def stop_problems(
     changed: list[str],
     base: str | None,
     session: str,
+    deadline: float,
 ) -> tuple[list[str], list[str]]:
     """The main session's Stop checks on the files it changed: the secrets
     found, which block every time, and every other problem. An untracked
@@ -1080,7 +1082,8 @@ def stop_problems(
     if not changed:
         return [], []
     secrets, unread = secret_problems(root, principles, changed, base)
-    others = [*unread, *find_problems(root, principles, changed, base, session)]
+    found = find_problems(root, principles, changed, base, session, deadline)
+    others = [*unread, *found]
     loose = untracked(root, principles)
     others += [folder_problem(f) for f in (loose[1] if loose is not None else [])]
     return secrets, others
@@ -1089,7 +1092,7 @@ def stop_problems(
 UNCHECKED = "it checked this work for secrets only"
 
 
-def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
+def subagent_stop(root: Path, agent: str, session: str, deadline: float) -> NoReturn:
     """Check the files the subagent edited. A run's orchestrator gets the
     main session's Stop checks on every file the run's worktree changed,
     which that Stop leaves to it."""
@@ -1102,7 +1105,9 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
     record = _common.agent_files_path(root, agent)
     counter = _common.state_path(root, record.stem + "-blocks")
     if orchestrator:
-        secrets, others = stop_problems(root, principles, changed, base, session)
+        secrets, others = stop_problems(
+            root, principles, changed, base, session, deadline
+        )
     elif mine:
         secrets, unread = secret_problems(root, principles, mine, base)
         found = find_problems(
@@ -1111,10 +1116,10 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
             own_changes(root, changed, session),
             base,
             session,
-            run_commands=False,
+            deadline=None,
         )
         others = unread + [p for p in found if any(f in p for f in mine)]
-        others += repo_check_problems(root, principles, mine, time.monotonic() + BUDGET)
+        others += repo_check_problems(root, principles, mine, deadline)
     else:
         secrets, others = [], []
     if failed and (orchestrator or files):
@@ -1158,7 +1163,7 @@ def subagent_stop(root: Path, agent: str, session: str) -> NoReturn:
     block(listing, count + 1)
 
 
-def session_stop(root: Path, session: str) -> NoReturn:
+def session_stop(root: Path, session: str, deadline: float) -> NoReturn:
     """Check the files the session changed."""
     principles, problem = _common.guard_principles(root)
     base = session_base(root, session)
@@ -1173,7 +1178,7 @@ def session_stop(root: Path, session: str) -> NoReturn:
             _common.load_principles(root)  # says so when it isn't valid TOML
         sys.exit(0)
     counter = _common.session_state(root, "stop-blocks", session)
-    secrets, others = stop_problems(root, principles, changed, base, session)
+    secrets, others = stop_problems(root, principles, changed, base, session, deadline)
     others += unchecked
     if problem:
         others.append(_common.unreadable_message(root, problem, UNCHECKED))
@@ -1221,13 +1226,14 @@ def main() -> None:
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
+    deadline = time.monotonic() + BUDGET
     _common.limit_git(BUDGET + 50)
     session = _common.session_of(inp)
     if inp.get("hook_event_name") == "SubagentStop":
         agent = inp.get("agent_id")
         if not isinstance(agent, str) or not agent:
             sys.exit(0)
-        subagent_stop(root, agent, session)
+        subagent_stop(root, agent, session, deadline)
     if (root / _common.HEARTBEAT).is_file():
         ledger = _common.newest_ledger(root)
         slug = "unknown" if ledger is None else ledger.parent.name
@@ -1236,7 +1242,7 @@ def main() -> None:
             "agents check their own work there. Read it with alpha status --build "
             "or git -C, not cd."
         )
-    session_stop(root, session)
+    session_stop(root, session, deadline)
 
 
 if __name__ == "__main__":

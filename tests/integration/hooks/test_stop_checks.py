@@ -1,5 +1,6 @@
 import contextlib
 import errno
+import io
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import stop_checks
 import waiver
 from helpers import track_latin1_name
 
-from .conftest import HOOKS, PRINCIPLES, STUB, Project
+from .conftest import HOOKS, PRINCIPLES, STUB, Project, put_first_on_path
 
 FAIL = "python3 -c \"import sys; print('boom'); sys.exit(1)\""
 PAYLOAD: dict[str, Any] = {"hook_event_name": "Stop", "stop_hook_active": False}
@@ -1789,6 +1790,47 @@ def test_heavy_step_uses_slots_under_the_test_home(
 def marks(project: Project, rel: str) -> int:
     path = project.root / rel
     return path.stat().st_size if path.exists() else 0
+
+
+@pytest.mark.parametrize("agent", [None, "abc", "a1"])
+def test_R20_the_check_budget_starts_with_the_hook(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    agent: str | None,
+) -> None:
+    """git takes the whole budget before the first check: Claude Code would kill
+    a hook that then started a budget of its own. `abc` is the orchestrator."""
+    enable_repo_checks(project, "typos")
+    heartbeat = run_worktree(project)
+    if agent is None:
+        heartbeat.unlink()
+    edited_by(project, "a1", "api/src/a.py")
+    put_first_on_path(monkeypatch, str(project.root / "fake-bin"))
+    fake_mise(project)
+    clock, late = time.monotonic, 0.0
+    listing = stop_checks.changed_since
+
+    def slow_listing(*args: Any) -> Any:
+        nonlocal late
+        late = stop_checks.BUDGET + 1
+        return listing(*args)
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock() + late)
+    monkeypatch.setattr(stop_checks, "changed_since", slow_listing)
+    monkeypatch.setattr(_common, "git_ends", _common.git_ends)
+    monkeypatch.setattr(_common, "git_budget", _common.git_budget)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
+    event = PAYLOAD if agent is None else {"hook_event_name": "SubagentStop"}
+    given = json.dumps({**event, "agent_id": agent, "cwd": str(project.root)})
+    monkeypatch.setattr(sys, "stdin", io.StringIO(given))
+    monkeypatch.setattr(sys, "argv", ["stop_checks.py"])
+    with pytest.raises(SystemExit):
+        stop_checks.main()
+    text = json.loads(capsys.readouterr().out)["reason"]
+    assert "repo check typos skipped \u2014 alpha's 1100s check budget" in text
+    assert ("api: typecheck skipped" in text) == (agent != "a1")
+    assert "failed" not in text and calls(project) == []
 
 
 def test_tests_command_runs_the_changed_components_once_per_tree(
