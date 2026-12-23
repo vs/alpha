@@ -171,7 +171,7 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | `alpha answers check` takes the answers file | the code does; the user on 2026-12-23 (Q75 (answers-check-path)): "Fix the spec (Recommended)" | User |
 | Only the checks that share the finding format are said to | `review_dates.py` and outside tools print their own; the user on 2026-12-23 (Q76 (finding-line-format)): "Fix the spec (Recommended)" | User |
 | An autopilot build that dies in its final review while a task is blocked can lose that review | it takes two failures at once, and the merge gate still asks for one; the user on 2026-12-23 (Q77 (blocked-final-review)): "Known limit (Recommended)" | User |
-| A hook writes the ledger's line on an API failure, `alpha build record` every other | the hooks run without the alpha command; the user on 2026-12-23 (Q78 (ledger-line-writer)): "Fix the spec (Recommended)" | User |
+| A hook writes the ledger's line on an API failure when it can, `alpha build record` every other | the hooks run without the alpha command; the user on 2026-12-23 (Q78 (ledger-line-writer)): "Fix the spec (Recommended)" | User |
 | In 3.0.0 the generated CI and the coverage check name `main`, whatever the default branch | another name is new behavior; the user on 2026-12-23 (Q79 (ci-main-name)): "After 3.0.0 (Recommended)" | User |
 | The release notes give the split of 2.x records as a script to run in a terminal | 3.0 has no command for it; the user on 2026-12-23 (Q80 (split-script)): "Yes, keep it (Recommended)" | User |
 | The release notes send whoever won't upgrade to a 2.14.1 checkout to switch off or remove alpha | 3.0 refuses both on a 2.x project; the user on 2026-12-23 (Q81 (old-version-exit)): "Yes, keep it (Recommended)" | User |

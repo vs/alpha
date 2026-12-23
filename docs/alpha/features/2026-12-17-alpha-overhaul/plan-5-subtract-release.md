@@ -337,3 +337,4 @@ Closed without a fix, with Q65 (small-leftovers); each is rare and shows itself:
 - An autopilot build that dies in its final review while a task is blocked can lose that review; the merge gate still asks for one (Q77 (blocked-final-review)).
 - The generated CI and the coverage check name `main`, whatever the project's default branch (Q79 (ci-main-name)).
 - `alpha status` takes a 2.x project for an unfinished interview; the release notes warn (Q82 (misread-old-projects)).
+- The project's session-start hook can wrongly say the commit hook is off when git times out halfway.
