@@ -636,6 +636,9 @@ def state_lock(root: Path, name: str) -> contextlib.AbstractContextManager[None]
     return file_lock(state_path(root, f"{name}.lock"))
 
 
+KILLED_WAIT = 5
+
+
 def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
     try:
         proc = subprocess.Popen(
@@ -657,7 +660,9 @@ def run_command(command: str, cwd: Path, timeout: float) -> tuple[int, str]:
             os.killpg(proc.pid, signal.SIGKILL)
         except OSError:
             proc.kill()
-        proc.communicate()
+        # A child in a session of its own outlives the kill, its output open.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.communicate(timeout=KILLED_WAIT)
         raise TimedOut from None
     return proc.returncode, out
 

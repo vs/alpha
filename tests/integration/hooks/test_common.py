@@ -1,8 +1,10 @@
 import ast
+import contextlib
 import fcntl
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -502,6 +504,23 @@ def test_slot_released_after_timed_out(tmp_path: Path, monkeypatch: pytest.Monke
     with pytest.raises(_common.TimedOut), _common.heavy_slot(time.monotonic() + 5):
         _common.run_command("sleep 5", tmp_path, 0.2)
     assert _lock_is_free(tmp_path)
+
+
+def test_R20_a_command_past_its_limit_isnt_waited_for_through_its_daemon(
+    tmp_path: Path,
+):
+    """The kill misses a child in a session of its own, which keeps stdout."""
+    start = (
+        "import subprocess; print(subprocess.Popen(['sleep', '30'], "
+        "start_new_session=True).pid, file=open('pid', 'w'))"
+    )
+    started = time.monotonic()
+    with pytest.raises(_common.TimedOut):
+        _common.run_command(f'"{sys.executable}" -c "{start}"', tmp_path, 1.5)
+    waited = time.monotonic() - started
+    with contextlib.suppress(ProcessLookupError):  # it ended while we waited
+        os.kill(int((tmp_path / "pid").read_text()), signal.SIGKILL)
+    assert waited < 15
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "abc"])
