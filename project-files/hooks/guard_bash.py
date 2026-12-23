@@ -152,20 +152,19 @@ def short_flags(arg: str, sub: str) -> str:
     return letters
 
 
-def ask_git(root: Path, question: str, *args: str) -> str:
+def ask_git(root: Path, question: str, *args: str, limit: float | None = None) -> str:
     """git's answer, "" for the plain no of a `-q` command: exit 1. Refuses the
     command when git can't answer, which `question` then names."""
-    proc = _common.run_git(root, *args)
-    if proc is None:
-        error = f"it is missing, or didn't finish in {_common.GIT_TIMEOUT} s"
-    elif proc.returncode == 0 or (proc.returncode == 1 and "-q" in args):
+    limit = limit or _common.GIT_TIMEOUT
+    proc = _common.run_git(root, *args, limit=limit)
+    if proc is not None and (
+        proc.returncode == 0 or (proc.returncode == 1 and "-q" in args)
+    ):
         return proc.stdout.strip()
-    else:
-        error = proc.stderr.strip() or f"it exited {proc.returncode}"
     _common.block(
-        f"git can't tell alpha {question} ({error}), so alpha can't check what "
-        f"this command does to the main branch. Run {shlex.join(['git', *args])} "
-        f"in {root} to see git's error, fix it, then run the command again."
+        f"git can't tell alpha {question} ({_common.git_error(proc, limit)}), so "
+        "alpha can't check what this command does to the main branch. "
+        f"{_common.git_advice(root, *args)}"
     )
 
 
@@ -230,7 +229,8 @@ def on_main_remote(root: Path) -> list[str]:
         return []
     names = ("--format=%(refname:lstrip=2)", "--contains", "HEAD", "refs/remotes")
     question = "which remote branches hold HEAD"
-    out = ask_git(root, question, "for-each-ref", *names)
+    limit = _common.GIT_READ_TIMEOUT  # git may walk the whole history
+    out = ask_git(root, question, "for-each-ref", *names, limit=limit)
     main = main_branches(root)
     return [r for r in out.splitlines() if r.split("/", 1)[-1] in main]
 

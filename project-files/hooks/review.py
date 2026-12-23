@@ -79,21 +79,16 @@ def _git(root: Path, *args: str) -> str | None:
         return proc.stdout
     if proc is not None and proc.returncode == 1 and args[0] in GIVE_A_PLAIN_NO:
         return None
-    raise _unanswered(args[0], proc)
+    why = _common.git_error(proc, _common.GIT_READ_TIMEOUT)
+    # The paths after a `--` can be hundreds.
+    shown = args[: args.index("--")] if "--" in args else args
+    raise _unanswered(root, args[0], why, *shown)
 
 
-def _unanswered(
-    command: str, proc: subprocess.CompletedProcess[Any] | None
-) -> ReviewError:
-    if proc is None:
-        why = "it is missing, or took too long"
-    else:
-        said = proc.stderr
-        text = said.decode("utf-8", "replace") if isinstance(said, bytes) else said
-        why = str(text).strip() or f"it exited {proc.returncode}"
+def _unanswered(root: Path, command: str, why: str, *shown: str) -> ReviewError:
     return ReviewError(
         f"git {command} failed ({why}), so alpha can't tell what there is to "
-        "review. Fix what git names, then try again."
+        f"review. {_common.git_advice(root, *shown)}"
     )
 
 
@@ -188,9 +183,11 @@ def _complete_notes(root: Path) -> dict[str, dict[str, Any]]:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise _unanswered("cat-file", None) from None
+        why = _common.git_error(None, _common.GIT_READ_TIMEOUT)
+        raise _unanswered(root, "cat-file", why, "fsck") from None
     if proc.returncode != 0:
-        raise _unanswered("cat-file", proc)
+        why = proc.stderr.decode("utf-8", "replace").strip()
+        raise _unanswered(root, "cat-file", why, "fsck")
     found: dict[str, dict[str, Any]] = {}
     out = proc.stdout
     for obj in noted:

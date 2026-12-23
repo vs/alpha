@@ -2,8 +2,11 @@
 silence where it only advises (spec, Rule 24)."""
 
 import ast
+import importlib
+import io
 import json
 import subprocess
+import sys
 import time
 from typing import Any
 
@@ -11,6 +14,8 @@ import _common
 import pytest
 import review
 import stop_checks
+
+from alpha.render.claude_settings import alpha_hooks
 
 from .conftest import HOOKS, Project, failing_on, stub_git
 from .test_accept import noted, prompt
@@ -121,7 +126,8 @@ def test_a_hung_git_is_named_not_waited_for(
     broken_git(project, monkeypatch, HANGS)
     principles = project.principles()
     refused = review.gate(project.root, principles)
-    assert refused is not None and "or took too long" in refused
+    assert refused is not None and "didn't finish in 0.3 s" in refused
+    assert "Run git status --porcelain" in refused
     assert stop_checks.session_base(project.root, "s1") == head
     listed = stop_checks.changed_since(project.root, head, principles)
     assert listed == ([], f"git diff --name-only {head}")
@@ -198,6 +204,7 @@ def test_R20_a_command_whose_changes_arent_recorded_is_named(
     assert done.returncode == 0
     said = json.loads(done.stdout)["systemMessage"]
     assert "Stop won't check the files this command changes" in said
+    assert "Run git ls-files --others --exclude-standard to see" in said
     assert not (project.root / STATE / "session-files-s1").exists()
 
 
@@ -231,3 +238,120 @@ def test_R26_a_report_git_cant_check_is_sent_back_with_gits_error(
     assert out["decision"] == "block"
     assert "git rev-parse failed (fatal: bad object)" in out["reason"]
     assert note(project, tree) is None
+
+
+def test_R20_a_commit_git_cant_compare_is_named(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit(project, "a.txt")
+    before = project.git("rev-parse", "HEAD").stdout.strip()
+    payload: dict[str, Any] = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "true"},
+        "tool_use_id": "toolu_1",
+        "session_id": "s1",
+    }
+    project.run_hook("bash_files.py", {**payload, "hook_event_name": "PreToolUse"})
+    commit(project, "b.txt")
+    broken_git(project, monkeypatch, failing_on("diff"))
+    done = project.run_hook(
+        "bash_files.py", {**payload, "hook_event_name": "PostToolUse"}
+    )
+    said = json.loads(done.stdout)["systemMessage"]
+    assert f"Run git diff --name-only {before} " in said
+
+
+def test_R22_the_tests_command_fails_when_git_cant_say_what_changed(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_a_branch(project)
+    commit(project, "api/src/a.py")
+    broken_git(project, monkeypatch, failing_on("merge-base"))
+    done = project.run_tests()
+    assert done.returncode == 1
+    assert "git merge-base failed (fatal: bad object)" in done.stderr
+
+
+def test_R27_an_accept_git_cant_write_says_so(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tree = noted(project)
+    broken_git(project, monkeypatch, failing_on("add"))
+    said = prompt(project, "accept F-abc123").stdout
+    assert "nothing was accepted: git couldn't record the review" in said
+    kept = note(project, tree)
+    assert kept is not None and kept["findings"][0]["status"] == "open"
+
+
+INPUTS: dict[str, tuple[str, dict[str, Any]]] = {
+    "accept": ("UserPromptSubmit", {"prompt": "accept F-abc123"}),
+    "message_names": ("Stop", {"last_assistant_message": "F-abc123 is open."}),
+    "stop_checks": ("Stop", {}),
+    "guard_bash": (
+        "PreToolUse",
+        {"tool_name": "Bash", "tool_input": {"command": "git push"}},
+    ),
+}
+DEFAULT_LIMIT = 600  # Claude Code's, for a command hook that sets none
+
+
+def killed_after(script: str, event: str) -> int:
+    """The seconds after which Claude Code kills the hook."""
+    return next(
+        hook.get("timeout", DEFAULT_LIMIT)
+        for entry in alpha_hooks()[event]
+        for hook in entry["hooks"]
+        if hook["command"].endswith(f"/{script}.py")
+    )
+
+
+def run_here(project: Project, monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    """The hook's main in this process, so a test can shorten its limits."""
+    event, fields = INPUTS[script]
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(project.root))
+    given = {"hook_event_name": event, "cwd": str(project.root), **fields}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(given)))
+    monkeypatch.setattr(sys, "argv", [f"{script}.py"])
+    importlib.import_module(script).main()
+
+
+class LimitedError(Exception):
+    """Carries what a hook gave `limit_git`."""
+
+
+@pytest.mark.parametrize("script", INPUTS)
+def test_a_hook_ends_its_git_calls_before_it_is_killed(
+    project: Project, monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    def stop_there(seconds: float) -> None:
+        raise LimitedError(seconds)
+
+    monkeypatch.setattr(_common, "limit_git", stop_there)
+    with pytest.raises(LimitedError) as limited:
+        run_here(project, monkeypatch, script)
+    assert limited.value.args[0] < killed_after(script, INPUTS[script][0])
+
+
+def test_R27_an_accept_with_a_hung_git_answers_in_time(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """At a tenth of the hook's own limits."""
+    noted(project)
+    limit_git = _common.limit_git
+
+    def sooner(seconds: float) -> None:
+        limit_git(seconds / 10)
+
+    monkeypatch.setattr(_common, "limit_git", sooner)
+    monkeypatch.setattr(_common, "git_ends", _common.git_ends)
+    monkeypatch.setattr(_common, "git_budget", _common.git_budget)
+    broken_git(project, monkeypatch, HANGS)
+    started = time.monotonic()
+    with pytest.raises(SystemExit):
+        run_here(project, monkeypatch, "accept")
+    assert time.monotonic() - started < 5
+    said = capsys.readouterr().out
+    assert "nothing was accepted: git notes failed" in said
+    assert "didn't finish in 0.8 s" in said

@@ -189,13 +189,15 @@ def project_root(inp: dict[str, Any], path: str | None = None) -> Path:
 
 GIT_TIMEOUT = 10
 GIT_READ_TIMEOUT = 60  # what reads every file, the history or a whole diff
-git_ends = float("inf")  # when every git call of this hook must have ended
+git_budget = float("inf")  # the seconds all git calls of this hook share
+git_ends = float("inf")  # when the last of them must have ended
 
 
 def limit_git(seconds: float) -> None:
     """End this hook's git calls, all together, within `seconds`: Claude Code
     kills a hook at its own limit, and a killed hook refuses nothing."""
-    global git_ends
+    global git_budget, git_ends
+    git_budget = seconds
     git_ends = time.monotonic() + seconds
 
 
@@ -227,6 +229,19 @@ def run_git(
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def git_error(proc: subprocess.CompletedProcess[str] | None, limit: float) -> str:
+    """Why a git call given `limit` seconds has no answer."""
+    if proc is None:
+        return f"it is missing, or didn't finish in {min(limit, git_budget)} s"
+    return proc.stderr.strip() or f"it exited {proc.returncode}"
+
+
+def git_advice(root: Path, *args: str) -> str:
+    """How to see that error and go on."""
+    shown = shlex.join(["git", *args])
+    return f"Run {shown} in {root} to see git's error, fix it, then try again."
 
 
 def git_output(root: Path, *args: str) -> str | None:

@@ -25,16 +25,23 @@ CLEAN = "clean"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
-def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object] | None:
+def unrecorded(command: str) -> NoReturn:
+    so = "Stop won't check the files this command changes"
+    stop_checks.flag(f"alpha: {stop_checks.unlisted_problem(command, so)}")
+
+
+def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object]:
     """Each uncommitted file the project could commit, by its size and
-    modification time, or None when it was deleted; None when git can't list
-    them."""
+    modification time, or None when it was deleted. Ends the hook, saying so,
+    when git can't list them."""
     entries = stop_checks.git_paths(
         root, "status", "--porcelain=v1", "--no-renames", "--untracked-files=no"
     )
+    if entries is None:
+        unrecorded("git status")
     loose = stop_checks.untracked(root, principles)
-    if entries is None or loose is None:
-        return None
+    if loose is None:
+        unrecorded(f"git {' '.join(stop_checks.UNTRACKED)}")
     rels = [entry[3:] for entry in entries if len(entry) > 3] + loose[0]
     found: dict[str, object] = {}
     for rel in rels:
@@ -49,22 +56,14 @@ def uncommitted(root: Path, principles: dict[str, Any]) -> dict[str, object] | N
     return found
 
 
-def committed_between(
-    root: Path, before: object, after: str | None
-) -> list[str] | None:
+def committed_between(root: Path, before: str, after: str | None) -> list[str] | None:
     """The files that differ between the HEAD before the command and the one
     after: what it committed, or what a pull or a switch brought in; None when
     git can't list them."""
     if after is None or before == after:
         return []
-    old = before if isinstance(before, str) else EMPTY_TREE
-    diff = ("diff", "--name-only", "--no-renames", old, after)
+    diff = ("diff", "--name-only", "--no-renames", before, after)
     return stop_checks.git_paths(root, *diff)
-
-
-def unrecorded() -> NoReturn:
-    so = "Stop won't check the files this command changes"
-    stop_checks.flag(f"alpha: {stop_checks.unlisted_problem('git status', so)}")
 
 
 def others_since(root: Path, session: str, since: object) -> set[str]:
@@ -101,8 +100,6 @@ def main() -> None:
     started = time.time_ns()
     head = stop_checks.head_sha(root)
     now = uncommitted(root, principles)
-    if now is None:
-        unrecorded()
     if inp.get("hook_event_name") == "PreToolUse":
         saved = {"started": started, "head": head, "files": now}
         snapshot.write_text(json.dumps(saved))
@@ -120,14 +117,15 @@ def main() -> None:
         for rel in sorted({*before, *now})
         if before.get(rel, CLEAN) != now.get(rel, CLEAN)
     ]
-    committed = committed_between(root, saved.get("head"), head)
+    old = str(saved.get("head") or EMPTY_TREE)
+    committed = committed_between(root, old, head)
     moved += committed or []
     theirs = others_since(root, session, saved.get("started"))
     mine = [rel for rel in moved if rel not in theirs]
     if mine:
         _common.record_edit(root, inp, mine)
     if committed is None:
-        unrecorded()
+        unrecorded(f"git diff --name-only {old} {head}")
     sys.exit(0)
 
 

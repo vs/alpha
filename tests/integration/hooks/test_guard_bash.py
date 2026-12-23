@@ -1112,3 +1112,21 @@ def test_R21_a_source_that_doesnt_exist_is_not_head(
     proc = bash(project, "git push origin gone:main")
     assert proc.returncode == 2
     assert "git push sends gone to main" in proc.stderr
+
+
+def test_R21_an_amend_waits_for_a_large_history(
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Which remote branches hold HEAD took git 20 s on a million commits."""
+    project.git("checkout", "-q", "-B", "main")
+    committed(project)
+    published(project)
+    monkeypatch.setattr(_common, "GIT_TIMEOUT", 2)
+    slow = 'case "$*" in *--contains*) sleep 3;; esac'
+    folder = project.root.parent / f"{project.root.name}-bin"
+    monkeypatch.setenv("PATH", stub_git(folder, slow))
+    with pytest.raises(SystemExit):
+        guard_bash.check_command("git commit --amend", project.root, project.root)
+    assert "HEAD is already on origin/main" in capsys.readouterr().err
