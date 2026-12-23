@@ -14,6 +14,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
@@ -44,6 +45,38 @@ def _as_kept(typed: str) -> str:
     return "F" + " ".join(typed.lower().split())[1:]
 
 
+def _refusal(text: str, wanted: list[str], findings: list[dict[str, Any]]) -> str:
+    """Why the prompt accepts none of the open findings, or ""."""
+    labels = [review.finding_label(f) for f in findings]
+    label_of = {str(f["id"]): review.finding_label(f) for f in findings}
+    unknown = [w for w in wanted if w not in label_of and w not in labels]
+    if unknown:
+        return (
+            f"alpha: {', '.join(unknown)} isn't an open review finding; "
+            f"nothing was accepted. Open findings: {', '.join(labels) or 'none'}."
+        )
+    if _COMMAND.fullmatch(text) is None:
+        ids = [_as_kept(i) for i in _ID.findall(text)]
+        return (
+            "alpha: this looks like accepting a review finding, but nothing was "
+            'accepted. To accept, the user should reply with exactly "accept '
+            f'{" ".join(label_of[i] for i in ids)}", nothing else on the line.'
+        )
+    return ""
+
+
+def _accept(wanted: list[str], findings: list[dict[str, Any]]) -> list[str]:
+    """Mark the wanted findings accepted, and return a line on each."""
+    lines: list[str] = []
+    for finding in findings:
+        label = review.finding_label(finding)
+        if finding["id"] in wanted or label in wanted:
+            finding["status"] = "accepted"
+            finding["accepted_by"] = "user"
+            lines.append(f"{label}: {finding['principle']} {finding['file']}")
+    return lines
+
+
 def main() -> None:
     _common.check_python()
     inp = _common.read_input()
@@ -54,8 +87,7 @@ def main() -> None:
     text = text.strip() if isinstance(text, str) else ""
     if text[:6].lower() != "accept" or not _ID.search(text):
         sys.exit(0)
-    is_command = _COMMAND.fullmatch(text) is not None
-    if not is_command and len(_NAME.sub("", text)) > _NEAR_MISS:
+    if _COMMAND.fullmatch(text) is None and len(_NAME.sub("", text)) > _NEAR_MISS:
         sys.exit(0)
     _common.limit_git(8)
     try:
@@ -63,11 +95,6 @@ def main() -> None:
     except review.ReviewError as e:
         say(f"alpha: nothing was accepted: {e} Tell the user.")
         sys.exit(0)
-    open_findings = review.open_findings(last[1] if last else None)
-    labels = [review.finding_label(f) for f in open_findings]
-    label_of = {str(f["id"]): review.finding_label(f) for f in open_findings}
-    wanted = [_as_kept(f) for f in re.findall(_FINDING, text, re.I)]
-    unknown = [w for w in wanted if w not in label_of and w not in labels]
     if last is None:
         say(
             "alpha: nothing was accepted: this branch has no review alpha can read. "
@@ -75,28 +102,14 @@ def main() -> None:
             "finds."
         )
         sys.exit(0)
-    if unknown:
-        say(
-            f"alpha: {', '.join(unknown)} isn't an open review finding; "
-            f"nothing was accepted. Open findings: {', '.join(labels) or 'none'}."
-        )
-        sys.exit(0)
-    if not is_command:
-        ids = [_as_kept(i) for i in _ID.findall(text)]
-        say(
-            "alpha: this looks like accepting a review finding, but nothing was "
-            'accepted. To accept, the user should reply with exactly "accept '
-            f'{" ".join(label_of[i] for i in ids)}", nothing else on the line.'
-        )
-        sys.exit(0)
     tree, note = last
-    lines: list[str] = []
-    for finding in open_findings:
-        label = review.finding_label(finding)
-        if finding["id"] in wanted or label in wanted:
-            finding["status"] = "accepted"
-            finding["accepted_by"] = "user"
-            lines.append(f"{label}: {finding['principle']} {finding['file']}")
+    findings = review.open_findings(note)
+    wanted = [_as_kept(f) for f in re.findall(_FINDING, text, re.I)]
+    refusal = _refusal(text, wanted, findings)
+    if refusal:
+        say(refusal)
+        sys.exit(0)
+    lines = _accept(wanted, findings)
     try:
         review.write_note(root, tree, note)
     except review.ReviewError as e:

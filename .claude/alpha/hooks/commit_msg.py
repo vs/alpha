@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 sys.path.insert(0, str(Path(__file__).parent))
 import _common
@@ -54,7 +55,7 @@ IMPERATIVE_EXCEPTIONS = {
 }
 
 
-def fail(rule: str) -> None:
+def fail(rule: str) -> NoReturn:
     print(f"commit-msg: {rule}. {EXAMPLE}", file=sys.stderr)
     sys.exit(1)
 
@@ -86,19 +87,13 @@ def is_imperative(word: str) -> bool:
     return not (low in NOT_IMPERATIVE or low.endswith(("ed", "ing")))
 
 
-def check(lines: list[str], types: list[str]) -> None:
-    if not lines:
-        fail("the message is empty; write a header like type(scope): description")
-    header = lines[0]
-    if header.startswith(PASS_PREFIXES):
-        return
+def check_header(header: str, types: list[str]) -> None:
     m = HEADER.match(header)
     if m is None:
         fail(
             f'the header "{header}" does not match type(scope): description '
             "(lowercase type, optional scope in parentheses, a colon and a space)"
         )
-        return
     kind, desc = m.group("type"), m.group("desc")
     if kind not in types:
         fail(f'unknown type "{kind}"; use one of: {", ".join(types)}')
@@ -109,17 +104,29 @@ def check(lines: list[str], types: list[str]) -> None:
     word = desc.split()[0]
     if not is_imperative(word):
         fail(f'"{word}" is not imperative; write "Add", not "Adds", "Added", "Adding"')
-    if len(lines) > 1:
-        if lines[1]:
-            fail("a blank line must separate the header from the body")
-        for line in lines[2:]:
-            if (
-                len(line) > MAX_BODY
-                and "://" not in line
-                and not TRAILER.match(line)
-                and not ONE_WORD_ITEM.match(line)
-            ):
-                fail(f"body lines wrap at {MAX_BODY} chars; rewrap: {line[:30]}...")
+
+
+def check_body(below: list[str]) -> None:
+    """Check the lines below the header."""
+    if below and below[0]:
+        fail("a blank line must separate the header from the body")
+    for line in below[1:]:
+        if (
+            len(line) > MAX_BODY
+            and "://" not in line
+            and not TRAILER.match(line)
+            and not ONE_WORD_ITEM.match(line)
+        ):
+            fail(f"body lines wrap at {MAX_BODY} chars; rewrap: {line[:30]}...")
+
+
+def check(lines: list[str], types: list[str]) -> None:
+    if not lines:
+        fail("the message is empty; write a header like type(scope): description")
+    if lines[0].startswith(PASS_PREFIXES):
+        return
+    check_header(lines[0], types)
+    check_body(lines[1:])
 
 
 def main() -> None:

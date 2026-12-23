@@ -342,7 +342,11 @@ def _redirect(token: str) -> str | None:
     return None
 
 
-OPERATOR_CHARS = set("();<>|&")
+_BASH_TOKEN = re.compile(
+    r"(?P<skipped>[ \t]+|#[^\n]*)|(?P<newline>\n)|(?P<operators>[();<>|&]+)"
+    r"""|(?P<word>(?:[^ \t\n();<>|&'"\\]|\\.?|'[^']*'|"(?:[^"\\]|\\.)*")+)""",
+    re.DOTALL,
+)
 
 
 def bash_words(command: str) -> list[str] | None:
@@ -351,51 +355,16 @@ def bash_words(command: str) -> list[str] | None:
     None when a quote doesn't close. A quote anywhere in a word belongs to it
     (x"y " is one word), which Python's shlex gets wrong mid-word."""
     tokens: list[str] = []
-    word: list[str] = []
-    quote = ""
-    i = 0
-
-    def flush() -> None:
-        if word:
-            tokens.append("".join(word))
-            word.clear()
-
-    while i < len(command):
-        ch = command[i]
-        if quote:
-            word.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < len(command):
-                word.append(command[i + 1])
-                i += 1
-            elif ch == quote:
-                quote = ""
-        elif ch == "\\":
-            word.append(command[i : i + 2])
-            i += 1
-        elif ch in "'\"":
-            quote = ch
-            word.append(ch)
-        elif ch == "#" and not word:
-            while i + 1 < len(command) and command[i + 1] != "\n":
-                i += 1  # a comment runs to the end of the line
-        elif ch == "\n":
-            flush()
+    end = 0
+    while end < len(command):
+        token = _BASH_TOKEN.match(command, end)
+        if token is None:
+            return None
+        if token["newline"]:
             tokens.append(";")
-        elif ch in " \t":  # bash splits only on these and newline
-            flush()
-        elif ch in OPERATOR_CHARS:
-            flush()
-            end = i
-            while end < len(command) and command[end] in OPERATOR_CHARS:
-                end += 1
-            tokens.append(command[i:end])
-            i = end - 1
-        else:
-            word.append(ch)
-        i += 1
-    if quote:
-        return None
-    flush()
+        elif not token["skipped"]:
+            tokens.append(token[0])
+        end = token.end()
     return tokens
 
 

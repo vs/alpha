@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -729,6 +730,10 @@ class Scope(NamedTuple):
     diffs: dict[str, list[str]]
     parts: list[list[str]]
 
+    @property
+    def kind(self) -> str:
+        return "follow-up" if self.previous else "review"
+
 
 def _scope(
     root: Path, principles: dict[str, Any], last: tuple[str, dict[str, Any]] | None
@@ -865,67 +870,39 @@ def _off_palette(root: Path, files: list[str]) -> list[str]:
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 
-def _changed_visuals(
-    root: Path, old: str, new: str, principles: dict[str, Any], files: list[str]
-) -> list[str]:
-    visuals: dict[str, Any] = principles.get("visuals", {})
+class Briefed(NamedTuple):
+    """One part of a review, which each section of its brief is about."""
 
-    def changed(kind: str) -> list[str]:
-        globs = [str(g) for g in visuals.get(kind, [])]
-        excluded = [str(g) for g in visuals.get("exclude", [])]
-        return [
-            path
-            for path in files
-            if _common.matches(path, globs) and not _common.matches(path, excluded)
-        ]
+    root: Path
+    principles: dict[str, Any]
+    scope: Scope
+    part: int
+    shown: list[str]
+    changed_lines: dict[str, list[list[int]]]  # in the files with findings
 
-    def touches_a_visual(path: str) -> bool:
-        args = (*WHOLE, "-U15", old, new, "--", f":(literal){path}")
-        diff = _git(root, *_common.PATCH, *args) or ""
-        return any(
-            _VISUAL_HINT.search(line)
-            for line in diff.splitlines()
-            if line[:1] in ("+", " ") and not line.startswith("+++")
-        )
+    @property
+    def diffed(self) -> list[str]:
+        """The files whose diff the part shows: not the deleted ones, nor the
+        lockfiles."""
+        return self.scope.parts[self.part - 1]
 
-    lines: list[str] = []
-    text = [*changed("sources"), *filter(touches_a_visual, changed("carriers"))]
-    opaque = changed("opaque")
-    if text:
-        lines += ["", "## Changed visuals (check each against the design language)"]
-        lines += ["", *(f"- {path}" for path in text)]
-    if opaque:
-        lines += ["", "## Changed visuals that aren't text (name them; can't be read)"]
-        lines += ["", *(f"- {path}" for path in opaque)]
-    advised = visuals.get("palette_check") == "advise"
-    off_palette = _off_palette(root, files) if advised else []
-    if off_palette:
-        lines += [
-            "",
-            "## Colors outside the palette (judge each: a deliberate exception "
-            "is fine, drift is a finding)",
-            "",
-            *(f"- {found}" for found in off_palette),
-        ]
-    return lines
+    @property
+    def lockfiles(self) -> list[str]:
+        return [path for path in self.shown if path in self.scope.lockfiles]
+
+    @property
+    def fresh(self) -> list[str]:
+        return [path for path in self.scope.fresh if path in self.shown]
+
+    @property
+    def findings(self) -> list[dict[str, Any]]:
+        """The open findings the part's reviewer checks."""
+        return [f for f in self.scope.previous if str(f["file"]) in self.shown]
 
 
-def _change_facts(
-    root: Path,
-    base: str,
-    files: list[str],
-    principles: dict[str, Any],
-    reviewed: list[str],
-) -> list[str]:
-    """The sections that compare the changed files with their older texts."""
-    # Every Bash call's guard imports this module.
-    import additions  # noqa: PLC0415
-    import complexity  # noqa: PLC0415
-
-    return [
-        *complexity.sections(root, base, files, principles),
-        *additions.sections(root, base, files, principles, reviewed),
-    ]
+def _titled(title: str, lines: list[str]) -> list[str]:
+    """The lines under their heading; nothing without any."""
+    return ["", f"## {title}", "", *lines] if lines else []
 
 
 def _finding_line(f: dict[str, Any]) -> str:
@@ -952,6 +929,190 @@ def _deleted_lines(deleted: list[str], present: dict[str, str]) -> list[str]:
         else f"- {name}"
         for name, n in counts.items()
     ]
+
+
+def _listed(items: Iterable[str]) -> list[str]:
+    return [f"- {item}" for item in items]
+
+
+def _what_is_reviewed(b: Briefed) -> list[str]:
+    lines = [f"Tree: {b.scope.head}", f"Base: {b.scope.base}", f"Kind: {b.scope.kind}"]
+    count = len(b.scope.parts)
+    if count > 1:
+        lines.append(f"Part: {b.part} of {count}")
+    load = str(b.principles.get("review", {}).get("expected_load", "")) or (
+        "not recorded: infer it from the README and deploy config, and say "
+        "which load you assumed"
+    )
+    return [*lines, f"Expected load: {load}"]
+
+
+def _principles_that_apply(b: Briefed) -> list[str]:
+    touched = _touched(b.principles, b.shown)
+    chosen = _relevant_principles(b.principles, b.shown)
+    return ["", "## Principles", "", *(_principle_line(p, touched) for p in chosen)]
+
+
+def _stack_rules_that_apply(b: Briefed) -> list[str]:
+    touched = _touched(b.principles, b.shown)
+    return _titled("Stack rules", _stack_rules(b.principles, touched))
+
+
+def _rules_cited(b: Briefed) -> list[str]:
+    chosen = _relevant_principles(b.principles, b.shown)
+    cited = cited_rules(b.root, chosen, b.principles)
+    return _titled("Rules the principles cite", cited)
+
+
+def _shortcuts_added(b: Briefed) -> list[str]:
+    added = added_shortcuts(b.root, b.scope.base, b.scope.head, b.diffed)
+    return _titled("Shortcuts added", _listed(added))
+
+
+def _changed_visuals(b: Briefed) -> list[str]:
+    visuals: dict[str, Any] = b.principles.get("visuals", {})
+
+    def changed(kind: str) -> list[str]:
+        globs = [str(g) for g in visuals.get(kind, [])]
+        excluded = [str(g) for g in visuals.get("exclude", [])]
+        return [
+            path
+            for path in b.fresh
+            if _common.matches(path, globs) and not _common.matches(path, excluded)
+        ]
+
+    def touches_a_visual(path: str) -> bool:
+        args = (*WHOLE, "-U15", b.scope.base, b.scope.head, "--", f":(literal){path}")
+        diff = _git(b.root, *_common.PATCH, *args) or ""
+        return any(
+            _VISUAL_HINT.search(line)
+            for line in diff.splitlines()
+            if line[:1] in ("+", " ") and not line.startswith("+++")
+        )
+
+    text = [*changed("sources"), *filter(touches_a_visual, changed("carriers"))]
+    opaque = changed("opaque")
+    advised = visuals.get("palette_check") == "advise"
+    off_palette = _off_palette(b.root, b.fresh) if advised else []
+    return [
+        *_titled(
+            "Changed visuals (check each against the design language)", _listed(text)
+        ),
+        *_titled(
+            "Changed visuals that aren't text (name them; can't be read)",
+            _listed(opaque),
+        ),
+        *_titled(
+            "Colors outside the palette (judge each: a deliberate exception is fine, "
+            "drift is a finding)",
+            _listed(off_palette),
+        ),
+    ]
+
+
+def _change_facts(b: Briefed) -> list[str]:
+    """The sections that compare the changed files with their older texts."""
+    # Every Bash call's guard imports this module.
+    import additions  # noqa: PLC0415
+    import complexity  # noqa: PLC0415
+
+    root, base, principles = b.root, b.scope.base, b.principles
+    return [
+        *complexity.sections(root, base, b.shown, principles),
+        *additions.sections(root, base, b.shown, principles, b.scope.shown),
+    ]
+
+
+def _exceptions_in_effect(b: Briefed) -> list[str]:
+    rows = [e.row for e in _common.exception_rows(b.root)]
+    return _titled("Exceptions (CONTRIBUTING.md)", rows)
+
+
+def _findings_to_check(b: Briefed) -> list[str]:
+    return _titled(
+        "Findings to check (a follow-up review: report each one's status; raise "
+        "new findings only on the files under Review afresh and the lines under "
+        "Lines the commits since changed)",
+        [_finding_line(f) for f in b.findings],
+    )
+
+
+def _accepts_trailers(b: Briefed) -> list[str]:
+    accepts = accepts_since(b.root, b.scope.base) if b.findings else []
+    return _titled("Accepts trailers since the review", accepts)
+
+
+def _lines_changed_since(b: Briefed) -> list[str]:
+    files = sorted({str(f["file"]) for f in b.findings})
+    since = b.changed_lines
+    ranges = [f"{path}: {line_ranges(since[path])}" for path in files if path in since]
+    return _titled("Lines the commits since changed", ranges)
+
+
+def _waived(b: Briefed, kind: str) -> list[str]:
+    waived = sorted(waiver.waivers(b.root, kind).items())
+    return _listed(f"{path}: {reason}" for path, reason in waived if path in b.shown)
+
+
+def _waived_tests(b: Briefed) -> list[str]:
+    title = "Source changes Claude says need no test (check each reason)"
+    return _titled(title, _waived(b, "test"))
+
+
+def _waived_docs(b: Briefed) -> list[str]:
+    title = "Changes Claude says need no doc update (check each reason)"
+    return _titled(title, _waived(b, "docs"))
+
+
+def _files_to_read(b: Briefed) -> list[str]:
+    present = [path for path in b.fresh if path in b.scope.present]
+    changed = [path for path in (*b.diffed, *b.lockfiles) if path in present]
+    title = "Review afresh" if b.scope.previous else "Changed files"
+    return _titled(title, _listed(changed) or ["(none)"])
+
+
+def _deleted_files(b: Briefed) -> list[str]:
+    deleted = [path for path in b.shown if path not in b.scope.present]
+    return _titled(
+        "Deleted (not in the diff)", _deleted_lines(deleted, b.scope.present)
+    )
+
+
+def _not_code_files(b: Briefed) -> list[str]:
+    """Named once, in the first part."""
+    skipped = b.scope.skipped if b.part == 1 else []
+    return _titled("Not code (not reviewed)", _listed(skipped))
+
+
+def _diff(b: Briefed) -> list[str]:
+    locks = (
+        [f"Lockfiles changed (diff left out): {', '.join(b.lockfiles)}", ""]
+        if b.lockfiles
+        else []
+    )
+    diff = [line for path in b.diffed for line in b.scope.diffs[path]]
+    return _titled("Diff", [*locks, *(diff or ["(no diff)"])])
+
+
+SECTIONS = (
+    _what_is_reviewed,
+    _principles_that_apply,
+    _stack_rules_that_apply,
+    _rules_cited,
+    _shortcuts_added,
+    _change_facts,
+    _exceptions_in_effect,
+    _findings_to_check,
+    _accepts_trailers,
+    _lines_changed_since,
+    _waived_tests,
+    _waived_docs,
+    _files_to_read,
+    _deleted_files,
+    _not_code_files,
+    _changed_visuals,
+    _diff,
+)
 
 
 def brief(root: Path, part: int | None = None) -> str:
@@ -982,19 +1143,18 @@ def brief(root: Path, part: int | None = None) -> str:
             f"there is no part {k}: the change is reviewed in {count} "
             f"part{'s' if count > 1 else ''}; `python3 {SCRIPT} parts` lists them."
         )
-    head, base, previous = scope.head, scope.base, scope.previous
-    kind = "follow-up" if previous else "review"
+    head, base = scope.head, scope.base
     part_files = {str(i): files for i, files in enumerate(scope.parts, 1)}
-    named = sorted({str(f["file"]) for f in previous})
+    named = sorted({str(f["file"]) for f in scope.previous})
     since = changed_lines(root, base, head, named)
     _remember(
         root,
         {
             "tree": head,
-            "kind": kind,
+            "kind": scope.kind,
             "base": base,
             "fresh": scope.fresh,
-            "findings": previous,
+            "findings": scope.previous,
             "changed_lines": since,
             "branch": current_branch(root),
             "parts": count,
@@ -1002,93 +1162,12 @@ def brief(root: Path, part: int | None = None) -> str:
             "handed": [k],
         },
     )
-    load = str(principles.get("review", {}).get("expected_load", "")) or (
-        "not recorded: infer it from the README and deploy config, and say "
-        "which load you assumed"
-    )
-    lines = [f"Tree: {head}", f"Base: {base}", f"Kind: {kind}"]
-    if count > 1:
-        lines.append(f"Part: {k} of {count}")
-    lines.append(f"Expected load: {load}")
-    diffed = scope.parts[k - 1]
-    shown = [path for path in scope.shown if part_of(path, part_files) == k]
-    present = scope.present
-    deleted = [path for path in shown if path not in present]
-    touched = _touched(principles, shown)
-    listed = _relevant_principles(principles, shown)
-    lines += ["", "## Principles", ""]
-    lines += [_principle_line(p, touched) for p in listed]
-    rules = _stack_rules(principles, touched)
-    if rules:
-        lines += ["", "## Stack rules", "", *rules]
-    cited = cited_rules(root, listed, principles)
-    if cited:
-        lines += ["", "## Rules the principles cite", "", *cited]
-    shortcuts = added_shortcuts(root, base, head, diffed)
-    if shortcuts:
-        lines += ["", "## Shortcuts added", "", *(f"- {s}" for s in shortcuts)]
-    lines += _change_facts(root, base, shown, principles, scope.shown)
-    exceptions = _common.exception_rows(root)
-    if exceptions:
-        lines += ["", "## Exceptions (CONTRIBUTING.md)", ""]
-        lines += [e.row for e in exceptions]
-    to_check = [f for f in previous if part_of(str(f["file"]), part_files) == k]
-    if to_check:
-        lines += [
-            "",
-            "## Findings to check (a follow-up review: report each one's status; raise "
-            "new findings only on the files under Review afresh and the lines under "
-            "Lines the commits since changed)",
-            "",
-            *(_finding_line(f) for f in to_check),
-        ]
-        accepts = accepts_since(root, base)
-        if accepts:
-            lines += ["", "## Accepts trailers since the review", "", *accepts]
-        ranges = [
-            f"{path}: {line_ranges(since[path])}"
-            for path in named
-            if path in since and part_of(path, part_files) == k
-        ]
-        if ranges:
-            lines += ["", "## Lines the commits since changed", "", *ranges]
     main = main_base(root)
     if main:
         waiver.forget_merged(root, _blobs(root, main))
-    waived = {p: r for p, r in waiver.waivers(root).items() if p in shown}
-    if waived:
-        lines += [
-            "",
-            "## Source changes Claude says need no test (check each reason)",
-            "",
-        ]
-        lines += [f"- {path}: {reason}" for path, reason in sorted(waived.items())]
-    no_docs = {p: r for p, r in waiver.waivers(root, "docs").items() if p in shown}
-    if no_docs:
-        lines += [
-            "",
-            "## Changes Claude says need no doc update (check each reason)",
-            "",
-        ]
-        lines += [f"- {path}: {reason}" for path, reason in sorted(no_docs.items())]
-    fresh = [path for path in scope.fresh if path in shown]
-    changed_locks = [path for path in shown if path in scope.lockfiles]
-    changed = [p for p in (*diffed, *changed_locks) if p in fresh and p in present]
-    lines += ["", "## Review afresh" if previous else "## Changed files", ""]
-    lines += [f"- {path}" for path in changed] or ["(none)"]
-    if deleted:
-        lines += ["", "## Deleted (not in the diff)", ""]
-        lines += _deleted_lines(deleted, present)
-    if scope.skipped and k == 1:
-        lines += ["", "## Not code (not reviewed)", ""]
-        lines += [f"- {path}" for path in scope.skipped]
-    lines += _changed_visuals(root, base, head, principles, fresh)
-    lines += ["", "## Diff", ""]
-    if changed_locks:
-        lines += [f"Lockfiles changed (diff left out): {', '.join(changed_locks)}", ""]
-    diff = [line for path in diffed for line in scope.diffs[path]]
-    lines += diff or ["(no diff)"]
-    return "\n".join(lines) + "\n"
+    shown = [path for path in scope.shown if part_of(path, part_files) == k]
+    briefed = Briefed(root, principles, scope, k, shown, since)
+    return "\n".join(line for section in SECTIONS for line in section(briefed)) + "\n"
 
 
 def gate(root: Path, principles: dict[str, Any]) -> str | None:

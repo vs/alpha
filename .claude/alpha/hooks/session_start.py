@@ -100,6 +100,33 @@ def hook_problem(root: Path, principles: dict[str, Any]) -> str | None:
     )
 
 
+def _warnings(root: Path, unreadable: str | None) -> list[str]:
+    """What is wrong with the checkout's commit check, then with its principles
+    file, whose problem `unreadable` is."""
+    unchecked = None
+    if (root / HOOKS_PATH / "commit-msg").is_file():
+        unchecked = hook_problem(root, _lenient_principles(root))
+    return [problem for problem in (unchecked, unreadable) if problem]
+
+
+def _start_session(root: Path, inp: dict[str, Any]) -> None:
+    """Record the commit the session starts from, and count its Stop's blocks
+    from zero. A resumed session that has such a record keeps it."""
+    session = _common.session_of(inp)
+    if inp.get("source") == "startup":
+        _common.prune_state(root)
+    elif _common.read_baseline(root, session) is not None:
+        return
+    found = _common.git_output(root, "rev-parse", "--verify", "-q", "HEAD")
+    head = (found or "").strip()
+    if head:
+        _common.write_baseline(root, head, session)
+        _common.session_state(root, "session-start", session).write_text(head + "\n")
+    _common.session_state(root, "stop-blocks", session).write_text(
+        json.dumps({"count": 0})
+    )
+
+
 def main() -> None:
     inp = _common.read_input()
     root = _common.project_root(inp)
@@ -110,30 +137,11 @@ def main() -> None:
     if problem:
         old_python_warning(problem)
         sys.exit(0)
-    warnings: list[str] = []
-    if (root / HOOKS_PATH / "commit-msg").is_file():
-        problem = hook_problem(root, _lenient_principles(root))
-        if problem:
-            warnings.append(problem)
-    problem = principles_problem(principles)
-    if problem:
-        warnings.append(problem)
-    session = _common.session_of(inp)
-    if inp.get("source") == "startup":
-        _common.prune_state(root)
-    if inp.get("source") == "startup" or _common.read_baseline(root, session) is None:
-        found = _common.git_output(root, "rev-parse", "--verify", "-q", "HEAD")
-        head = (found or "").strip()
-        if head:
-            _common.write_baseline(root, head, session)
-            _common.session_state(root, "session-start", session).write_text(
-                head + "\n"
-            )
-        _common.session_state(root, "stop-blocks", session).write_text(
-            json.dumps({"count": 0})
-        )
+    unreadable = principles_problem(principles)
+    warnings = _warnings(root, unreadable)
+    _start_session(root, inp)
     parts: list[str] = []
-    if problem is None:
+    if unreadable is None:
         loaded = _common.load_principles(root)
         if loaded is not None:
             parts.append(_common.context_text(root, loaded))
