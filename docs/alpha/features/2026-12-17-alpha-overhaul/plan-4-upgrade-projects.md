@@ -144,7 +144,7 @@ Where the build differs from the tasks above; the rulings and their reasons are 
 - **Task 1.** Only a letter and a hyphen before an id make it part of a longer one, so the range `R1-R3` still cites both.
 - **Task 3.** The architecture guide of the interview says it too.
 - **Task 5.** The upgrade was repeated on a copy of mental's main with the kit at 98a86d28: all checks and all slow tests pass, those that call an LLM aside.
-- **Task 6.** The recipe's proof ran with pytest's `--dist worksteal`, since one worker's queue takes the suite past 10 minutes on this machine.
+- **Task 6.** The recipe's proof ran with pytest's `--dist worksteal`, since one worker's queue takes the suite past 10 minutes on this machine. The build's session was started in the main checkout, whose hooks are still 2.14.1, so its final review got 2.x's record, without names; the fix check runs in a session started in this worktree.
 
 ## Known limits
 

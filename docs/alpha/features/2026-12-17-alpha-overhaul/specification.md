@@ -90,7 +90,7 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | `consistency` replaces `drift` | One whole-project check, not two | Proposed, confirmed by the user |
 | Stages land on `feat/alpha-overhaul`, one pull request each, and main gets one merge at the end | Replaces "one pull request per stage into main": the marketplace installs main's HEAD, so a stage on main would ship half of 3.0 | My call after the builder check, changing the confirmed section 5 |
 | No per-file complexity totals; legacy findings stay under the per-rule ratchet | Any added code raises a total, and a split raises a McCabe total, so a total that may only fall blocks all growth (measured by the builder check) | My call after the builder check, changing the confirmed section 2 |
-| Review notes keep `refs/notes/alpha-review`; the upgrade deletes the 2.x notes of alpha and mental | With no compatibility a new ref buys nothing; each upgraded tree is reviewed afresh | My call after the user's no-compatibility decision |
+| Review notes keep `refs/notes/alpha-review` | With no compatibility a new ref buys nothing | My call after the user's no-compatibility decision |
 | Pins cover what a user observes, not alpha's own copied files or `.claude/alpha/` | Stages 1 and 2 must change those files; the hook decision tables pin their behavior | My call after the builder check |
 | Glossary renames are change-list rows the user approves | A rename reaches rendered files such as `CLAUDE.md`, which users read | My call after the builder check |
 | The consistency check runs before the renames, in stage 1 | The renames are proven by it | My call after the builder check |
