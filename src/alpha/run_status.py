@@ -153,13 +153,12 @@ class Run:
 
     @property
     def tasks_left(self) -> list[tuple[str, str, str]] | None:
-        """The tasks neither complete nor blocked, the plan's before the
-        rework's, or None when they can't be counted."""
+        """The tasks neither complete nor blocked, in plan order, or None
+        when they can't be counted."""
         if isinstance(self.tasks, str):
             return None
         done = self.ledger.complete | self.ledger.blocked.keys()
-        left = [task for task in self.tasks if task[0] not in done]
-        return sorted(left, key=lambda task: task[0].startswith("R"))
+        return [task for task in self.tasks if task[0] not in done]
 
 
 def read_ledger(text: str) -> Ledger:
