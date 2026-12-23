@@ -155,6 +155,7 @@ Complexity is gated where the evidence supports it (research 3.6): function meas
 | A commit description in this repo is capitalized; projects alpha installs keep their text | CLAUDE.md and CONTRIBUTING.md disagreed; the user on 2026-12-23 (Q59 (commit-capital)): "Capitalized (Recommended)" | User |
 | `alpha status --build` gets a `finished` state, built in stage 5 under its own change-list row | a finished build prints `stopped`, which the specification rules out; the user on 2026-12-23 (Q60 (finished-build)): "Add `finished` (Recommended)" | User |
 | Only a short near miss of an accept gets a message | the hook can't tell the user's prompts from agent reports that mention an accept; the user on 2026-12-23 (Q61 (long-accept)): "Correct the spec (Recommended)" | User |
+| CLAUDE.md's sentence on the full test suites gets another word than checkpoint, in stage 5 under its own change-list row | the glossary's checkpoint is a plan task followed by a review; the user on 2026-12-23 (Q62 (checkpoint-word)): "Yes, another word" | User |
 | The task is filed as a feature | It changes what alpha does in every project, not only its structure | My call |
 
 ## Out of scope

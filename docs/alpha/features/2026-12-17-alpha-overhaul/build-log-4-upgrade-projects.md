@@ -22,3 +22,4 @@ Plan: plan-4-upgrade-projects.md · built native · 2026-12-23
 - 2026-12-23T01:21Z Q60: answered — (finished-build) the user on 2026-12-23: "Add `finished` (Recommended)" — stage 5
 - 2026-12-23T01:21Z Q61: answered — (long-accept) the user on 2026-12-23: "Correct the spec (Recommended)" — R27 (risk-accept) corrected
 - 2026-12-23T01:21Z Q62: (checkpoint-word) may CLAUDE.md's sentence on the full test suites use another word than checkpoint, moving four golden pins? — provisional: no change until stage 5, under a change-list row
+- 2026-12-23T01:36Z Q62: answered — (checkpoint-word) the user on 2026-12-23: "Yes, another word" — stage 5
