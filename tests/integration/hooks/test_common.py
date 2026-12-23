@@ -430,6 +430,25 @@ def test_ci_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     assert not (tmp_path / ".cache").exists()
 
 
+def test_no_fcntl_skips_slots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    _slot_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_common, "fcntl", None)
+    with _common.heavy_slot(time.monotonic() + 1) as got:
+        assert got is True
+    assert not (tmp_path / ".cache").exists()
+
+
+def test_a_slot_file_that_cant_be_opened_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _slot_env(monkeypatch, tmp_path, "2")
+    slots = tmp_path / ".cache" / "alpha" / "slots"
+    (slots / "0.lock").mkdir(parents=True)
+    with _common.heavy_slot(time.monotonic() + 5) as got:
+        assert got is True
+        assert (slots / "1.lock").is_file()
+
+
 def test_nested_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _slot_env(monkeypatch, tmp_path)
     with _common.heavy_slot(time.monotonic() + 5):

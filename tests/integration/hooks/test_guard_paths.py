@@ -103,6 +103,25 @@ def test_other_tools_ignored(project: Project) -> None:
     assert proc.returncode == 0
 
 
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        None,
+        [],
+        "api/a.py",
+        {"old_string": "x", "new_string": "x  # type: ignore"},
+        {"file_path": 5, "old_string": "x", "new_string": "x  # type: ignore"},
+        {"file_path": "", "old_string": "x", "new_string": "x  # type: ignore"},
+    ],
+)
+def test_an_edit_that_names_no_file_is_ignored(
+    project: Project, tool_input: Any
+) -> None:
+    proc = run(project, "Edit", tool_input)
+    assert proc.returncode == 0
+    assert proc.stdout == proc.stderr == ""
+
+
 def test_non_alpha_project_passes(tmp_path: Any) -> None:
     proc = subprocess.run(
         [sys.executable, str(HOOKS / "guard_paths.py")],
