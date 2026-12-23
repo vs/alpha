@@ -115,7 +115,7 @@ Each rule holds everywhere alpha acts; the tables and requirements don't repeat 
 
 ## Families
 
-Each table lists every case of its kind; a case not in its table doesn't exist.
+Each table lists every case of its kind.
 
 ### Folder states
 
@@ -219,7 +219,8 @@ Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wron
 | State | When |
 |---|---|
 | `live` | an agent's shell command, a commit, an edit, a ledger line or the heartbeat moved in the last 20 minutes |
-| `stopped` | none moved for 20 minutes and the build isn't finished: autopilot resumes it without asking |
+| `stopped` | none moved for 20 minutes and a task is left: autopilot resumes it without asking |
+| `finished` | quiet as long, with no task left |
 | `interrupted` | the last `Build:` line says so: an API failure, a hand-back, or run needs not yet met |
 
 A build stops for: an irreversible or destructive action, a security-sensitive action, a side effect outside the checkout, a plan broken beyond guessing, a run need not met, a denied action, a task blocked after five fix rounds (with the tasks that consume it), and disk under the 10 GiB floor until its scratch is cleaned.
@@ -264,7 +265,7 @@ The first line is `# Ledger: <plan path>`; every later one is written by `alpha 
 
 ## Requirements
 
-A Test cell names the files under `tests/` holding the requirement's tests, each named for it: `test_R<n>_…` in Python, `test_r<n>_…` in Rust, a TypeScript title that starts with `R<n>` and a space; `planned` marks one with no test yet, never reported as untested (`planned: stage <n>`: the overhaul builds it then); `Checked by: review` one no program can test.
+A Test cell names the files under `tests/` holding the requirement's tests, each named for it: `test_R<n>_…` in Python, `test_r<n>_…` in Rust, a TypeScript title that starts with `R<n>` and a space; `planned` marks one with no test yet, never reported as untested; `Checked by: review` one no program can test.
 
 ### Install and adoption
 

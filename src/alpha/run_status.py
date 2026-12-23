@@ -151,6 +151,16 @@ class Run:
     scratch: Path | None
     free_disk: int | None  # bytes free on the worktree's filesystem
 
+    @property
+    def tasks_left(self) -> list[tuple[str, str, str]] | None:
+        """The tasks neither complete nor blocked, the plan's before the
+        rework's, or None when they can't be counted."""
+        if isinstance(self.tasks, str):
+            return None
+        done = self.ledger.complete | self.ledger.blocked.keys()
+        left = [task for task in self.tasks if task[0] not in done]
+        return sorted(left, key=lambda task: task[0].startswith("R"))
+
 
 def read_ledger(text: str) -> Ledger:
     """The ledger is append-only, so a line supersedes the ones above it: a
@@ -353,7 +363,8 @@ def _state(run: Run, now: float) -> str:
     quiet = now - run.activity
     if quiet < STOPPED_AFTER:
         return f"live, last activity {_age(quiet)} ago"
-    return f"stopped, no activity for {_age(quiet)}"
+    state = "finished" if run.tasks_left == [] else "stopped"
+    return f"{state}, no activity for {_age(quiet)}"
 
 
 def _disk(run: Run) -> str:
@@ -393,21 +404,16 @@ def describe(run: Run, now: float) -> str:
         if rework:
             redone = sum(n in ledger.complete for n, *_ in rework)
             lines.append(f"Rework: {redone} of {len(rework)} complete")
-        left = [
-            f"Task {n} ({name}): {title}"
-            for n, name, title in planned + rework
-            if n not in ledger.complete and n not in ledger.blocked
-        ]
         since = (
             f", {_age(now - run.task_start[1])} since {run.task_start[0]}"
             if run.task_start
             else ""
         )
-        lines.append(
-            f"Current: {left[0]}{since}"
-            if left
-            else "Current: none, every task is complete or blocked"
-        )
+        if run.tasks_left:
+            n, name, title = run.tasks_left[0]
+            lines.append(f"Current: Task {n} ({name}): {title}{since}")
+        else:
+            lines.append("Current: none, every task is complete or blocked")
     commit = run.last_commit
     lines += [
         f"Last commit: {commit.sha} {commit.subject} ({_age(now - commit.when)} ago)"

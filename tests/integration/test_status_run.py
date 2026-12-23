@@ -45,6 +45,12 @@ def age(paths: list[Path], seconds: int) -> None:
         os.utime(path, (then, then))
 
 
+def commit_an_hour_ago(tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 3600))
+    monkeypatch.setenv("GIT_COMMITTER_DATE", hour_ago)
+    git(tree, "commit", "-q", "--amend", "--no-edit", f"--date={hour_ago}")
+
+
 def test_R40_status_build_finds_the_build_in_its_worktree(
     tmp_path: Path, git_env: None
 ):
@@ -97,9 +103,7 @@ def test_R40_a_build_quiet_for_an_hour_is_stopped(
 ):
     repo, tree = build_in_a_worktree(tmp_path)
     notes = tree / ".claude/alpha/notes"
-    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 3600))
-    monkeypatch.setenv("GIT_COMMITTER_DATE", hour_ago)
-    git(tree, "commit", "-q", "--amend", "--no-edit", f"--date={hour_ago}")
+    commit_an_hour_ago(tree, monkeypatch)
     age([notes / "heartbeat", notes / "2026-12-09-parser/progress.md"], 3600)
     out = run_cli("status", str(repo), "--build")
     assert "State: stopped, no activity for 1 h 0 min" in out.stdout.splitlines()
@@ -110,6 +114,48 @@ def test_R40_a_build_quiet_for_an_hour_is_stopped(
     (tree / "src.py").write_text("x = 1\n")  # an implementer's edit, uncommitted
     out = run_cli("status", str(repo), "--build")
     assert any(line.startswith("State: live") for line in out.stdout.splitlines())
+
+
+def test_R40_a_build_with_no_task_left_is_finished(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch
+):
+    repo, tree = build_in_a_worktree(tmp_path)
+    commit_an_hour_ago(tree, monkeypatch)
+    heartbeat = tree / ".claude/alpha/notes/heartbeat"
+    ledger = tree / ".claude/alpha/notes/2026-12-09-parser/progress.md"
+    plan = tree / PLAN
+    planned = plan.read_text()
+    one_left = ledger.read_text()
+    complete = f"{one_left}Task 2 (parse-errors): complete (commits b..c)\n"
+    blocked = f"{one_left}Task 2 (parse-errors): blocked — no fixture\n"
+    question = (
+        "Q1 (old-flag): Task 2 (parse-errors): confirmation: keep it? — "
+        "provisional: kept — affects: Task 2 (parse-errors)\n"
+    )
+    rework = "\n## Rework 1\n\n## Task R1 (retry-503): Retry on 503\n"
+    finished = "State: finished, no activity for 1 h 0 min"
+    stopped = "State: stopped, no activity for 1 h 0 min"
+    for lines, added, quiet, state in (
+        (complete, "", 3600, finished),
+        (blocked, "", 3600, finished),
+        (complete + question, "", 3600, finished),
+        (one_left, "", 3600, stopped),
+        (f"{blocked}Q1: answered — add one — rework\n", "", 3600, stopped),
+        (complete, rework, 3600, stopped),
+        (complete, "\n## Task 3: CLI\n", 3600, stopped),  # can't be counted
+        (
+            f"{complete}Build: interrupted — final review\n",
+            "",
+            3600,
+            "State: interrupted at final review",
+        ),
+        (complete, "", 120, "State: live, last activity 2 min ago"),
+    ):
+        ledger.write_text(lines)
+        plan.write_text(planned + added)
+        age([heartbeat, ledger, plan], quiet)
+        out = run_cli("status", str(repo), "--build").stdout
+        assert state in out.splitlines(), out
 
 
 def test_R40_an_unknown_head_gives_no_age(tmp_path: Path, git_env: None):
