@@ -124,10 +124,32 @@ In the overhaul's `specification.md`, with the approval: F18 (Q54, Q56), F19 (Q5
   8. Verify F18 and F19: `bin/alpha status .` prints `installed`, `bin/alpha update . --dry-run` prints `nothing to change`, `mise run check` and the slow tests pass. On a copy, `hooks off` then `hooks on` leaves a clean tree.
   9. Check that a finding without a name is refused by the record now in force, so the final review runs on 3.0's agent and hooks; when it isn't, stop for a restart.
 
+## Upgrade steps
+
+What worked for both projects, for mental's own checkout after the release. `K` is the 3.0 plugin's `bin/alpha`; the scripts are in the gitignored notes.
+
+1. Check F19 (upgrade-when-quiet): a clean tree, no build `live` or `interrupted`, no open finding. Delete what an earlier update left in `.claude/alpha/state/update/`.
+2. Take the branch `K update-branch .` names, from main.
+3. Commit the project's own edits first: tests renamed to `test_r<n>_…` or `test_R<n>_…`, and any other id that reads like a requirement's.
+4. Run the project's `convert.py`. It moves `installed` to `installed.json` and the survey and the steps to `adoption.json`, adds the requirements' names and tests, and checks that no other value changed. Dropped: `mode` and each component's install date, which 3.0 has no field for.
+5. Run `K answers check .claude/alpha/project.json`. A drafted recipe is proven again first, with `K recipe try . <stack>`.
+6. Run `K update . --dry-run`, then `K update .`. Merge each proposal by hand and delete it. Expect `CONTRIBUTING.md`'s sentence on test names and `mise.toml`'s tool list: keep the project's newer pins and one line per tool.
+7. Run `mise install` and `mise run ci`, then `K commit . --body '<why>'`.
+8. Check: `K status .` prints `installed`, `K update . --dry-run` prints `nothing to change`, `mise run check` passes. Then the principles review and the pull request.
+
+## As built
+
+Where the build differs from the tasks above; the rulings and their reasons are in the build log.
+
+- **Task 1.** Only a letter and a hyphen before an id make it part of a longer one, so the range `R1-R3` still cites both.
+- **Task 3.** The architecture guide of the interview says it too.
+- **Task 5.** The upgrade was repeated on a copy of mental's main with the kit at 98a86d28: all checks and all slow tests pass, those that call an LLM aside.
+- **Task 6.** The recipe's proof ran with pytest's `--dist worksteal`, since one worker's queue takes the suite past 10 minutes on this machine.
+
 ## Known limits
 
 - CI on GitHub and a live session on the upgraded repo are first seen after Task 6: neither trial could run them.
 - `installed.json` says 2.14.1 until the release: the kit's version moves to 3.0.0 in stage 5 (F22 (release-3)), and one more `alpha update` records it.
 - Purge refuses in this repo over lines of our own that name alpha's files, as 2.14.1 does.
 
-For stage 5, found in the trials: the final pull request into main would fail the duplication check on 7 clones the overhaul added; a merge proposal for `mise.toml` can hold a tool twice; `alpha recipe try` stops a test suite at 600 s; the `planned: stage` allowance of the consistency check goes with the last planned row.
+For stage 5, found in the trials: the final pull request into main would fail the duplication check on 7 clones the overhaul added; a merge proposal for `mise.toml` can hold a tool twice; `alpha recipe try` stops a test suite at 600 s; `--dist worksteal` in this repo's pytest options would share one worker's long queue; the `planned: stage` allowance of the consistency check goes with the last planned row.
