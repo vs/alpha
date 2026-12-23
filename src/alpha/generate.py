@@ -168,7 +168,8 @@ def _component_files(
     a: Answers, principles: dict[str, Any], unlisted: Mapping[str, tuple[str, ...]]
 ) -> dict[str, tuple[str, str]]:
     """The files of the components and their workspaces: each path to its text
-    and its component's name."""
+    and the component it is committed with, a workspace's first member for its
+    own files."""
     book = a.book()
     slug = principles["project"]["slug"]
     members = {c["name"] for c in principles["components"] if c.get("workspace")}
@@ -180,7 +181,6 @@ def _component_files(
     for stack in dict.fromkeys(c.stack for c in a.components if c.name in members):
         shared = [c for c in a.components if c.stack == stack and c.name in members]
         files = render_workspace(book.get(stack), [c.path for c in shared], slug)
-        # Named after its first member, for a collision's message.
         out.update({rel: (text, shared[0].name) for rel, text in files.items()})
     return out
 
