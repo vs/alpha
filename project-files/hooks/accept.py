@@ -45,8 +45,7 @@ def _as_kept(typed: str) -> str:
 
 
 def main() -> None:
-    if _common.python_problem():
-        sys.exit(0)
+    _common.check_python()
     inp = _common.read_input()
     root = _common.project_root(inp)
     if _common.checkout_of(root.resolve()) is None:
