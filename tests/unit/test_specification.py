@@ -14,6 +14,9 @@ TESTS = PLUGIN_ROOT / "tests"
 REQUIREMENT_ROW = re.compile(r"^\| (R\d+[^|]*?) \|", re.MULTILINE)
 REQUIREMENT_ID = re.compile(r"R(\d+) \([a-z0-9]+(-[a-z0-9]+){1,2}\)")
 GLOSSARY_HEADER = "| Term | Meaning | Avoid |"
+OLD_FORMAT = re.compile(
+    r"""ignoreUntil|mutants|proven_hash|["'](?:manifest|decisions)["']"""
+)
 NO_TEST = re.compile(r"planned: stage \d+|Checked by: review")
 
 
@@ -138,3 +141,21 @@ def test_docs_map_leaves_skills_out():
     ]
     assert {"src/alpha/cli.py", "bin/alpha"} <= set(paths)
     assert [path for path in paths if path.startswith("skills/")] == []
+
+
+def test_no_old_formats():
+    """No code reads a key only 1.x or 2.x wrote. `manifest` and `decisions`
+    are common words, so only the quoted key counts."""
+    files = [
+        file
+        for folder in ("src", "project-files")
+        for file in sorted((PLUGIN_ROOT / folder).rglob("*.py"))
+    ]
+    assert files, "no code found under src/ and project-files/"
+    found = [
+        f"{file.relative_to(PLUGIN_ROOT)}:{number}: {key}"
+        for file in files
+        for number, line in enumerate(file.read_text("utf-8").splitlines(), 1)
+        for key in OLD_FORMAT.findall(line)
+    ]
+    assert found == []

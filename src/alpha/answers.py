@@ -1,7 +1,7 @@
 import json
 import os
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -50,6 +50,7 @@ from alpha.validate import (
     choice,
     fail,
     get,
+    known_keys,
     match_parts,
     obj,
     paths,
@@ -423,12 +424,6 @@ def drafted_recipes(
                 where,
                 f"the kit or your own recipes already have a {stack} recipe",
                 "Remove this one; that recipe is used",
-            )
-        if "proven_hash" in fields:
-            raise fail(
-                f"{where}.proven_hash",
-                "is kept in alpha's local state now, not in the answers",
-                f'Remove it and run "alpha recipe try <target> {stack}"',
             )
         if "proven" in fields:
             raise fail(
@@ -1138,23 +1133,6 @@ def _override(raw: object, i: int, names: set[str] | None) -> Override:
     )
 
 
-def _known_keys(keys: Iterable[str]) -> None:
-    for key in keys:
-        if key == "decisions":
-            raise fail(
-                "decisions",
-                "isn't part of the answers: a decision updates the docs it governs",
-                "Remove it, after putting each rule still in force into docs/alpha/ "
-                "or CONTRIBUTING.md",
-            )
-        if key not in _TOP_KEYS:
-            raise fail(
-                key,
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(sorted(_TOP_KEYS))}",
-            )
-
-
 _ADOPTION_KEYS = ("baselines", "git_hooks")
 _PLAN_KEYS = ("survey", "steps")
 GIT_HOOKS = ("alpha", "chain")
@@ -1233,13 +1211,7 @@ def _adoption(
     raw: object, comps: tuple[Component, ...] | None, book: RecipeBook
 ) -> tuple[str, ...]:
     d = obj(raw, "adoption")
-    for key in d:
-        if key not in _ADOPTION_KEYS:
-            raise fail(
-                f"adoption.{key}",
-                "unknown key",
-                f"Remove it; allowed keys are {', '.join(_ADOPTION_KEYS)}",
-            )
+    known_keys(d, _ADOPTION_KEYS, "adoption")
     checks = as_list(d.get("baselines", []), "adoption.baselines")
     out: list[str] = []
     for i, check in enumerate(checks):
@@ -1304,12 +1276,6 @@ def _steps(
         where = f"adoption.steps[{i}]"
         e = obj(entry, where)
         for key in e:
-            if key == "decision":
-                raise fail(
-                    f"{where}.decision",
-                    "is gone: alpha keeps no decision records to link a step to",
-                    "Remove it",
-                )
             if key not in _STEP_KEYS:
                 raise fail(
                     f"{where}.{key}",
@@ -1444,7 +1410,7 @@ def parse_answers(
     """`proven`: a drafted recipe must be proven in this clone, and a listed
     package be on disk where its contract can check it, as anything that renders
     and runs the commands needs; purge, which runs none, doesn't."""
-    _known_keys(top)
+    known_keys(top, _TOP_KEYS)
     for area in require_areas:
         if area not in AREAS:
             raise fail(
@@ -1663,7 +1629,7 @@ def write_answers(target: Path, text: str) -> Path:
             'Send the keys to save as one object, e.g. {"layout": "single"}',
         )
     fields = cast(dict[str, Any], update)
-    _known_keys(fields)
+    known_keys(fields, _TOP_KEYS)
     data = read_record(target, PROJECT_JSON) or {}
     sent: object = fields.get("adoption")
     if isinstance(sent, dict):

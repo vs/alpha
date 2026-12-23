@@ -186,15 +186,6 @@ def test_R31_a_cycle_in_an_installed_project_names_the_area(
     )
 
 
-def test_answers_that_still_hold_decisions_are_refused(tmp_path: Path, git_env: None):
-    generated_repo(tmp_path, SCENARIO)
-    data = answers(tmp_path)
-    data["decisions"] = [{"area": "git", "title": "x"}]
-    (tmp_path / PROJECT_JSON).write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(GenerateError, match="decisions: isn't part of the answers"):
-        plan(tmp_path)
-
-
 def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     """An answer change lands and the user's edit in CLAUDE.md survives."""
     target = generated_repo(tmp_path, SCENARIO)
@@ -727,46 +718,6 @@ def test_cli_dry_run_prints_changes_and_writes_nothing(tmp_path: Path, git_env: 
     assert "alpha update: 1 file to change" in out.stdout
     assert "--- a/docs/alpha/principles.toml" in out.stdout.splitlines()
     assert git(target, "status", "--porcelain") == f"M {PROJECT_JSON}"
-
-
-OSV_OLD = """\
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0057"
-ignoreUntil = 2026-12-31 # the old key
-reason = "no fix released yet; ignoreUntil = in a string stays"
-
-[[IgnoredVulns]]
-  ignoreUntil=2026-12-30
-id = "GHSA-aaaa-bbbb-cccc"
-reason = "not reachable from our code"
-"""
-
-
-def test_update_renames_osv_ignore_until(tmp_path: Path, git_env: None):
-    target = generated_repo(tmp_path, SCENARIO)
-    (target / "api/osv-scanner.toml").write_text(OSV_OLD)
-    both = '[[IgnoredVulns]]\nid = "X-1"\nignoreUntil = 2026-12-31\n'
-    both += 'effectiveUntil = 2026-12-31\nreason = "no fix yet"\n'
-    (target / "web/osv-scanner.toml").write_text(both)
-    in_a_string = OSV_OLD.split("\n\n")[0].replace("ignoreUntil", "effectiveUntil")
-    in_a_string += 'note = "renewed, ignoreUntil = 2025-01-01 before"\n'
-    (target / "osv-scanner.toml").write_text(in_a_string)
-    commit(target, "chore: Ignore two vulnerabilities")
-    p = plan(target)
-    assert kinds(p) == {"api/osv-scanner.toml": "change"}
-    assert text_of(p, "api/osv-scanner.toml") == OSV_OLD.replace(
-        "ignoreUntil = 2026", "effectiveUntil = 2026"
-    ).replace("ignoreUntil=", "effectiveUntil=")
-    assert "api/osv-scanner.toml: ignoreUntil renamed to effectiveUntil." in p.notes
-    assert any(
-        n.startswith("web/osv-scanner.toml: rename each ignoreUntil") for n in p.notes
-    )
-    assert not any(n.startswith("osv-scanner.toml") for n in p.notes)
-    apply.write(target, p)
-    commit_the_update(target)
-    assert git(target, "status", "--porcelain") == ""
-    assert "effectiveUntil" in git(target, "show", "HEAD:api/osv-scanner.toml")
-    assert plan(target).changes == ()
 
 
 def add_worker(target: Path) -> None:

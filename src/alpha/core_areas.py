@@ -11,6 +11,7 @@ from alpha.validate import (
     choice,
     fail,
     get,
+    known_keys,
     obj,
     paths,
     per_component,
@@ -40,6 +41,7 @@ ERROR_FORMATS: tuple[str, ...] = (
     "other",
 )
 TEST_LEVELS: tuple[str, ...] = ("unit", "integration", "end-to-end", "contract")
+_TESTING_KEYS = ("components", "diff_coverage", "exhaustive")
 UPDATE_TOOLS: tuple[str, ...] = ("dependabot", "manual")
 SCHEDULES: tuple[str, ...] = ("daily", "weekly", "monthly")
 LOG_FORMATS: tuple[str, ...] = ("json", "logfmt")
@@ -584,16 +586,7 @@ def testing(
                 "Use e.g. 80, or 0 for no check; leave the field out for the default",
             )
     exhaustive = boolean(d, "exhaustive", w) if "exhaustive" in d else None
-    if "run" in d:
-        raise fail(
-            f"{w}.run",
-            "is gone: each changed component's full suite runs once before main",
-            "Remove it",
-        )
-    if "mutants" in d:
-        raise fail(
-            f"{w}.mutants", "is gone: alpha runs no mutation testing", "Remove it"
-        )
+    known_keys(d, _TESTING_KEYS, w)
     return Testing(tuple(entries), diff_coverage, exhaustive)
 
 

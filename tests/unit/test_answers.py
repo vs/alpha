@@ -147,7 +147,6 @@ def test_R5_a_product_area_may_be_settled_at_install(tmp_path: Path):
             200,
             "the principles review runs at set points",
         ),
-        ("testing", "run", "at-merge", "full suite runs once before main"),
     ],
 )
 def test_a_field_that_moved_says_where(
@@ -378,14 +377,6 @@ def test_agent_workflow_rules(tmp_path: Path):
     d = valid()
     d["agent_workflow"]["extra_risk_paths"] = "api/keys/**"
     with pytest.raises(AnswersError, match=r"agent_workflow\.extra_risk_paths: "):
-        check(tmp_path, d)
-
-
-def test_a_decisions_list_is_refused(tmp_path: Path):
-    """Decisions live in the docs, never in the answers."""
-    d = valid()
-    d["decisions"] = [{"area": "git", "title": "Trunk"}]
-    with pytest.raises(AnswersError, match=r"decisions: isn't part of the answers"):
         check(tmp_path, d)
 
 

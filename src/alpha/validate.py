@@ -1,6 +1,6 @@
 import fnmatch
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Any, Protocol, TypeVar, cast
 
@@ -37,6 +37,16 @@ def get(d: Mapping[str, Any], key: str, where: str) -> Any:
     if key not in d:
         raise fail(join(where, key), "is missing", f'Add the "{key}" field')
     return d[key]
+
+
+def known_keys(d: Mapping[str, Any], allowed: Collection[str], where: str = "") -> None:
+    for key in d:
+        if key not in allowed:
+            raise fail(
+                join(where, key),
+                "unknown key",
+                f"Remove it; allowed keys are {', '.join(sorted(allowed))}",
+            )
 
 
 def string(d: Mapping[str, Any], key: str, where: str, *, blank: bool = False) -> str:

@@ -9,7 +9,6 @@ agents and skills) are always replaced, never proposed for a hand merge.
 """
 
 import difflib
-import re
 import shlex
 import tomllib
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -68,10 +67,6 @@ from alpha.status import contents, numeric_version
 from alpha.validate import AnswersError, prefixed
 from alpha.workspace_notes import component_moves, workspace_notes
 
-OSV_CONFIG = "osv-scanner.toml"
-# osv-scanner 2.7.1 replaced an [[IgnoredVulns]] entry's ignoreUntil with
-# effectiveUntil, and warns on every scan of a file that still has it.
-_IGNORE_UNTIL = re.compile(r"(?m)((?:^|[{,])[ \t]*)ignoreUntil(?=[ \t]*=)")
 _WRITES = ("new", "change", "merge", "conflict")
 _ORDER = ("new", "change", "merge", "conflict", "deleted", "stale", "skipped")
 _NOTES = {
@@ -322,66 +317,6 @@ def _replaced_on_disk(target: Path) -> list[str]:
     return found
 
 
-def _effective_until(text: str) -> str | None:
-    """`text` with each [[IgnoredVulns]] entry's ignoreUntil named
-    effectiveUntil (`text` itself when no entry has one), or None when
-    renaming the keys where they are written would change anything else (an
-    entry with both keys)."""
-    try:
-        before = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return text  # the review-dates check names what's wrong with it
-    raw: object = before.get("IgnoredVulns")
-    entries = cast(list[object], raw) if isinstance(raw, list) else []
-    if not any(isinstance(e, dict) and "ignoreUntil" in e for e in entries):
-        return text
-    expected = {
-        **before,
-        "IgnoredVulns": [
-            {
-                "effectiveUntil" if key == "ignoreUntil" else key: value
-                for key, value in cast(dict[str, Any], entry).items()
-            }
-            if isinstance(entry, dict)
-            else entry
-            for entry in entries
-        ],
-    }
-    renamed = _IGNORE_UNTIL.sub(r"\1effectiveUntil", text)
-    try:
-        after = tomllib.loads(renamed)
-    except tomllib.TOMLDecodeError:
-        return None
-    return renamed if after == expected else None
-
-
-def _osv_renames(target: Path, notes: list[str]) -> list[Change]:
-    """A change for each tracked osv-scanner.toml that still names ignoreUntil."""
-    done = git(target, "ls-files", "-z", "--", f":(glob)**/{OSV_CONFIG}")
-    if done.returncode != 0:
-        raise GenerateError(
-            f"git ls-files failed in {target} ({done.stderr.strip()}), so alpha "
-            f"can't find its {OSV_CONFIG} files. Fix that (is it a git repository "
-            f'with a readable index?), then rerun "alpha update {target}".'
-        )
-    changes: list[Change] = []
-    for rel in sorted(filter(None, done.stdout.split("\0"))):
-        text = read_text(target / rel)
-        if text is None or "ignoreUntil" not in text:
-            continue
-        renamed = _effective_until(text)
-        if renamed is None:
-            notes.append(
-                f"{rel}: rename each ignoreUntil to effectiveUntil by hand "
-                "(osv-scanner 2.7.1 deprecated it); alpha can't rename it here "
-                "without changing anything else."
-            )
-        elif renamed != text:
-            notes.append(f"{rel}: ignoreUntil renamed to effectiveUntil.")
-            changes.append(Change(rel, "change", renamed))
-    return changes
-
-
 def _replaced(path: str, after: str | None, disk: str | None) -> Change | None:
     """alpha's own file brought to the render whole, or deleted once the kit
     no longer ships it."""
@@ -591,11 +526,15 @@ def _preexisting(
 
 
 def _refuse_uncommitted(
-    target: Path, touched: Collection[str], a: Answers, new: Collection[str]
+    target: Path,
+    touched: Collection[str],
+    a: Answers,
+    new: Collection[str],
+    command: str,
 ) -> None:
     """Refuse a sync over uncommitted work: in a file alpha writes or deletes,
     or in the folder of a new component, whose files the user must place."""
-    dirty = status_paths(target, *touched, command="apply") if touched else []
+    dirty = status_paths(target, *touched, command=command) if touched else []
     if dirty:
         raise GenerateError(
             f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
@@ -603,7 +542,7 @@ def _refuse_uncommitted(
         )
     for c in a.components:
         if c.name in new and c.path != ".":
-            theirs = status_paths(target, c.path, command="update")
+            theirs = status_paths(target, c.path, command=command)
             if theirs:
                 raise GenerateError(
                     f"Commit or move your files in {c.path}/ first "
@@ -612,13 +551,13 @@ def _refuse_uncommitted(
                 )
 
 
-def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
+def _own_licence(target: Path, a: Answers, mode: str, command: str) -> list[str]:
     """The licence file the answers name, when alpha's commit must hold it
     too: a clone without it can't read the answers."""
     path = a.identity.license_file if a.identity else None
     if path is None:
         return []
-    return [path] if mode == "new" else status_paths(target, path, command="apply")
+    return [path] if mode == "new" else status_paths(target, path, command=command)
 
 
 def _refuse_what_a_clone_lacks(target: Path, a: Answers) -> None:
@@ -728,8 +667,6 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         change = _change(path, before, texts.get(path), disk, row, notes)
         if change is not None and (change.text is None or change.text != disk):
             changes.append(change)
-    if mode == "update":
-        changes += _osv_renames(target, notes)
     touched = [c.path for c in changes if c.kind in (*_WRITES, "deleted")]
     fresh = (
         {c.name for c in a.components} - before_comps.keys()
@@ -737,8 +674,9 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         else _unbuilt(target, a)
     )
     new_components = tuple(c.name for c in a.components if c.name in fresh)
+    command = "update" if mode == "update" else "apply"
     if mode != "new":
-        _refuse_uncommitted(target, touched, a, new_components)
+        _refuse_uncommitted(target, touched, a, new_components, command)
         _refuse_what_a_clone_lacks(target, a)
     shifted = component_moves(
         before_comps, after.principles["components"], base_texts, texts
@@ -758,7 +696,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         new_components=new_components,
         groups={
             p: commit_group(p, after.component_of)
-            for p in [*touched, *_own_licence(target, a, mode)]
+            for p in [*touched, *_own_licence(target, a, mode, command)]
         },
         left_workspace=tuple(m.now["name"] for m in shifted if m.left),
         installed=record,
