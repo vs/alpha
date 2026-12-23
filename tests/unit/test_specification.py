@@ -15,7 +15,8 @@ REQUIREMENT_ROW = re.compile(r"^\| (R\d+[^|]*?) \|", re.MULTILINE)
 REQUIREMENT_ID = re.compile(r"R(\d+) \([a-z0-9]+(-[a-z0-9]+){1,2}\)")
 GLOSSARY_HEADER = "| Term | Meaning | Avoid |"
 OLD_FORMAT = re.compile(
-    r"""ignoreUntil|mutants|proven_hash|["'](?:manifest|decisions)["']"""
+    r"""ignoreUntil|mutants|proven_hash|review_mode|max_lines|max_files"""
+    r"""|["'](?:manifest|decisions?)["'](?!: "block")"""
 )
 NO_TEST = re.compile(r"planned: stage \d+|Checked by: review")
 
@@ -144,8 +145,9 @@ def test_docs_map_leaves_skills_out():
 
 
 def test_no_old_formats():
-    """No code reads a key only 1.x or 2.x wrote. `manifest` and `decisions`
-    are common words, so only the quoted key counts."""
+    """No code reads a key only 1.x or 2.x wrote. `manifest`,
+    `decisions` and `decision` are common words, so only the quoted key counts,
+    and `"decision": "block"` is a hook's answer to Claude Code."""
     files = [
         file
         for folder in ("src", "project-files")

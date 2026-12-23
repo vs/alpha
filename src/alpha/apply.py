@@ -526,15 +526,11 @@ def _preexisting(
 
 
 def _refuse_uncommitted(
-    target: Path,
-    touched: Collection[str],
-    a: Answers,
-    new: Collection[str],
-    command: str,
+    target: Path, touched: Collection[str], a: Answers, new: Collection[str]
 ) -> None:
     """Refuse a sync over uncommitted work: in a file alpha writes or deletes,
     or in the folder of a new component, whose files the user must place."""
-    dirty = status_paths(target, *touched, command=command) if touched else []
+    dirty = status_paths(target, *touched, command="update") if touched else []
     if dirty:
         raise GenerateError(
             f"Commit or stash your changes to {', '.join(dirty)} first: alpha "
@@ -542,7 +538,7 @@ def _refuse_uncommitted(
         )
     for c in a.components:
         if c.name in new and c.path != ".":
-            theirs = status_paths(target, c.path, command=command)
+            theirs = status_paths(target, c.path, command="update")
             if theirs:
                 raise GenerateError(
                     f"Commit or move your files in {c.path}/ first "
@@ -551,13 +547,13 @@ def _refuse_uncommitted(
                 )
 
 
-def _own_licence(target: Path, a: Answers, mode: str, command: str) -> list[str]:
+def _own_licence(target: Path, a: Answers, mode: str) -> list[str]:
     """The licence file the answers name, when alpha's commit must hold it
     too: a clone without it can't read the answers."""
     path = a.identity.license_file if a.identity else None
     if path is None:
         return []
-    return [path] if mode == "new" else status_paths(target, path, command=command)
+    return [path] if mode == "new" else status_paths(target, path, command="update")
 
 
 def _refuse_what_a_clone_lacks(target: Path, a: Answers) -> None:
@@ -674,9 +670,8 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         else _unbuilt(target, a)
     )
     new_components = tuple(c.name for c in a.components if c.name in fresh)
-    command = "update" if mode == "update" else "apply"
     if mode != "new":
-        _refuse_uncommitted(target, touched, a, new_components, command)
+        _refuse_uncommitted(target, touched, a, new_components)
         _refuse_what_a_clone_lacks(target, a)
     shifted = component_moves(
         before_comps, after.principles["components"], base_texts, texts
@@ -696,7 +691,7 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
         new_components=new_components,
         groups={
             p: commit_group(p, after.component_of)
-            for p in [*touched, *_own_licence(target, a, mode, command)]
+            for p in [*touched, *_own_licence(target, a, mode)]
         },
         left_workspace=tuple(m.now["name"] for m in shifted if m.left),
         installed=record,

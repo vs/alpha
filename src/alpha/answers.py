@@ -780,13 +780,7 @@ def _git_prefs(raw: object) -> GitPrefs:
 def _workflow(raw: object) -> AgentWorkflow:
     w = "agent_workflow"
     d = obj(raw, w)
-    _moved(
-        d,
-        w,
-        ("review_mode", "max_lines", "max_files"),
-        "is gone: the principles review runs at set points, before work reaches "
-        "main and at a full-track plan's checkpoints, never by size",
-    )
+    known_keys(d, ("extra_risk_paths",), w)
     return AgentWorkflow(strings(d, "extra_risk_paths", w))
 
 

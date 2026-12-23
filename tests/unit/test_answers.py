@@ -141,12 +141,7 @@ def test_R5_a_product_area_may_be_settled_at_install(tmp_path: Path):
         ("identity", "target_users", "Teams", "belongs to the requirements area"),
         ("identity", "requirements", [], "belongs to the requirements area"),
         ("security", "auth", "none", "belongs to the auth area"),
-        (
-            "agent_workflow",
-            "max_lines",
-            200,
-            "the principles review runs at set points",
-        ),
+        ("agent_workflow", "max_lines", 200, "unknown key"),
     ],
 )
 def test_a_field_that_moved_says_where(

@@ -1244,6 +1244,25 @@ def test_a_failed_git_status_says_to_rerun_the_update(tmp_path: Path, git_env: N
         apply.plan(target, PLUGIN_ROOT, SOURCE, TODAY)
 
 
+def test_a_failed_git_status_in_a_new_component_names_the_update(
+    tmp_path: Path, git_env: None
+):
+    """The user already committed every file the component adds, so only its
+    folder is left to look at."""
+    target = generated_repo(tmp_path, SCENARIO)
+    add_worker(target)
+    p = plan(target)
+    for change in p.changes:
+        path = target / change.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text_of(p, change.path), encoding="utf-8")
+    commit(target, "feat: Add the worker by hand")
+    assert plan(target).changes == ()
+    (target / ".git" / "index").write_bytes(b"not an index")
+    with pytest.raises(GenerateError, match=r'git status failed .*rerun "alpha update'):
+        plan(target)
+
+
 def test_an_open_design_language_area_can_be_settled_later(
     tmp_path: Path, git_env: None
 ):
