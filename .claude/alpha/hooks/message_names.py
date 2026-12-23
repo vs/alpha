@@ -138,8 +138,7 @@ def _shown(inp: dict[str, Any], asking: bool) -> str:
 
 
 def main() -> None:
-    if _common.python_problem():
-        sys.exit(0)
+    _common.check_python()
     inp = _common.read_input()
     asking = inp.get("hook_event_name") == "PreToolUse"
     text = _shown(inp, asking)

@@ -208,8 +208,7 @@ def record(root: Path, report: dict[str, Any], principles: dict[str, Any]) -> No
 
 
 def main() -> None:
-    if _common.python_problem():
-        sys.exit(0)
+    _common.check_python()
     inp = _common.read_input()
     if inp.get("agent_type") != AGENT:
         sys.exit(0)
