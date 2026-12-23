@@ -797,13 +797,27 @@ class OptOut(NamedTuple):
 
 
 _OPT_OUT = re.compile(
-    r"#\s*(?P<py>(?i:noqa)|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
+    r"#\s*(?P<py>(?:(?P<file>ruff|flake8)[ \t]*:[ \t]*)?(?i:noqa)"
+    r"|type:\s*ignore|pyright:\s*ignore)(?![\w-])"
     r"|(?P<js>eslint-(?:disable-next-line|disable-line|disable)"
-    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore))(?![\w-])"
+    r"|biome-(?:ignore-all|ignore-start|ignore)|@ts-(?:expect-error|ignore)"
+    r"|(?P<nocheck>(?i:@ts-nocheck)))(?![\w-])"
     r"|#(?P<bang>!?)\[\s*(?P<rs>allow|expect)\s*\("
 )
 _JS_COMMENT = re.compile(r"(?://|/\*+)\s*$")
-_NOQA_CODES = re.compile(r":\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
+_RUFF_READS = re.compile(r"[ \t]*:[ \t]*[A-Z]+[0-9]|(?![ \t]*:)(?:[\s#]|$)")
+_PYTHON_TOKEN = re.compile(
+    r"""(?P<alone>(?m:^)[ \t\f\ufeff]*#[^\n]*)|#[^\n]*"""
+    r"""|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)"""
+    r"""|(?P<quote>["'])(?:\\.|(?!(?P=quote))[^\\\n])*(?P=quote)?""",
+    re.DOTALL,
+)
+_TS_NOCHECK = re.compile(
+    r"\ufeff?(?:#!.*\n)?(?:\s|//.*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
+    r"///?\s*@ts-nocheck(?![^\s:])",
+    re.IGNORECASE,
+)
+_NOQA_CODES = re.compile(r"[ \t]*:\s*([A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*)")
 _BRACKETED = re.compile(r"\[([^\]\n]*)\]")
 _BIOME_RULE = re.compile(r"[ \t]+([^\s:]+)")
 _ATTRIBUTE_ARGS = re.compile(r'((?:"(?:\\.|[^"\\])*"|[^")])*)\)')
@@ -813,9 +827,9 @@ _RUST_LINT = re.compile(r"[\w:]+")
 
 def _marker(m: re.Match[str]) -> str:
     if m["py"]:
-        return "# " + re.sub(r":\s*", ": ", m["py"].lower())
+        return "# " + re.sub(r"\s*:\s*", ": ", m["py"].lower())
     if m["js"]:
-        return m["js"]
+        return m["js"].lower()
     return f"#{m['bang']}[{m['rs']}]"
 
 
@@ -827,7 +841,7 @@ def _rules(m: re.Match[str], text: str) -> tuple[str, ...]:
         return tuple(i.strip() for i in items if _RUST_LINT.fullmatch(i.strip()))
     newline = text.find("\n", end)
     rest = text[end : None if newline < 0 else newline]
-    if m["py"] and m["py"].lower() == "noqa":
+    if m["py"] and m["py"].lower().endswith("noqa"):
         codes = _NOQA_CODES.match(rest)
         return tuple(codes[1].replace(",", " ").split()) if codes else ()
     if m["py"]:
@@ -863,14 +877,36 @@ def _context(prefix: str, comment: str) -> str:
     return "string" if quote else "code"
 
 
+def _obeyed_ends(text: str, found: list[re.Match[str]]) -> set[int]:
+    """Where the whole-file markers their tools obey end: ruff reads `# ruff:
+    noqa` and `# flake8: noqa` in a comment on its own line, where a colon after
+    them needs codes; TypeScript reads `@ts-nocheck` in a `//` comment above the
+    first statement."""
+    ends: set[int] = set()
+    files = [m for m in found if m["file"]]
+    if files:
+        alone = {t.start() for t in _PYTHON_TOKEN.finditer(text) if t["alone"]}
+        ends = {
+            m.end()
+            for m in files
+            if text.rfind("\n", 0, m.start()) + 1 in alone
+            and _RUFF_READS.match(text, m.end())
+        }
+    head = _TS_NOCHECK.match(text) if any(m["nocheck"] for m in found) else None
+    return ends | {head.end()} if head else ends
+
+
 def opt_outs(text: str) -> list[OptOut]:
     """The opt-outs in a file's text: Python's noqa, type-ignore and
-    pyright-ignore comments, ESLint's disable comments, Biome's ignore comment,
-    the TypeScript directives and Rust's allow and expect attributes, each at
-    its first line. One inside a string literal isn't one, nor is a Rust
-    attribute inside a comment."""
+    pyright-ignore comments, ruff's whole-file noqa comments, ESLint's disable
+    comments, Biome's ignore comment, the TypeScript directives and Rust's allow
+    and expect attributes, each at its first line. One inside a string literal
+    isn't one, nor is a Rust attribute inside a comment or a whole-file marker
+    its tool ignores."""
+    matches = list(_OPT_OUT.finditer(text))
+    obeyed = _obeyed_ends(text, matches)
     found: list[OptOut] = []
-    for m in _OPT_OUT.finditer(text):
+    for m in matches:
         start = text.rfind("\n", 0, m.start()) + 1
         prefix = text[start : m.start()]
         context = _context(prefix, "#" if m["py"] else "//")
@@ -878,6 +914,7 @@ def opt_outs(text: str) -> list[OptOut]:
             context == "string"
             or (m["rs"] and context == "comment")
             or (m["js"] and not _JS_COMMENT.search(prefix))
+            or ((m["file"] or m["nocheck"]) and m.end() not in obeyed)
         ):
             continue
         line = text.count("\n", 0, m.start()) + 1
