@@ -108,7 +108,7 @@ Each rule holds everywhere alpha acts; the tables and requirements don't repeat 
 21. **A build doesn't wait.** A build stops only for what the Build states and stops table lists; everything else is a ruling.
 22. **Named agents.** Every agent alpha starts has an alpha agent type and a description naming its job.
 23. **Errors say what to do.** Every refusal and error names what is wrong and how to proceed. A refusal changes nothing; a cleanup that can't finish names what is left.
-24. **Outside calls are bounded.** Every call outside the process has a timeout, and an answer alpha can't get counts as a refusal, never a pass, except at the plugin's session start, which only advises and stays silent.
+24. **Outside calls are bounded.** Every call outside the process has a timeout, and an answer alpha can't get counts as a refusal, never a pass, except at session start, which only advises and stays silent.
 25. **Not code isn't checked as code.** Not-code folders are left out of component checks, waivers, review, the consistency, duplication and dead-code checks, never out of the secrets scan or the other repository checks.
 26. **Complexity only falls.** New code stays under each function measure its recipe sets; a file's legacy findings, under its baseline, may only fall; a tool's rule the baseline has no entry for yet is captured as legacy once, when a kit update turns it on.
 27. **Prompts own procedure.** A skill or agent prompt holds how a job is worked; the product specification holds what a user observes. A test checks that a prompt names only what exists, never its wording.
@@ -170,7 +170,7 @@ A merge's outcome per file is one of `new`, `change`, `merge` (the user's edits 
 | online links, toolchain freshness | in CI weekly |
 | commit message | on each commit (git hook) |
 
-Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wrong and how to fix it>` and exits 1 on any.
+The consistency, duplication, dead-code and Rust crate checks print findings as `<file>:<line>: <check>/<rule>: <what is wrong and how to fix it>` and exit 1.
 
 ### Hooks
 
@@ -227,7 +227,7 @@ A build stops for: an irreversible or destructive action, a security-sensitive a
 
 ### Ledger lines
 
-The first line is `# Ledger: <plan path>`; every later one is written by `alpha build record`, which stamps the UTC time, numbers rulings and refuses a line of no known form.
+The first line is `# Ledger: <plan path>`; a hook writes an API failure's, and `alpha build record` every other, stamping the UTC time, numbering rulings and refusing a line of unknown form.
 
 | Line | Form |
 |---|---|
@@ -351,7 +351,7 @@ A Test cell names the files under `tests/` holding the requirement's tests, each
 
 ## Commands
 
-Exit codes: 0 done, 1 a refusal or a finding, 3 input alpha can't read or an outside service that failed.
+Exit codes: 0 done, 1 a refusal or a finding, 3 (where listed) unreadable input or a failed outside service.
 
 | Command | Arguments | Prints | Exit codes |
 |---|---|---|---|
@@ -363,13 +363,13 @@ Exit codes: 0 done, 1 a refusal or a finding, 3 input alpha can't read or an out
 | `/audit`, `/commit`, `/review-change`, `/decision` | | the project's own skills | |
 | `alpha status` | `<folder> [--build [<name>]]` | the folder state, or a build's progress | 0, 1 |
 | `alpha session-start` | `<folder>` | the plugin's session-start JSON, or nothing | 0 |
-| `alpha apply`, `alpha update` | `<folder> [--dry-run]` | the sync's writes by outcome | 0, 1, 3 |
+| `alpha apply`, `alpha update` | `<folder> [--dry-run]` | the sync's writes by outcome | 0, 1 |
 | `alpha bootstrap` | `<folder> [--component …] [--capture-baselines]` | each component's setup and checks | 0, 1 |
 | `alpha commit` | `<folder> [--body …] [--trailer …]` | the commits | 0, 1 |
 | `alpha update-branch` | `<folder>` | `here`, `new <main>` or `renew <main>` | 0, 1 |
 | `alpha hooks on`, `alpha hooks off` | `<folder>` | what changed in the wiring | 0, 1 |
 | `alpha purge` | `<folder> [--trailer …]` | the commit | 0, 1 |
-| `alpha answers check`, `alpha answers write` | `<folder> [<area> --json …]` | `ok` or the problems | 0, 1, 3 |
+| `alpha answers check`, `alpha answers write` | `<file>`; `<folder> [--json …]` | `ok` or the problems | 0, 1, 3 |
 | `alpha build record`, `alpha build clean` | `<folder> <name> [--scratch]` | the stored line, or what was removed | 0, 1 |
 | `alpha plan check` | `<folder>` | `ok:` or the defects | 0, 1 |
 | `alpha adopt` | `survey, gaps, next, start, done or drop <folder>` | the compliance plan | 0, 1, 3 |
