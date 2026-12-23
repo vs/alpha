@@ -509,14 +509,12 @@ def test_slot_released_after_timed_out(tmp_path: Path, monkeypatch: pytest.Monke
 def test_R20_a_command_past_its_limit_isnt_waited_for_through_its_daemon(
     tmp_path: Path,
 ):
-    """The kill misses a child in a session of its own, which keeps stdout."""
-    start = (
-        "import subprocess; print(subprocess.Popen(['sleep', '30'], "
-        "start_new_session=True).pid, file=open('pid', 'w'))"
-    )
+    """The kill misses a child in a process group of its own, which `set -m`
+    gives a background job and which keeps stdout."""
+    start = "bash -c 'set -m; sleep 30 & echo $! > pid'"
     started = time.monotonic()
     with pytest.raises(_common.TimedOut):
-        _common.run_command(f'"{sys.executable}" -c "{start}"', tmp_path, 1.5)
+        _common.run_command(start, tmp_path, 1.5)
     waited = time.monotonic() - started
     with contextlib.suppress(ProcessLookupError):  # it ended while we waited
         os.kill(int((tmp_path / "pid").read_text()), signal.SIGKILL)

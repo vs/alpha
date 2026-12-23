@@ -278,6 +278,35 @@ def test_file_mode_compares_one_file(tmp_path: Path):
     assert counts == {"api/a.py": {"E1": 1}, "api/b.py": {"E4": 1}}
 
 
+def test_file_mode_reads_a_name_the_shell_would_split(tmp_path: Path):
+    command = "printf '%s\\n' {file}; exit 1"
+    pattern = r"^(?P<file>a b.*\.py)(?P<rule>)$"
+    entry = _entry("", file_command=command, pattern=pattern)
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {"api/a b;$x.py": {"-": 1}})
+    done = _run(root, "lint:api", "--file", "a b;$x.py")
+    assert done.returncode == 0, done.stderr
+
+
+def test_file_mode_leaves_another_files_stale_baseline_alone(tmp_path: Path):
+    entry = _entry("", file_command="echo 'a.py:1: E1 x'; : {file}; exit 1")
+    root = _project(tmp_path, [entry])
+    _set_baseline(root, {"api/a.py": {"E1": 1}, "api/b.py": {"E4": 1}})
+    done = _run(root, "lint:api", "--file", "a.py", ci=True)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+
+
+def test_capture_refuses_one_file(tmp_path: Path):
+    entry = _entry("", file_command="echo 'a.py:1: E1 x'; : {file}; exit 1")
+    root = _project(tmp_path, [entry])
+    path = _set_baseline(root, {"api/a.py": {"E1": 2}, "api/b.py": {"E4": 1}})
+    before = path.read_text()
+    done = _run(root, "lint:api", "--file", "a.py", "--capture")
+    assert done.returncode == 2
+    assert "--capture records the whole check; drop --file" in done.stderr
+    assert path.read_text() == before
+
+
 def test_capture_writes_counts(tmp_path: Path):
     root = _project(tmp_path, [_entry("b.py:1: E2 x\na.py:1: E1 y\na.py:2: E1 z\n")])
     done = _run(root, "lint:api", "--capture")
