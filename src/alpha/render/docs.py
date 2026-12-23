@@ -124,7 +124,7 @@ class Facts:
 
 
 @dataclass(frozen=True)
-class _Toolchain:
+class _ComponentTools:
     """A component's tools, each with why it has it, and its commands without
     a baseline's ratchet."""
 
@@ -472,7 +472,7 @@ def _contributing(
     a: Answers,
     principles: dict[str, Any],
     checks: list[Check],
-    toolchains: Mapping[str, _Toolchain],
+    component_tools: Mapping[str, _ComponentTools],
 ) -> str:
     assert a.git is not None
     git = principles["git"]
@@ -497,7 +497,7 @@ def _contributing(
         f"- `{c['name']}`: `cd {c['path']} && {c['commands']['setup']}`"
         for c in principles["components"]
     ]
-    lines += ["", *_components_section(a, principles, toolchains)]
+    lines += ["", *_components_section(a, principles, component_tools)]
     lines += [
         "",
         "## Checks",
@@ -643,11 +643,11 @@ def _specification(a: Answers) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _toolchains(
+def _component_tools(
     a: Answers, principles: dict[str, Any], unlisted: Mapping[str, Sequence[str]]
-) -> dict[str, _Toolchain]:
+) -> dict[str, _ComponentTools]:
     """By component; `unlisted` holds the siblings each may not import."""
-    out: dict[str, _Toolchain] = {}
+    out: dict[str, _ComponentTools] = {}
     for c in principles["components"]:
         recipe = a.book().get(c["stack"])
         why, commands = dict(recipe.why), dict(recipe.commands)
@@ -657,12 +657,14 @@ def _toolchains(
         if c["name"] in unlisted and recipe.component_edges is not None:
             why.update(recipe.component_edges.why)
             commands = recipe.component_edges.added_to(commands, c, unlisted[c["name"]])
-        out[c["name"]] = _Toolchain(why, commands)
+        out[c["name"]] = _ComponentTools(why, commands)
     return out
 
 
 def _components_section(
-    a: Answers, principles: dict[str, Any], toolchains: Mapping[str, _Toolchain]
+    a: Answers,
+    principles: dict[str, Any],
+    component_tools: Mapping[str, _ComponentTools],
 ) -> list[str]:
     members = [c for c in principles["components"] if c.get("workspace")]
     lines = [
@@ -686,7 +688,7 @@ def _components_section(
     book = a.book()
     for stack in dict.fromkeys(c.stack for c in a.components):
         recipe = book.get(stack)
-        used = [toolchains[c.name] for c in a.components if c.stack == stack]
+        used = [component_tools[c.name] for c in a.components if c.stack == stack]
         names = ", ".join(dict.fromkeys(tool for u in used for tool in u.why))
         names = names or "the stack's own toolchain"
         shared = [
@@ -713,7 +715,7 @@ def _components_section(
 
 
 def _dependencies(
-    a: Answers, facts: Facts, toolchains: Mapping[str, _Toolchain]
+    a: Answers, facts: Facts, component_tools: Mapping[str, _ComponentTools]
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
     if theirs is not None:
@@ -746,7 +748,7 @@ def _dependencies(
                 why,
                 facts.logged.get((tool, c.name), facts.today).isoformat(),
             )
-            for tool, why in toolchains[c.name].why.items()
+            for tool, why in component_tools[c.name].why.items()
             if tool not in unlocked
         ]
     return "\n".join(lines) + "\n"
@@ -787,14 +789,14 @@ def render_docs(
     unlisted: Mapping[str, Sequence[str]],
 ) -> dict[str, str]:
     checks = repo_checks(a, principles, registry)
-    toolchains = _toolchains(a, principles, unlisted)
+    component_tools = _component_tools(a, principles, unlisted)
     out = {
         "README.md": _readme(a, principles),
         "LICENSE": _license(a, facts),
-        "CONTRIBUTING.md": _contributing(a, principles, checks, toolchains),
+        "CONTRIBUTING.md": _contributing(a, principles, checks, component_tools),
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
-        "docs/alpha/dependencies.md": _dependencies(a, facts, toolchains),
+        "docs/alpha/dependencies.md": _dependencies(a, facts, component_tools),
     }
     optional = {
         DESIGN_LANGUAGE_DOC: area_docs.design_language_doc(a),
