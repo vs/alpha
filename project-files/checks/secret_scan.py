@@ -25,6 +25,7 @@ def listed_files() -> list[str] | None:
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
             capture_output=True,
             timeout=_common.GIT_READ_TIMEOUT,
+            env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"alpha: git ls-files failed: {e}")
@@ -33,7 +34,10 @@ def listed_files() -> list[str] | None:
     if listed.returncode != 0:
         why = listed.stderr.decode(errors="replace").strip()
         print(f"alpha: git ls-files failed: {why}")
-        print("  Run the secrets check from the root of the git repository.")
+        if _common.no_repository(why):
+            print("  Run the secrets check from the root of the git repository.")
+        else:
+            print(f"  {_common.git_advice(Path.cwd(), 'ls-files')}")
         return None
     names = listed.stdout.decode(errors="surrogateescape").split("\0")
     return [f for f in names if f and os.path.lexists(f)]

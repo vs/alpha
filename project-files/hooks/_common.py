@@ -254,6 +254,13 @@ def git_error(proc: subprocess.CompletedProcess[str] | None, limit: float) -> st
     return proc.stderr.strip() or f"it exited {proc.returncode}"
 
 
+def no_repository(stderr: str) -> bool:
+    """Whether git, run with LC_ALL=C, failed because the folder is in no
+    repository. Of a `.git` file that links to a missing one, it says "not a git
+    repository: <path>"."""
+    return "not a git repository (or any " in stderr
+
+
 def git_advice(root: Path, *args: str) -> str:
     """How to see that error and go on."""
     shown = shlex.join(["git", *args])

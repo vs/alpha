@@ -30,9 +30,6 @@ ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Outside a git repository, the walk skips these folders, which hold other
 # projects' files.
 SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "target", "__pycache__"})
-# When a `.git` file links to a repository that is gone, git instead says "not a
-# git repository: <path>".
-NO_REPOSITORY = "not a git repository (or any "
 
 
 def parse_date(text: str) -> date | None:
@@ -75,7 +72,7 @@ def osv_files() -> list[str]:
     done = _common.run_git(root, *listing, limit=limit, env={"LC_ALL": "C"})
     if done is not None and done.returncode == 0:
         listed = done.stdout.split("\0")
-    elif done is not None and NO_REPOSITORY in done.stderr:
+    elif done is not None and _common.no_repository(done.stderr):
         listed: list[str] = []
         for folder, dirs, files in os.walk("."):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]

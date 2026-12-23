@@ -117,6 +117,14 @@ def track_latin1_name(cwd: Path, name: str) -> None:
     subprocess.run(command, cwd=cwd, input=entry, check=True)
 
 
+# What git says in a folder that is no repository, translated but in the C locale.
+NO_REPOSITORY = """case $LC_ALL in
+C) echo 'fatal: not a git repository (or any of the parent directories): .git' >&2;;
+*) echo 'Schwerwiegend: Kein Git-Repository' >&2;;
+esac
+exit 128"""
+
+
 def stand_in_git(
     bindir: Path, monkeypatch: pytest.MonkeyPatch, does: str | None
 ) -> None:

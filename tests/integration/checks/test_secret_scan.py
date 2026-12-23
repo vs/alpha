@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import secret_scan
-from helpers import stand_in_git
+from helpers import NO_REPOSITORY, stand_in_git
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "secret_scan.py"
 # Stands in for betterleaks: prints the paths it was given, one per line.
@@ -108,7 +108,12 @@ def test_secret_scan_names_a_missing_tool(tmp_path: Path, git_env: None) -> None
 
 @pytest.mark.parametrize(
     ("does", "said"),
-    [("exec /bin/sleep 10", "timed out after 0.5 s"), (None, "'git'")],
+    [
+        ("exec /bin/sleep 10", "timed out after 0.5 s"),
+        (None, "'git'"),
+        ("echo 'fatal: index file corrupt' >&2; exit 128", "index file corrupt"),
+        ("echo 'fatal: not a git repository: /gone' >&2; exit 128", "/gone"),
+    ],
 )
 def test_a_git_that_gives_no_list_fails_the_scan_with_a_fix(
     tmp_path: Path,
@@ -123,3 +128,16 @@ def test_a_git_that_gives_no_list_fails_the_scan_with_a_fix(
     out = capsys.readouterr().out
     assert "alpha: git ls-files failed: " in out and said in out
     assert f"Run git ls-files in {tmp_path} to see git's error" in out
+    assert "from the root of the git repository" not in out
+
+
+def test_no_repository_is_told_in_any_language(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    stand_in_git(tmp_path / "bin", monkeypatch, NO_REPOSITORY)
+    assert secret_scan.main(PRINT_PATHS) == 2
+    assert "from the root of the git repository" in capsys.readouterr().out

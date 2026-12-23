@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import review_dates
-from helpers import stand_in_git, track_latin1_name
+from helpers import NO_REPOSITORY, stand_in_git, track_latin1_name
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "review_dates.py"
 
@@ -321,12 +321,7 @@ def test_no_repository_is_told_in_any_language(
     (tmp_path / "osv-scanner.toml").write_text(OSV_GOOD)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["review_dates.py", "--today", "2027-01-01"])
-    says = {
-        "C": "fatal: not a git repository (or any of the parent directories): .git",
-        "*": "Schwerwiegend: Kein Git-Repository",
-    }
-    cases = " ".join(f"{lang}) echo '{text}' >&2;;" for lang, text in says.items())
-    does = f"case $LC_ALL in {cases} esac; exit 128"
-    stand_in_git(tmp_path / "bin", monkeypatch, does)
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    stand_in_git(tmp_path / "bin", monkeypatch, NO_REPOSITORY)
     assert review_dates.main() == 1
     assert "review date passed" in capsys.readouterr().out
