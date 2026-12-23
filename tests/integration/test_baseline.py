@@ -350,6 +350,14 @@ def test_capture_unknown_check(tmp_path: Path):
     assert done.returncode == 1 and f"baselined: {CHECK}" in done.stderr
 
 
+@pytest.mark.parametrize("command", ["show", "tighten"])
+def test_a_folder_without_principles_exits_1(tmp_path: Path, command: str):
+    done = run_cli("baseline", command, str(tmp_path))
+    assert done.returncode == 1
+    message = f"{tmp_path}/docs/alpha/principles.toml can't be read "
+    assert done.stderr.startswith(message)
+
+
 def test_R3_the_ratchet_only_tightens(tmp_path: Path):
     root = _project(tmp_path)
     run_cli("baseline", "capture", str(root), "--all")

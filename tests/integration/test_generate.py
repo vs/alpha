@@ -27,6 +27,7 @@ from helpers import (
     single_component,
 )
 
+from alpha import cli
 from alpha import generate as generate_module
 from alpha.answers import AnswersError
 from alpha.cli import PLUGIN_ROOT
@@ -751,6 +752,35 @@ def test_cli_apply_error_exits_1(tmp_path: Path):
     out = run_cli("apply", str(tmp_path), env={"ALPHA_SOURCE": str(ROOT)})
     assert out.returncode == 1
     assert "is not empty (found: README.md)" in out.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "writer"),
+    [
+        ("apply", "apply.plan"),
+        ("update", "apply.plan"),
+        ("bootstrap", "load_project_principles"),
+        ("commit", "load_project_principles"),
+        ("purge", "purge.purge"),
+        ("hooks on", "hooks_wiring.hooks_on"),
+    ],
+)
+def test_cli_write_error_names_the_command_to_rerun(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    writer: str,
+):
+    def denied(*_args: object):
+        raise PermissionError(13, "Permission denied", "CLAUDE.md")
+
+    monkeypatch.setattr(f"alpha.cli.{writer}", denied)
+    assert cli.main([*command.split(), str(tmp_path)]) == 1
+    assert capsys.readouterr().err == (
+        "Could not write CLAUDE.md: Permission denied. Check permissions and free "
+        f'space, then rerun "alpha {command} {tmp_path}".\n'
+    )
 
 
 def test_cli_bootstrap_without_principles_exits_1(tmp_path: Path):

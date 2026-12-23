@@ -358,6 +358,8 @@ def test_cli_show_json_and_set(tmp_path: Path):
     assert done.stdout == (
         f"saved: testing.diff_coverage = 70 in {mine}; new projects use it\n"
     )
+    log = (tmp_path / "config/CHANGELOG.md").read_text()
+    assert log.endswith(" · testing.diff_coverage = 70 · from demo · why\n")
     text = run_cli("defaults", "show", env=env)
     assert text.stdout.startswith(
         f"kit defaults from the alpha plugin at {ROOT}\n"
@@ -374,6 +376,14 @@ def test_cli_names_an_alpha_source_checkout(tmp_path: Path):
     assert text.stdout.startswith(
         f"kit defaults from the alpha checkout (ALPHA_SOURCE) at {src.path}\n"
     )
+
+
+@pytest.mark.parametrize("command", ["registry list", "adopt next ."])
+def test_cli_refuses_a_wrong_alpha_source_with_exit_3(tmp_path: Path, command: str):
+    env = {**cli_env(tmp_path), "ALPHA_SOURCE": str(tmp_path)}
+    done = run_cli(*command.split(), env=env)
+    assert done.returncode == 3
+    assert done.stderr.startswith(f"ALPHA_SOURCE is {tmp_path}, which has no ")
 
 
 @pytest.mark.parametrize(
