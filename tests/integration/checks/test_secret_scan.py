@@ -43,6 +43,21 @@ def test_secret_scan_skips_nested_gitignores(tmp_path: Path, git_env: None) -> N
     assert set(done.stdout.split()) == {"--", "tracked.md", "new.md", ".gitignore"}
 
 
+def test_secret_scan_skips_deleted_files(tmp_path: Path, git_env: None) -> None:
+    # Between an update and its commit; betterleaks fails on a missing path.
+    root = repo(tmp_path / "repo")
+    write(root / "gone.md")
+    write(root / "kept.md")
+    (root / "link.md").symlink_to("nowhere.md")
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    (root / "gone.md").unlink()
+    done = run(root, *PRINT_PATHS)
+    assert done.stdout.split() == ["--", "kept.md", "link.md"]
+    (root / "kept.md").unlink()
+    (root / "link.md").unlink()
+    assert "nothing to scan" in run(root, *PRINT_PATHS).stdout
+
+
 def test_secret_scan_passes_a_dash_name_as_a_path(
     tmp_path: Path, git_env: None
 ) -> None:
