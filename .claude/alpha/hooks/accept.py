@@ -1,5 +1,6 @@
-"""The user accepts review findings by replying `accept F-xxxxxx` and nothing
-else: the only way to accept a finding on a risk path (alpha's spec, R9.4).
+"""The user accepts review findings by replying `accept F-xxxxxx`, each id with
+or without its `(<name>)`, and nothing else: the only way to accept a finding on
+a risk path (alpha's spec, R27 (risk-accept)).
 
 Claude Code runs this hook for every prompt, including subagent reports and
 messages from other sessions, with no field telling them apart from the user;
@@ -18,8 +19,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 import _common
 import review
 
-_COMMAND = re.compile(r"accept\s+(F-[0-9a-f]{6}(?:[\s,]+F-[0-9a-f]{6})*)", re.I)
+_FINDING = rf"F-[0-9a-f]{{6}}(?:\s+\({_common.ITEM_NAME}\))?"
+_COMMAND = re.compile(rf"accept\s+({_FINDING}(?:[\s,]+{_FINDING})*)", re.I)
 _ID = re.compile(r"F-[0-9a-f]{6}", re.I)
+_NAME = re.compile(r"\s*\([^()]*\)")
 _NEAR_MISS = 80
 
 
@@ -36,6 +39,11 @@ def say(text: str) -> None:
     )
 
 
+def _as_kept(typed: str) -> str:
+    """A finding the user typed, in the case and spacing its label has."""
+    return "F" + " ".join(typed.lower().split())[1:]
+
+
 def main() -> None:
     if _common.python_problem():
         sys.exit(0)
@@ -45,34 +53,46 @@ def main() -> None:
         sys.exit(0)
     text = inp.get("prompt")
     text = text.strip() if isinstance(text, str) else ""
-    command = _COMMAND.fullmatch(text)
-    if command is None:
-        near = _ID.findall(text)
-        if text[:6].lower() == "accept" and near and len(text) <= _NEAR_MISS:
-            ids = " ".join(f"F-{i[2:].lower()}" for i in near)
-            say(
-                "alpha: this looks like accepting a review finding, but nothing was "
-                f'accepted. To accept, the user should reply with exactly "accept '
-                f'{ids}", nothing else on the line.'
-            )
+    if text[:6].lower() != "accept" or not _ID.search(text):
         sys.exit(0)
-    wanted = [f"F-{i[2:].lower()}" for i in _ID.findall(command.group(1))]
+    is_command = _COMMAND.fullmatch(text) is not None
+    if not is_command and len(_NAME.sub("", text)) > _NEAR_MISS:
+        sys.exit(0)
     last = review.last_review(root)
-    open_ids = [str(f["id"]) for f in review.open_findings(last[1] if last else None)]
-    unknown = [i for i in wanted if i not in open_ids]
-    if last is None or unknown:
+    open_findings = review.open_findings(last[1] if last else None)
+    labels = [review.finding_label(f) for f in open_findings]
+    label_of = {str(f["id"]): review.finding_label(f) for f in open_findings}
+    wanted = [_as_kept(f) for f in re.findall(_FINDING, text, re.I)]
+    unknown = [w for w in wanted if w not in label_of and w not in labels]
+    if last is None:
         say(
-            f"alpha: {', '.join(unknown or wanted)} isn't an open review finding; "
-            f"nothing was accepted. Open findings: {', '.join(open_ids) or 'none'}."
+            "alpha: nothing was accepted: this branch has no review alpha can read. "
+            "Tell the user to run the principles-reviewer again, then accept what it "
+            "finds."
+        )
+        sys.exit(0)
+    if unknown:
+        say(
+            f"alpha: {', '.join(unknown)} isn't an open review finding; "
+            f"nothing was accepted. Open findings: {', '.join(labels) or 'none'}."
+        )
+        sys.exit(0)
+    if not is_command:
+        ids = [_as_kept(i) for i in _ID.findall(text)]
+        say(
+            "alpha: this looks like accepting a review finding, but nothing was "
+            'accepted. To accept, the user should reply with exactly "accept '
+            f'{" ".join(label_of[i] for i in ids)}", nothing else on the line.'
         )
         sys.exit(0)
     tree, note = last
     lines: list[str] = []
-    for finding in note.get("findings", []):
-        if finding.get("id") in wanted:
+    for finding in open_findings:
+        label = review.finding_label(finding)
+        if finding["id"] in wanted or label in wanted:
             finding["status"] = "accepted"
             finding["accepted_by"] = "user"
-            lines.append(f"{finding['id']}: {finding['principle']} {finding['file']}")
+            lines.append(f"{label}: {finding['principle']} {finding['file']}")
     review.write_note(root, tree, note)
     say(f"alpha: the user accepted {'; '.join(lines)}.")
     sys.exit(0)

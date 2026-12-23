@@ -151,7 +151,7 @@ def main() -> None:
     root = _common.project_root(inp, file_path)
     if _common.checkout_of(root.resolve()) is None:
         sys.exit(0)
-    principles = _common.load_principles(root) or {}
+    principles, _ = _common.guard_principles(root)
     rel = _common.rel_to_root(root, file_path)
     if rel is None:
         sys.exit(0)
@@ -161,13 +161,13 @@ def main() -> None:
     if rel in (_common.SETTINGS, _common.LOCAL_SETTINGS):
         current = root / rel
         try:
-            before = current.read_text() if current.is_file() else ""
+            before = current.read_text(errors="replace") if current.is_file() else ""
         except OSError:
             before = ""
         problem = wiring_problem(rel, before, edited(str(tool), args, before))
         if problem:
             _common.block(
-                f"{problem}. Only {_common.UNINSTALL} switches alpha's hooks off; "
+                f"{problem}. Only {_common.HOOKS_OFF} switches alpha's hooks off; "
                 "ask the user to run it if that is what they want."
             )
     if rel == _common.PRINCIPLES:

@@ -1,23 +1,30 @@
 """Fail when the docs and the code drift apart: CONTRIBUTING.md's Exceptions
-rows and the opt-outs in the code, "Enforced by" claims, the docs map and the
-`docs/...` paths files cite.
+rows and the opt-outs in the code, "Enforced by" claims, the docs map, the
+`docs/...` paths files cite, the glossary's avoided words and code names, and
+the requirement ids cited and tested.
 
-Usage, from the repo root: drift.py
+Usage, from the repo root: consistency.py
 Stdlib only; parses on Python 3.9. Reads the files git tracks or would track
 (never those under .claude/, alpha's own), the Exceptions table and
 docs/alpha/principles.toml; in a project with a Cargo.toml, also its lints
 tables, clippy.toml, crate attributes and `clippy-driver -W help`. Writes
-nothing. Prints one `<file>:<line>: drift/<rule>: <message>` per finding,
+nothing. Prints one `<file>:<line>: consistency/<rule>: <message>` per finding,
 then `note:` lines, and exits 1 on a finding. A finding an Exceptions row
-excuses (its path and `drift/<rule>`) isn't printed.
+excuses (its path and `consistency/<rule>`) isn't printed.
 """
 
 from __future__ import annotations
 
+import contextlib
+import functools
+import io
+import itertools
 import os
 import re
 import subprocess
 import sys
+import tokenize
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -29,7 +36,7 @@ ALPHA = ".claude/"
 MANIFEST = "Cargo.toml"
 CLIPPY_CONFIGS = ("clippy.toml", ".clippy.toml")
 LINT_LIST_TIMEOUT = 30
-GIT_FIX = "Run drift from the root of a git repository, with git installed."
+GIT_FIX = "Run the check from the root of a git repository, with git installed."
 LEVELS = {"allow": 0, "expect": 0, "warn": 1, "deny": 2, "forbid": 3}
 ON = ("warn", "deny", "forbid")
 # Clippy lints that find nothing until clippy.toml lists what they forbid.
@@ -44,7 +51,87 @@ DOCS_MAP_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([\w.-]+))\s*=""")
 CITATION = re.compile(r"(?<![\w./-])docs/[\w./-]*")
 COMMENT_LEADERS = ("#", "//", "/*", "*", "--")
 TEMPLATED = "<{*$"
-EXCUSE = re.compile(r"\bdrift/([\w-]+)")
+EXCUSE = re.compile(r"\bconsistency/([\w-]+)")
+CELL_BORDER = re.compile(r"(?<!\\)\|")
+GLOSSARY = ["Term", "Meaning", "Avoid"]
+CHANGELOG = "CHANGELOG.md"
+ID_NAME = rf"\(({_common.ITEM_NAME})\)"
+REQUIREMENT = re.compile(rf"R(\d+) {ID_NAME}")
+CITED_ID = re.compile(rf"(?<![A-Za-z]-)\bR\d+(?:\.\d+)?\b(?: {ID_NAME})?")
+TEST_OF = re.compile(r"test_R(\d+)_")
+RUST_TEST_OF = re.compile(r"test_[rR](\d+)_")
+TITLE_OF = re.compile(r"R(\d+) ")
+# In code whose strings are masked: a test attribute, or the function it is on.
+RUST_TEST = re.compile(r"#\[\s*[\w:]*(?:test|quickcheck)|\bfn\s+(\$?\w+)")
+# A TypeScript test call, and what follows its name up to a call or a table:
+# `.only(`, `.each<Row>(`, `.each` and a template.
+TS_TEST = re.compile(r"(?<![\w$.])(?:[xf]?(?:it|describe)|x?test|suite)(?![\w$])")
+TS_CALL = re.compile(
+    r"(?:\s*\.\s*(?!(?:todo|step|info)\b)\w+)*\s*(?:<.{0,999}?>\s*)?([(\"])", re.S
+)
+TS_TITLE = re.compile(r"\s*\"")
+NOT_TESTED_YET = re.compile(r"`?planned`?|.*(?:planned: stage|Checked by: review).*")
+FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
+PROSE_WORD = re.compile(r"[^\W_]+")
+NAME_WORD = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+UPPER_ASSIGNED = re.compile(r"[A-Z][A-Z0-9_]*(?=\s*(?::[^=\n]*)?=(?!=))")
+COMMENTS = ("//", "/*", "#")
+
+
+def _template(depth: int) -> str:
+    """A TypeScript template literal whose `${...}` holds braces and templates
+    nested up to `depth` deep."""
+    inside, template = r"(?!)", r"`(?:\\.|[^`\\])*`"
+    for _ in range(depth):
+        inside = rf"(?:[^`{{}}]|\{{{inside}*\}}|{template})"
+        template = rf"`(?:\\.|\$\{{{inside}*\}}|\$(?!\{{)|[^`\\$])*`"
+    return template
+
+
+# Per suffix, its comments, string literals and TypeScript's regex literals, a
+# comment being a match that starts with one of COMMENTS, and the statements
+# that define a name. A template nested too deep ends at its next backtick, and
+# a character class in a regex literal is read up to 200 characters.
+TS_LEXER = re.compile(
+    r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
+    rf"|{_template(4)}|{_template(0)}"
+    r"|(?<=[\s(,=:\[!&|?{;])/(?![*/\s>])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\\[\n])+/",
+    re.S,
+)
+TS_DEFINES = re.compile(
+    r"\bimport\s+(?:type\s+)?(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*\s*as\s+[\w$]+)?\s*from\b"
+    r"|\bexport\s+(?:type\s+)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)\s*from\b"
+    r"|\b(?:function\*?|class|interface|type|enum|const|let|var)\s+(?!enum\b)"
+    r"([A-Za-z_$][\w$]*)"
+)
+LEXERS = {
+    ".ts": (TS_LEXER, TS_DEFINES),
+    ".tsx": (TS_LEXER, TS_DEFINES),
+    ".mts": (TS_LEXER, TS_DEFINES),
+    ".cts": (TS_LEXER, TS_DEFINES),
+    ".rs": (
+        re.compile(
+            r"//[^\n]*|/\*(?:[^*/]|\*(?!/)|/(?!\*)|/\*(?:[^*]|\*(?!/))*\*/)*\*/"
+            r"|/\*.*?(?:\*/|\Z)|(?<!\w)b?r(#*)\".*?(?:\"\1|\Z)|b?\"(?:\\.|[^\"\\])*\""
+            r"|b?'(?:\\.|[^'\\\n])'",
+            re.S,
+        ),
+        re.compile(
+            r"\b(?:fn|struct|enum|trait|type|mod|const|static)\s+(?:mut\s+)?"
+            r"(?!fn\b)([A-Za-z_]\w*)"
+        ),
+    ),
+    ".toml": (
+        re.compile(
+            r"#[^\n]*|\"\"\".*?\"\"\"|'''.*?'''|\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'",
+            re.S,
+        ),
+        None,
+    ),
+}
+READABLE = (*MARKDOWN, ".py", *LEXERS)
+TEST_LANGUAGES = (".py", *(suffix for suffix, (_, code) in LEXERS.items() if code))
 
 
 class Finding(NamedTuple):
@@ -63,8 +150,33 @@ class LintTable(NamedTuple):
     clippy: frozenset[str]
 
 
-class DriftError(Exception):
-    """An input drift can't read; its message says how to fix it."""
+class Term(NamedTuple):
+    """A glossary row: the term, the words to avoid for it and the code names
+    that realize it, at its line."""
+
+    term: str
+    avoid: tuple[str, ...]
+    code: tuple[str, ...]
+    file: str
+    line: int
+
+
+class Requirement(NamedTuple):
+    """A requirement row (`| R<n> (<name>) |`): its number, its name and its
+    Test cell, at its line."""
+
+    number: int
+    name: str
+    test_cell: str
+    file: str
+    line: int
+
+
+Phrase = tuple[str, ...]
+
+
+class ConsistencyError(Exception):
+    """An input the consistency check can't read; its message says how to fix it."""
 
 
 def parse_lint_list(text: str) -> LintTable:
@@ -133,7 +245,7 @@ class Project:
     found: dict[str, list[_common.OptOut]]
 
     def scanned(self, rel: str) -> bool:
-        """Whether drift reads the file: not alpha's own, not in a folder the
+        """Whether the check reads the file: not alpha's own, not in a folder the
         answers list as holding no code."""
         return not rel.startswith(ALPHA) and not _common.not_code(rel, self.principles)
 
@@ -175,13 +287,16 @@ def git(
             input=stdin,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=_common.GIT_TIMEOUT,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise DriftError(f"{name} failed in {root}: {e}. {GIT_FIX}") from e
+        raise ConsistencyError(f"{name} failed in {root}: {e}. {GIT_FIX}") from e
     if done.returncode not in ok:
-        raise DriftError(f"{name} failed in {root}: {done.stderr.strip()}. {GIT_FIX}")
+        raise ConsistencyError(
+            f"{name} failed in {root}: {done.stderr.strip()}. {GIT_FIX}"
+        )
     return done.stdout
 
 
@@ -193,15 +308,15 @@ def tracked_files(root: Path) -> list[str]:
 def read_principles(root: Path) -> dict[str, Any]:
     path = root / _common.PRINCIPLES
     if not path.is_file():
-        raise DriftError(
-            f"{_common.PRINCIPLES} is missing, so drift can't tell the project's "
-            "components: run drift from the project's root, or write the file "
-            "with /alpha:update."
+        raise ConsistencyError(
+            f"{_common.PRINCIPLES} is missing, so the consistency check can't "
+            "tell the project's components: run it from the project's root, or "
+            "write the file with /alpha:update."
         )
     try:
         return _common.read_toml(path)
     except (OSError, ValueError) as e:
-        raise DriftError(
+        raise ConsistencyError(
             f"{_common.PRINCIPLES} can't be read ({e}): fix it, or restore it with "
             "/alpha:update."
         ) from e
@@ -232,7 +347,7 @@ def configured_levels(
         try:
             data = _common.read_toml(project.root / rel)
         except (OSError, ValueError) as e:
-            raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+            raise ConsistencyError(f"{rel} can't be read ({e}): fix it.") from e
         workspace: object = data.get("workspace")
         tables: list[object] = [
             data.get("lints"),
@@ -274,7 +389,7 @@ def clippy_config(project: Project) -> dict[str, Any]:
             try:
                 data = _common.read_toml(project.root / rel)
             except (OSError, ValueError) as e:
-                raise DriftError(f"{rel} can't be read ({e}): fix it.") from e
+                raise ConsistencyError(f"{rel} can't be read ({e}): fix it.") from e
             config.update({k: v for k, v in data.items() if v})
     return config
 
@@ -289,9 +404,10 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
     setup = next((s for s in setups if s), "")
     how = (
         f"run the Rust component's setup command (`{setup}`), which installs "
-        "clippy, then run drift again"
+        "clippy, then run the consistency check again"
         if setup
-        else "install clippy (`rustup component add clippy`), then run drift again"
+        else "install clippy (`rustup component add clippy`), then run the "
+        "consistency check again"
     )
     try:
         done = subprocess.run(
@@ -299,6 +415,7 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
             cwd=project.root,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=LINT_LIST_TIMEOUT,
             check=False,
         )
@@ -314,7 +431,8 @@ def lint_list(project: Project, manifest: str) -> LintTable | Finding:
         manifest,
         1,
         "lint-list",
-        f"{problem}, so drift can't tell which Rust lints are on: {how}.",
+        f"{problem}, so the consistency check can't tell which Rust lints are "
+        f"on: {how}.",
     )
 
 
@@ -359,15 +477,34 @@ def rust_lints(row: _common.ExceptionRow, table: LintTable | None) -> dict[str, 
     return found
 
 
+def is_record(rel: str) -> bool:
+    """Whether a file is a record, which the claim and glossary rules don't
+    read: a task folder's file or a changelog."""
+    return rel.startswith(_common.FULL_TRACK_FOLDERS) or Path(rel).name == CHANGELOG
+
+
+def markdown_lines(text: str) -> Iterator[tuple[int, str]]:
+    """A Markdown file's lines outside fenced code blocks, by line number."""
+    fence = ""
+    for n, line in enumerate(text.splitlines(), 1):
+        marker = FENCE.match(line)
+        if marker and not fence:
+            fence = marker[1]
+        elif marker and marker[1].startswith(fence) and not marker[2].strip():
+            fence = ""
+        elif not fence:
+            yield n, line
+
+
 def claims(
     project: Project,
     table: LintTable | None,
     levels: dict[str, str],
     config: dict[str, Any],
 ) -> list[Finding]:
-    """The "Enforced by" lines of the Markdown files outside the full-track
-    folders whose backticked names name nothing that exists: a Rust lint that
-    is off, a path from the root no tracked file matches, or another name (a
+    """The "Enforced by" lines of the Markdown files that aren't records
+    whose backticked names name nothing that exists: a Rust lint that is
+    off, a path from the root no tracked file matches, or another name (a
     test, a rule, a command) no file but Markdown holds and no tracked path
     holds as whole segments (a path within a crate, `step/tests.rs`, or a
     folder's name). `<path>:<line>` and `<path>::<item>` name `<path>` when it
@@ -404,11 +541,7 @@ def claims(
 
     findings: list[Finding] = []
     for rel in project.tracked:
-        if (
-            not rel.endswith(MARKDOWN)
-            or rel.startswith(_common.FULL_TRACK_FOLDERS)
-            or not project.scanned(rel)
-        ):
+        if not rel.endswith(MARKDOWN) or is_record(rel) or not project.scanned(rel):
             continue
         for n, line in enumerate((project.text(rel) or "").splitlines(), 1):
             if CLAIM not in CODE_SPAN.sub("", line):
@@ -560,6 +693,427 @@ def citations(project: Project) -> list[Finding]:
     ]
 
 
+def table_rows(project: Project) -> Iterator[tuple[str, int, list[str], list[str]]]:
+    """The body rows of the Markdown tables outside fenced blocks, in the
+    files that aren't records: each row's file and line, its table's header
+    cells and its own cells."""
+    for rel in project.tracked:
+        if not rel.endswith(MARKDOWN) or not project.scanned(rel) or is_record(rel):
+            continue
+        header: list[str] = []
+        for n, line in markdown_lines(project.text(rel) or ""):
+            if not line.startswith("|"):
+                header = []
+                continue
+            cells = [
+                c.strip().replace("\\|", "|")
+                for c in CELL_BORDER.split(line.strip().strip("|"))
+            ]
+            if not header:
+                header = cells
+            elif line.strip("|-: "):
+                yield rel, n, header, cells
+
+
+def glossary(project: Project) -> list[Term]:
+    """The rows of every glossary table (a Markdown table whose header starts
+    `| Term | Meaning | Avoid |`) in the files the glossary rules read."""
+    terms: list[Term] = []
+    for rel, n, header, cells in table_rows(project):
+        if header[:3] == GLOSSARY:
+            term, _, avoid, code = (cells + [""] * 3)[:4]
+            words = tuple(w.strip() for w in avoid.split(",") if w.strip())
+            names = tuple(m[2] for m in CODE_SPAN.finditer(code))
+            terms.append(Term(term, words, names, rel, n))
+    return terms
+
+
+def requirements(project: Project) -> dict[int, Requirement]:
+    """The requirement rows, by number, of the tables with a `Test` column in
+    the files the id rules read: a row whose first cell is `R<n> (<name>)`,
+    the name two or three kebab-case words. The first row of a number wins."""
+    found: dict[int, Requirement] = {}
+    for rel, n, header, cells in table_rows(project):
+        row = REQUIREMENT.fullmatch(cells[0])
+        if row and "Test" in header:
+            test_cell = (cells + [""] * len(header))[header.index("Test")]
+            found.setdefault(
+                int(row[1]), Requirement(int(row[1]), row[2], test_cell, rel, n)
+            )
+    return found
+
+
+@functools.cache
+def _python(
+    text: str,
+) -> tuple[tuple[tuple[int, str], ...], tuple[tuple[int, str], ...]]:
+    """Python's prose (its comments, and the strings that are a statement of
+    their own: docstrings) and the names it defines (`def`, `class`, a
+    module-level `UPPER_CASE` assignment), read by the tokenizer so a string
+    stays a string. A file that stops tokenizing keeps what came before.
+    Cached, as each rule that reads prose and names reads every file."""
+    prose: list[tuple[int, str]] = []
+    names: list[tuple[int, str]] = []
+    last: tokenize.TokenInfo | None = None
+    statement = (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
+    with contextlib.suppress(tokenize.TokenError, SyntaxError):
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                prose.append((tok.start[0], tok.string))
+            if tok.type in (tokenize.COMMENT, tokenize.NL):
+                continue
+            starts = last is None or last.type in statement
+            if tok.type == tokenize.STRING and starts:
+                lines = tok.string.split("\n")
+                prose += [(tok.start[0] + k, part) for k, part in enumerate(lines)]
+            elif tok.type == tokenize.NAME and last and last.string in ("def", "class"):
+                names.append((tok.start[0], tok.string))
+            elif tok.type == tokenize.NAME and starts and tok.start[1] == 0:
+                assigned = UPPER_ASSIGNED.match(tok.line)
+                if assigned:
+                    names.append((tok.start[0], assigned[0]))
+            last = tok
+    return tuple(prose), tuple(names)
+
+
+def prose_lines(path: str, text: str) -> list[tuple[int, str]]:
+    """A file's prose by line: Markdown outside fenced blocks, code spans and
+    link targets; Python's comments and docstrings; the comments of
+    TypeScript, Rust and TOML. Other files have none."""
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        return list(_python(text)[0])
+    if suffix in MARKDOWN:
+        return [
+            (n, LINK_TARGET.sub("]", CODE_SPAN.sub("", line)))
+            for n, line in markdown_lines(text)
+        ]
+    found: list[tuple[int, str]] = []
+    lexer, _ = LEXERS.get(suffix, (None, None))
+    for m in lexer.finditer(text) if lexer else ():
+        if m[0].startswith(COMMENTS):
+            first = text.count("\n", 0, m.start()) + 1
+            found += [(first + k, part) for k, part in enumerate(m[0].split("\n"))]
+    return found
+
+
+def _masked(lexer: re.Pattern[str], text: str) -> str:
+    """The text at its length, its comments as spaces and the inside of its
+    literals as NULs between double quotes."""
+
+    def mask(m: re.Match[str]) -> str:
+        if m[0].startswith(COMMENTS):
+            return " " * len(m[0])
+        return f'"{chr(0) * (len(m[0]) - 2)}"'
+
+    return lexer.sub(mask, text)
+
+
+def defined_names(path: str, text: str) -> list[tuple[int, str]]:
+    """The names a file defines, by line: Python's `def`, `class` and
+    module-level `UPPER_CASE` assignments; TypeScript's `function`, `class`,
+    `interface`, `type`, `enum`, `const`, `let` and `var`; Rust's `fn`,
+    `struct`, `enum`, `trait`, `type`, `mod`, `const` and `static`. Comments
+    and literals are masked first; TypeScript's `import … from` and
+    `export … from` name other code's names and are skipped."""
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        return list(_python(text)[1])
+    lexer, defines = LEXERS.get(suffix, (None, None))
+    if lexer is None or defines is None:
+        return []
+    return [
+        (text.count("\n", 0, m.start()) + 1, m[1])
+        for m in defines.finditer(_masked(lexer, text))
+        if m[1]
+    ]
+
+
+def _rust_tests(code: str) -> Iterator[int]:
+    """Where the name of each function with a test attribute starts."""
+    is_test = False
+    for m in RUST_TEST.finditer(code):
+        if m[1] and is_test:
+            yield m.start(1)
+        is_test = not m[1]
+
+
+def _ts_titles(code: str) -> Iterator[int]:
+    """Where the title of each test call starts, after the calls and tables
+    before it (`.each([...])`, `.skipIf(...)`)."""
+    closes: dict[int, int] = {}
+    opened: list[int] = []
+    for m in re.finditer(r"[()]", code):
+        if m[0] == "(":
+            opened.append(m.end())
+        elif opened:
+            closes[opened.pop()] = m.end()
+    for name in TS_TEST.finditer(code):
+        at: int | None = name.end()
+        while at is not None and (call := TS_CALL.match(code, at)):
+            title = TS_TITLE.match(code, call.end())
+            if call[1] == '"':
+                at = code.find('"', call.end()) + 1 or None
+            elif title:
+                yield title.end()
+                break
+            else:
+                at = closes.get(call.end())
+
+
+def named_tests(path: str, text: str) -> list[tuple[int, int]]:
+    """The requirement numbers a file's tests are named for, by line: Python's
+    `def test_R<n>_…`, Rust's `fn test_r<n>_…` with a test attribute, and a
+    TypeScript `it`, `test` or `describe` title that starts with `R<n>` and a
+    space."""
+    suffix = Path(path).suffix
+    if suffix == ".py":
+        named = ((n, TEST_OF.match(name)) for n, name in defined_names(path, text))
+        return [(n, int(m[1])) for n, m in named if m]
+    if suffix not in TEST_LANGUAGES:
+        return []
+    code = _masked(LEXERS[suffix][0], text)
+    rust = suffix == ".rs"
+    starts = _rust_tests(code) if rust else _ts_titles(code)
+    names = ((RUST_TEST_OF if rust else TITLE_OF).match(text, at) for at in starts)
+    return [(text.count("\n", 0, m.start()) + 1, int(m[1])) for m in names if m]
+
+
+def _forms(word: str) -> Phrase:
+    return (word, f"{word}s", f"{word}es")
+
+
+def _index(phrases: Iterable[Phrase]) -> dict[str, list[Phrase]]:
+    """The phrases, empty ones left out, by the forms of their first word."""
+    index: dict[str, list[Phrase]] = {}
+    for p in filter(None, phrases):
+        for form in _forms(p[0]) if len(p) == 1 else p[:1]:
+            index.setdefault(form, []).append(p)
+    return index
+
+
+def _held(words: list[str], index: dict[str, list[Phrase]]) -> list[Phrase]:
+    """The phrases whose words follow each other in `words`, the last of them
+    perhaps plural: `modules` holds `module`, `task steps` holds `task step`."""
+    return [
+        p
+        for i, word in enumerate(words)
+        for p in index.get(word, ())
+        if i + len(p) <= len(words)
+        and all(
+            words[i + k] in (_forms(part) if k == len(p) - 1 else (part,))
+            for k, part in enumerate(p)
+        )
+    ]
+
+
+def _name_words(name: str) -> list[str]:
+    """A name's snake_case, kebab-case and camelCase words, lowercased."""
+    return [w.lower() for w in NAME_WORD.findall(name)]
+
+
+def vocabulary(project: Project) -> list[Finding]:
+    """Without a glossary, nothing. With one, `avoided-term` for each prose
+    line, defined name, file and folder name holding a word a term avoids (a
+    glossary row's own Avoid cell aside), and `glossary-claim` at a row whose
+    code names nothing the project defines or tracks, or whose term no prose
+    or name outside its row uses."""
+    terms = glossary(project)
+    if not terms:
+        return []
+    avoided: dict[Phrase, tuple[str, Term]] = {}
+    for t in terms:
+        for word in t.avoid:
+            avoided.setdefault(tuple(PROSE_WORD.findall(word.lower())), (word, t))
+    phrases = {t: tuple(PROSE_WORD.findall(t.term.lower())) for t in terms}
+    avoid_index, term_index = _index(avoided), _index(phrases.values())
+    rows = {(t.file, t.line): t for t in terms}
+    findings: list[Finding] = []
+    used: set[Phrase] = set()
+    defined: set[str] = set()
+    seen: set[str] = set()
+
+    def read(
+        rel: str, n: int, words: list[str], name: str = "", own: Phrase = ()
+    ) -> None:
+        used.update(p for p in _held(words, term_index) if p != own)
+        for p in dict.fromkeys(_held(words, avoid_index)):
+            word, t = avoided[p]
+            what = (
+                f"`{word}`, a word the glossary avoids for `{t.term}` "
+                f"({t.file}:{t.line})"
+            )
+            message = (
+                f"the name `{name}` holds {what}: rename it with `{t.term}`."
+                if name
+                else f"{what}, is written here: write `{t.term}` instead."
+            )
+            findings.append(Finding(rel, n, "avoided-term", message))
+
+    for rel in project.tracked:
+        if not project.scanned(rel) or is_record(rel):
+            continue
+        parts = rel.split("/")
+        for k, part in enumerate(parts, 1):
+            path = "/".join(parts[:k]) + ("/" if k < len(parts) else "")
+            if path not in seen:
+                seen.add(path)
+                read(path, 1, _name_words(part), part)
+        text = project.text(rel) if rel.endswith(READABLE) else None
+        for n, line in prose_lines(rel, text) if text else ():
+            row = rows.get((rel, n))
+            if row:
+                cells = CELL_BORDER.split(line)
+                line = "|".join(cells[:3] + cells[4:])
+            own = phrases[row] if row else ()
+            read(rel, n, PROSE_WORD.findall(line.lower()), own=own)
+        for n, name in defined_names(rel, text) if text else ():
+            defined.add(name)
+            read(rel, n, _name_words(name), name)
+
+    for t in terms:
+        missing = [
+            name
+            for name in t.code
+            if name not in defined
+            and not any(f"/{name.strip('/')}/" in f"/{rel}/" for rel in project.tracked)
+        ]
+        if missing:
+            names = ", ".join(f"`{name}`" for name in missing)
+            findings.append(
+                Finding(
+                    t.file,
+                    t.line,
+                    "glossary-claim",
+                    f"the glossary gives {names} as the code of `{t.term}`, and the "
+                    "project defines no such name and tracks no such path: name "
+                    "the code that realizes the term, or drop it from the row.",
+                )
+            )
+        if phrases[t] not in used:
+            findings.append(
+                Finding(
+                    t.file,
+                    t.line,
+                    "glossary-claim",
+                    f"the glossary's `{t.term}` is used by no prose and no name "
+                    "outside its row: use it where its concept is meant, or drop "
+                    "the row.",
+                )
+            )
+    return findings
+
+
+def _names(path: str, files: Iterable[str]) -> bool:
+    """Whether the path is one of the files', which may leave out its first
+    folders, as below a `tests/` its doc names."""
+    return any(f"/{file}".endswith(f"/{path}") for file in files)
+
+
+def _untested(
+    project: Project, found: dict[int, Requirement], tested: dict[int, set[str]]
+) -> list[Finding]:
+    """`untested-requirement` at each row no test is named for, unless its Test
+    cell says so. Where the cell names test files, each must hold one; a tracked
+    file `named_tests` reads no tests in is taken at its word. Code with a space
+    is a command unless a tracked file has that path."""
+    unread = [p for p in project.tracked if not p.endswith(TEST_LANGUAGES)]
+    findings: list[Finding] = []
+    for r in found.values():
+        if NOT_TESTED_YET.fullmatch(r.test_cell):
+            continue
+        spans = (m[2].partition("::")[0] for m in CODE_SPAN.finditer(r.test_cell))
+        named = [
+            path
+            for path in spans
+            if Path(path).suffix and (" " not in path or _names(path, project.tracked))
+        ]
+        missing = [
+            path
+            for path in named
+            if not _names(path, itertools.chain(tested[r.number], unread))
+        ]
+        if not missing and (named or tested[r.number]):
+            continue
+        files = ", ".join(f"`{path}`" for path in missing)
+        which = f" in {files}, which its Test cell names" if missing else ""
+        findings.append(
+            Finding(
+                r.file,
+                r.line,
+                "untested-requirement",
+                f"R{r.number} ({r.name}) has no test{which}: name one for it "
+                f"(`test_R{r.number}_<words>` in Python, `test_r{r.number}_<words>` "
+                f"in Rust, a TypeScript title that starts with `R{r.number} `), or "
+                "correct its Test cell: the test files' paths, `planned` until there "
+                "is a test, or `Checked by: review`. The cells of "
+                "docs/alpha/specification.md come from alpha's answers: change the "
+                "requirement's `test` with `/alpha:update requirements`, and the row "
+                "by hand where that leaves it as it was.",
+            )
+        )
+    return findings
+
+
+def requirement_ids(project: Project) -> list[Finding]:
+    """Without named requirements, nothing. With them, `dead-id` for each
+    requirement id cited (a whole word `R<n>` or `R<n>.<m>` in prose, or one a
+    test is named for) that names no requirement, or whose `(<name>)` after it
+    isn't that requirement's name, and `_untested`'s findings. A test counts in
+    a test file or, in Rust, also in the `mod tests` of a source file."""
+    found = requirements(project)
+    if not found:
+        return []
+    where = ", ".join(sorted({r.file for r in found.values()}))
+    components = project.principles.get("components", [])
+    tested: dict[int, set[str]] = {number: set() for number in found}
+    findings: list[Finding] = []
+    for rel in project.tracked:
+        if not project.scanned(rel) or is_record(rel) or not rel.endswith(READABLE):
+            continue
+        text = project.text(rel) or ""
+        in_tests = any(_common.is_test(rel, c) for c in components) or (
+            rel.endswith(".rs") and project.is_code(rel)
+        )
+        cited = [
+            (n, m[0], m[1])
+            for n, line in prose_lines(rel, text)
+            for m in CITED_ID.finditer(line)
+        ]
+        named = named_tests(rel, text)
+        cited += [(n, f"R{number}", None) for n, number in named]
+        if in_tests:
+            for _, number in named:
+                tested.setdefault(number, set()).add(rel)
+        for n, cited_id, name in dict.fromkeys(cited):
+            number = cited_id.partition(" ")[0][1:]
+            meant = found.get(int(number)) if number.isdigit() else None
+            if "." in number:
+                problem = (
+                    f"`{cited_id}` is a numbered id, and requirement ids are "
+                    "`R<n> (<name>)`: cite the requirement it became by its id"
+                )
+            elif meant is None:
+                problem = (
+                    f"`{cited_id}` is cited here, but no requirement in {where} "
+                    "has that number: cite one that exists, or add its row; for a "
+                    "requirement you dropped, delete the citation or rename the test; "
+                    "if it isn't a requirement id, write it as code in Markdown, or "
+                    "excuse it with an Exceptions row for `consistency/dead-id`"
+                )
+            elif name and name != meant.name:
+                problem = (
+                    f"`{cited_id}` is cited here, but R{number} is "
+                    f"`R{number} ({meant.name})` at {meant.file}:{meant.line}: "
+                    "cite it by that name or cite the requirement meant; a second "
+                    "requirement row needs a number of its own"
+                )
+            else:
+                continue
+            findings.append(Finding(rel, n, "dead-id", problem + "."))
+    return findings + _untested(project, found, tested)
+
+
 def scan(root: Path) -> tuple[list[Finding], list[str]]:
     principles = read_principles(root)
     project = Project(root, principles, tracked_files(root), {}, {})
@@ -691,7 +1245,8 @@ def scan(root: Path) -> tuple[list[Finding], list[str]]:
 
     findings += claims(project, table, levels, config)
     mapped, notes = docs_map(project)
-    findings += mapped + citations(project)
+    findings += mapped + citations(project) + vocabulary(project)
+    findings += requirement_ids(project)
     kept = [
         f
         for f in findings
@@ -707,11 +1262,11 @@ def main() -> None:
     _common.check_python(1)
     try:
         findings, notes = scan(Path.cwd())
-    except DriftError as e:
-        print(f"drift: {e}", file=sys.stderr)
+    except ConsistencyError as e:
+        print(f"consistency: {e}", file=sys.stderr)
         sys.exit(1)
     for f in findings:
-        print(f"{f.file}:{f.line}: drift/{f.rule}: {f.message}")
+        print(f"{f.file}:{f.line}: consistency/{f.rule}: {f.message}")
     for note in notes:
         print(f"note: {note}")
     sys.exit(1 if findings else 0)

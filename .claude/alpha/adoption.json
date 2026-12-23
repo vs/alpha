@@ -1,0 +1,312 @@
+{
+  "survey": {
+    "git": {
+      "head": "aa20189bee73bdd4de90bc084108586f56c5579c",
+      "branch": "main",
+      "default_branch": "main",
+      "clean": true,
+      "dirty": [],
+      "commits": 9,
+      "conventional": {
+        "checked": 9,
+        "matching": 7,
+        "others": [
+          "Merge pull request #49 from vs/release-1.0.1",
+          "Merge pull request #48 from vs/fix/pre-rewrite-leftovers"
+        ]
+      },
+      "hooks_path": "",
+      "hook_managers": []
+    },
+    "components": [
+      {
+        "path": ".",
+        "stack": "python",
+        "markers": [
+          "pyproject.toml"
+        ],
+        "sources": 50,
+        "tests": 69
+      }
+    ],
+    "files": {
+      "ci": [],
+      "docs": [
+        "CLAUDE.md",
+        "README.md",
+        "docs/specification.md"
+      ],
+      "migrations": [],
+      "task_runners": [
+        "mise.toml"
+      ],
+      "license": [
+        "LICENSE"
+      ],
+      "env_examples": []
+    },
+    "tracked": 221
+  },
+  "steps": [
+    {
+      "id": "p2-ci-green",
+      "phase": "P2",
+      "title": "Get the generated CI green on main",
+      "why": "The repo had no CI, so nothing ran the checks on a push or pull request. alpha generates .github/workflows/ci.yml; it must pass on GitHub.",
+      "component": "alpha",
+      "principles": [
+        "build-hosting-upfront"
+      ],
+      "acceptance": [
+        {
+          "run": "test -f .github/workflows/ci.yml && gh run list --workflow ci.yml --branch main --limit 1 --json conclusion --jq \".[0].conclusion\" | grep -qx success"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p2-ci-green"
+    },
+    {
+      "id": "p4-name-bad-file-in-errors",
+      "phase": "P4",
+      "title": "Name the real file in a decode error",
+      "why": "cli._project reports every ValueError as a principles.toml problem, so a non-UTF-8 README makes apply blame a file that does not exist (src/alpha/cli.py:517, src/alpha/apply.py:84).",
+      "component": "alpha",
+      "principles": [
+        "fail-helpfully"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/integration/test_adopt.py::test_a_non_utf8_repo_file_is_named_in_the_error"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-name-bad-file-in-errors"
+    },
+    {
+      "id": "p4-messages-name-real-commands",
+      "phase": "P4",
+      "title": "Name only alpha commands that exist in messages",
+      "why": "recipe try tells the user to run alpha adopt apply, which is not a command (src/alpha/recipe_cli.py:276).",
+      "component": "alpha",
+      "principles": [
+        "fail-helpfully"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/unit/test_kit.py::test_every_alpha_command_named_in_a_message_exists"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-messages-name-real-commands"
+    },
+    {
+      "id": "p4-guard-fails-closed",
+      "phase": "P4",
+      "title": "Block commands the guard cannot parse",
+      "why": "split_segments returns None on a shlex error and check_command then checks nothing, so --no-verify after an ANSI-C quoted word passes (project-files/hooks/guard_bash.py:89, 252).",
+      "component": "alpha",
+      "principles": [
+        "fail-helpfully",
+        "never-weaken-checks"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/integration/hooks/test_guard_bash.py::test_no_verify_after_an_ansi_c_quoted_word_is_blocked"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-guard-fails-closed"
+    },
+    {
+      "id": "p4-merge-gate-fails-closed",
+      "phase": "P4",
+      "title": "Block a merge when gh cannot report the PR head",
+      "why": "pr_head returns None when gh fails or times out and check_merge then skips the head comparison R22 (merge-gate) requires (project-files/hooks/guard_bash.py:492-527).",
+      "component": "alpha",
+      "principles": [
+        "timeouts"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/integration/hooks/test_worktrees.py::test_merge_is_blocked_when_gh_cannot_report_the_pr_head"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-merge-gate-fails-closed"
+    },
+    {
+      "id": "p6-r9-2-pr-head-test",
+      "phase": "P6",
+      "title": "Test R22 (merge-gate) through the command guard",
+      "why": "No test asserts that gh pr merge is blocked while the PR head on GitHub differs from local HEAD; the only R22 (merge-gate) test calls review.gate directly.",
+      "component": "alpha",
+      "principles": [
+        "tests-first-class"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/integration/hooks/test_worktrees.py::test_R22_a_pr_head_that_differs_from_local_head_blocks_the_merge"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p6-r9-2-pr-head-test"
+    },
+    {
+      "id": "p4-run-slow-suite-in-ci",
+      "phase": "P4",
+      "title": "Run the end-to-end suite in CI",
+      "why": "addopts deselects slow tests and nothing else runs them, so the tests behind R1 (new-project), R3 (repo-adoption), R18 (purge-removes-alpha) and R33 (checks-wired) run only by hand (pyproject.toml:12).",
+      "component": "alpha",
+      "principles": [
+        "tests-first-class"
+      ],
+      "acceptance": [
+        {
+          "run": "grep -Rq \"pytest -m slow\" .github/workflows/"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-run-slow-suite-in-ci"
+    },
+    {
+      "id": "p4-pin-python-and-uv",
+      "phase": "P4",
+      "title": "Pin Python and uv in mise.toml",
+      "why": "mise install installs only typos, rumdl and agnix, and no Python is pinned, so the documented setup fails without uv and tests run on whatever Python uv picks (mise.toml:6-9).",
+      "component": "alpha",
+      "principles": [
+        "one-command",
+        "reproducible"
+      ],
+      "acceptance": [
+        {
+          "run": "grep -q \"^python = \" mise.toml && grep -q \"^uv = \" mise.toml"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-pin-python-and-uv"
+    },
+    {
+      "id": "p4-test-min-python",
+      "phase": "P4",
+      "title": "Run the Python 3.11 test without skipping",
+      "why": "The only test of the 3.11 minimum skips when python3.11 is not on PATH, so newer syntax passes every check (tests/end-to-end/test_cli.py:36-39).",
+      "component": "alpha",
+      "principles": [
+        "tests-first-class"
+      ],
+      "depends_on": [
+        "p4-pin-python-and-uv"
+      ],
+      "acceptance": [
+        {
+          "run": "out=$(uv run --python 3.11 pytest -q -rs tests/end-to-end/test_cli.py) && ! printf %s \"$out\" | grep -q SKIPPED"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-test-min-python"
+    },
+    {
+      "id": "p4-record-test-skips",
+      "phase": "P4",
+      "title": "Remove each tool-dependent skip",
+      "why": "Six tests skipped when a tool was missing, so a runner without it got a green run that proved less. Each now gets its tool (uv fetches the old Pythons) or fails without it.",
+      "component": "alpha",
+      "principles": [
+        "never-weaken-checks"
+      ],
+      "acceptance": [
+        {
+          "run": "! grep -rnE \"pytest[.]skip[(]|mark[.]skipif|mark[.]skip[(]\" tests"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-record-test-skips"
+    },
+    {
+      "id": "p4-narrow-optionals-in-tests",
+      "phase": "P4",
+      "title": "Narrow Optionals instead of ignoring pyright",
+      "why": "Six type: ignore[union-attr] and one pyright: ignore silence strict pyright in tests with no recorded reason (tests/unit/test_core_areas.py:543-578, tests/integration/test_render_tooling.py:80).",
+      "component": "alpha",
+      "principles": [
+        "never-weaken-checks"
+      ],
+      "acceptance": [
+        {
+          "run": "uv run pytest tests/unit/test_kit.py::test_no_type_check_is_silenced_in_python && uv run pyright"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-narrow-optionals-in-tests"
+    },
+    {
+      "id": "p4-one-git-runner",
+      "phase": "P4",
+      "title": "Share one timed git runner in src",
+      "why": "gitops, adopt, rendered, purge and status each wrap git with their own timeout and error wording, and fixes such as core.quotepath reach only one.",
+      "component": "alpha",
+      "principles": [
+        "lean-structure"
+      ],
+      "acceptance": [
+        {
+          "run": "test $(grep -rnE \"^def (_git|run_git|git_output)[(]\" src/alpha | wc -l) -le 1 && uv run pytest -q"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-one-git-runner"
+    },
+    {
+      "id": "p4-parse-project-json-once",
+      "phase": "P4",
+      "title": "Read project.json only through answers.py",
+      "why": "adopt, status, recipe_cli, apply and generate each re-parse project.json and dig through raw dicts, though the spec says it is parsed once at the boundary into frozen dataclasses.",
+      "component": "alpha",
+      "principles": [
+        "validate-at-edges"
+      ],
+      "acceptance": [
+        {
+          "run": "test $(grep -rnE \"PROJECT_JSON[)][.]read_text|json[.]loads[(]path[.]read_text\" src/alpha | grep -v answers.py | wc -l) -le 1 && uv run pytest -q"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-parse-project-json-once"
+    },
+    {
+      "id": "p4-log-dev-dependencies",
+      "phase": "P4",
+      "title": "Log a reason for each dev dependency",
+      "why": "deptry, pyright, pytest, pytest-xdist, pyyaml, ruff and types-pyyaml have no recorded reason; the dependency log starts empty.",
+      "component": "alpha",
+      "principles": [
+        "dependency-reasons"
+      ],
+      "acceptance": [
+        {
+          "run": "for d in deptry pyright pytest pytest-xdist pyyaml ruff types-pyyaml; do grep -q \"$d\" docs/alpha/dependencies.md || exit 1; done"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-log-dev-dependencies"
+    },
+    {
+      "id": "p4-readme-python-requirement",
+      "phase": "P4",
+      "title": "Say in the README that alpha needs Python 3.11",
+      "why": "bin/alpha refuses to run below Python 3.11, but the README Needs section lists only uv, pnpm, rustup and mise.",
+      "component": "alpha",
+      "principles": [
+        "docs-with-code"
+      ],
+      "acceptance": [
+        {
+          "run": "grep -q \"Python 3.11\" README.md"
+        }
+      ],
+      "status": "done",
+      "branch": "alpha/p4-readme-python-requirement"
+    }
+  ]
+}
