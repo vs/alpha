@@ -220,18 +220,22 @@ def _prove_step(
 def _scratch_tree(target: Path) -> Generator[tuple[Path, CompletedProcess[str]]]:
     """A worktree of the repo's HEAD, removed at the end, and how git's making
     of it went."""
-    with tempfile.TemporaryDirectory(prefix="alpha-try-") as scratch:
-        tree = Path(scratch) / "repo"
-        add = ("worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
-        remove = ("worktree", "remove", "--force", "--force", str(tree))
-        try:
-            yield tree, git(target, *add)
-        finally:
-            # git refuses a worktree that lost its .git file, unless its folder
-            # is gone too; `git worktree prune` would also forget the user's own.
-            if git(target, *remove).returncode != 0:
-                shutil.rmtree(tree, ignore_errors=True)
+    scratch = tempfile.TemporaryDirectory(prefix="alpha-try-")
+    tree = Path(scratch.name) / "repo"
+    add = ("worktree", "add", "--detach", "--quiet", str(tree), "HEAD")
+    # git finds a worktree whose folder is gone only by its path without links.
+    remove = ("worktree", "remove", "--force", "--force", str(tree.resolve()))
+    try:
+        with scratch:
+            try:
+                yield tree, git(target, *add)
+            finally:
                 git(target, *remove)
+    finally:
+        # git keeps the record of a worktree it couldn't remove, or was stopped
+        # removing, until its folder is gone; `git worktree prune` would also
+        # forget the user's own.
+        git(target, *remove)
 
 
 def _prove_component(

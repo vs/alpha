@@ -262,9 +262,12 @@ def test_try_adopted_removes_its_worktree(
 
 @pytest.fixture
 def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The temporary folder, behind a link as macOS's is."""
     folder = tmp_path / "scratch"
     folder.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    link = tmp_path / "link"
+    link.symlink_to(folder)
+    monkeypatch.setattr(tempfile, "tempdir", str(link))
     return folder
 
 
@@ -308,6 +311,35 @@ def test_try_adopted_removes_the_worktree_a_checkout_hook_refuses(
     assert _worktrees(root) == 1 and not list(scratch.iterdir())
 
 
+def test_an_interrupted_removal_still_forgets_the_worktree(
+    tmp_path: Path, git_env: None, monkeypatch: pytest.MonkeyPatch, scratch: Path
+):
+    root = _repo_with(tmp_path, {})
+    real = recipe_cli.git
+    interrupted: list[str] = []
+
+    def stopped(target: Path, *args: str) -> Any:
+        if "remove" in args and not interrupted:
+            interrupted.append(args[-1])
+            (Path(args[-1]) / ".git").unlink()
+            raise KeyboardInterrupt
+        return real(target, *args)
+
+    monkeypatch.setattr(recipe_cli, "git", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        _try(root)
+    assert interrupted and _worktrees(root) == 1 and not list(scratch.iterdir())
+
+
+def test_try_adopted_removes_a_broken_worktree_with_a_read_only_folder(
+    tmp_path: Path, git_env: None, scratch: Path
+):
+    lint = "rm ../.git && mkdir cache && touch cache/a && chmod 500 cache"
+    root = _repo_with(tmp_path, {"lint": lint})
+    assert _try(root) is None
+    assert _worktrees(root) == 1 and not list(scratch.iterdir())
+
+
 def test_try_adopted_removes_only_its_own_worktree(
     tmp_path: Path, git_env: None, scratch: Path
 ):
@@ -317,5 +349,8 @@ def test_try_adopted_removes_only_its_own_worktree(
     git(root, "worktree", "add", "-q", "--detach", str(away))
     shutil.move(away, tmp_path / "unmounted")
     assert _try(root) is None
-    assert _worktrees(root) == 3 and not list(scratch.iterdir())
+    listed = git(root, "worktree", "list", "--porcelain").splitlines()
+    paths = {line.split(" ", 1)[1] for line in listed if line.startswith("worktree ")}
+    assert paths == {str(path.resolve()) for path in (root, kept, away)}
+    assert not list(scratch.iterdir())
     assert (kept / "svc/app.txt").read_text() == "committed\n"
