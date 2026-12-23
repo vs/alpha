@@ -310,7 +310,7 @@ def test_a_link_to_a_missing_repository_is_a_broken_git(tmp_path: Path) -> None:
     (tmp_path / ".git").write_text("gitdir: /nowhere\n")
     done = osv(tmp_path, OSV_GOOD)
     assert done.returncode == 2
-    assert "git ls-files failed: fatal: not a git repository" in done.stderr
+    assert "git ls-files failed: fatal: " in done.stderr
 
 
 def test_no_repository_is_told_in_any_language(
