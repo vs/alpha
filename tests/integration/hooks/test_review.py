@@ -1078,3 +1078,131 @@ def test_R28_a_visual_named_like_a_pattern_is_judged_by_its_own_diff(
     changed = text.partition("## Changed visuals (")[2].partition("\n## ")[0]
     assert "- web/src/i/page.tsx" in changed
     assert "[id]" not in changed
+
+
+HEADINGS = [
+    "Principles",
+    "Stack rules",
+    "Rules the principles cite",
+    "Shortcuts added",
+    "Complexity added",
+    "Complexity removed",
+    "Opt-outs added",
+    "New names",
+    "Clones added",
+    "Exceptions",
+    "Findings to check",
+    "Accepts trailers since the review",
+    "Lines the commits since changed",
+    "Source changes Claude says need no test",
+    "Changes Claude says need no doc update",
+    "Review afresh",
+    "Deleted",
+    "Not code",
+    "Changed visuals",
+    "Changed visuals that aren't text",
+    "Colors outside the palette",
+    "Diff",
+]
+
+
+def test_R28_the_briefs_sections_keep_their_order(
+    project: Project,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clones = fake_jscpd(tmp_path_factory.mktemp("clones"), "new-clone.json")
+    put_first_on_path(monkeypatch, clones)
+    measure_with_ruff(project)
+    data = project.principles()
+    data["not_code"] = ["examples"]
+    cited = next(
+        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+    )
+    cited["statement"] = "Ordered output (G6)."
+    project.write_principles(data)
+    palette = project.write(".claude/alpha/checks/palette.py")
+    palette.unlink()
+    palette.symlink_to(HOOKS.parent / "checks" / "palette.py")
+    project.write("docs/rules.md", "## G6 Ordered\n\nSort.\n")
+    glossary = "| Term | Meaning | Avoid | Code |\n|---|---|---|---|\n"
+    project.write("docs/terms.md", f"{glossary}| hole | A lack. | | `Hole` |\n")
+    table = "# C\n\n## Exceptions\n\n| Path | Check | Why |\n|---|---|---|\n"
+    project.write("CONTRIBUTING.md", f"{table}| `x.py` | ruff `F401` | An effect. |\n")
+    project.write("api/src/a.py", complex_function("f"))
+    project.write("api/src/gone.py", "x = 1\n")
+    project.write("src/billing.py", total_function("invoice_total"))
+    one = "def one() -> int:\n    return 1\n"
+    project.write("src/orders.py", one)
+    on_a_branch(project)
+    commit(project, "api/src/b.py")
+    reviewed(project, [{**FINDING, "file": "api/src/b.py"}])
+
+    project.write("api/src/a.py", "def f(x: int) -> int:\n    return x\n")
+    project.write("api/src/b.py", "x = 2\n")
+    new = f"y = 1  # noqa: E501\nz = 1  # shortcut: small\n{complex_function('k')}"
+    project.write("api/src/c.py", new)
+    project.write("src/orders.py", f"{one}\n\n{total_function('order_total')}")
+    (project.root / "api/src/gone.py").unlink()
+    project.write("api/uv.lock", "version = 1\n")
+    project.write("web/app.css", "a { color: #ff00aa }\n")
+    project.write("web/logo.png", "\n")
+    project.write("docs/partners/logo.svg", '<svg fill="#ff00aa"/>\n')
+    project.write("examples/app.py", "x = 1\n")
+    project.git("add", "-A")
+    message = "feat: Change it all\n\nAccepts: F-000000 (swallowed-error) Bounded."
+    project.git("commit", "-q", "-m", message)
+    monkeypatch.chdir(project.root)
+    waiver.waive(project.root, "wiring only", ["api/src/c.py"])
+    waiver.waive(project.root, "internal only", ["api/src/c.py"], "docs")
+
+    text = review.brief(project.root)
+    titles = [line[3:] for line in text.splitlines() if line.startswith("## ")]
+    assert [title.split(" (")[0] for title in titles] == HEADINGS
+    assert section(text, "Review afresh") == [
+        "- api/src/a.py",
+        "- api/src/c.py",
+        "- web/app.css",
+        "- web/logo.png",
+        "- docs/partners/logo.svg",
+        "- src/orders.py",
+        "- api/uv.lock",
+    ]
+    visuals = text.split("\n## Changed visuals (")[1].split("\n## Diff\n")[0]
+    assert "- web/app.css:1: #ff00aa isn't in the palette" in visuals
+    assert "docs/partners" not in visuals
+
+
+def test_R25_each_part_lists_only_its_own_files(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_a_branch(project)
+    commit(project, "api/src/b.py")
+    reviewed(project, [{**FINDING, "file": "api/src/b.py"}])
+    monkeypatch.setattr(review, "PART_LINES", 1)  # a part for each file
+    project.write("api/src/b.py", "x = 2\n")
+    commit(project, "web/a.css", "a { color: #ff00aa }\n")
+    commit(project, "web/b.css", "b { color: #ff00aa }\n")
+    accepts = "chore: Keep b\n\nAccepts: F-000000 (swallowed-error) Bounded."
+    project.git("commit", "-q", "--allow-empty", "-m", accepts)
+    files = ["api/src/b.py", "web/a.css", "web/b.css"]
+    assert review.parts(project.root) == [[path] for path in files]
+    checks, *others = [review.brief(project.root, k) for k in (1, 2, 3)]
+    assert section(checks, "Review afresh") == ["(none)"]  # only a finding's file
+    assert "## Changed visuals" not in checks
+    for path, text in zip(files[1:], others, strict=True):
+        assert section(text, "Review afresh") == [f"- {path}"]
+        visuals = "Changed visuals (check each against the design language)"
+        assert section(text, visuals) == [f"- {path}"]
+        for heading in ("Findings to", "Accepts trailers", "Lines the commits"):
+            assert f"## {heading}" in checks and f"## {heading}" not in text
+
+
+def test_R28_a_lockfile_is_named_without_its_diff(project: Project) -> None:
+    on_a_branch(project)
+    commit(project, "api/uv.lock", "version = 1\n")
+    text = review.brief(project.root)
+    assert section(text, "Changed files") == ["- api/uv.lock"]
+    assert text.endswith(
+        "\n## Diff\n\nLockfiles changed (diff left out): api/uv.lock\n\n(no diff)\n"
+    )

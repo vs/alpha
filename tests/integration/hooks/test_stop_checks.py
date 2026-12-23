@@ -648,6 +648,16 @@ def test_a_new_direct_dependency_needs_an_entry(
     assert "Dependencies added (api/uv.lock)" in reason(run(project))
 
 
+def test_a_dependency_the_session_committed_needs_an_entry(project: Project) -> None:
+    project.write("api/uv.lock", uv_lock())
+    commit_all(project)
+    base = project.git("rev-parse", "HEAD").stdout.strip()
+    project.write("api/uv.lock", uv_lock(deps='{ name = "httpx" }'))
+    commit_all(project)
+    project.write(".claude/alpha/state/session-base", base)
+    assert "Dependencies added (api/uv.lock)" in reason(run(project))
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -1775,6 +1785,33 @@ def test_slot_wait_past_deadline_is_a_problem_and_not_cached(
     assert not (project.root / "api" / "t.marker").exists()
     cache = project.root / ".claude" / "alpha" / "state" / "results.json"
     assert not cache.exists() or "typecheck" not in cache.read_text()
+
+
+@pytest.mark.parametrize("why", ["slot", "timeout"])
+def test_a_repo_check_that_didnt_finish_is_a_problem_and_not_remembered(
+    project: Project, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    @contextlib.contextmanager
+    def no_slot(deadline: float) -> Any:
+        yield False
+
+    if why == "slot":
+        monkeypatch.setattr(_common, "heavy_slot", no_slot)
+    monkeypatch.setattr(stop_checks, "TIMEOUT", 1)
+    data = project.principles()
+    check = {"id": "slow", "command": "sleep 30", "globs": ["**"], "stop": True}
+    data["repo_checks"] = [check]
+    problems = stop_checks.repo_check_problems(
+        project.root, data, ["README.md"], time.monotonic() + 100
+    )
+    said = {
+        "slot": "repo check slow: waited for other agents' checks until alpha's "
+        "1100s budget ran out; run sleep 30 by hand",
+        "timeout": "repo check slow took longer than 1s (sleep 30). Run it by hand "
+        "to see why, or tell the user.",
+    }
+    assert problems == [said[why]]
+    assert not (project.root / ".claude/alpha/state/results.json").exists()
 
 
 def test_heavy_step_uses_slots_under_the_test_home(
