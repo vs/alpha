@@ -195,7 +195,7 @@ Every check prints its findings as `<file>:<line>: <check>/<rule>: <what is wron
 |---|---|---|---|---|
 | override | the answers | a principle's demand | the user | the user changes it |
 | exception | CONTRIBUTING.md's Exceptions table | one path from one rule | Claude, judged by review | its path or rule is gone |
-| opt-out | the code | one place from one lint rule | an exception naming it, or a not-code folder | its rule stops firing |
+| opt-out | the code | one place or file from lint rules | an exception naming it, or a not-code folder | its rule stops firing |
 | scanner ignore | `osv-scanner.toml` beside its lockfile, `.betterleaksignore` | one vulnerability or secret finding | Claude, with a reason and a review date | its review date passes |
 | test waiver, doc waiver | `.claude/alpha/state/` | a change from needing a test or a doc | Claude, judged by review | the file changes or reaches main |
 | accepted finding | the review note | one finding | Claude by an `Accepts:` trailer the follow-up review upholds; on a risk path only the user | never |
