@@ -2,6 +2,8 @@ import copy
 import json
 import re
 import tomllib
+from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -767,3 +769,42 @@ def test_R49_the_run_command_comes_from_the_answer_then_the_recipe(
     assert out["components"][0]["commands"]["run"] == expected
     saved = tomllib.loads(render_principles(out))["components"][0]["commands"]
     assert saved["run"] == expected
+
+
+SECTIONS = (
+    "schema kit_version project review protected git docs_map dependency_log data "
+    "testing components dependency_folders not_code principles visuals repo_checks "
+    "baselines"
+).split()
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["settled", "open"])
+def test_the_sections_keep_their_order_in_every_mix_of_answers(settled: bool):
+    """`alpha update` merges principles.toml line by line, so a key that moves
+    shows up as a change to every project's file."""
+    assert A.testing and A.performance and A.design_language
+    for language, load, exhaustive, chained, hook_files, baselined in product(
+        (True, False), repeat=6
+    ):
+        a = replace(
+            A,
+            design_language=A.design_language if language else None,
+            performance=replace(A.performance, expected_load="9 rps") if load else None,
+            testing=replace(A.testing, exhaustive=exhaustive),
+            git_hooks="chain" if chained else "alpha",
+            hook_files=("lefthook.yml",) if hook_files else (),
+            baselines=("typos",) if baselined else (),
+        )
+        if not settled:
+            a = replace(a, data=None, ui=None, accessibility=None, architecture=None)
+        out = build_principles(D, a, "0.1.0")
+        written = {**dict.fromkeys(SECTIONS, True), "visuals": language}
+        written["baselines"] = baselined
+        assert list(out) == [key for key in SECTIONS if written[key]]
+        assert list(out["review"]) == ["risk_paths", *(["expected_load"] * load)]
+        assert list(out["testing"]) == ["diff_coverage", *(["exhaustive"] * exhaustive)]
+        assert list(out["git"]) == [
+            *("convention", "types", "scopes", "branching"),
+            *(["hooks"] * chained),
+            *(["hook_files"] * (chained and hook_files)),
+        ]

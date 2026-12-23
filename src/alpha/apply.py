@@ -60,7 +60,7 @@ from alpha.records import (
     write_json,
 )
 from alpha.registry import load_registry
-from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG
+from alpha.render.docs import CHAIN_BEGIN, CHAIN_END, CHAINED_COMMIT_MSG, Facts
 from alpha.rendered import Base, find_base, write_tree
 from alpha.shell import git
 from alpha.status import contents, numeric_version
@@ -626,16 +626,20 @@ def plan(target: Path, plugin_root: Path, source: Source, today: date) -> Plan:
     branch = adopt.branch_for(target) if mode == "adopt" else None
     defaults = load_defaults(source)
     copies = copied_files(plugin_root)
+    logged = _logged(read_text(target / DEPENDENCY_LOG))
+    registry = load_registry(source)
     after, executable = full_render(
         render_project(
-            target,
             a,
             defaults,
-            prior.on.year,
-            today,
-            _logged(read_text(target / DEPENDENCY_LOG)),
-            registry=load_registry(source),
-            locked=locked_versions(target, a, defaults),
+            Facts(
+                target,
+                prior.on.year,
+                today,
+                logged,
+                locked_versions(target, a, defaults),
+            ),
+            registry,
         ),
         copies,
     )

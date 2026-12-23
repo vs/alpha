@@ -7,17 +7,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import TODAY, clone_component, single_component
+from helpers import TODAY, clone_component, facts, single_component
 
 from alpha.answers import RENDERED_DOCS, Answers, AnswersError, Step, load_answers
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source, load_defaults
 from alpha.principles import build_principles
 from alpha.records import INSTALLED_JSON, Installed, write_installed
+from alpha.registry import load_registry
 from alpha.render.docs import render_docs
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "answers/valid/project.json"
-D = load_defaults(Source(PLUGIN_ROOT, True))
+SOURCE = Source(PLUGIN_ROOT, True)
+D = load_defaults(SOURCE)
+REGISTRY = load_registry(SOURCE)
 
 
 def load(
@@ -32,8 +35,9 @@ def load(
     return load_answers(path)
 
 
-def render(a: Answers) -> dict[str, str]:
-    return render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY)
+def render(a: Answers, root: Path = Path()) -> dict[str, str]:
+    principles = build_principles(D, a, "0.1.0")
+    return render_docs(a, principles, facts(root), REGISTRY, {})
 
 
 def cli_only(data: dict[str, Any]) -> None:
@@ -148,9 +152,7 @@ def test_apache_and_proprietary_and_custom_license(tmp_path: Path):
         d["identity"]["license_file"] = "MY-LICENSE"
 
     a = load(custom.parent, own)
-    rendered = render_docs(
-        a, build_principles(D, a, "0.1.0"), 2026, TODAY, custom.parent
-    )
+    rendered = render(a, custom.parent)
     assert rendered["LICENSE"] == "Do what thou wilt.\n"
 
 
@@ -302,7 +304,8 @@ def test_R47_a_pinned_cargo_insta_gets_a_dependency_row(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0")
 
     def insta_rows(locked: dict[str, dict[str, str]]) -> list[str]:
-        md = render_docs(a, principles, 2026, TODAY, locked=locked)
+        read = dataclasses.replace(facts(tmp_path), locked=locked)
+        md = render_docs(a, principles, read, REGISTRY, {})
         rows = md["docs/alpha/dependencies.md"].splitlines()
         return [r for r in rows if r.startswith("| cargo-insta |")]
 
@@ -317,7 +320,8 @@ def test_R47_a_logged_row_keeps_its_date_and_a_new_one_gets_today(
 ):
     a = load(tmp_path)
     logged = {("pytest", "api"): date(2026, 1, 5)}
-    md = render_docs(a, build_principles(D, a, "0.1.0"), 2026, TODAY, logged=logged)
+    read = dataclasses.replace(facts(tmp_path), logged=logged)
+    md = render_docs(a, build_principles(D, a, "0.1.0"), read, REGISTRY, {})
     rows = md["docs/alpha/dependencies.md"].splitlines()
     api = [r for r in rows if r.startswith("| ") and " | api | " in r]
     assert "| pytest | api | Test runner | 2026-01-05 |" in api
@@ -510,7 +514,7 @@ def test_claude_md_has_working_rules(tmp_path: Path):
     assert order == sorted(order)
 
 
-def test_contributing_names_the_review_checkpoint(tmp_path: Path):
+def test_contributing_says_when_the_review_runs(tmp_path: Path):
     text = render(load(tmp_path))["CONTRIBUTING.md"]
     branching = text.split("## Branching\n")[1]
     assert (
@@ -624,7 +628,7 @@ def test_claude_md_has_no_stack_rules_section_without_rules(tmp_path: Path):
     principles = build_principles(D, a, "0.1.0")
     for comp in principles["components"]:
         comp["rules"] = []
-    md = render_docs(a, principles, 2026, TODAY)["CLAUDE.md"]
+    md = render_docs(a, principles, facts(tmp_path), REGISTRY, {})["CLAUDE.md"]
     assert "## Stack rules" not in md
     assert "## Communication" in md and "## Commands" in md
 
@@ -718,7 +722,7 @@ def test_R6_an_existing_doc_is_referred_to(tmp_path: Path):
 
     a = load(tmp_path, existing)
     principles = build_principles(D, a, "0.1.0")
-    out = render_docs(a, principles, 2026, TODAY)
+    out = render_docs(a, principles, facts(tmp_path), REGISTRY, {})
     spec = out["docs/alpha/specification.md"]
     assert "## Responsibilities\n\nSee [docs/design.md](../../docs/design.md)." in spec
     assert "## Contracts" not in spec

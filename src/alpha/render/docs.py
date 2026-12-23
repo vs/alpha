@@ -15,7 +15,7 @@ from alpha.answers import (
 )
 from alpha.core_areas import has_contracts
 from alpha.recipes import OPTIONAL_COMMANDS, component_checks
-from alpha.registry import Registry, default_registry
+from alpha.registry import Registry
 from alpha.render import area_docs
 from alpha.render.ci import WORKFLOW, diff_coverage_gated
 from alpha.render.markdown import row
@@ -110,6 +110,20 @@ _BRANCHING = {
 
 
 @dataclass(frozen=True)
+class Facts:
+    """What a render reads from the project and the day. `logged` holds the date
+    of each (dependency, component) row of the dependency log, and `locked`, per
+    component, the version its lock holds of each dependency its recipe's
+    dependency_tools names (apply.locked_versions)."""
+
+    root: Path
+    year: int
+    today: date
+    logged: Mapping[tuple[str, str], date]
+    locked: Mapping[str, Mapping[str, str]]
+
+
+@dataclass(frozen=True)
 class _Toolchain:
     """A component's tools, each with why it has it, and its commands without
     a baseline's ratchet."""
@@ -128,14 +142,19 @@ def _traits(c: Component) -> str:
     return ", ".join(names) or "none"
 
 
-def _license(a: Answers, year: int, root: Path) -> str:
+def _license(a: Answers, facts: Facts) -> str:
     ident = _identity(a)
     if ident.license_file is not None:
-        return (root / ident.license_file).read_bytes().decode("utf-8")
+        return (facts.root / ident.license_file).read_bytes().decode("utf-8")
     if ident.license == "Proprietary":
-        return f"Copyright (c) {year} {ident.copyright_holder}. All rights reserved.\n"
+        return (
+            f"Copyright (c) {facts.year} {ident.copyright_holder}. "
+            "All rights reserved.\n"
+        )
     text = (LICENSES_DIR / f"{ident.license}.txt").read_text()
-    return Template(text).safe_substitute(year=year, holder=ident.copyright_holder)
+    return Template(text).safe_substitute(
+        year=facts.year, holder=ident.copyright_holder
+    )
 
 
 def _documentation(a: Answers) -> Documentation:
@@ -694,11 +713,7 @@ def _components_section(
 
 
 def _dependencies(
-    a: Answers,
-    today: date,
-    logged: Mapping[tuple[str, str], date],
-    locked: Mapping[str, Mapping[str, str]],
-    toolchains: Mapping[str, _Toolchain],
+    a: Answers, facts: Facts, toolchains: Mapping[str, _Toolchain]
 ) -> str:
     theirs = area_docs.existing_doc(a, "dependencies")
     if theirs is not None:
@@ -722,10 +737,15 @@ def _dependencies(
         unlocked = {
             t.tool
             for dependency, t in recipe.dependency_tools.items()
-            if dependency not in locked.get(c.name, {})
+            if dependency not in facts.locked.get(c.name, {})
         }
         lines += [
-            row(tool, c.name, why, logged.get((tool, c.name), today).isoformat())
+            row(
+                tool,
+                c.name,
+                why,
+                facts.logged.get((tool, c.name), facts.today).isoformat(),
+            )
             for tool, why in toolchains[c.name].why.items()
             if tool not in unlocked
         ]
@@ -762,25 +782,19 @@ EXCEPTIONS_SECTION = (
 def render_docs(
     a: Answers,
     principles: dict[str, Any],
-    year: int,
-    today: date,
-    root: Path = Path(),
-    logged: Mapping[tuple[str, str], date] | None = None,
-    registry: Registry | None = None,
-    locked: Mapping[str, Mapping[str, str]] | None = None,
-    unlisted: Mapping[str, Sequence[str]] | None = None,
+    facts: Facts,
+    registry: Registry,
+    unlisted: Mapping[str, Sequence[str]],
 ) -> dict[str, str]:
-    checks = repo_checks(a, principles, registry or default_registry())
-    toolchains = _toolchains(a, principles, unlisted or {})
+    checks = repo_checks(a, principles, registry)
+    toolchains = _toolchains(a, principles, unlisted)
     out = {
         "README.md": _readme(a, principles),
-        "LICENSE": _license(a, year, root),
+        "LICENSE": _license(a, facts),
         "CONTRIBUTING.md": _contributing(a, principles, checks, toolchains),
         "CLAUDE.md": _claude_md(a, principles),
         "docs/alpha/specification.md": _specification(a),
-        "docs/alpha/dependencies.md": _dependencies(
-            a, today, logged or {}, locked or {}, toolchains
-        ),
+        "docs/alpha/dependencies.md": _dependencies(a, facts, toolchains),
     }
     optional = {
         DESIGN_LANGUAGE_DOC: area_docs.design_language_doc(a),

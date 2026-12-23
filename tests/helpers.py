@@ -28,12 +28,18 @@ from alpha.generate import copied_files, load_project_principles
 from alpha.gitops import commit
 from alpha.recipes import load_recipe, record_proof, render_template
 from alpha.records import INSTALLED_JSON, PROJECT_JSON
+from alpha.render.docs import Facts
 
 GenerateScenario = Callable[[Path, str], list[str]]
 
 SCENARIOS = PLUGIN_ROOT / "tests" / "fixtures" / "scenarios"
 SHIM = PLUGIN_ROOT / "bin" / "alpha"
 TODAY = date(2026, 10, 19)
+
+
+def facts(root: Path) -> Facts:
+    """The facts of a project at `root` that has no dependency log or lock yet."""
+    return Facts(root, TODAY.year, TODAY, logged={}, locked={})
 
 
 def install(target: Path, today: date = TODAY) -> list[str]:

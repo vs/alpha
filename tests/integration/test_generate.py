@@ -6,6 +6,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from helpers import (
 from alpha import generate as generate_module
 from alpha.answers import AnswersError
 from alpha.cli import PLUGIN_ROOT
-from alpha.generate import GenerateError, bootstrap
+from alpha.generate import GenerateError, bootstrap, load_project_principles
 from alpha.principles import render_principles
 
 ROOT = PLUGIN_ROOT
@@ -983,6 +984,120 @@ def test_bootstrap_rejects_malformed_principles_with_component_and_fix(
     assert done.stderr.startswith(f"{path}: {problem}"), done.stderr
     assert "git checkout HEAD -- docs/alpha/principles.toml" in done.stderr
     assert "Traceback" not in done.stderr
+
+
+Mistake = tuple[str, Callable[[dict[str, Any]], object]]
+
+
+def _api(edit: Callable[[dict[str, Any]], object]) -> Callable[[dict[str, Any]], Any]:
+    return lambda d: edit(d["components"][0])
+
+
+def _commands(**steps: object) -> Callable[[dict[str, Any]], object]:
+    """Set the api component's commands; a step set to None goes."""
+
+    def edit(d: dict[str, Any]) -> None:
+        kept = {**d["components"][0]["commands"], **steps}
+        d["components"][0]["commands"] = {k: v for k, v in kept.items() if v}
+
+    return edit
+
+
+# Mistakes in the order alpha reports them, a list for each set of mistakes that
+# can be in one file together.
+API = 'components[0] ("api")'
+REPORTED: list[list[Mistake]] = [
+    [
+        ("project is missing", lambda d: d.pop("project")),
+        ("components is missing", lambda d: d.pop("components")),
+        ("baselines must be a list", lambda d: d.update(baselines="lint")),
+    ],
+    [
+        ("project must be a table", lambda d: d.update(project="legacy")),
+        ("components must be a list", lambda d: d.update(components="api")),
+        ("baselines[0].id is missing", lambda d: d.update(baselines=["lint"])),
+    ],
+    [
+        ("project.slug is missing", lambda d: d["project"].pop("slug")),
+        ("components[0] must be a", lambda d: d.update(components=["api", 1])),
+        ("baselines[1].id", lambda d: d.update(baselines=[{"id": "lint"}, {"id": 1}])),
+    ],
+    [
+        ("project.slug is missing", lambda d: d["project"].update(slug=1)),
+        ("components[0].name is missing", _api(lambda c: c.pop("name"))),
+        (f"{API}.path is missing", _api(lambda c: c.pop("path"))),
+        (f"{API}.stack must be text", _api(lambda c: c.update(stack=1))),
+        (f"{API}.commands must be a table", _api(lambda c: c.update(commands="x"))),
+        (f"{API}.lockfiles must be", _api(lambda c: c.update(lockfiles="x"))),
+        ('components[1] ("web").path', lambda d: d["components"][1].pop("path")),
+        ("baselines must be a list", lambda d: d.update(baselines={})),
+    ],
+    [
+        ("components[0].name must be text", _api(lambda c: c.update(name=1))),
+        (f"{API}.path must be text", _api(lambda c: c.update(path=1))),
+        (f"{API}.stack is missing", _api(lambda c: c.pop("stack"))),
+        (f"{API}.commands.setup is missing", _commands(setup=None)),
+        (f"{API}.commands.test is missing", _commands(test=None)),
+        (f"{API}.commands.lint must be text", _commands(lint=1)),
+        (f"{API}.lockfiles must be", _api(lambda c: c.update(lockfiles=[1]))),
+    ],
+]
+NEIGHBORS = [pair for mistakes in REPORTED for pair in pairwise(mistakes)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    NEIGHBORS,
+    ids=[f"{a} before {b}" for (a, _), (b, _) in NEIGHBORS],
+)
+def test_the_first_problem_in_the_principles_stays_first(
+    tmp_path: Path, first: Mistake, second: Mistake
+):
+    """The user fixes the file in the order alpha reports its problems."""
+    path = tmp_path / "docs/alpha/principles.toml"
+    path.parent.mkdir(parents=True)
+    for reported, mistakes in ((first, (first, second)), (second, (second,))):
+        commands = {"setup": "uv sync", "test": "uv run pytest"}
+        data: dict[str, Any] = {
+            "project": {"slug": "demo"},
+            "components": [
+                {"name": name, "path": name, "stack": "python", "commands": commands}
+                for name in ("api", "web")
+            ],
+        }
+        for _, edit in reversed(mistakes):
+            edit(data)
+        path.write_text(render_principles(data))
+        with pytest.raises(GenerateError) as e:
+            load_project_principles(tmp_path)
+        assert str(e.value).startswith(f"{path}: {reported[0]}")
+
+
+def test_bootstrap_s_first_refusal_stays_first(
+    tmp_path: Path, generate_scenario: GenerateScenario, monkeypatch: pytest.MonkeyPatch
+):
+    """Nothing runs until every refusal is behind, so fixing one shows the next."""
+    generate_scenario(tmp_path, "web-ts-plus-python-api")
+    principles = load_project_principles(tmp_path)
+    principles["baselines"] = [{"id": "lint:api"}]
+    mise, web = tmp_path / "mise.toml", tmp_path / "web"
+    pins = mise.read_text()
+    mise.unlink()
+    web.rename(tmp_path / "away")
+    monkeypatch.setenv("PATH", str(tmp_path))  # no mise on it
+    only = ["worker"]
+    steps: list[tuple[str, Callable[[], object]]] = [
+        ("No component named worker in ", only.clear),
+        ("No baseline for lint:api, ", lambda: principles.pop("baselines")),
+        (f"{mise} is missing", lambda: mise.write_text(pins)),
+        ('Component "web" folder ', lambda: (tmp_path / "away").rename(web)),
+        ("mise is not installed. ", lambda: None),
+    ]
+    for refusal, fix in steps:
+        with pytest.raises(GenerateError) as e:
+            bootstrap(tmp_path, principles, only)
+        assert str(e.value).startswith(refusal)
+        fix()
 
 
 def test_generate_keeps_the_users_own_license_file(tmp_path: Path):

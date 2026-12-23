@@ -12,6 +12,7 @@ from helpers import (
     PLUGIN_ROOT,
     adoption_answers,
     existing_repo,
+    facts,
     git,
     prove,
     run_cli,
@@ -447,7 +448,7 @@ COMPLIANCE_STEPS = [
 
 def rendered(root: Path) -> dict[str, str]:
     a = load_answers(root / PROJECT)
-    return render_project(root, a, DEFAULTS, 2026, TODAY).texts
+    return render_project(a, DEFAULTS, facts(root), default_registry()).texts
 
 
 def test_adoption_doc_lists_steps_by_phase(tmp_path: Path, git_env: None):

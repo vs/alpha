@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 import yaml
-from helpers import SCENARIOS, TODAY
+from helpers import SCENARIOS, facts
 
 from alpha.answers import AnswersError, load_answers
 from alpha.cli import PLUGIN_ROOT
@@ -32,7 +32,7 @@ def _texts(tmp_path: Path, data: dict[str, Any]) -> dict[str, str]:
     path = tmp_path / ".claude" / "alpha" / "project.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data))
-    return render_project(tmp_path, load_answers(path), D, 2026, TODAY).texts
+    return render_project(load_answers(path), D, facts(tmp_path), REGISTRY).texts
 
 
 def _baselined(tmp_path: Path, name: str, checks: list[str]) -> dict[str, str]:
@@ -160,7 +160,7 @@ def test_R3_only_a_check_with_a_reader_is_baselinable(tmp_path: Path, check: str
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps(_every_condition(["typos"])))
     a = load_answers(path)
-    rendered = render_project(tmp_path / "all", a, D, 2026, TODAY, registry=REGISTRY)
+    rendered = render_project(a, D, facts(tmp_path / "all"), REGISTRY)
     records = {c.id: c for c in repo_checks(a, rendered.principles, REGISTRY)}
     assert list(records) == list(CATALOG)
     record = records[check]
