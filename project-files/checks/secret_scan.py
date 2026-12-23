@@ -11,15 +11,25 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+import _common
 
 BATCH = 1000  # paths per run, well under the OS limit on argument length
 
 
 def listed_files() -> list[str] | None:
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        capture_output=True,
-    )
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+            timeout=_common.GIT_READ_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"alpha: git ls-files failed: {e}")
+        print(f"  {_common.git_advice(Path.cwd(), 'ls-files')}")
+        return None
     if listed.returncode != 0:
         why = listed.stderr.decode(errors="replace").strip()
         print(f"alpha: git ls-files failed: {why}")

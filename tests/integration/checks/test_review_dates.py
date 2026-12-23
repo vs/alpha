@@ -2,7 +2,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from helpers import track_latin1_name
+import pytest
+import review_dates
+from helpers import stand_in_git, track_latin1_name
 
 SCRIPT = Path(__file__).parents[3] / "project-files" / "checks" / "review_dates.py"
 
@@ -273,3 +275,58 @@ def test_in_a_repository_ignored_osv_files_are_skipped(
     assert r.returncode == 1
     assert "api/osv-scanner.toml:1" in r.stdout
     assert "node_modules" not in r.stdout
+
+
+@pytest.mark.parametrize(
+    ("does", "said"),
+    [
+        ("exec /bin/sleep 10", "didn't finish in 0.5 s"),
+        (None, "it is missing"),
+        ("echo 'fatal: index file corrupt' >&2; exit 128", "index file corrupt"),
+        ("echo 'fatal: not a git repository: /gone' >&2; exit 128", "/gone"),
+        ("exit 3", "it exited 3"),
+    ],
+)
+def test_a_broken_git_isnt_taken_for_no_repository(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    does: str | None,
+    said: str,
+) -> None:
+    (tmp_path / "osv-scanner.toml").write_text(OSV_GOOD)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["review_dates.py", "--today", "2026-11-09"])
+    stand_in_git(tmp_path / "bin", monkeypatch, does)
+    with pytest.raises(SystemExit) as stopped:
+        sys.exit(review_dates.main())
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2
+    assert said in err
+    assert f"Run git ls-files in {tmp_path} to see git's error" in err
+
+
+def test_a_link_to_a_missing_repository_is_a_broken_git(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text("gitdir: /nowhere\n")
+    done = osv(tmp_path, OSV_GOOD)
+    assert done.returncode == 2
+    assert "git ls-files failed: fatal: not a git repository" in done.stderr
+
+
+def test_no_repository_is_told_in_any_language(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (tmp_path / "osv-scanner.toml").write_text(OSV_GOOD)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["review_dates.py", "--today", "2027-01-01"])
+    says = {
+        "C": "fatal: not a git repository (or any of the parent directories): .git",
+        "*": "Schwerwiegend: Kein Git-Repository",
+    }
+    cases = " ".join(f"{lang}) echo '{text}' >&2;;" for lang, text in says.items())
+    does = f"case $LC_ALL in {cases} esac; exit 128"
+    stand_in_git(tmp_path / "bin", monkeypatch, does)
+    assert review_dates.main() == 1
+    assert "review date passed" in capsys.readouterr().out

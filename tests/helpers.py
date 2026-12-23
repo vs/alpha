@@ -16,6 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
+import _common
 import pytest
 
 from alpha import apply
@@ -114,6 +115,19 @@ def track_latin1_name(cwd: Path, name: str) -> None:
     entry = f"100644 {blob}\t".encode() + b"caf\xe9-" + name.encode() + b"\0"
     command = ["git", "update-index", "-z", "--index-info"]
     subprocess.run(command, cwd=cwd, input=entry, check=True)
+
+
+def stand_in_git(
+    bindir: Path, monkeypatch: pytest.MonkeyPatch, does: str | None
+) -> None:
+    """Leave only `bindir` on the PATH, holding a `git` that runs the shell line
+    `does`, or no git, and give git's long reads half a second."""
+    bindir.mkdir()
+    if does is not None:
+        (bindir / "git").write_text(f"#!/bin/sh\n{does}\n")
+        (bindir / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir))
+    monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
 
 
 def fetch_from_origin(what: str, needed: Callable[[], list[str] | None]) -> None:

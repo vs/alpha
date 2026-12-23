@@ -3,18 +3,21 @@
 Usage, from the repo root: review_dates.py [--today YYYY-MM-DD]
 Stdlib only. Reads every osv-scanner.toml git would track (osv-scanner loads
 the one next to each lockfile) and .betterleaksignore; a missing file passes.
-Prints one `file:line: problem. fix` per problem and exits 1.
+Prints one `file:line: problem. fix` per problem and exits 1; exits 2 when git
+can't list the files.
 """
 
 import argparse
 import os
 import re
-import subprocess
 import sys
 import tomllib
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
+import _common
 
 OSV = "osv-scanner.toml"
 BETTERLEAKS = ".betterleaksignore"
@@ -27,6 +30,9 @@ ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Outside a git repository, the walk skips these folders, which hold other
 # projects' files.
 SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "target", "__pycache__"})
+# When a `.git` file links to a repository that is gone, git instead says "not a
+# git repository: <path>".
+NO_REPOSITORY = "not a git repository (or any "
 
 
 def parse_date(text: str) -> date | None:
@@ -63,22 +69,24 @@ def words(reason: str) -> int:
 
 def osv_files() -> list[str]:
     """Every osv-scanner.toml git tracks or would track, as sorted relpaths."""
-    listed: list[str] | None
-    try:
-        done = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
-        listed = done.stdout.split("\0") if done.returncode == 0 else None
-    except OSError:
-        listed = None
-    if listed is None:  # not a git repository: walk the folder
-        listed = []
+    root = Path.cwd()
+    limit = _common.GIT_READ_TIMEOUT
+    listing = ("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    done = _common.run_git(root, *listing, limit=limit, env={"LC_ALL": "C"})
+    if done is not None and done.returncode == 0:
+        listed = done.stdout.split("\0")
+    elif done is not None and NO_REPOSITORY in done.stderr:
+        listed: list[str] = []
         for folder, dirs, files in os.walk("."):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             listed += [os.path.join(folder, f) for f in files]
+    else:
+        print(
+            f"review_dates: git ls-files failed: {_common.git_error(done, limit)}. "
+            f"{_common.git_advice(root, 'ls-files')}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
     found = {
         Path(rel).as_posix().removeprefix("./")
         for rel in listed
