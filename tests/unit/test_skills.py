@@ -143,9 +143,16 @@ def _asks_for_chat(text: str) -> list[str]:
 
 
 def test_R48_no_prompt_asks_for_the_users_words() -> None:
+    """The kit's prompts, and the copies rendered into this repo."""
+    installed = [
+        path.relative_to(PLUGIN_ROOT)
+        for pattern in (".claude/skills/*/SKILL.md", ".claude/agents/*.md")
+        for path in sorted(PLUGIN_ROOT.glob(pattern))
+    ]
+    assert installed
     asks = {
         str(path): found
-        for path in PROMPT_FILES
+        for path in (*PROMPT_FILES, *installed)
         if (found := _asks_for_chat((PLUGIN_ROOT / path).read_text()))
     }
     assert asks == {}
