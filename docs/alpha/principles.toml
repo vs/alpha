@@ -1,7 +1,7 @@
 # This project's principles and the settings its hooks read.
 
 schema = 1
-kit_version = "3.0.1"
+kit_version = "3.1.0"
 dependency_log = "docs/alpha/dependencies.md"
 not_code = []
 

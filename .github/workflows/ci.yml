@@ -68,8 +68,12 @@ jobs:
         run: "uv run pyright"
       - name: "structure"
         run: "uv run deptry . --extend-exclude .claude"
+      # The parallel tests keep every core busy, which a startup time measures
+      # too, so the startup tests run alone.
+      - name: "startup time"
+        run: "uv run pytest -n0 -k startup_budget tests/end-to-end/test_cli.py"
       - name: "test"
-        run: "uv run pytest"
+        run: 'uv run pytest -k "not startup_budget"'
       - name: "Checks left the tree unchanged"
         run: 'git diff --exit-code && test -z "$(git status --porcelain)"'
   slow:
