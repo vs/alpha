@@ -1,7 +1,6 @@
 import argparse
 import ast
 import copy
-import fcntl
 import json
 import os
 import re
@@ -95,19 +94,6 @@ def place_answers(target: Path, scenario: str) -> Path:
     return dest
 
 
-NEEDS_APPROVAL = ("changed", "dropped", "renamed")
-
-
-def change_rows(change_list: Path) -> list[list[str]]:
-    """The cells of each row of an overhaul change list, `| C<n> (<name>) | …`."""
-    lines = change_list.read_text("utf-8").splitlines()
-    return [
-        [cell.strip() for cell in line.strip("|").split("|")]
-        for line in lines
-        if line.startswith("| C")
-    ]
-
-
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
@@ -142,55 +128,6 @@ def stand_in_git(
         (bindir / "git").chmod(0o755)
     monkeypatch.setenv("PATH", str(bindir))
     monkeypatch.setattr(_common, "GIT_READ_TIMEOUT", 0.5)
-
-
-def fetch_from_origin(what: str, needed: Callable[[], list[str] | None]) -> None:
-    """`git fetch <args>` from origin into this checkout, which CI clones at
-    depth 1, failing with git's error and the command to run by hand.
-    `needed` reads the checkout under the lock and gives the fetch's
-    arguments, or None when it has what it needs."""
-    git_dir = PLUGIN_ROOT / git(PLUGIN_ROOT, "rev-parse", "--git-common-dir")
-    with (git_dir / "alpha-tests-fetch.lock").open("w") as lock:
-        # The test workers share this checkout, and git refuses a fetch while
-        # another one updates the shallow file.
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        args = needed()
-        if args is None:
-            return
-        command = ["git", "fetch", "-q", "--no-tags", *args]
-        fetch = subprocess.run(
-            command, cwd=PLUGIN_ROOT, capture_output=True, text=True, timeout=120
-        )
-    if fetch.returncode != 0:
-        pytest.fail(
-            f"can't fetch {what}: {fetch.stderr.strip()}; check the network, "
-            f"or run `{' '.join(command)}` by hand, and rerun"
-        )
-
-
-def shallow() -> bool:
-    return git(PLUGIN_ROOT, "rev-parse", "--is-shallow-repository") == "true"
-
-
-def history_file(ref: str, path: str) -> str:
-    """The file at `path` in the tag `ref`, fetched first when the checkout
-    lacks it: at depth 1 in a shallow checkout, whole in a full one, which a
-    depth-1 fetch would make shallow."""
-    tag = f"refs/tags/{ref}"
-
-    def needed() -> list[str] | None:
-        has_tag = subprocess.run(
-            ["git", "rev-parse", "-q", "--verify", tag],
-            cwd=PLUGIN_ROOT,
-            capture_output=True,
-        )
-        if has_tag.returncode == 0:
-            return None
-        depth = ["--depth=1"] if shallow() else []
-        return [*depth, "origin", f"{tag}:{tag}"]
-
-    fetch_from_origin(f"the tag {ref}", needed)
-    return git(PLUGIN_ROOT, "show", f"{ref}:{path}")
 
 
 def run_cli(*args: str, env: dict[str, str] | None = None):
