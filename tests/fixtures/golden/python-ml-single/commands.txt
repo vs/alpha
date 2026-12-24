@@ -33,7 +33,7 @@ alpha update: 3 files to change
  - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
 -- Scopes: `ml`, or another area the commit touches
 +- Scopes: `ml`, `docs`, or another area the commit touches
- - At most 50 characters, imperative, no trailing period; body lines wrap at 72.
+ - Description: at most 50 characters, imperative, no trailing period; body lines wrap at 72.
  
  ## Testing
 --- a/docs/alpha/principles.toml

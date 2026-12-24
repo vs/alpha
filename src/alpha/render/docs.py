@@ -410,9 +410,9 @@ def _contributing(
         "```",
         "",
         "`mise run check` runs every component's checks and the repository checks "
-        "below, but for the weekly ones.",
+        "below, but for those that run only weekly.",
         "",
-        "In `checked_by`, `ci:<check>` names a row; "
+        "In `docs/alpha/principles.toml`, `ci:<check>` names a row; "
         + ", ".join(f"`ci:{k}` {v}" for k, v in CI_STEPS.items())
         + ".",
         "",
@@ -430,8 +430,8 @@ def _contributing(
         + ", ".join(
             [*(f"`{s}`" for s in git["scopes"]), "or another area the commit touches"]
         ),
-        "- At most 50 characters, imperative, no trailing period; body lines wrap "
-        "at 72.",
+        "- Description: at most 50 characters, imperative, no trailing period; body "
+        "lines wrap at 72.",
         "",
         *area_docs.testing_section(a, principles),
         *_docs_section(_documentation(a)),

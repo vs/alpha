@@ -195,7 +195,7 @@ def test_contributing_and_readme(tmp_path: Path):
     out = render(load(tmp_path))
     c = out["CONTRIBUTING.md"]
     assert "git config core.hooksPath .claude/alpha/githooks" in c
-    assert "50" in c and "72" in c
+    assert "- Description: at most 50 characters" in c and "72" in c
     assert "`api`" in c and "`feat`" in c
     assert "straight to the main branch" in c
     r = out["README.md"]
@@ -600,7 +600,7 @@ def test_contributing_documents_the_checks(tmp_path: Path):
         "| vulns | Known vulnerabilities in locked dependencies (osv-scanner) "
         "| pull request, weekly |"
     ) in rows
-    assert "but for the weekly ones" in section
+    assert "below, but for those that run only weekly." in section
     assert "`ci:tree` is CI failing when the checks changed the tree" in section
     assert "`ci:diff-coverage` when a pull request's tests cover less" in section
 

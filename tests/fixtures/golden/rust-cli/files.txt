@@ -506,9 +506,9 @@ mise install
 mise run check
 ```
 
-`mise run check` runs every component's checks and the repository checks below, but for the weekly ones.
+`mise run check` runs every component's checks and the repository checks below, but for those that run only weekly.
 
-In `checked_by`, `ci:<check>` names a row; `ci:tree` is CI failing when the checks changed the tree, `ci:diff-coverage` when a pull request's tests cover less of its changed lines than `testing.diff_coverage`.
+In `docs/alpha/principles.toml`, `ci:<check>` names a row; `ci:tree` is CI failing when the checks changed the tree, `ci:diff-coverage` when a pull request's tests cover less of its changed lines than `testing.diff_coverage`.
 
 | Check | What it checks | Runs |
 |---|---|---|
@@ -533,7 +533,7 @@ Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
 - Scopes: `cli`, or another area the commit touches
-- At most 50 characters, imperative, no trailing period; body lines wrap at 72.
+- Description: at most 50 characters, imperative, no trailing period; body lines wrap at 72.
 
 ## Testing
 
