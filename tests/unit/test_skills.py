@@ -124,6 +124,7 @@ def test_cli_calls_are_pre_approved(skill: str) -> None:
 _WORDS = r"(?:the |a )?(?:user|owner|their)(?:'s)? (?:own |exact |chat )*"
 _ASKS_FOR_CHAT = re.compile(
     rf"\b(?:in|quot\w+|record\w*|cop\w+|writ\w+|keep\w*) {_WORDS}(?:words|reply|text)\b"
+    rf"|\bquot\w+ {_WORDS}(?:agreement|approval|answer|message|yes)\b"
     rf"|<{_WORDS}(?:words|reply|text|reason)>"
     r"|\bagreement\b[^.]*\bquot\w+"
     r"|\bor their own text\b",
@@ -169,6 +170,8 @@ def test_R48_no_prompt_asks_for_the_users_words() -> None:
         "Pick one. Record the user's words.",
         'Send `"reason": "<the user\'s reason>"`.',
         "Never guess. Quote the owner's exact words.",
+        "Quote the user's agreement in the commit message.",
+        "Quote their answer in the plan.",
     ],
 )
 def test_R48_an_ask_for_the_users_words_is_found(text: str) -> None:
