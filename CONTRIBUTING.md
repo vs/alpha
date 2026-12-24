@@ -35,7 +35,7 @@ mise install
 mise run check
 ```
 
-`mise run check` runs the components' checks and those below that aren't only weekly.
+`mise run check` runs every component's checks and the repository checks below, but for those that run only weekly.
 
 In `docs/alpha/principles.toml`, `ci:<check>` names a row; `ci:tree` is CI failing when the checks changed the tree, `ci:diff-coverage` when tests cover too few of a pull request's changed lines.
 
@@ -72,7 +72,7 @@ Conventional commits: `type(scope): description`.
 
 Tests live in `tests/<level>/`. One that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript.
 
-The default run downloads Python 3.9 and 3.11 once. The slow tests need uv, pnpm, mise, cargo and the network.
+The default run downloads Python 3.9 and 3.11. The slow tests need uv, pnpm, mise, cargo and the network.
 
 ## Documentation
 
