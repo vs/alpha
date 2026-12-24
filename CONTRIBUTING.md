@@ -94,7 +94,7 @@ Short-lived branches merged into main through pull requests. Rebase on main into
 
 GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every pull request, one job per component.
 
-A `slow` job runs `uv run pytest -m slow`. A pull request that changes only docs or this repo's install runs only the `repo` job.
+A `slow` job runs `uv run pytest -m slow`. A pull request that changes only `docs/alpha/`, `.claude/` or the root docs runs only the `repo` job.
 
 ### Artifacts and hosting
 

@@ -1,6 +1,6 @@
 # alpha: specification
 
-alpha is a Claude Code plugin that installs a development process into a project, with no app code. This file states what its user observes.
+alpha is a Claude Code plugin that installs a development process into a project. This file states what its user observes.
 
 ## Concepts
 
@@ -19,11 +19,11 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 | adoption | Installing alpha into an existing repo. | onboarding | `adopt.py` |
 | compliance plan | An adopted project's steps toward its principles: `docs/alpha/adoption.md`. | adoption plan | `adoption_doc` |
 | compliance step | One step of it, with acceptance conditions. | plan step | `Step` |
-| baseline | The legacy findings a check tolerates, per file and rule; it only falls. | | `baseline.py` |
+| baseline | The legacy findings a check tolerates, per file and rule. | | `baseline.py` |
 | wiring | What makes the hooks run: alpha's entries in `.claude/settings.json`, and `core.hooksPath` or a hook manager's call. | uninstall | `hooks_wiring.py` |
 | guard | A hook that refuses a tool call before it runs. | blocker | `guard_bash.py`, `guard_paths.py` |
 | merge gate | The guard's rule before main (Rule 16). | merge guard | `check_review` |
-| opt-out | A marker in code that turns a lint rule off. | suppression | `opt_outs` |
+| opt-out | A code marker turning a lint rule off. | suppression | `opt_outs` |
 | waiver | Claude's reason that a change needs no test or doc. | untested note | `waiver.py` |
 | recorded reason | Any sanctioned departure from a rule. | escape hatch | |
 | glossary | A project's terms, avoided words and code names. | dictionary | `area_docs.py` |
@@ -33,11 +33,11 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 | part | A slice of a large change. | chunk | `review.py` |
 | task folder | A full-track task's files, under `docs/alpha/`. | feature folder | |
 | task spec | A full-track task's `specification.md`. | design doc | |
-| requirement | One promised behavior: `R<n> (<name>)`, or `F<n> (<name>)` in a task spec. | spec item | |
+| requirement | One promised behavior: `R<n> (<name>)`, `F<n> (<name>)` in a task spec. | spec item | |
 | ledger | A build's working record: `.claude/alpha/notes/<task folder>/progress.md`. | | |
 | ruling | A decision a build made on its own. | | |
 | worktree | A build's own checkout, under `.claude/worktrees/`. | sandbox | |
-| agent | A subagent alpha starts for one job, by its alpha agent type. | general-purpose agent | `agents/` |
+| agent | A subagent alpha starts for one job. | general-purpose agent | `agents/` |
 
 ## Rules
 
@@ -57,7 +57,7 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 14. **Claims name what exists.** Records (task folders, `CHANGELOG.md`) are exempt.
 15. **One vocabulary.** Docs, prompts and code use the glossary's terms.
 16. **Before main.** A change needs a review with no open findings and a pass of its components' test suites.
-17. **A review never loops.** It covers what changed since the last reviewed tree; a follow-up judges the open findings and what is new.
+17. **A review never loops.** It covers only what changed since the last reviewed tree.
 18. **The user decides product and principle.** Claude decides and records everything else that is reversible.
 19. **Names, not numbers.** Every numbered item has a two- or three-word name and is shown with it.
 20. **A build trusts its record.** It resumes from its ledger and git; each departure from the plan is a ruling.
@@ -82,7 +82,7 @@ The first that holds decides what install does.
 - `empty`: nothing of the user's; a project is set up.
 - `not-a-repo`: files without git; refused.
 - `uncommitted`: no commit, a dirty tree or a detached HEAD; refused.
-- `adopting`: `chore/adopt-alpha` exists but isn't checked out; the user is told to switch.
+- `adopting`: `chore/adopt-alpha` exists but isn't checked out; refused.
 - `existing`: a clean repo on a branch; it is adopted.
 
 ### Areas
@@ -92,15 +92,15 @@ The first that holds decides what install does.
 
 ### Files by owner
 
-| Owner | Files | A sync |
+| Owner | Files | Sync |
 |---|---|---|
 | alpha | hooks, checks, agents and skills it copied, its entries in `.claude/settings.json` | replaces |
 | shared | root docs, `docs/alpha/`, `mise.toml`, tool configs, CI, scaffolding, `.gitignore` | merges; a conflict is a proposal |
-| the user | the rest, and what an adopted repo already had | never writes; proposes |
+| the user | the rest, and what an adopted repo already had | never writes, only proposes; it merges into `.gitignore` and `.claude/settings.json` |
 
 ### Checks
 
-- On each edit and in CI: format, lint.
+- On each edit and in CI: format, lint (Rust lint: at stop).
 - At stop and in CI: types, structure, secrets, actions, spelling, Markdown, links, agent config, consistency, palette, migrations.
 - Before main and in CI: test suites.
 - In CI: SQL lint, baselines, duplication, dead code, diff coverage.
@@ -113,17 +113,17 @@ The first that holds decides what install does.
 - By the user: an override (the answers), an accepted finding on a risk path (the review note).
 - By Claude, judged by review: an exception (`CONTRIBUTING.md`), which each opt-out needs; a waiver (`.claude/alpha/state/`, until the file changes); a `shortcut:` note (the code); any other accepted finding.
 - By Claude, with a review date: a scanner ignore (the scanner's file).
-- By a build: a ruling (the ledger, then the build log); the user confirms one on product or principle.
-- By the adoption: a baseline (`.claude/alpha/baselines/`).
+- By a build: a ruling (the ledger, then the build log).
+- By the adoption, or a kit update that adds a check: a baseline (`.claude/alpha/baselines/`).
 
 ### Build states and stops
 
-A build is `live`, `stopped` (20 quiet minutes with a task left), `finished` or `interrupted`. It stops for a destructive or security-sensitive action, a side effect outside the checkout, a plan broken beyond guessing, an unmet run need, a denied action, a task blocked after five fix rounds, and under 10 GiB of free disk.
+A build is `live`, `stopped` (20 quiet minutes with a task left), `finished` or `interrupted`. It stops for a destructive or security-sensitive action, a side effect outside the checkout, a plan broken beyond guessing, an unmet run need, a denied action, a task blocked after five fix rounds, a check tree it can't remove, and under 10 GiB of free disk.
 
 ### Branches and worktrees
 
 - Task: `<type>/<two to four words>`; its worktree is `.claude/worktrees/<those words>`.
-- Update: `chore/update-alpha`. Adoption: `chore/adopt-alpha`.
+- Update: `chore/update-alpha`. Adoption: `chore/adopt-alpha`, unless started off main.
 
 ## Requirements
 
@@ -135,7 +135,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 |---|---|---|
 | R1 (new-project) | install sets up a new project in an empty folder from the answers. | `integration/test_apply.py`, `end-to-end/test_install_slow.py` |
 | R2 (folder-states) | `alpha status` tells each folder state apart. | `integration/test_status.py` |
-| R3 (repo-adoption) | An adoption commits on `chore/adopt-alpha`, tolerates legacy findings only, and never writes the repo's own files. | `integration/test_adopt.py`, `integration/test_baseline.py`, `end-to-end/test_adopt_slow.py` |
+| R3 (repo-adoption) | An adoption commits on `chore/adopt-alpha`, or the user's branch when off main, tolerates legacy findings only, and never overwrites the repo's own files. | `integration/test_adopt.py`, `integration/test_baseline.py`, `end-to-end/test_adopt_slow.py` |
 | R4 (compliance-steps) | Compliance steps are worked one at a time, each done only when its acceptance holds. | `integration/test_adopt_steps.py`, `integration/test_status.py` |
 | R5 (install-areas) | install needs only the install areas. | `unit/test_answers.py`, `unit/test_principles.py` |
 | R6 (docs-layout) | The process goes in `CONTRIBUTING.md`, every other doc under `docs/alpha/`; a doc the project already has is linked instead. | `unit/test_render_docs.py`, `integration/test_apply.py` |
@@ -167,7 +167,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | ID | Requirement | Test |
 |---|---|---|
 | R19 (edit-checks) | Each edit is formatted and linted. | `integration/hooks/test_post_edit.py`, `end-to-end/test_complexity_slow.py` |
-| R20 (stop-checks) | A stop checks the session's own files: secrets under any diff prefix, a missing test or doc without a waiver, types, structure and the fast repository checks; never a suite or a review. | `integration/hooks/test_stop_checks.py`, `integration/hooks/test_bash_files.py` |
+| R20 (stop-checks) | A stop checks the session's own files: secrets under any diff prefix, a missing test or doc without a waiver, an unlogged dependency, types, structure and the fast repository checks; never a suite or a review. | `integration/hooks/test_stop_checks.py`, `integration/hooks/test_bash_files.py` |
 | R21 (command-guard) | Refused: `--no-verify`, a plain force push, rewriting main, a subagent writing Claude Code's settings, a reviewer writing anything, and a command alpha can't parse. | `integration/hooks/test_guard_bash.py` |
 | R22 (merge-gate) | A push to main or a pull request merge waits for a review and a test pass, and is blocked when alpha can't tell. | `integration/hooks/test_review.py`, `integration/hooks/test_worktrees.py`, `integration/hooks/test_guard_bash.py` |
 | R23 (review-scope) | The last reviewed tree is found in the branch's history. | `integration/hooks/test_review.py` |
@@ -180,7 +180,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | R30 (consistency-review) | At checkpoints, a build's end and an audit, the specification and glossary are read for contradictions; a finding needs two exact quotes and a second agent's yes, and blocks no merge. | `integration/hooks/test_consistency_record.py`, `unit/test_skills.py` |
 | R31 (component-edges) | An import between components or packages that the architecture doesn't list fails, naming the edge; a cycle is refused with its path unless `workspace` is `false`. | `unit/test_core_areas.py`, `integration/test_python_workspace.py`, `integration/checks/test_crate_edges.py`, `end-to-end/test_bootstrap_slow.py` |
 | R32 (no-new-clones) | A new duplicated block, unused function or unreachable code fails, naming its place. | `integration/checks/test_diff_checks.py`, `integration/checks/test_dead_code.py` |
-| R33 (checks-wired) | Every check of the Checks table is wired and fails on a seeded finding. | `integration/test_repo_checks.py`, `unit/test_render_ci.py`, `end-to-end/test_install_slow.py` |
+| R33 (checks-wired) | Every check under Checks is wired and fails on a seeded finding. | `integration/test_repo_checks.py`, `unit/test_render_ci.py`, `end-to-end/test_install_slow.py` |
 | R34 (commit-message) | A commit message that breaks the convention is refused, for any committer. | `integration/hooks/test_commit_msg.py` |
 | R35 (not-code) | Not-code folders are left out as Rule 25 says, and named in the docs. | `unit/test_answers.py`, `unit/test_render_docs.py`, `integration/hooks/test_stop_checks.py` |
 | R36 (item-names) | A requirement, ruling, question, finding or plan task without a name is refused. | `unit/test_answers.py`, `unit/test_plan_check.py`, `integration/test_status_run.py`, `integration/hooks/test_review_record.py` |

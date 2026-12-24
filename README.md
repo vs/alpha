@@ -18,7 +18,7 @@ You need Python 3.11 or newer as `python3`, [mise](https://mise.jdx.dev/), and p
 ## Work
 
 - `/alpha:do <task>`: the light track, straight into the work, tests first, with no spec files.
-- `/alpha:brainstorm <task>`: the full track. You approve a spec, then a plan; `/alpha:execute` builds it with you, `/alpha:autopilot` in the background.
+- `/alpha:brainstorm <task>`: the full track. You approve a spec, then the plan `/alpha:plan` writes; `/alpha:execute` builds it, or `/alpha:autopilot` in the background.
 - `/alpha:update <area>` settles a part of the product, such as requirements or performance; `/alpha:model` drafts the requirements and glossary from your code.
 - `/alpha:update test this exhaustively` makes CI fail on any untested changed line or branch.
 

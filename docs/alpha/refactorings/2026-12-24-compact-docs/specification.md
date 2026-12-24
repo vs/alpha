@@ -30,17 +30,17 @@ The docs repeat themselves until nobody reads them whole: 20,600 words of core d
 
 | File | Before | Built | Cap in the test |
 |---|---|---|---|
-| `docs/specification.md` | 8,999 | 2,825 | 2,850 |
+| `docs/specification.md` | 8,999 | 2,824 | 2,850 |
 | `docs/alpha/principles.toml` | 3,430 | 1,566 | none |
 | `CLAUDE.md` | 3,490 | 1,145 | 1,200 |
-| `CONTRIBUTING.md` | 1,625 | 772 | none |
-| `README.md` | 1,676 | 296 | 400 |
+| `CONTRIBUTING.md` | 1,625 | 773 | none |
+| `README.md` | 1,676 | 297 | 400 |
 | `docs/alpha/dependencies.md` | 234 | 139 | none |
 | `docs/alpha/specification.md` | 146 | 128 | none |
 | `docs/known-limits.md` | new | 60 | none |
 | `docs/alpha/glossary.md` | 9 | 9 | none |
 | `docs/alpha/adoption.md` | 973 | 52 | none |
-| Total | 20,582 | 6,992 | |
+| Total | 20,582 | 6,993 | |
 
 A file without a cap grows by alpha's normal use, such as a dependency, an exception or a settled area. One target may borrow from another; the total may not.
 

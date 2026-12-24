@@ -49,6 +49,7 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R11 (commit-groups) | an install with `--body` is refused | `tests/integration/test_generate.py::test_R11_an_install_commit_refuses_a_body` |
 | R11 (commit-groups) | files committed by hand first still get their render recorded | `tests/integration/test_update.py::test_R11_an_update_says_alpha_commit_makes_its_commit` |
 | R11 (commit-groups) | an unmerged proposal refuses the commit by name | text, `tests/integration/test_update.py::test_R11_an_unmerged_proposal_refuses_the_commit` |
+| R11 (commit-groups) | the body names one group per line | `tests/integration/test_update.py::test_commit_update_commits_only_alphas_files_in_one_commit` |
 | R12 (new-component) | principles of the project's own that leave a new component out are named | text, `tests/integration/test_update.py::test_R12_a_new_component_names_the_project_principles_it_misses` |
 | R12 (new-component) | docs-map rows are proposed for it | text, `tests/integration/test_update.py::test_R12_a_new_component_gets_its_docs_map_rows_proposed` |
 | R12 (new-component) | an unreadable principles file is a note | `tests/integration/test_update.py::test_R12_an_unreadable_principles_file_is_named_not_fatal` |
@@ -78,6 +79,7 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R18 (purge-removes-alpha) | an unfinished update stops it | `tests/integration/test_purge.py::test_R18_an_unfinished_update_stops_purge` |
 | R18 (purge-removes-alpha) | a file it can't clean stops it | `tests/integration/test_purge.py::test_R18_an_uncleanable_file_stops_purge` |
 | R18 (purge-removes-alpha) | the user's work is never touched | text, `tests/integration/test_purge.py::test_R18_purge_leaves_the_users_folders_alone` |
+| R18 (purge-removes-alpha) | alpha's refs, notes and a `settings.json` of only its entries go | `tests/integration/test_purge.py::test_R18_purge_removes_alpha_in_one_commit` |
 | R19 (edit-checks) | an edit is formatted and linted | text, `tests/integration/hooks/test_post_edit.py::test_R19_an_edit_is_formatted_and_linted` |
 | R19 (edit-checks) | a function of complexity 12 blocks | `tests/integration/hooks/test_post_edit.py::test_R19_complexity_blocks_new_code` |
 | R20 (stop-checks) | source without a test blocks until a test or a waiver | text, `tests/integration/hooks/test_stop_checks.py::test_R20_a_waiver_holds_until_the_file_changes` |
@@ -89,6 +91,8 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R20 (stop-checks) | a secret under any diff prefix is found | text, `tests/integration/hooks/test_stop_checks.py::test_R20_a_secret_is_found_under_any_diff_prefix` |
 | R20 (stop-checks) | changed files block while the principles can't be read | `tests/integration/hooks/test_stop_checks.py::test_R20_stop_blocks_while_the_principles_cant_be_read` |
 | R20 (stop-checks) | changed files block while git can't show the diff | `tests/integration/hooks/test_stop_checks.py::test_R20_stop_says_when_git_cant_show_the_changes` |
+| R20 (stop-checks) | a new dependency without a log entry blocks | text, `tests/integration/hooks/test_stop_checks.py::test_a_new_direct_dependency_needs_an_entry` |
+| R20 (stop-checks) | a mapped doc left unchanged blocks until a waiver | text, `tests/integration/hooks/test_stop_checks.py::test_a_doc_waiver_holds_until_the_file_changes` |
 | R21 (command-guard) | `--no-verify`, a plain force push and a rewrite of main are refused | text, `tests/integration/hooks/test_guard_bash.py::test_blind_force_push_is_blocked_on_any_branch` |
 | R21 (command-guard) | writing review notes is refused | `tests/integration/hooks/test_guard_bash.py::test_R26_writing_review_notes_is_blocked` |
 | R21 (command-guard) | moving review notes between clones is refused | `tests/integration/hooks/test_guard_bash.py::test_R26_moving_review_notes_between_clones_is_blocked` |
@@ -104,15 +108,19 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R22 (merge-gate) | a pull request head that differs blocks | `tests/integration/hooks/test_worktrees.py::test_R22_a_pr_head_that_differs_from_local_head_blocks_the_merge` |
 | R22 (merge-gate) | `gh` that can't say blocks | `tests/integration/hooks/test_worktrees.py::test_merge_is_blocked_when_gh_cannot_report_the_pr_head` |
 | R22 (merge-gate) | no readable principles file blocks | `tests/integration/hooks/test_guard_bash.py::test_R22_no_readable_principles_file_blocks_the_merge` |
+| R22 (merge-gate) | nothing to review lets it through | `tests/integration/hooks/test_review.py::test_R22_merge_waits_for_a_review_of_the_head_tree` |
 | R23 (review-scope) | the last reviewed tree is found in history | text, `tests/integration/hooks/test_review.py::test_R23_the_last_reviewed_tree_is_found_in_history` |
 | R23 (review-scope) | only files changed since are briefed | `tests/integration/hooks/test_review.py::test_R23_the_brief_holds_only_files_changed_since` |
 | R23 (review-scope) | deleted files are named only | `tests/integration/hooks/test_review.py::test_R23_the_brief_names_deleted_files_without_their_text` |
 | R23 (review-scope) | a bumped submodule is a change | `tests/integration/hooks/test_review.py::test_R23_a_bumped_submodule_is_changed_not_deleted` |
 | R23 (review-scope) | after a rebase the newest note counts | `tests/integration/hooks/test_review.py::test_R23_a_rewritten_review_is_found_before_an_older_one` |
+| R23 (review-scope) | with no note, the branch since its merge base, without alpha's own writes | `tests/integration/hooks/test_review.py::test_R23_alphas_own_writes_are_left_out` |
+| R23 (review-scope) | main's merged files are left out | `tests/integration/hooks/test_review.py::test_R23_the_last_reviewed_tree_is_found_in_history` |
 | R24 (follow-up-review) | a follow-up reviews what is new and lists the open findings | text, `tests/integration/hooks/test_review.py::test_R24_a_follow_up_review_reviews_only_whats_new` |
 | R24 (follow-up-review) | a new finding on a reviewed line is sent back | `tests/integration/hooks/test_review.py::test_R24_a_follow_up_review_record_refuses_new_findings_on_reviewed_files` |
 | R25 (review-parts) | a change over 1,500 lines is reviewed in parts, each file whole | text, `tests/integration/hooks/test_review.py::test_R25_F12_a_large_change_is_reviewed_in_parts` |
 | R25 (review-parts) | the gate names the part that waits | `tests/integration/hooks/test_review.py::test_R25_F13_a_partial_review_keeps_the_merge_blocked` |
+| R25 (review-parts) | source comes before tests before docs, and a plain brief refuses | `tests/integration/hooks/test_review.py::test_R25_F12_a_large_change_is_reviewed_in_parts` |
 | R26 (review-notes) | a review is a note on its tree | text, `tests/integration/hooks/test_review_record.py::test_R26_a_review_is_a_note_on_its_tree` |
 | R26 (review-notes) | it records from any worktree | text, `tests/integration/hooks/test_review_record.py::test_R26_a_worktree_review_records_from_the_main_checkout` |
 | R26 (review-notes) | Claude can't run a record hook | `tests/integration/hooks/test_guard_bash.py::test_R26_only_claude_code_runs_a_record_hook` |
@@ -120,6 +128,7 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R27 (risk-accept) | only the user's exact prompt accepts a risk-path finding | text, `tests/integration/hooks/test_accept.py::test_R27_only_the_users_prompt_accepts_a_risk_path_finding` |
 | R27 (risk-accept) | a near miss says so | `tests/integration/hooks/test_accept.py::test_R27_a_near_miss_on_an_id_that_isnt_open_says_so` |
 | R27 (risk-accept) | the name is optional | `tests/integration/hooks/test_accept.py::test_R36_a_finding_is_accepted_by_its_id_with_its_name` |
+| R27 (risk-accept) | a trailer leaves it open | `tests/integration/hooks/test_accept.py::test_R27_only_the_users_prompt_accepts_a_risk_path_finding` |
 | R28 (brief-facts) | cited rules are quoted and shortcuts listed | text, `tests/integration/hooks/test_review.py::test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts` |
 | R28 (brief-facts) | complexity changes and new names are listed | text, `tests/integration/hooks/test_review.py::test_R28_the_brief_lists_complexity_and_names` |
 | R28 (brief-facts) | new clones are listed | text, `tests/integration/hooks/test_review.py::test_R28_the_brief_lists_added_clones` |
@@ -182,6 +191,7 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R41 (build-clean) | the ledger, scratch and check trees go | text, `tests/integration/test_status_run.py::test_R41_build_clean_removes_the_builds_notes_and_scratch` |
 | R41 (build-clean) | another ledger's heartbeat stays | `tests/integration/test_status_run.py::test_R41_build_clean_cleans_only_the_run_it_names` |
 | R41 (build-clean) | `--scratch` keeps the record | text, `tests/integration/test_status_run.py::test_R41_build_clean_scratch_keeps_the_record` |
+| R41 (build-clean) | the worktree and its branch stay | `tests/integration/test_status_run.py::test_R41_build_clean_removes_the_builds_notes_and_scratch` |
 | R42 (plan-check) | a changed path must exist | `tests/unit/test_plan_check.py::test_R42_a_changed_path_must_exist_or_be_created_first` |
 | R42 (plan-check) | a created path must be new | `tests/unit/test_plan_check.py::test_R42_a_created_path_must_be_new` |
 | R42 (plan-check) | a stale `Task <N>` is reported | `tests/unit/test_plan_check.py::test_R42_task_references_name_tasks_the_plan_has` |
