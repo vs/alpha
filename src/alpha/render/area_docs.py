@@ -572,13 +572,17 @@ PHASE_NAMES = {
 
 
 def adoption_doc(a: Answers) -> str | None:
-    """The compliance plan of an adopted repo."""
+    """The compliance plan of an adopted repo; once no step is left, its
+    counts and its dropped steps."""
     if not a.steps:
         return None
+    settled = all(s.status in ("done", "dropped") for s in a.steps)
     lines = [
         "# Compliance plan",
         "",
-        "alpha adopted this repo. These steps bring its code up to the "
+        "Every step of this plan is settled."
+        if settled
+        else "alpha adopted this repo. These steps bring its code up to the "
         "principles in [principles.toml](principles.toml), phase by phase. Run "
         "`/alpha:install` to pick up the next one: each step gets a branch of its "
         "own, and it's done only when everything under its *Done when* holds.",
@@ -595,10 +599,13 @@ def adoption_doc(a: Answers) -> str | None:
         lines.append(
             row(f"{phase} {PHASE_NAMES[phase]}", str(finished), str(len(steps)))
         )
+    shown = [s for s in a.steps if not settled or s.status == "dropped"]
     for phase in phases:
+        steps = [s for s in shown if s.phase == phase]
+        if not steps:
+            continue
         lines += ["", f"## {phase} {PHASE_NAMES[phase]}", ""]
         lines += [row("Step", "Component", "Status"), row("---", "---", "---")]
-        steps = [s for s in a.steps if s.phase == phase]
         lines += [
             row(f"`{s.id}`", s.component or "-", s.status.replace("_", " "))
             for s in steps
