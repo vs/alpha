@@ -444,7 +444,7 @@ def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):
         for x in load_project_principles(tmp_path)["principles"]
         if x["id"] == "visual-system"
     )
-    assert visual["active"] is False
+    assert visual.get("active", True) is False
 
     data = answers(tmp_path)
     data["areas"]["ui"] = "done"
@@ -459,7 +459,7 @@ def test_settling_an_open_area_applies_it(tmp_path: Path, git_env: None):
         for x in load_project_principles(tmp_path)["principles"]
         if x["id"] == "visual-system"
     )
-    assert visual["active"] is True
+    assert visual.get("active", True) is True
     assert "settle the UI" not in spec.read_text()
 
 
@@ -1787,7 +1787,8 @@ def test_R7_settling_areas_writes_their_docs(tmp_path: Path, git_env: None):
     assert "`/alpha:update UI`" not in text
     assert "`/alpha:update performance`" not in text
     active = {
-        p["id"]: p["active"] for p in load_project_principles(target)["principles"]
+        p["id"]: p.get("active", True)
+        for p in load_project_principles(target)["principles"]
     }
     assert active["visual-system"] and active["perf-budgets"]
 

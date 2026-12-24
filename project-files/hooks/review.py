@@ -464,7 +464,7 @@ def _relevant_principles(
             touched.add(str(comp.get("name")))
     chosen: list[dict[str, Any]] = []
     for p in principles.get("principles", []):
-        if not p.get("active") or "reviewer" not in p.get("checked_by", []):
+        if not p.get("active", True) or "reviewer" not in p.get("checked_by", []):
             continue
         names = {str(n) for n in p.get("components", [])}
         if outside or names & touched:

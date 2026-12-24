@@ -307,8 +307,7 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
     ]
     lines += [
         "",
-        "`docs/alpha/principles.toml` is the source of truth, with each principle's "
-        "parameters, rationale and overrides.",
+        "`docs/alpha/principles.toml` holds their parameters and overrides.",
         "",
         "## Working rules",
         "",

@@ -82,6 +82,12 @@ def test_catalog_has_all_core_principles():
     ]
 
 
+def test_F4_principles_carry_no_rationale():
+    principles = load_defaults(Source(ROOT, True))["principles"]
+    assert len(principles) == 37
+    assert [p["id"] for p in principles if "rationale" in p] == []
+
+
 def principle(d: dict[str, Any], pid: str) -> dict[str, Any]:
     return next(p for p in d["principles"] if p["id"] == pid)
 
