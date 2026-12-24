@@ -409,28 +409,23 @@ Rename messy downloaded files into a consistent, sortable form.
 
 ## Working rules
 
-- Before you change code, docs or config, read the parts of docs/alpha/specification.md and CONTRIBUTING.md that bear on the change and the principle's parameters in docs/alpha/principles.toml. Follow them.
-- A decision updates the docs, as the decision skill says: what the product does goes in docs/alpha/specification.md and needs the user's yes; how the work is done goes in CONTRIBUTING.md, with the reason in the commit; a changed principle is an override in the answers, which the user agrees to first.
-- When a requirement is ambiguous, make the reasonable choice, record it with the decision skill and say what you chose; don't stop to ask about reversible work. Ask first only about product direction or what can't be undone (rewriting main, deploys, deleting data, messages to people).
-- Read a file in full before you edit it, and every file a wide change touches; search snippets aren't enough.
-- Look up a dependency's API in its installed source or types instead of guessing it.
-- Remove dead code and replaced internal APIs without asking, but ask before removing code or behavior that looks intentional.
-- Commit only the files you changed for the work, staged by path. Other changes in the tree may be the user's or another session's, so don't stage, stash or reset them.
-- Subagents work under the same principles, docs and checks.
-- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.
-- Before you report work as done, re-read every changed file top to bottom as a stranger would.
-- Run the principles-reviewer agent when the merge gate asks for it (before a push to main or a pull request merge), at a checkpoint of the plan `/alpha:execute` builds, or when the user asks, not after each change; it reviews only what changed since its last review. Run `python3 .claude/alpha/hooks/review.py parts` first: a large change is reviewed in parts, so start one principles-reviewer per part, in parallel, each prompt naming its part (`Review part 2 of 3.`), and go on once it prints `all parts recorded`.
-- When you add a code generator, add a `generate` task to `mise.toml` and to the `ci` task's `depends`; CI fails when checks change tracked files.
-- Never disable a lint rule to pass; an exception names one path and one rule, and a row in CONTRIBUTING.md's Exceptions table names that path, the rule and the reason.
-- A scanner ignore (osv-scanner, betterleaks) needs a reason and a review date: in the `osv-scanner.toml` next to the lockfile it applies to, `effectiveUntil` and `reason`; in `.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly above the entry.
+- Read the parts of docs/alpha/specification.md and CONTRIBUTING.md that bear on a change before making it.
+- Record decisions by the decision skill; what the product does and a changed principle need the user's yes.
+- Read a file in full before editing it. Look up a dependency's API in its source or types.
+- Ask before removing code or behavior that looks intentional.
+- Stage only your own files, by path; never stash or reset others' changes.
+- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks.
+- Before a push to main or a merge, run `python3 .claude/alpha/hooks/stop_checks.py tests`, then `python3 .claude/alpha/hooks/review.py parts` and one principles-reviewer per part it lists (`Review part 2 of 3.`).
+- A code generator gets a `generate` task in `mise.toml`, in the `ci` task's `depends`.
+- A scanner ignore needs a reason and a review date.
 
 ## Communication
 
-- Answer a question before making edits or running commands for it.
-- When responding to feedback or a review, say first whether you agree, then what you changed.
-- Be concise and direct: plain technical prose, no filler, no emojis. Define jargon you can't avoid.
-- Explain a non-trivial problem or design as the problem, a concrete example or short trace, then the solution and why it's needed.
-- When you report finished work, end with one or two lines: what you skipped or didn't check, and any risk the user must know.
+- Answer a question before acting on it.
+- On feedback or a review, say first whether you agree, then what you changed.
+- Be concise: plain technical prose, no filler, no emojis; define jargon.
+- Explain a problem or design as the problem, an example, then the solution.
+- End a report of finished work with what you skipped and any risk.
 
 ## Stack rules
 
@@ -445,8 +440,6 @@ Rename messy downloaded files into a consistent, sortable form.
 
 ### cli (rust, `./`)
 
-Code: `**/*.rs`. Tests: `tests/**/*.rs`, `**/tests.rs`. Not checked: `**/.*/**`, `**/target/**`.
-
 | Step | Command |
 |---|---|
 | setup | `cargo fetch --target host-tuple` |
@@ -458,27 +451,17 @@ Code: `**/*.rs`. Tests: `tests/**/*.rs`, `**/tests.rs`. Not checked: `**/.*/**`,
 | structure | `cargo machete` |
 | run | add when the entry point exists |
 
-Run every check: `mise run check` (CI runs the same checks).
-
-The hooks leave the full test suites to one moment: before your work reaches main (a push to main, or merging a pull request), run `python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite of each component you changed and remembers a pass until those files change. While you work, run the tests your change touches.
-
-## Definition of done
-
-1. Tests written and passing.
-2. Types and lint clean.
-3. Docs updated.
-4. Committed per the commit convention.
-5. Reviewed before it reaches main.
+Run every check: `mise run check`.
 
 ## Commits
 
-Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: cli, or another area it touches, enforced by the commit-msg hook.
+Follow the commit skill (`.claude/skills/commit/SKILL.md`): conventional commits, scopes cli, or another area it touches; the commit-msg hook checks the form, not the scope.
 
 ## Docs
 
 - [Principles](docs/alpha/principles.toml)
-- [Specification](docs/alpha/specification.md): what the product does; `/alpha:update <area>` settles each open part, and each full-track task gets a folder in `docs/alpha/features/`, `docs/alpha/bug-fixes/`, `docs/alpha/refactorings/` or `docs/alpha/perf/`
-- [Contributing](CONTRIBUTING.md): how the project is built, checked, released and kept secure
+- [Specification](docs/alpha/specification.md)
+- [Contributing](CONTRIBUTING.md)
 - [Dependencies](docs/alpha/dependencies.md)
 
 ==> CONTRIBUTING.md <==
@@ -486,11 +469,11 @@ Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs a
 
 ## Working with alpha
 
-- `/alpha:install` set up this process once.
-- `/alpha:update [request]` keeps it current: with no request it brings alpha's files to the installed kit; with one it adds or changes a component or a setup answer, or settles a product area (`/alpha:update performance`).
-- `/alpha:do <task>` works a task on the light track: by a playbook, straight into the work, with no spec files.
-- `/alpha:brainstorm <task>` starts the full track: research and a design spec the user approves, then `/alpha:plan` writes the plan and `/alpha:execute` builds it and runs the principles review, or `/alpha:autopilot` builds it in the background and asks its questions at the end.
-- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` switches them back on; `/alpha:purge` removes alpha in one commit.
+- `/alpha:install` set up this process.
+- `/alpha:update [request]` updates alpha's files, changes an answer or settles a product area.
+- `/alpha:do <task>` works a task straight away.
+- `/alpha:brainstorm <task>` specs it first; `/alpha:plan`, then `/alpha:execute` or `/alpha:autopilot`, build it.
+- `/alpha:hooks-off` switches the hooks off, `/alpha:install` back on; `/alpha:purge` removes alpha.
 
 ## One-time setup
 
@@ -523,9 +506,9 @@ mise install
 mise run check
 ```
 
-`mise install` installs the pinned tools; `mise run check` runs every component's checks and the repository checks below, the same as CI.
+`mise run check` runs every component's checks and the repository checks below, but for the weekly ones.
 
-The principles in `docs/alpha/principles.toml` name them in `checked_by` as `ci:<name>`: a name in the table is that check, and `ci:tree` is when every CI job ends by checking that the checks left the tree unchanged; `ci:diff-coverage` is when a pull request's job fails when its tests cover less of the changed lines than `testing.diff_coverage`.
+In `checked_by`, `ci:<check>` names a row; `ci:tree` is CI failing when the checks changed the tree, `ci:diff-coverage` when a pull request's tests cover less of its changed lines than `testing.diff_coverage`.
 
 | Check | What it checks | Runs |
 |---|---|---|
@@ -550,8 +533,7 @@ Conventional commits: `type(scope): description`.
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
 - Scopes: `cli`, or another area the commit touches
-- The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
-- Body lines wrap at 72 characters.
+- At most 50 characters, imperative, no trailing period; body lines wrap at 72.
 
 ## Testing
 
@@ -559,29 +541,21 @@ Conventional commits: `type(scope): description`.
 |---|---|
 | cli | unit, end-to-end |
 
-Put each level's tests under `tests/<level>/` in the component.
-
-A test that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript, so each check in docs/alpha/specification.md traces to a test.
+Tests live in `tests/<level>/`. One that covers an acceptance check is named for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that starts with `R1` and a space in TypeScript.
 
 ## Documentation
 
-alpha's docs (the specification, the principles, the dependency log) live in `docs/alpha/`. User-facing documentation lives in README.md.
+alpha's docs live in `docs/alpha/`. User-facing documentation lives in README.md.
 
 ## Branching
 
-Trunk-based: small commits straight to the main branch, each leaving the checks green.
-
-Claude runs the principles reviewer and each changed component's full test suite before its work reaches main: a push to main, or merging a pull request. People can push by hand.
+Small commits straight to the main branch, each leaving the checks green.
 
 ## Build, CI and hosting
 
 ### CI
 
-GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every pull request: one job per component, running its checks in order.
-
-| Component | Checks |
-|---|---|
-| cli | `cargo fetch --target host-tuple`, `cargo fmt --check`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo clippy --all-targets --no-deps -- -D warnings`, `cargo machete`, `cargo test` |
+GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every pull request, one job per component.
 
 ### Artifacts and hosting
 
@@ -592,8 +566,6 @@ GitHub Actions runs `.github/workflows/ci.yml` on every push to main and every p
 ### Environments
 
 None: nothing is deployed.
-
-Hosting is decided and documented here; alpha creates no cloud resources and no deploy jobs.
 
 ## Releases
 
@@ -613,11 +585,11 @@ Tag vX.Y.Z on main; CI builds the binaries and attaches them to the GitHub relea
 
 Nothing is deployed.
 
-Locally, secrets live in `.env` files, which git ignores; never commit them. Claude can't edit them, and the Stop hook blocks a change that adds a secret to the repository.
+Locally, secrets live in `.env` files, which git ignores.
 
 ### Protected paths
 
-Claude can't edit these. Lockfiles change only through the package manager; change the others by hand.
+Claude can't edit these; lockfiles change only through the package manager.
 
 - `**/.env`
 - `**/.env.*`
@@ -768,13 +740,11 @@ allow-dbg-in-tests = true
 
 ## Policy
 
-- Adding: every new dependency gets a row in the log below, with the reason. The Stop hook blocks a lockfile change that adds a direct dependency without one (it reads uv.lock and Cargo.lock; in any other lockfile every change counts); upgrades, removals and the packages they pull in need none.
-- Pinning: lockfiles pin every version. Only the package manager changes them; Claude can't edit them by hand.
-- Upgrading: Dependabot opens monthly update pull requests, per component and for the CI actions.
+- Every new direct dependency gets a row below, with the reason; the Stop hook checks.
+- Lockfiles pin every version; only the package manager changes them.
+- Dependabot opens monthly update pull requests, per component and for the CI actions.
 
 ## Log
-
-Log every dependency added, with the reason.
 
 | Dependency | Component | Why | Added |
 |---|---|---|---|

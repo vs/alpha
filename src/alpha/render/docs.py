@@ -14,7 +14,7 @@ from alpha.answers import (
     Identity,
 )
 from alpha.core_areas import has_contracts
-from alpha.recipes import OPTIONAL_COMMANDS, component_checks
+from alpha.recipes import OPTIONAL_COMMANDS
 from alpha.registry import Registry
 from alpha.render import area_docs
 from alpha.render.ci import WORKFLOW, diff_coverage_gated
@@ -23,89 +23,40 @@ from alpha.repo_checks import CI_STEPS, Check, repo_checks
 
 LICENSES_DIR = Path(__file__).resolve().parents[1] / "licenses"
 _STEPS = ("setup", "test", "lint", "format", "format_check", "typecheck", "structure")
-_DONE = (
-    "Tests written and passing.",
-    "Types and lint clean.",
-    "Docs updated.",
-    "Committed per the commit convention.",
-    "Reviewed before it reaches main.",
-)
 _WORKING_RULES = (
-    "- Before you change code, docs or config, read the parts of "
-    "docs/alpha/specification.md and CONTRIBUTING.md that bear on the change and the "
-    "principle's parameters in docs/alpha/principles.toml. Follow them.",
-    "- A decision updates the docs, as the decision skill says: what the product "
-    "does goes in docs/alpha/specification.md and needs the user's yes; how the work "
-    "is done goes in CONTRIBUTING.md, with the reason in the commit; a changed "
-    "principle is an override in the answers, which the user agrees to first.",
-    "- When a requirement is ambiguous, make the reasonable choice, record it "
-    "with the decision skill and say what you chose; don't stop to ask about "
-    "reversible work. Ask first only about product direction or what can't be "
-    "undone (rewriting main, deploys, deleting data, messages to people).",
-    "- Read a file in full before you edit it, and every file a wide change "
-    "touches; search snippets aren't enough.",
-    "- Look up a dependency's API in its installed source or types instead of "
-    "guessing it.",
-    "- Remove dead code and replaced internal APIs without asking, but ask "
-    "before removing code or behavior that looks intentional.",
-    "- Commit only the files you changed for the work, staged by path. Other "
-    "changes in the tree may be the user's or another session's, so don't stage, "
-    "stash or reset them.",
-    "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
-    "- Before you report work as done, re-read every changed file top to bottom "
-    "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge gate asks for it "
-    "(before a push to main or a pull request merge), at a checkpoint of the plan "
-    "`/alpha:execute` builds, or when the user asks, not after each change; it "
-    "reviews only what changed since its last review. Run "
-    "`python3 .claude/alpha/hooks/review.py parts` first: a large change is "
-    "reviewed in parts, so start one principles-reviewer per part, in parallel, "
-    "each prompt naming its part (`Review part 2 of 3.`), and go on once it "
-    "prints `all parts recorded`.",
-)
-_TEST_RUN = (
-    "The hooks leave the full test suites to one moment: before your "
-    "work reaches main (a push to main, or merging a pull request), run "
-    "`python3 .claude/alpha/hooks/stop_checks.py tests`. It runs the suite "
-    "of each component you changed and remembers a pass until those files "
-    "change. While you work, run the tests your change touches."
-)
-_COMMUNICATION = (
-    "- Answer a question before making edits or running commands for it.",
-    "- When responding to feedback or a review, say first whether you agree, "
-    "then what you changed.",
-    "- Be concise and direct: plain technical prose, no filler, no emojis. "
-    "Define jargon you can't avoid.",
-    "- Explain a non-trivial problem or design as the problem, a concrete example "
-    "or short trace, then the solution and why it's needed.",
-    "- When you report finished work, end with one or two lines: what you skipped "
-    "or didn't check, and any risk the user must know.",
+    "- Read the parts of docs/alpha/specification.md and CONTRIBUTING.md that bear "
+    "on a change before making it.",
+    "- Record decisions by the decision skill; what the product does and a changed "
+    "principle need the user's yes.",
+    "- Read a file in full before editing it. Look up a dependency's API in its "
+    "source or types.",
+    "- Ask before removing code or behavior that looks intentional.",
+    "- Stage only your own files, by path; never stash or reset others' changes.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks.",
+    "- Before a push to main or a merge, run "
+    "`python3 .claude/alpha/hooks/stop_checks.py tests`, then "
+    "`python3 .claude/alpha/hooks/review.py parts` and one principles-reviewer per "
+    "part it lists (`Review part 2 of 3.`).",
 )
 _GENERATOR_RULE = (
-    "- When you add a code generator, add a `generate` task to `mise.toml` and to "
-    "the `ci` task's `depends`; "
+    "- A code generator gets a `generate` task in `mise.toml`, in the `ci` task's "
+    "`depends`"
 )
-_GENERATOR_WITH_CI = "CI fails when checks change tracked files."
-_GENERATOR_WITHOUT_CI = "commit what the generator writes with the change."
-_CHECK_RULES = (
-    "- Never disable a lint rule to pass; an exception names one path and one "
-    "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
-    "the rule and the reason.",
-    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
-    "review date: in the `osv-scanner.toml` next to the lockfile it applies "
-    "to, `effectiveUntil` and `reason`; in "
-    "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
-    "above the entry.",
+_GENERATOR_WITHOUT_CI = "; commit what it writes with the change"
+_SCANNER_RULE = "- A scanner ignore needs a reason and a review date."
+_COMMUNICATION = (
+    "- Answer a question before acting on it.",
+    "- On feedback or a review, say first whether you agree, then what you changed.",
+    "- Be concise: plain technical prose, no filler, no emojis; define jargon.",
+    "- Explain a problem or design as the problem, an example, then the solution.",
+    "- End a report of finished work with what you skipped and any risk.",
 )
 _BRANCHING = {
-    "trunk": "Trunk-based: small commits straight to the main branch, "
-    "each leaving the checks green.",
-    "feature-branches": "Feature branches: short-lived branches merged into main "
-    "through pull requests, each leaving the checks green. Before opening a pull "
-    "request, rebase the branch on main into small, ordered commits and push it "
-    "with --force-with-lease; the hooks block a plain --force and any rewrite "
-    "of main.",
+    "trunk": "Small commits straight to the main branch, each leaving the checks "
+    "green.",
+    "feature-branches": "Short-lived branches merged into main through pull "
+    "requests. Rebase on main into small, ordered commits and push with "
+    "--force-with-lease; the hooks block a plain --force and any rewrite of main.",
 }
 
 
@@ -179,8 +130,7 @@ def _docs_section(docs: Documentation) -> list[str]:
     lines = [
         "## Documentation",
         "",
-        "alpha's docs (the specification, the principles, the dependency log) "
-        "live in `docs/alpha/`. " + _external(docs),
+        "alpha's docs live in `docs/alpha/`. " + _external(docs),
         "",
     ]
     if docs.mappings:
@@ -190,37 +140,22 @@ def _docs_section(docs: Documentation) -> list[str]:
         ]
         lines += [
             "",
-            "The Stop hook blocks a change to these paths that leaves the docs "
-            "untouched.",
+            "The Stop hook blocks a change to these paths without its docs.",
             "",
         ]
     return lines
 
 
-def _build_section(a: Answers, principles: dict[str, Any]) -> list[str]:
+def _build_section(a: Answers) -> list[str]:
     assert a.build is not None
     lines = ["## Build, CI and hosting", "", "### CI", ""]
     if a.build.ci == "none":
         lines.append("No CI: see build-hosting-upfront under Overrides below.")
     else:
-        lines += [
+        lines.append(
             f"GitHub Actions runs `{WORKFLOW}` on every push to main and every "
-            "pull request: one job per component, running its checks in order.",
-            "",
-            "| Component | Checks |",
-            "|---|---|",
-        ]
-        book = a.book()
-        lines += [
-            row(
-                c["name"],
-                ", ".join(
-                    f"`{check.command}`"
-                    for check in component_checks(c, book.get(c["stack"]))
-                ),
-            )
-            for c in principles["components"]
-        ]
+            "pull request, one job per component."
+        )
     lines += ["", "### Artifacts and hosting", "", "| Component | Artifact | Hosting |"]
     lines.append("|---|---|---|")
     lines += [row(t.name, t.artifact, t.hosting or "-") for t in a.build.components]
@@ -229,11 +164,6 @@ def _build_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         lines += [f"- {env}" for env in a.build.environments]
     else:
         lines.append("None: nothing is deployed.")
-    lines += [
-        "",
-        "Hosting is decided and documented here; alpha creates no cloud resources "
-        "and no deploy jobs.",
-    ]
     return lines
 
 
@@ -258,10 +188,6 @@ def _command_table(c: Component, comp: dict[str, Any]) -> list[str]:
     commands: dict[str, str] = comp["commands"]
     rows = [
         f"### {c.name} ({c.stack}, `{c.path}/`)",
-        "",
-        f"Code: {_ticked(comp['source_globs'])}. "
-        f"Tests: {_ticked(comp['test_globs'])}. "
-        f"Not checked: {_ticked(comp['exclude_globs'])}.",
         "",
         "| Step | Command |",
         "|---|---|",
@@ -312,8 +238,8 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
         "## Working rules",
         "",
         *_WORKING_RULES,
-        _GENERATOR_RULE + (_GENERATOR_WITH_CI if has_ci else _GENERATOR_WITHOUT_CI),
-        *_CHECK_RULES,
+        _GENERATOR_RULE + ("." if has_ci else f"{_GENERATOR_WITHOUT_CI}."),
+        _SCANNER_RULE,
         "",
         "## Communication",
         "",
@@ -327,28 +253,18 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
         c = next(x for x in a.components if x.name == comp["name"])
         lines += _command_table(c, comp) + [""]
     lines += _not_code(a)
-    lines += [
-        "Run every check: `mise run check`"
-        + (" (CI runs the same checks)." if has_ci else "."),
-        "",
-        _TEST_RUN,
-        "",
-    ]
     scopes = ", ".join([*a.git.scopes, "or another area it touches"])
-    lines += ["## Definition of done", ""]
-    lines += [f"{i}. {item}" for i, item in enumerate(_DONE, 1)]
     lines += [
+        "Run every check: `mise run check`.",
         "",
         "## Commits",
         "",
-        "Follow the commit skill (`.claude/skills/commit/SKILL.md`, which "
-        "the user runs as /commit). "
-        f"Convention: {a.git.convention} commits, "
-        f"scopes: {scopes if a.git.scopes else 'any'}, "
-        "enforced by the commit-msg hook."
+        "Follow the commit skill (`.claude/skills/commit/SKILL.md`): "
+        f"{a.git.convention} commits, "
+        f"scopes {scopes if a.git.scopes else 'any'}; "
+        "the commit-msg hook checks the form, not the scope."
         + (
-            " Work on a short-lived branch and open a pull request into main; "
-            "don't commit to main directly."
+            " Work on a branch and open a pull request into main."
             if a.git.branching == "feature-branches"
             else ""
         ),
@@ -356,12 +272,8 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
         "## Docs",
         "",
         "- [Principles](docs/alpha/principles.toml)",
-        "- [Specification](docs/alpha/specification.md): what the product does; "
-        "`/alpha:update <area>` settles each open part, and each full-track task gets "
-        "a folder in `docs/alpha/features/`, `docs/alpha/bug-fixes/`, "
-        "`docs/alpha/refactorings/` or `docs/alpha/perf/`",
-        "- [Contributing](CONTRIBUTING.md): how the project is built, checked, "
-        "released and kept secure",
+        "- [Specification](docs/alpha/specification.md)",
+        "- [Contributing](CONTRIBUTING.md)",
         "- [Dependencies](docs/alpha/dependencies.md)",
     ]
     docs = _documentation(a)
@@ -372,10 +284,7 @@ def _claude_md(a: Answers, principles: dict[str, Any]) -> str:
     if area_docs.changelog(a) is not None:
         lines.append("- [Changelog](CHANGELOG.md)")
     if area_docs.adoption_doc(a) is not None:
-        lines.append(
-            "- [Compliance plan](docs/alpha/adoption.md): the steps that bring this "
-            "repo's code up to the principles; `/alpha:install` resumes it"
-        )
+        lines.append("- [Compliance plan](docs/alpha/adoption.md)")
     return "\n".join(lines) + "\n"
 
 
@@ -442,28 +351,22 @@ def _workflow_section(a: Answers) -> list[str]:
     """How alpha runs the project. Every line names an /alpha: command, so
     purge's line remover takes the whole section out."""
     install = (
-        "- `/alpha:install` adopted this repo on `chore/adopt-alpha`; run again, it "
-        "carries out the next step of `docs/alpha/adoption.md` while one is left."
+        "- `/alpha:install` adopted this repo; run again, it carries out the next "
+        "step of `docs/alpha/adoption.md` while one is left."
         if a.steps
-        else "- `/alpha:install` set up this process once."
+        else "- `/alpha:install` set up this process."
     )
     return [
         "## Working with alpha",
         "",
         install,
-        "- `/alpha:update [request]` keeps it current: with no request it brings "
-        "alpha's files to the installed kit; with one it adds or changes a "
-        "component or a setup answer, or settles a product area "
-        "(`/alpha:update performance`).",
-        "- `/alpha:do <task>` works a task on the light track: by a playbook, straight "
-        "into the work, with no spec files.",
-        "- `/alpha:brainstorm <task>` starts the full track: research and a design "
-        "spec the user approves, then `/alpha:plan` writes the plan and "
-        "`/alpha:execute` builds it and runs the principles review, or "
-        "`/alpha:autopilot` builds it in the background and asks its questions "
-        "at the end.",
-        "- `/alpha:hooks-off` switches alpha's hooks off and `/alpha:install` "
-        "switches them back on; `/alpha:purge` removes alpha in one commit.",
+        "- `/alpha:update [request]` updates alpha's files, changes an answer or "
+        "settles a product area.",
+        "- `/alpha:do <task>` works a task straight away.",
+        "- `/alpha:brainstorm <task>` specs it first; `/alpha:plan`, then "
+        "`/alpha:execute` or `/alpha:autopilot`, build it.",
+        "- `/alpha:hooks-off` switches the hooks off, `/alpha:install` back on; "
+        "`/alpha:purge` removes alpha.",
     ]
 
 
@@ -506,12 +409,11 @@ def _contributing(
         "mise run check",
         "```",
         "",
-        "`mise install` installs the pinned tools; `mise run check` runs every "
-        "component's checks and the repository checks below, the same as CI.",
+        "`mise run check` runs every component's checks and the repository checks "
+        "below, but for the weekly ones.",
         "",
-        "The principles in `docs/alpha/principles.toml` name them in `checked_by` as "
-        "`ci:<name>`: a name in the table is that check, and "
-        + "; ".join(f"`ci:{k}` is when {v}" for k, v in CI_STEPS.items())
+        "In `checked_by`, `ci:<check>` names a row; "
+        + ", ".join(f"`ci:{k}` {v}" for k, v in CI_STEPS.items())
         + ".",
         "",
         "| Check | What it checks | Runs |",
@@ -528,9 +430,8 @@ def _contributing(
         + ", ".join(
             [*(f"`{s}`" for s in git["scopes"]), "or another area the commit touches"]
         ),
-        "- The description is at most 50 characters, imperative, with no trailing "
-        "period; it may start lowercase, e.g. with the symbol it changes.",
-        "- Body lines wrap at 72 characters.",
+        "- At most 50 characters, imperative, no trailing period; body lines wrap "
+        "at 72.",
         "",
         *area_docs.testing_section(a, principles),
         *_docs_section(_documentation(a)),
@@ -538,11 +439,7 @@ def _contributing(
         "",
         branching,
         "",
-        "Claude runs the principles reviewer and each changed component's full "
-        "test suite before its work reaches main: a push to main, or merging a "
-        "pull request. People can push by hand.",
-        "",
-        *_build_section(a, principles),
+        *_build_section(a),
         "",
         *area_docs.releases_section(a),
         "",
@@ -727,8 +624,6 @@ def _dependencies(
         "",
         *area_docs.dependency_policy(a),
         "## Log",
-        "",
-        "Log every dependency added, with the reason.",
         "",
         "| Dependency | Component | Why | Added |",
         "|---|---|---|---|",

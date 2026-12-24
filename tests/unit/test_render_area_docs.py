@@ -247,9 +247,7 @@ def test_security_is_process_and_auth_is_spec(tmp_path: Path):
     assert "- `api/keys/**`" in protected
     assert "- `api/uv.lock`" in protected
     assert "Claude can't edit these" in protected
-    assert "Lockfiles change only through the package manager" in protected
-    secrets = section(doc, "Secrets")
-    assert "the Stop hook blocks a change that adds a secret" in secrets
+    assert "lockfiles change only through the package manager" in protected
 
 
 def test_security_doc_with_nothing_deployed(tmp_path: Path):
@@ -260,10 +258,10 @@ def test_security_doc_with_nothing_deployed(tmp_path: Path):
 def test_dependency_policy_precedes_the_log(tmp_path: Path):
     doc = render(load(tmp_path))["docs/alpha/dependencies.md"]
     policy = section(doc, "Policy")
-    assert "Adding:" in policy and "Pinning:" in policy
+    assert "- Every new direct dependency gets a row below, with the reason" in policy
+    assert "- Lockfiles pin every version" in policy
     assert "Dependabot opens weekly update pull requests" in policy
-    assert "adds a direct dependency without one" in policy
-    assert "upgrades, removals and the packages they pull in need none" in policy
+    assert "the Stop hook checks" in policy
     assert doc.index("## Policy") < doc.index("## Log") < doc.index("| Dependency |")
 
 

@@ -195,7 +195,7 @@ def test_user_edits_stay_and_the_change_lands(tmp_path: Path, git_env: None):
     assert '"infra/**"' in (target / "docs/alpha/principles.toml").read_text()
     text = claude_md.read_text()
     assert text.endswith("Team rule: ask before deploys.\n")
-    assert "scopes: api, web, deps," in text
+    assert "scopes api, web, deps," in text
 
 
 def test_an_update_in_a_later_year_keeps_the_license_s_year(

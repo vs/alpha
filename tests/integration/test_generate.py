@@ -63,10 +63,10 @@ def test_open_areas_render_as_not_settled(tmp_path: Path):
         assert f"`/alpha:update {area}`" in not_settled, area
     sections = product.split("## Not settled yet")[1]
     assert "## Responsibilities and contracts\n\nNot settled yet" in sections
-    assert "## Errors\n\nNot settled yet" in sections
+    assert "`/alpha:update errors`" in sections
     assert "`/alpha:update auth`" in sections
-    for heading in ("## UI", "## Data", "## Performance", "## Observability"):
-        assert heading not in product, heading
+    for area in ("Errors", "Auth", "UI", "Data", "Performance", "Observability"):
+        assert f"## {area}" not in product, area
     for doc in ("docs/alpha/design-language.md", "docs/alpha/glossary.md"):
         assert doc not in written and not (tmp_path / doc).exists(), doc
 

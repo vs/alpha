@@ -63,7 +63,6 @@ def test_claude_md_lists_only_active_principles(tmp_path: Path):
 def test_claude_md_two_components_under_limit(tmp_path: Path):
     md = render(load(tmp_path))["CLAUDE.md"]
     assert len(md.splitlines()) < 150
-    assert "## Definition of done" in md
     assert ".claude/skills/commit/SKILL.md" in md
 
 
@@ -73,15 +72,6 @@ def test_claude_md_has_commands_per_component(tmp_path: Path):
     assert "uv run pytest" in commands
     assert "pnpm vitest run" in commands
     assert "add when the entry point exists" in commands
-
-
-def test_claude_md_says_where_code_and_tests_live(tmp_path: Path):
-    md = render(load(tmp_path))["CLAUDE.md"]
-    commands = md.split("## Commands")[1].split("\n## ")[0]
-    assert "Code: `api/**/*.py`" in commands
-    assert "Tests: `api/tests/**/*.py`" in commands
-    assert "Code: `web/**/*.ts`, `web/**/*.tsx`" in commands
-    assert "`web/**/node_modules/**`" in commands
 
 
 def test_render_writes_exactly_these_files(tmp_path: Path):
@@ -207,7 +197,7 @@ def test_contributing_and_readme(tmp_path: Path):
     assert "git config core.hooksPath .claude/alpha/githooks" in c
     assert "50" in c and "72" in c
     assert "`api`" in c and "`feat`" in c
-    assert "Trunk-based" in c
+    assert "straight to the main branch" in c
     r = out["README.md"]
     assert r.startswith("# Pico Trust")
     assert "uv sync" in r and "pnpm install" in r and "pnpm vitest run" in r
@@ -264,16 +254,13 @@ def test_R6_the_docs_name_both_tracks(tmp_path: Path):
     out = render(load(tmp_path))
     section = workflow(out["CONTRIBUTING.md"])
     light = next(line for line in section.splitlines() if "`/alpha:do <task>`" in line)
-    assert "light track" in light
+    assert "works a task straight away" in light
     full = next(
         line for line in section.splitlines() if "`/alpha:brainstorm <task>`" in line
     )
     assert "`/alpha:plan`" in full and "`/alpha:execute`" in full
     assert "`/alpha:autopilot`" in full
-    docs = out["CLAUDE.md"].split("## Docs\n")[1].split("\n## ")[0]
-    spec = next(line for line in docs.splitlines() if "[Specification]" in line)
-    for folder in ("features", "bug-fixes", "refactorings", "perf"):
-        assert f"`docs/alpha/{folder}/`" in spec, folder
+    assert "\n- [Specification](docs/alpha/specification.md)\n" in out["CLAUDE.md"]
 
 
 def test_R6_contributing_describes_the_alpha_workflow(tmp_path: Path):
@@ -290,7 +277,7 @@ def test_R6_contributing_describes_the_alpha_workflow(tmp_path: Path):
     adopted = workflow(
         render(adopted_with_a_plan(tmp_path / "adopted"))["CONTRIBUTING.md"]
     )
-    assert "adopted this repo on `chore/adopt-alpha`" in adopted
+    assert "`/alpha:install` adopted this repo; run again" in adopted
     assert "next step of `docs/alpha/adoption.md`" in adopted
 
 
@@ -372,14 +359,9 @@ def test_build_section_lists_ci_checks_artifacts_and_environments(tmp_path: Path
     doc = build_section(render(load(tmp_path)))
     assert "`.github/workflows/ci.yml`" in doc
     assert "every push to main and every pull request" in doc
-    assert (
-        "| api | `uv sync`, `uv run ruff format --check`, `uv run ruff check`, "
-        "`uv run pyright`, `uv run deptry .`, `uv run pytest` |"
-    ) in doc
     assert "| api | container | Fly.io |" in doc
     assert "| web | static-site | Cloudflare Pages |" in doc
     assert "### Environments\n\n- production\n" in doc
-    assert "alpha creates no cloud resources" in doc
 
 
 def test_build_section_without_ci_points_at_the_override(tmp_path: Path):
@@ -447,59 +429,29 @@ def test_elsewhere_and_no_external_docs(tmp_path: Path):
 
 
 WORKING_RULES = [
-    "- Before you change code, docs or config, read the parts of "
-    "docs/alpha/specification.md and CONTRIBUTING.md that bear on the change and the "
-    "principle's parameters in docs/alpha/principles.toml. Follow them.",
-    "- A decision updates the docs, as the decision skill says: what the product "
-    "does goes in docs/alpha/specification.md and needs the user's yes; how the work "
-    "is done goes in CONTRIBUTING.md, with the reason in the commit; a changed "
-    "principle is an override in the answers, which the user agrees to first.",
-    "- When a requirement is ambiguous, make the reasonable choice, record it "
-    "with the decision skill and say what you chose; don't stop to ask about "
-    "reversible work. Ask first only about product direction or what can't be "
-    "undone (rewriting main, deploys, deleting data, messages to people).",
-    "- Read a file in full before you edit it, and every file a wide change "
-    "touches; search snippets aren't enough.",
-    "- Look up a dependency's API in its installed source or types instead of "
-    "guessing it.",
-    "- Remove dead code and replaced internal APIs without asking, but ask "
-    "before removing code or behavior that looks intentional.",
-    "- Commit only the files you changed for the work, staged by path. Other "
-    "changes in the tree may be the user's or another session's, so don't stage, "
-    "stash or reset them.",
-    "- Subagents work under the same principles, docs and checks.",
-    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks for it.",
-    "- Before you report work as done, re-read every changed file top to bottom "
-    "as a stranger would.",
-    "- Run the principles-reviewer agent when the merge gate asks for it "
-    "(before a push to main or a pull request merge), at a checkpoint of the plan "
-    "`/alpha:execute` builds, or when the user asks, not after each change; it "
-    "reviews only what changed since its last review. Run "
-    "`python3 .claude/alpha/hooks/review.py parts` first: a large change is "
-    "reviewed in parts, so start one principles-reviewer per part, in parallel, "
-    "each prompt naming its part (`Review part 2 of 3.`), and go on once it "
-    "prints `all parts recorded`.",
-    "- When you add a code generator, add a `generate` task to `mise.toml` and to "
-    "the `ci` task's `depends`; CI fails when checks change tracked files.",
-    "- Never disable a lint rule to pass; an exception names one path and one "
-    "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
-    "the rule and the reason.",
-    "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
-    "review date: in the `osv-scanner.toml` next to the lockfile it applies "
-    "to, `effectiveUntil` and `reason`; in "
-    "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
-    "above the entry.",
+    "- Read the parts of docs/alpha/specification.md and CONTRIBUTING.md that bear "
+    "on a change before making it.",
+    "- Record decisions by the decision skill; what the product does and a changed "
+    "principle need the user's yes.",
+    "- Read a file in full before editing it. Look up a dependency's API in its "
+    "source or types.",
+    "- Ask before removing code or behavior that looks intentional.",
+    "- Stage only your own files, by path; never stash or reset others' changes.",
+    "- Run `/alpha:hooks-off` or `/alpha:purge` only when the user asks.",
+    "- Before a push to main or a merge, run "
+    "`python3 .claude/alpha/hooks/stop_checks.py tests`, then "
+    "`python3 .claude/alpha/hooks/review.py parts` and one principles-reviewer per "
+    "part it lists (`Review part 2 of 3.`).",
+    "- A code generator gets a `generate` task in `mise.toml`, in the `ci` task's "
+    "`depends`.",
+    "- A scanner ignore needs a reason and a review date.",
 ]
 COMMUNICATION = [
-    "- Answer a question before making edits or running commands for it.",
-    "- When responding to feedback or a review, say first whether you agree, "
-    "then what you changed.",
-    "- Be concise and direct: plain technical prose, no filler, no emojis. "
-    "Define jargon you can't avoid.",
-    "- Explain a non-trivial problem or design as the problem, a concrete example "
-    "or short trace, then the solution and why it's needed.",
-    "- When you report finished work, end with one or two lines: what you skipped "
-    "or didn't check, and any risk the user must know.",
+    "- Answer a question before acting on it.",
+    "- On feedback or a review, say first whether you agree, then what you changed.",
+    "- Be concise: plain technical prose, no filler, no emojis; define jargon.",
+    "- Explain a problem or design as the problem, an example, then the solution.",
+    "- End a report of finished work with what you skipped and any risk.",
 ]
 
 
@@ -509,28 +461,10 @@ def test_claude_md_has_working_rules(tmp_path: Path):
     assert section.splitlines() == WORKING_RULES
     talk = md.split("## Communication\n\n")[1].split("\n\n## ")[0]
     assert talk.splitlines() == COMMUNICATION
+    assert "## Definition of done" not in md
     headings = ("## Principles", "## Working rules", "## Communication", "## Commands")
     order = [md.index(h) for h in headings]
     assert order == sorted(order)
-
-
-def test_contributing_says_when_the_review_runs(tmp_path: Path):
-    text = render(load(tmp_path))["CONTRIBUTING.md"]
-    branching = text.split("## Branching\n")[1]
-    assert (
-        "Claude runs the principles reviewer and each changed component's full "
-        "test suite before its work reaches main: a push to main, or merging a "
-        "pull request. People can push by hand." in branching
-    )
-
-
-def test_docs_say_when_the_full_test_suite_runs(tmp_path: Path):
-    at_merge = render(load(tmp_path))
-    assert (
-        "before your work reaches main (a push to main, or merging a pull "
-        "request), run `python3 .claude/alpha/hooks/stop_checks.py tests`."
-        in at_merge["CLAUDE.md"]
-    )
 
 
 def feature_branches(data: dict[str, Any]) -> None:
@@ -540,10 +474,8 @@ def feature_branches(data: dict[str, Any]) -> None:
 def test_feature_branches_merge_through_pull_requests(tmp_path: Path):
     out = render(load(tmp_path, feature_branches))
     branching = out["CONTRIBUTING.md"].split("## Branching\n")[1]
-    assert "Feature branches: short-lived branches merged into main through " in (
-        branching
-    )
-    assert "rebase the branch on main into small, ordered commits" in branching
+    assert "Short-lived branches merged into main through pull requests" in branching
+    assert "Rebase on main into small, ordered commits" in branching
     assert "--force-with-lease" in branching
     commits = out["CLAUDE.md"].split("## Commits\n")[1].split("\n## ")[0]
     assert "open a pull request into main" in commits
@@ -551,7 +483,7 @@ def test_feature_branches_merge_through_pull_requests(tmp_path: Path):
 
 def test_trunk_commits_straight_to_main(tmp_path: Path):
     out = render(load(tmp_path))
-    assert "Trunk-based" in out["CONTRIBUTING.md"]
+    assert "Small commits straight to the main branch" in out["CONTRIBUTING.md"]
     commits = out["CLAUDE.md"].split("## Commits\n")[1].split("\n## ")[0]
     assert "pull request" not in commits
 
@@ -635,33 +567,16 @@ def test_claude_md_has_no_stack_rules_section_without_rules(tmp_path: Path):
 
 def test_claude_md_says_how_to_run_every_check(tmp_path: Path):
     md = render(load(tmp_path))["CLAUDE.md"]
-    assert "Run every check: `mise run check` (CI runs the same checks)" in md
+    assert "\nRun every check: `mise run check`.\n" in md
     assert md.index("Run every check") > md.index("## Commands")
-    assert md.index("Run every check") < md.index("## Definition of done")
-
-
-def test_claude_md_rules_for_generators_lint_and_scanner_ignores(tmp_path: Path):
-    md = render(load(tmp_path))["CLAUDE.md"]
-    for line in (
-        "- When you add a code generator, add a `generate` task to `mise.toml` and "
-        "to the `ci` task's `depends`; CI fails when checks change tracked files.",
-        "- Never disable a lint rule to pass; an exception names one path and one "
-        "rule, and a row in CONTRIBUTING.md's Exceptions table names that path, "
-        "the rule and the reason.",
-        "- A scanner ignore (osv-scanner, betterleaks) needs a reason and a "
-        "review date: in the `osv-scanner.toml` next to the lockfile it applies "
-        "to, `effectiveUntil` and `reason`; in "
-        "`.betterleaksignore`, a `# <reason> (review YYYY-MM-DD)` line directly "
-        "above the entry.",
-    ):
-        assert line in md
-    assert "trailing comment" not in md
+    assert md.index("Run every check") < md.index("## Commits")
 
 
 def test_claude_md_points_at_the_commit_skill(tmp_path: Path):
     # The skill is user-invoked only, so this line is how Claude finds it.
     md = render(load(tmp_path))["CLAUDE.md"]
-    assert "Follow the commit skill (`.claude/skills/commit/SKILL.md`" in md
+    assert "Follow the commit skill (`.claude/skills/commit/SKILL.md`): " in md
+    assert "the commit-msg hook checks the form, not the scope." in md
     assert md.index("## Commits") < md.index("commit skill")
 
 
@@ -685,7 +600,9 @@ def test_contributing_documents_the_checks(tmp_path: Path):
         "| vulns | Known vulnerabilities in locked dependencies (osv-scanner) "
         "| pull request, weekly |"
     ) in rows
-    assert "`ci:tree` is when every CI job ends by checking" in section
+    assert "but for the weekly ones" in section
+    assert "`ci:tree` is CI failing when the checks changed the tree" in section
+    assert "`ci:diff-coverage` when a pull request's tests cover less" in section
 
 
 def test_contributing_lists_no_data_checks_without_data(tmp_path: Path):
@@ -765,7 +682,6 @@ def test_R6_linked_requirements_render_as_a_link(tmp_path: Path, items: str):
     assert f"## Requirements\n\n{link}\n\n## " in spec
     assert "Acceptance check |" not in spec and "None yet" not in spec
     assert "Journalists and fact-checkers" in spec  # target users stay
-    assert "each check in docs/specification.md traces" in out["CONTRIBUTING.md"]
 
 
 def test_open_requirements_name_the_projects_own_doc(tmp_path: Path):
@@ -848,15 +764,3 @@ def test_R35_docs_name_the_not_code_folders(tmp_path: Path):
         assert "`examples/`, `fixtures/`" in line
         assert "principles review" in line and "secrets" in line
         assert "duplication" in line and "dead-code" in line
-
-
-def test_F16_claude_md_says_to_review_in_parts(tmp_path: Path):
-    md = render(load(tmp_path))["CLAUDE.md"]
-    rule = next(
-        line
-        for line in md.splitlines()
-        if line.startswith("- Run the principles-reviewer agent")
-    )
-    assert "`python3 .claude/alpha/hooks/review.py parts`" in rule
-    assert "one principles-reviewer per part" in rule
-    assert "`Review part 2 of 3.`" in rule and "`all parts recorded`" in rule
