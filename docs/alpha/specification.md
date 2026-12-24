@@ -24,11 +24,3 @@ These parts of the specification stay open until you settle them. Until then the
 ## Responsibilities
 
 See [docs/specification.md](../../docs/specification.md).
-
-## Errors
-
-Not settled yet: `/alpha:update errors` settles it.
-
-## Auth
-
-Not settled yet: `/alpha:update auth` settles it.
