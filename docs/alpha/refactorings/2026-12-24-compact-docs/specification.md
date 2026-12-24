@@ -28,19 +28,19 @@ The docs repeat themselves until nobody reads them whole: 20,600 words of core d
 
 ### Targets
 
-| File | Now | Target | Cap in the test |
+| File | Before | Built | Cap in the test |
 |---|---|---|---|
-| `docs/specification.md` | 8,999 | 2,810 | 2,850 |
-| `docs/alpha/principles.toml` | 3,430 | 1,590 | none |
-| `CLAUDE.md` | 3,490 | 1,130 | 1,200 |
-| `CONTRIBUTING.md` | 1,625 | 720 | none |
-| `README.md` | 1,676 | 350 | 400 |
-| `docs/alpha/dependencies.md` | 234 | 150 | none |
+| `docs/specification.md` | 8,999 | 2,825 | 2,850 |
+| `docs/alpha/principles.toml` | 3,430 | 1,566 | none |
+| `CLAUDE.md` | 3,490 | 1,145 | 1,200 |
+| `CONTRIBUTING.md` | 1,625 | 772 | none |
+| `README.md` | 1,676 | 296 | 400 |
+| `docs/alpha/dependencies.md` | 234 | 139 | none |
 | `docs/alpha/specification.md` | 146 | 128 | none |
 | `docs/known-limits.md` | new | 60 | none |
 | `docs/alpha/glossary.md` | 9 | 9 | none |
-| `docs/alpha/adoption.md` | 973 | 50 | none |
-| Total | 20,582 | 6,997 | |
+| `docs/alpha/adoption.md` | 973 | 52 | none |
+| Total | 20,582 | 6,992 | |
 
 A file without a cap grows by alpha's normal use, such as a dependency, an exception or a settled area. One target may borrow from another; the total may not.
 
@@ -60,7 +60,7 @@ The title and introduction take the last 50 words. The Acceptance check column g
 
 - `CLAUDE.md` holds the principles, the working rules, the communication rules, the stack rules, the command table, one line on commits, links to the docs, and what no other place says: `ALPHA_SOURCE`, `ALPHA_CONFIG_DIR`, re-recording `tests/fixtures/baseline-output/`, `claude plugin validate`.
 - `README.md` holds what alpha is, install, the two tracks in a sentence each, update, remove and prerequisites.
-- `CONTRIBUTING.md` keeps every heading the prompts name, the check table, the release steps, and the seven Exceptions rows with a one-clause reason each. Every section that records an answer stays, since the interview guides name it: its fixed sentences are shortened in the kit's template, and only text this repo added by hand is cut here alone.
+- `CONTRIBUTING.md` keeps every heading the prompts name, the check table, the release steps, and the seven Exceptions rows with a one-clause reason each. Every section that records an answer stays, since the interview guides name it: its fixed sentences are shortened in the kit's template, and this repo's copy is cut further by hand, where it repeats `CLAUDE.md`, the README or the checks.
 - `docs/alpha/dependencies.md` keeps its Policy section, shortened in the template, and a shorter reason per row. `docs/alpha/specification.md` loses only the Errors and Auth sections that repeat "Not settled yet".
 - `docs/known-limits.md` holds the five questions the overhaul left open, one line each: guard-on-failure, push-by-config, unread-markers, blocked-final-review, ci-main-name.
 
