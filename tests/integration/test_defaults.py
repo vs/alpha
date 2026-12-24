@@ -109,7 +109,7 @@ def test_subtract_first_replaces_internal_apis_in_one_change():
     assert principle(d, "subtract-first")["applies"] == ["always"]
 
 
-def test_ponytail_code_writing_principles_are_core():
+def test_code_writing_principles_apply_to_every_project():
     d = load_defaults(Source(ROOT, True))
     texts = {
         "smallest-change": (
@@ -123,7 +123,7 @@ def test_ponytail_code_writing_principles_are_core():
     }
     for pid, fragments in texts.items():
         p = principle(d, pid)
-        assert p["core"] is True and p["applies"] == ["always"], pid
+        assert p["applies"] == ["always"], pid
         assert all(f in p["statement"] for f in fragments), pid
 
 

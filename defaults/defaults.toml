@@ -209,7 +209,6 @@ title = "Simplest sufficient architecture"
 statement = "As simple as possible, as complex as the problem requires."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "fail-helpfully"
@@ -217,7 +216,6 @@ title = "Fail fast, fail helpfully"
 statement = "Detect errors early. Each message names the problem and how to proceed."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "tests-first-class"
@@ -225,7 +223,6 @@ title = "Tests are as important as the core"
 statement = "Tests trace back to acceptance checks. Risky logic gets one good test that fails when it breaks; a trivial change may go without one, with the reason recorded."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 [[principles]]
 id = "exhaustive-testing"
@@ -233,7 +230,6 @@ title = "Exhaustive testing"
 statement = "Every changed line and branch is covered, every failure path forced, outside input fuzzed, and each limit tested at, below and above its value, on the build that ships. A bug fix starts with a failing test."
 applies = ["exhaustive_testing"]
 checked_by = ["reviewer", "ci:diff-coverage"]
-core = false
 
 [[principles]]
 id = "visual-system"
@@ -242,7 +238,6 @@ statement = "The UI is built from the declared visual tools, not ad-hoc styles."
 applies = ["has_ui"]
 settled_by = "ui"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "design-language"
@@ -251,7 +246,6 @@ statement = "Every visual follows docs/alpha/design-language.md; a departure nee
 applies = ["design_language"]
 settled_by = "design_language"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "docs-with-code"
@@ -259,7 +253,6 @@ title = "Docs move with the code"
 statement = "A change to public behavior updates the docs in the same change."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 [[principles]]
 id = "build-hosting-upfront"
@@ -267,7 +260,6 @@ title = "Build and hosting are decided up front"
 statement = "Both are runnable in CI."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "validate-at-edges"
@@ -275,7 +267,6 @@ title = "Validate at the edges, trust the inside"
 statement = "Parse external input into typed data once, at the boundary. Each cast or runtime check inside names the boundary or invariant it serves."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "strict-types"
@@ -283,7 +274,6 @@ title = "Strict types"
 statement = "TypeScript `strict`, Python type-checked in strict mode."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 [[principles]]
 id = "pure-core"
@@ -291,7 +281,6 @@ title = "Logic in the middle, side effects at the edges"
 statement = "Business logic is pure; side effects live at the edges."
 applies = ["nontrivial_logic"]
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "no-dead-code"
@@ -299,7 +288,6 @@ title = "No dead code"
 statement = "No commented-out code, no speculative options."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 [[principles]]
 id = "code-over-comments"
@@ -307,7 +295,6 @@ title = "Code over comments"
 statement = "A comment says only what the code can't: a license, an outside constraint, a public API's contract, an issue link, or `shortcut: <the limit>, <when to upgrade>`. Fix unclear code by renaming, extracting or retyping it."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "generated-from-source"
@@ -315,7 +302,6 @@ title = "Generated files come from their source"
 statement = "Change the source and rerun the generator, never edit by hand."
 applies = ["always"]
 checked_by = ["reviewer", "ci:tree"]
-core = true
 
 [[principles]]
 id = "contracts"
@@ -324,7 +310,6 @@ statement = "Interfaces are defined once; clients and checks are generated from 
 applies = ["communicating_components"]
 settled_by = "architecture"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "one-vocabulary"
@@ -333,7 +318,6 @@ statement = "A glossary, and consistent names across code, docs, and UI."
 applies = ["multi_component", "domain_jargon"]
 settled_by = "architecture"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "one-command"
@@ -341,7 +325,6 @@ title = "One command each to set up, test, and run"
 statement = "Per component, on a fresh machine."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "reproducible"
@@ -349,7 +332,6 @@ title = "Reproducible"
 statement = "Pinned dependencies and lockfiles. For ML: seeds, data versions, recorded experiment configs."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "env-config"
@@ -357,7 +339,6 @@ title = "Config from the environment"
 statement = "Deployed components take their configuration from the environment."
 applies = ["deployed"]
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "timeouts"
@@ -365,7 +346,6 @@ title = "Every external call has a timeout and a failure path"
 statement = "Retry only what is safe to repeat."
 applies = ["network_calls"]
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "observability"
@@ -374,7 +354,6 @@ statement = "Structured logs, correlated across components."
 applies = ["deployed"]
 settled_by = "observability"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "perf-budgets"
@@ -383,7 +362,6 @@ statement = "Performance budgets set with /alpha:update are enforced."
 applies = ["budgets_set"]
 settled_by = "performance"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "accessibility"
@@ -392,7 +370,6 @@ statement = "Every UI is usable with keyboard and assistive technology."
 applies = ["has_ui"]
 settled_by = "accessibility"
 checked_by = ["reviewer"]
-core = false
 
 [[principles]]
 id = "safe-migrations"
@@ -401,7 +378,6 @@ statement = "Every schema change is a migration, reversible where possible."
 applies = ["persisted_data"]
 settled_by = "data"
 checked_by = ["reviewer", "hook:stop_checks", "ci:migrations"]
-core = false
 
 [[principles]]
 id = "no-secrets"
@@ -409,7 +385,6 @@ title = "No secrets in the repo"
 statement = "Secrets come from the environment or a secret store."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks", "ci:secrets"]
-core = true
 
 [[principles]]
 id = "dependency-reasons"
@@ -417,7 +392,6 @@ title = "Every new dependency has a recorded reason"
 statement = "Log the reason and pin the version."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 [[principles]]
 id = "clean-history"
@@ -425,7 +399,6 @@ title = "Clean, readable history"
 statement = "Each commit is one logical change with only its files, passes checks on its own, and says why."
 applies = ["always"]
 checked_by = ["reviewer", "hook:commit_msg"]
-core = true
 
 [[principles]]
 id = "evidence-before-done"
@@ -433,7 +406,6 @@ title = "Evidence before \"done\""
 statement = "No claim of success without running the check that shows it."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "never-weaken-checks"
@@ -441,7 +413,6 @@ title = "Never weaken a check to pass it"
 statement = "No skipped tests, loosened lint, catch-all handlers or mocking the thing under test; upgrade an outdated dependency, don't work around it. An exception first gets a row in CONTRIBUTING.md's Exceptions table that names the path, the rule and why."
 applies = ["always"]
 checked_by = ["reviewer", "hook:guard_paths"]
-core = true
 
 [[principles]]
 id = "stay-in-scope"
@@ -449,7 +420,6 @@ title = "Stay in scope"
 statement = "No drive-by refactors of code the task doesn't touch."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "subtract-first"
@@ -457,7 +427,6 @@ title = "Subtract before you add"
 statement = "First remove what's dead in the code you touch. A new internal API replaces the old one in the same change, with no compatibility layer."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "smallest-change"
@@ -465,7 +434,6 @@ title = "Smallest complete change"
 statement = "Take the first that fully works: no change, existing code, the standard library or platform, an installed dependency, one readable line, new code. No new dependency for a few lines, and no abstraction, option or config nobody asked for. Never cut validation at trust boundaries, data-loss handling, security, accessibility or what the user asked for."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "scope-first"
@@ -473,7 +441,6 @@ title = "Scope before writing"
 statement = "First list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users, then finish all of it."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "fix-at-the-root"
@@ -481,7 +448,6 @@ title = "Fix bugs at the root"
 statement = "Check every caller, then fix the cause once, in the shared code. Moved code keeps its error handling and validation."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "lean-structure"
@@ -489,7 +455,6 @@ title = "Lean structure"
 statement = "Merge near-copies that must change together. Split a function by job, never by line count. Between equals, the one correct on edge cases wins."
 applies = ["always"]
 checked_by = ["reviewer", "ci:duplication"]
-core = true
 
 [[principles]]
 id = "never-block-on-the-human"
@@ -497,7 +462,6 @@ title = "Never block on the human"
 statement = "On reversible work, choose, write it into the docs and say what you chose. Ask first only about product direction or what can't be undone (rewriting main, deploys, deleting data, messages to people)."
 applies = ["always"]
 checked_by = ["reviewer"]
-core = true
 
 [[principles]]
 id = "definition-of-done"
@@ -505,7 +469,6 @@ title = "Definition of done"
 statement = "Tests, types and lint pass, docs are updated, the work is committed, and it is reviewed before main."
 applies = ["always"]
 checked_by = ["reviewer", "hook:stop_checks"]
-core = true
 
 # The principles each kind of compliance step serves: a check
 # step by its name (lint, typecheck, test, structure), a repository check by
