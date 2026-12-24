@@ -115,7 +115,7 @@ Each claim of v3.0.0's requirement rows, and what holds it now: `text` is a sent
 | R23 (review-scope) | a bumped submodule is a change | `tests/integration/hooks/test_review.py::test_R23_a_bumped_submodule_is_changed_not_deleted` |
 | R23 (review-scope) | after a rebase the newest note counts | `tests/integration/hooks/test_review.py::test_R23_a_rewritten_review_is_found_before_an_older_one` |
 | R23 (review-scope) | with no note, the branch since its merge base, without alpha's own writes | `tests/integration/hooks/test_review.py::test_R23_alphas_own_writes_are_left_out` |
-| R23 (review-scope) | main's merged files are left out | `tests/integration/hooks/test_review.py::test_R23_the_last_reviewed_tree_is_found_in_history` |
+| R23 (review-scope) | main's merged files are left out | `tests/integration/hooks/test_worktrees.py::test_a_rebase_onto_main_keeps_the_review` |
 | R24 (follow-up-review) | a follow-up reviews what is new and lists the open findings | text, `tests/integration/hooks/test_review.py::test_R24_a_follow_up_review_reviews_only_whats_new` |
 | R24 (follow-up-review) | a new finding on a reviewed line is sent back | `tests/integration/hooks/test_review.py::test_R24_a_follow_up_review_record_refuses_new_findings_on_reviewed_files` |
 | R25 (review-parts) | a change over 1,500 lines is reviewed in parts, each file whole | text, `tests/integration/hooks/test_review.py::test_R25_F12_a_large_change_is_reviewed_in_parts` |

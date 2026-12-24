@@ -965,7 +965,7 @@ def lines(word: str, count: int) -> str:
 LARGE = {
     "api/src/a.py": lines("a", 300),
     "api/tests/test_a.py": lines("t", 300),
-    "docs/guide.md": lines("g", 200),
+    "api/README.md": lines("g", 200),
     "docs/reference.md": lines("r", 1600),
 }
 
@@ -1000,7 +1000,7 @@ def test_R25_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
     assert diff_lines(project, list(LARGE)) == 2424
     parts = review.parts(project.root)
     assert parts == [
-        ["api/src/a.py", "api/tests/test_a.py", "docs/guide.md"],
+        ["api/src/a.py", "api/tests/test_a.py", "api/README.md"],
         ["docs/reference.md"],
     ]
     assert diff_lines(project, parts[0]) <= review.PART_LINES
