@@ -12,7 +12,7 @@ Every UI must work with a keyboard and assistive technology ("Accessibility"), a
 
 - `accessibility.level` - `"WCAG 2.2 A"`, `"WCAG 2.2 AA"` or `"WCAG 2.2 AAA"`; `""` when no component has a UI.
 - `accessibility.components[].name` - one entry per component with a UI, by name; none for the others.
-- `accessibility.components[].checks` - the automated checks, in the user's words, e.g. `"axe in the end-to-end tests"`.
+- `accessibility.components[].checks` - the automated checks, in a short neutral phrase, e.g. `"axe in the end-to-end tests"`.
 - `areas.accessibility` - `"in_progress"` while you work, `"done"` at the end.
 
 ## Questions

@@ -44,6 +44,7 @@ Commit changes with proper, fine-grained, atomic commits.
    - Stage only related files: `git add <specific files>`
    - Write commit message following the project style or default format
    - End each message with the attribution lines Claude Code provides for this session, if any. Never invent or hard-code co-author lines.
+   - Chat with the user is private: never put their words, quoted or closely paraphrased, into anything committed or published (commit messages, trailers, PR titles and bodies, docs, specs, plans, build logs, code comments). State the decision neutrally instead, e.g. "The owner approved the six requirements on 2026-12-24."
    - Repeat for each logical group of changes
 
 6. **Show results:**

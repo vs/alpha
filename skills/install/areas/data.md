@@ -14,7 +14,7 @@ Migrations are append-only: the Stop hook blocks any edit to a migration that ex
 
 - `data.components[].name` - one entry per component that stores data, by name; none for the others.
 - `data.components[].storage` - what it stores data in, e.g. `"PostgreSQL"`, `"SQLite"`, `"Core Data"`.
-- `data.components[].migration_tool` - the tool that applies schema changes, in the user's words (e.g. `"Alembic"`, `"Prisma Migrate"`, `"sqlx"`), or `"none"` (a schemaless store, say).
+- `data.components[].migration_tool` - the name of the tool that applies schema changes (e.g. `"Alembic"`, `"Prisma Migrate"`, `"sqlx"`), or `"none"` (a schemaless store, say).
 - `data.components[].migrations` - globs that match only its migration files, relative to the project root (e.g. `["api/migrations/versions/**"]` for Alembic); `[]` only when the tool is `"none"`. Leave out the tool's own config and scripts in the same folder (Alembic's `env.py`, Django's `__init__.py`, Prisma's `migration_lock.toml`): they change normally, and the append-only rule would block them.
 - `data.components[].reversible` - `true` when each migration has a down step.
 - `data.ml` - `null` unless a component does ML (`traits.ml`); then an object with:
