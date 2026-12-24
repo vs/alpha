@@ -699,11 +699,8 @@ def test_claude_md_points_visual_work_at_the_design_language(tmp_path: Path):
     out = render(load(tmp_path))
     md = out["CLAUDE.md"]
     assert (
-        "- **One design language**: Every visual the project makes (a diagram, "
-        "a chart, an image, the UI) is built from the design language in "
-        "docs/alpha/design-language.md: read it before making or changing one. A "
-        "visual may step outside it for a stated reason; it may not drift "
-        "from it." in md
+        "- **One design language**: Every visual follows "
+        "docs/alpha/design-language.md; a departure needs a stated reason." in md
     )
     assert md.count("design-language.md") == 1
 

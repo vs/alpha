@@ -231,7 +231,7 @@ def test_exhaustive_testing_reaches_contributing_and_claude_md(tmp_path: Path):
     assert "https://www.sqlite.org/testing.html" in testing
     assert "every line and branch it changes" in testing
     assert (
-        "- **Exhaustive testing**: Tests take every branch both ways"
+        "- **Exhaustive testing**: Every changed line and branch is covered"
         in out["CLAUDE.md"]
     )
 

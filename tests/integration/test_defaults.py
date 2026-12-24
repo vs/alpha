@@ -95,7 +95,7 @@ def principle(d: dict[str, Any], pid: str) -> dict[str, Any]:
 def test_comments_keep_only_what_the_code_cannot_say():
     d = load_defaults(Source(ROOT, True))
     statement = principle(d, "code-over-comments")["statement"]
-    for kept in ("license", "dependency", "public API", "issue"):
+    for kept in ("license", "constraint", "public API", "issue"):
         assert kept in statement
     assert "renaming" in statement
     assert "comments-say-why" not in {p["id"] for p in d["principles"]}
@@ -119,7 +119,7 @@ def test_ponytail_code_writing_principles_are_core():
         ),
         "scope-first": ("callers, tests, fixtures, config, exports",),
         "fix-at-the-root": ("every caller", "keeps its error handling and validation"),
-        "lean-structure": ("split by job, never by line count", "edge cases"),
+        "lean-structure": ("by job, never by line count", "edge cases"),
     }
     for pid, fragments in texts.items():
         p = principle(d, pid)

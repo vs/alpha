@@ -378,32 +378,32 @@ Rename messy downloaded files into a consistent, sortable form.
 ## Principles
 
 - **Simplest sufficient architecture**: As simple as possible, as complex as the problem requires.
-- **Fail fast, fail helpfully**: Detect errors as early as possible. Every error message describes the problem and tells the user how to proceed.
-- **Tests are as important as the core**: Test design and writing get the same effort and intensity as the logic. Tests trace back to acceptance checks. Risky logic (a branch, a parser, money, security, data writes, a bug fix) gets a test that fails when it breaks: one good test, not coverage. A trivial change (a rename, a constant, wiring) may go without one, with the reason recorded.
+- **Fail fast, fail helpfully**: Detect errors early. Each message names the problem and how to proceed.
+- **Tests are as important as the core**: Tests trace back to acceptance checks. Risky logic gets one good test that fails when it breaks; a trivial change may go without one, with the reason recorded.
 - **Docs move with the code**: A change to public behavior updates the docs in the same change.
-- **Build and hosting are decided up front**: Build and hosting are decided up front and runnable in CI.
-- **Validate at the edges, trust the inside**: External input is parsed into typed data once, at the boundary. Inside, code doesn't re-check what its own modules return; each remaining cast or runtime check says which boundary or invariant it serves.
+- **Build and hosting are decided up front**: Both are runnable in CI.
+- **Validate at the edges, trust the inside**: Parse external input into typed data once, at the boundary. Each cast or runtime check inside names the boundary or invariant it serves.
 - **Strict types**: TypeScript `strict`, Python type-checked in strict mode.
-- **Logic in the middle, side effects at the edges**: Business logic is kept pure and in the middle; side effects live at the edges.
+- **Logic in the middle, side effects at the edges**: Business logic is pure; side effects live at the edges.
 - **No dead code**: No commented-out code, no speculative options.
-- **Code over comments**: A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose.
-- **Generated files come from their source**: A generated file changes only by changing its source and running its generator again, never by hand.
-- **One command each to set up, test, and run**: One command each to set up, test, and run, per component, on a fresh machine.
+- **Code over comments**: A comment says only what the code can't: a license, an outside constraint, a public API's contract, an issue link, or `shortcut: <the limit>, <when to upgrade>`. Fix unclear code by renaming, extracting or retyping it.
+- **Generated files come from their source**: Change the source and rerun the generator, never edit by hand.
+- **One command each to set up, test, and run**: Per component, on a fresh machine.
 - **Reproducible**: Pinned dependencies and lockfiles. For ML: seeds, data versions, recorded experiment configs.
 - **Performance budgets**: Performance budgets set with /alpha:update are enforced.
 - **No secrets in the repo**: Secrets come from the environment or a secret store.
-- **Every new dependency has a recorded reason**: Every new dependency has a recorded reason and is pinned.
-- **Clean, readable history**: Each commit is one logical change, holds only the files changed for it, passes checks on its own, and has a message that explains why.
+- **Every new dependency has a recorded reason**: Log the reason and pin the version.
+- **Clean, readable history**: Each commit is one logical change with only its files, passes checks on its own, and says why.
 - **Evidence before "done"**: No claim of success without running the check that shows it.
-- **Never weaken a check to pass it**: No skipped tests, loosened lint, or catch-all exception handlers, and no mocking the thing under test. A type error from an outdated dependency is fixed by upgrading it, not by removing or downgrading code. If a check is wrong in one place, add a row to CONTRIBUTING.md's Exceptions table that names the path, the rule and why, then make the exception there.
+- **Never weaken a check to pass it**: No skipped tests, loosened lint, catch-all handlers or mocking the thing under test; upgrade an outdated dependency, don't work around it. An exception first gets a row in CONTRIBUTING.md's Exceptions table that names the path, the rule and why.
 - **Stay in scope**: No drive-by refactors of code the task doesn't touch.
-- **Subtract before you add**: In the code a task touches, first remove what's dead there: unused code, redundant checks, stubs. A new internal API replaces the old one in the same change: every caller migrated, the old one deleted, no compatibility layer.
-- **Smallest complete change**: Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or "for later" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for.
-- **Scope before writing**: Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope.
-- **Fix bugs at the root**: Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation.
-- **Lean structure**: Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins.
-- **Never block on the human**: Don't stop to ask about reversible work. When a requirement is ambiguous, make the reasonable choice, write it into the docs, and say what you chose. Ask first only when the choice sets product direction or can't be undone: rewriting the main branch, deploys, deleting data, messages to people.
-- **Definition of done**: Tests written and passing, types and lint clean, docs updated, committed per the history principle, reviewed before it reaches main.
+- **Subtract before you add**: First remove what's dead in the code you touch. A new internal API replaces the old one in the same change, with no compatibility layer.
+- **Smallest complete change**: Take the first that fully works: no change, existing code, the standard library or platform, an installed dependency, one readable line, new code. No new dependency for a few lines, and no abstraction, option or config nobody asked for. Never cut validation at trust boundaries, data-loss handling, security, accessibility or what the user asked for.
+- **Scope before writing**: First list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users, then finish all of it.
+- **Fix bugs at the root**: Check every caller, then fix the cause once, in the shared code. Moved code keeps its error handling and validation.
+- **Lean structure**: Merge near-copies that must change together. Split a function by job, never by line count. Between equals, the one correct on edge cases wins.
+- **Never block on the human**: On reversible work, choose, write it into the docs and say what you chose. Ask first only about product direction or what can't be undone (rewriting main, deploys, deleting data, messages to people).
+- **Definition of done**: Tests, types and lint pass, docs are updated, the work is committed, and it is reviewed before main.
 
 `docs/alpha/principles.toml` holds their parameters and overrides.
 
@@ -871,14 +871,14 @@ components = ["cli"]
 [[principles]]
 id = "fail-helpfully"
 title = "Fail fast, fail helpfully"
-statement = "Detect errors as early as possible. Every error message describes the problem and tells the user how to proceed."
+statement = "Detect errors early. Each message names the problem and how to proceed."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "tests-first-class"
 title = "Tests are as important as the core"
-statement = "Test design and writing get the same effort and intensity as the logic. Tests trace back to acceptance checks. Risky logic (a branch, a parser, money, security, data writes, a bug fix) gets a test that fails when it breaks: one good test, not coverage. A trivial change (a rename, a constant, wiring) may go without one, with the reason recorded."
+statement = "Tests trace back to acceptance checks. Risky logic gets one good test that fails when it breaks; a trivial change may go without one, with the reason recorded."
 checked_by = ["reviewer", "hook:stop_checks"]
 components = ["cli"]
 
@@ -904,14 +904,14 @@ components = ["cli"]
 [[principles]]
 id = "build-hosting-upfront"
 title = "Build and hosting are decided up front"
-statement = "Build and hosting are decided up front and runnable in CI."
+statement = "Both are runnable in CI."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "validate-at-edges"
 title = "Validate at the edges, trust the inside"
-statement = "External input is parsed into typed data once, at the boundary. Inside, code doesn't re-check what its own modules return; each remaining cast or runtime check says which boundary or invariant it serves."
+statement = "Parse external input into typed data once, at the boundary. Each cast or runtime check inside names the boundary or invariant it serves."
 checked_by = ["reviewer"]
 components = ["cli"]
 
@@ -925,7 +925,7 @@ components = ["cli"]
 [[principles]]
 id = "pure-core"
 title = "Logic in the middle, side effects at the edges"
-statement = "Business logic is kept pure and in the middle; side effects live at the edges."
+statement = "Business logic is pure; side effects live at the edges."
 checked_by = ["reviewer"]
 components = ["cli"]
 
@@ -939,14 +939,14 @@ components = ["cli"]
 [[principles]]
 id = "code-over-comments"
 title = "Code over comments"
-statement = "A comment stays only for what the code can't say: a license header, a rule set by a dependency, platform or protocol we can't change, a public API's contract, an issue link for a constraint, or a `shortcut: <the limit>, <when to upgrade>` note on a deliberate shortcut. Anything surprising in our own code is fixed by renaming, extracting or retyping it until it reads plainly, not explained in prose."
+statement = "A comment says only what the code can't: a license, an outside constraint, a public API's contract, an issue link, or `shortcut: <the limit>, <when to upgrade>`. Fix unclear code by renaming, extracting or retyping it."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "generated-from-source"
 title = "Generated files come from their source"
-statement = "A generated file changes only by changing its source and running its generator again, never by hand."
+statement = "Change the source and rerun the generator, never edit by hand."
 checked_by = ["reviewer", "ci:tree"]
 components = ["cli"]
 
@@ -961,7 +961,7 @@ active = false
 [[principles]]
 id = "one-command"
 title = "One command each to set up, test, and run"
-statement = "One command each to set up, test, and run, per component, on a fresh machine."
+statement = "Per component, on a fresh machine."
 checked_by = ["reviewer"]
 components = ["cli"]
 
@@ -1014,14 +1014,14 @@ components = ["cli"]
 [[principles]]
 id = "dependency-reasons"
 title = "Every new dependency has a recorded reason"
-statement = "Every new dependency has a recorded reason and is pinned."
+statement = "Log the reason and pin the version."
 checked_by = ["reviewer", "hook:stop_checks"]
 components = ["cli"]
 
 [[principles]]
 id = "clean-history"
 title = "Clean, readable history"
-statement = "Each commit is one logical change, holds only the files changed for it, passes checks on its own, and has a message that explains why."
+statement = "Each commit is one logical change with only its files, passes checks on its own, and says why."
 checked_by = ["reviewer", "hook:commit_msg"]
 components = ["cli"]
 
@@ -1035,7 +1035,7 @@ components = ["cli"]
 [[principles]]
 id = "never-weaken-checks"
 title = "Never weaken a check to pass it"
-statement = "No skipped tests, loosened lint, or catch-all exception handlers, and no mocking the thing under test. A type error from an outdated dependency is fixed by upgrading it, not by removing or downgrading code. If a check is wrong in one place, add a row to CONTRIBUTING.md's Exceptions table that names the path, the rule and why, then make the exception there."
+statement = "No skipped tests, loosened lint, catch-all handlers or mocking the thing under test; upgrade an outdated dependency, don't work around it. An exception first gets a row in CONTRIBUTING.md's Exceptions table that names the path, the rule and why."
 checked_by = ["reviewer", "hook:guard_paths"]
 components = ["cli"]
 
@@ -1049,49 +1049,49 @@ components = ["cli"]
 [[principles]]
 id = "subtract-first"
 title = "Subtract before you add"
-statement = "In the code a task touches, first remove what's dead there: unused code, redundant checks, stubs. A new internal API replaces the old one in the same change: every caller migrated, the old one deleted, no compatibility layer."
+statement = "First remove what's dead in the code you touch. A new internal API replaces the old one in the same change, with no compatibility layer."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "smallest-change"
 title = "Smallest complete change"
-statement = "Take the first option that fully works: skip what nobody asked for, then reuse what the codebase has, then the standard library or platform, then an installed dependency, then one line a reader gets at a glance, and only then new code. No new dependency for a few lines, and no abstraction, wrapper, option, config or \"for later\" code nobody asked for; keep values in the form the platform already gives you, and keep the structure the codebase already has. Never cut validation at trust boundaries, error handling that prevents data loss, security, accessibility, or anything the user asked for."
+statement = "Take the first that fully works: no change, existing code, the standard library or platform, an installed dependency, one readable line, new code. No new dependency for a few lines, and no abstraction, option or config nobody asked for. Never cut validation at trust boundaries, data-loss handling, security, accessibility or what the user asked for."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "scope-first"
 title = "Scope before writing"
-statement = "Before changing code, list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users (data lost or exposed, callers that stop working), then finish every part of it. Features nobody asked for aren't scope."
+statement = "First list every place the change must reach (callers, tests, fixtures, config, exports) and what it could break for users, then finish all of it."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "fix-at-the-root"
 title = "Fix bugs at the root"
-statement = "Before a bug fix, find every caller of the function it touches and fix the root cause once, in the shared code, not in one caller. Code that is moved or merged keeps its error handling and validation."
+statement = "Check every caller, then fix the cause once, in the shared code. Moved code keeps its error handling and validation."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "lean-structure"
 title = "Lean structure"
-statement = "Near-copies that must change together are merged into one. A function is split by job, never by line count, and never into helpers that only make it shorter. Between options of equal size, the one that is correct on edge cases wins."
+statement = "Merge near-copies that must change together. Split a function by job, never by line count. Between equals, the one correct on edge cases wins."
 checked_by = ["reviewer", "ci:duplication"]
 components = ["cli"]
 
 [[principles]]
 id = "never-block-on-the-human"
 title = "Never block on the human"
-statement = "Don't stop to ask about reversible work. When a requirement is ambiguous, make the reasonable choice, write it into the docs, and say what you chose. Ask first only when the choice sets product direction or can't be undone: rewriting the main branch, deploys, deleting data, messages to people."
+statement = "On reversible work, choose, write it into the docs and say what you chose. Ask first only about product direction or what can't be undone (rewriting main, deploys, deleting data, messages to people)."
 checked_by = ["reviewer"]
 components = ["cli"]
 
 [[principles]]
 id = "definition-of-done"
 title = "Definition of done"
-statement = "Tests written and passing, types and lint clean, docs updated, committed per the history principle, reviewed before it reaches main."
+statement = "Tests, types and lint pass, docs are updated, the work is committed, and it is reviewed before main."
 checked_by = ["reviewer", "hook:stop_checks"]
 components = ["cli"]
 
