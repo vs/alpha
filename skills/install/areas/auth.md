@@ -10,14 +10,14 @@ Say who must prove who they are, and how. alpha records the approach in the Auth
 
 ## Fields this area settles
 
-- `auth.method` - who must prove who they are (end users, other services, admins) and how (sessions, API keys, OAuth, …), in the user's words; `"none"` is a valid answer.
+- `auth.method` - who must prove who they are (end users, other services, admins) and how (sessions, API keys, OAuth, …), in a short neutral phrase; `"none"` is a valid answer.
 - `areas.auth` - `"in_progress"` while you work, `"done"` at the end.
 
 ## Questions
 
 Run this with the `alpha:grilling` skill (invoke it with the Skill tool and follow it), as one round. Facts first: a local CLI, a library or a pipeline usually needs none, and an existing repo's code may already show its approach (a login route, an API-key header, an OAuth client); never ask what it shows.
 
-- **Method** - recommend from the components and their traits: `none` when nothing is deployed or nothing is exposed to a network; otherwise the usual approach for the stack and users (sessions for a web app with end users, API keys or OAuth client credentials between services), and say it's your suggestion. Record the user's words.
+- **Method** - recommend from the components and their traits: `none` when nothing is deployed or nothing is exposed to a network; otherwise the usual approach for the stack and users (sessions for a web app with end users, API keys or OAuth client credentials between services), and say it's your suggestion. Record the method neutrally, never as a quote of the user's reply.
 
 The method is per project, not a kit default, so the override protocol doesn't apply to it.
 

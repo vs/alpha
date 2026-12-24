@@ -10,7 +10,7 @@ Secrets never live in the repository ("No secrets in the repo"): locally they si
 
 ## Fields this area settles
 
-- `security.secret_store` - where production secrets live, in the user's words; `""` when nothing is deployed.
+- `security.secret_store` - where production secrets live, in a short neutral phrase; `""` when nothing is deployed.
 - `security.extra_protected` - globs, relative to the project root, Claude may not edit; often `[]`.
 - `areas.security` - `"in_progress"` while you work, `"done"` at the end.
 

@@ -2,7 +2,8 @@
 Only their structure is tested: frontmatter, size, that every name they use
 exists, that a line they have Claude write parses where code reads it, the
 credits of ported prompts and the kit defaults the guides recommend from
-(spec, R40 (build-record) and R43 (named-agents))."""
+(spec, R40 (build-record) and R43 (named-agents)). One rule about their wording
+is tested too: none asks for the user's chat words (R48 (project-agents))."""
 
 import re
 import shlex
@@ -116,6 +117,73 @@ def test_only_install_hooks_off_and_purge_are_user_invoked_only(skill: str) -> N
 @pytest.mark.parametrize("skill", CLI_SKILLS)
 def test_cli_calls_are_pre_approved(skill: str) -> None:
     assert _frontmatter(skill).get("allowed-tools") == ALLOWED_CLI
+
+
+# --- the user's chat stays private ---
+
+_WORDS = r"(?:the |a )?(?:user|owner|their)(?:'s)? (?:own |exact |chat )*"
+_ASKS_FOR_CHAT = re.compile(
+    rf"\b(?:in|quot\w+|record\w*|cop\w+|writ\w+|keep\w*) {_WORDS}(?:words|reply|text)\b"
+    rf"|<{_WORDS}(?:words|reply|text|reason)>"
+    r"|\bagreement\b[^.]*\bquot\w+"
+    r"|\bor their own text\b",
+    re.I,
+)
+
+
+def _asks_for_chat(text: str) -> list[str]:
+    """The sentences that ask for the user's words, a `never` before the
+    words turning the ask into a ban."""
+    return [
+        sentence
+        for sentence in re.split(r"(?<=[.!?])\s+|\n", text)
+        for ask in _ASKS_FOR_CHAT.finditer(sentence)
+        if not re.search(r"\bnever\b", sentence[: ask.end()], re.I)
+    ]
+
+
+def test_R48_no_prompt_asks_for_the_users_words() -> None:
+    asks = {
+        str(path): found
+        for path in PROMPT_FILES
+        if (found := _asks_for_chat((PLUGIN_ROOT / path).read_text()))
+    }
+    assert asks == {}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It changes only with the user's agreement: quote it in the commit message.",
+        "It must have the user's agreement, quoted in the commit message.",
+        'Write `approved by the user on <date>: "<their words>"`.',
+        "`<answer>` the option the user picked, word for word, or their own text.",
+        "Where a component runs, in the user's words.",
+        "Pick one. Record the user's words.",
+        'Send `"reason": "<the user\'s reason>"`.',
+        "Never guess. Quote the owner's exact words.",
+    ],
+)
+def test_R48_an_ask_for_the_users_words_is_found(text: str) -> None:
+    assert len(_asks_for_chat(text)) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "State the reason neutrally, never in the user's words.",
+        "Ask in plain text when only the user's own words can answer.",
+        "Say in your own words the user's goal.",
+    ],
+)
+def test_R48_a_ban_or_a_question_is_no_ask(text: str) -> None:
+    assert _asks_for_chat(text) == []
+
+
+@pytest.mark.parametrize("path", ["skills/commit/SKILL.md", "agents/committer.md"])
+def test_R48_a_project_gets_the_rule(path: str) -> None:
+    text = (PLUGIN_ROOT / "project-files" / path).read_text()
+    assert "Chat with the user is private: never put their words" in text
 
 
 @pytest.mark.parametrize("rel", DOCS)

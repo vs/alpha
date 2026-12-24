@@ -77,6 +77,8 @@ Match the task to one playbook and read its file in this skill's `playbooks/` fo
 
 **Questions.** Ask one question at a time, as the `alpha:grilling` skill's "Rounds" says: a choice, a yes or no or the spec's approval in the `AskUserQuestion` dialog when that tool is in your tool list, a draft for the user to edit in plain text.
 
+**Chat is private.** Never put the user's chat words, quoted or closely paraphrased, into anything committed or published (commit messages, trailers, PR titles and bodies, docs, specs, plans, build logs, code comments). State the decision neutrally instead, e.g. "The owner approved the six requirements on 2026-12-24." A build's ledger counts as published: the build log copies its lines.
+
 **Evidence.** Every claim carries its evidence in the same sentence: you ran it (paste the command and its output), you read it (`file:line`), or it's a guess (say so). Prove a change on the real thing: run the CLI, the test, the app (the component's `run` command in CLAUDE.md), read the actual value. "It compiles" and a subagent's report prove nothing. Never hand the user a check you could run (`evidence-before-done`).
 
 **Two failures, one premise.** When two fixes that share an assumption fail the same check, write the assumption down and test it directly before trying a third.

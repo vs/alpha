@@ -14,7 +14,7 @@ Decide build and hosting up front, so nothing about shipping is left for later (
 - `build.environments` - environment names, lowercase with hyphens (e.g. `["staging", "production"]`); `[]` when nothing is deployed.
 - `build.components[].name` - one entry per component, by name.
 - `build.components[].artifact` - `none`, `package`, `container`, `static-site`, `binary`, `app` or `other`.
-- `build.components[].hosting` - where a deployed component runs, in the user's words; `""` for one that isn't deployed.
+- `build.components[].hosting` - where a deployed component runs, in a short neutral phrase; `""` for one that isn't deployed.
 - `areas.build` - `"in_progress"` while you work, `"done"` at the end.
 
 ## Questions
@@ -29,9 +29,9 @@ Round 1:
 Round 2 (needs the CI answer):
 
 - **Artifact per component** - recommend `defaults.build.artifacts[kind]`, adjusted to what the component is (a backend that is a library for others is a `package`). Explain each in a few words: `package` (published to a registry), `container` (an image), `static-site` (files a CDN serves), `binary` (an executable), `app` (a store release), `none` (nothing is shipped), `other`.
-- **Hosting per deployed component** - where does it run? Offer two or three common fits for the artifact and say they're examples; never pick one silently. Record the user's words. Components that aren't deployed get `""` without asking.
+- **Hosting per deployed component** - where does it run? Offer two or three common fits for the artifact and say they're examples; never pick one silently. Record the place neutrally, never as a quote of the user's reply. Components that aren't deployed get `""` without asking.
 
-When CI is `none`, also save an override `{"principle": "build-hosting-upfront", "scope": "project", "change": "loosen", "params": {}, "reason": "<the user's reason>"}` in `overrides` (send the list whole). When CI or an artifact differs from a default, follow the grilling skill's override protocol (keys `build.ci`, `build.artifacts.<kind>`, e.g. `build.artifacts.backend`). Environments and hosting are per project, not kit defaults, so the override protocol doesn't apply to them.
+When CI is `none`, also save an override `{"principle": "build-hosting-upfront", "scope": "project", "change": "loosen", "params": {}, "reason": "<the reason, stated neutrally>"}` in `overrides` (send the list whole). When CI or an artifact differs from a default, follow the grilling skill's override protocol (keys `build.ci`, `build.artifacts.<kind>`, e.g. `build.artifacts.backend`). Environments and hosting are per project, not kit defaults, so the override protocol doesn't apply to them.
 
 ## Writing the answers
 
