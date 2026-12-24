@@ -58,7 +58,10 @@ def test_spec_shape():
     assert [row for row in glossary if len(row) < 3 or not row[0] or not row[1]] == []
 
 
-@pytest.mark.parametrize(("doc", "cap"), [("docs/specification.md", 2850)])
+@pytest.mark.parametrize(
+    ("doc", "cap"),
+    [("docs/specification.md", 2850), ("CLAUDE.md", 1200), ("README.md", 400)],
+)
 def test_F1_docs_stay_under_their_caps(doc: str, cap: int):
     assert len((PLUGIN_ROOT / doc).read_text("utf-8").split()) <= cap
 

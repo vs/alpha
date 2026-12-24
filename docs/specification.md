@@ -42,7 +42,7 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 ## Rules
 
 1. **The answers are the source.** A file alpha owns changes only through the answers or the kit.
-2. **One sync.** Install, adoption, update and kit upgrade are one operation: render, merge, write, record the render base.
+2. **One sync.** Install, adoption and update are one operation: render, merge, write.
 3. **Owners.** Each file is written as its owner allows (Files by owner).
 4. **Plan first, then write.** When one write of a sync or purge would fail, none happens.
 5. **Uncommitted work is the user's.** alpha never commits, overwrites, stashes or deletes it.
@@ -204,7 +204,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | R44 (recipe-proofs) | A drafted or adopted recipe needs a proof made in this clone, void once edited; saving one without templates is refused. | `integration/test_recipe_cli.py` |
 | R45 (registry-freshness) | `alpha registry` names tools not reviewed in 180 days and actions with a release past the cooldown. | `integration/test_registry.py`, `unit/test_registry_outdated.py` |
 | R46 (user-defaults) | A default in the user layer wins over the kit's, and interviews recommend it. | `integration/test_defaults.py` |
-| R47 (stack-tools) | After setup a recipe's checks run offline; a tool a lockfile adds gets its row in the dependency log. | `integration/test_render_tooling.py`, `integration/test_update.py`, `end-to-end/test_bootstrap_slow.py` |
+| R47 (stack-tools) | After setup a recipe's checks run offline; a tool a lockfile adds gets a dependency-log row. | `integration/test_render_tooling.py`, `integration/test_update.py`, `end-to-end/test_bootstrap_slow.py` |
 | R48 (project-agents) | A project gets the principles reviewer, consistency reviewer and committer, and the commit, decision, review-change and audit skills. | `integration/test_apply.py` |
 | R49 (component-run) | A component's run command, from the answers, else its recipe, is shown in the docs. | `unit/test_answers.py`, `unit/test_principles.py`, `unit/test_render_docs.py` |
 | R50 (cli-startup) | The CLI and hooks ask for Python 3.11; `alpha --help` and `alpha session-start` finish within 200 ms. | `unit/test_pyguard.py`, `integration/hooks/test_common.py`, `end-to-end/test_cli.py` |
@@ -213,4 +213,4 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 
 ## Commands
 
-`alpha --help` lists the CLI's commands and `CLAUDE.md` says what each is for. Exit codes: 0 done, 1 a refusal, finding or error, 3 unusable input, kit or outside service.
+`alpha --help` lists the CLI's commands. Exit codes: 0 done, 1 a refusal, finding or error, 3 unusable input, kit or outside service.
