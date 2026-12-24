@@ -31,7 +31,7 @@ A choice that only one change needs, and that no later change must follow, needs
 
 ## 3. Changing an earlier choice
 
-Change the doc, the override or the row in place; git keeps the old one. Say what changed and why in the commit message. A product choice, or a principle's override, changes only with the user's agreement: quote it in the commit message.
+Change the doc, the override or the row in place; git keeps the old one. Say what changed and why in the commit message. A product choice, or a principle's override, changes only with the user's agreement: the commit message states the decision and its date, never the user's words, since chat is private (e.g. "The owner approved the six requirements on 2026-12-24."). The same holds for every doc, row, reason and trailer you write here.
 
 ## 4. Commit
 

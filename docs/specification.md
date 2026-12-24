@@ -47,9 +47,9 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 4. **Plan first, then write.** When one write of a sync or purge would fail, none happens.
 5. **Uncommitted work is the user's.** alpha never commits, overwrites, stashes or deletes it.
 6. **Local records stay local.** Render bases and review notes are never pushed; a clone starts with its hooks off.
-7. **Areas.** Install areas are settled before anything is written; a product area may stay open, its principles off.
+7. **Areas.** Install areas are settled first; a product area may stay open, its principles off.
 8. **Principles.** An agreed override changes what a principle demands.
-9. **Hooks bind Claude; CI binds everyone.** What must hold before main also runs in CI.
+9. **Hooks bind Claude; CI binds everyone.** What main needs also runs in CI.
 10. **Guards stop habits, not evasion.** Without a readable principles file they still hold.
 11. **Each session answers for its own changes.** In an autopilot worktree the orchestrator answers for all.
 12. **A remembered result lasts while what it judged is unchanged.**
@@ -58,7 +58,7 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 15. **One vocabulary.** Docs, prompts and code use the glossary's terms.
 16. **Before main.** A change needs a review with no open findings and a pass of its components' test suites.
 17. **A review never loops.** It covers only what changed since the last reviewed tree.
-18. **The user decides product and principle.** Claude decides and records everything else that is reversible.
+18. **The user decides product and principle.** Claude decides and records everything else that is reversible. Nothing committed or published holds the user's chat words.
 19. **Names, not numbers.** Every numbered item has a two- or three-word name and is shown with it.
 20. **A build trusts its record.** It resumes from its ledger and git; each departure from the plan is a ruling.
 21. **A build doesn't wait.** It stops only for what Build states and stops lists.
@@ -67,7 +67,7 @@ A word in an Avoid list is used for nothing in alpha's docs, prompts or code.
 24. **Outside calls are bounded.** Each has a timeout, and no answer is a refusal, except at session start.
 25. **Not code isn't checked as code.** Secrets are still found there.
 26. **Complexity only falls.** New code stays under its recipe's limits.
-27. **Prompts own procedure.** Tests check what a prompt names, never its wording.
+27. **Prompts own procedure.** Tests check what a prompt names, never its wording, except the ban in Rule 18.
 
 ## Families
 
@@ -122,12 +122,12 @@ A build is `live`, `stopped` (20 quiet minutes with a task left), `finished` or 
 
 ### Branches and worktrees
 
-- Task: `<type>/<two to four words>`; its worktree is `.claude/worktrees/<those words>`.
+- Task: `<type>/<two to four words>`; its worktree: `.claude/worktrees/<those words>`.
 - Update: `chore/update-alpha`. Adoption: `chore/adopt-alpha`, unless started off main.
 
 ## Requirements
 
-A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold the requirement; `Checked by: review` marks what no program can test.
+A Test cell names the main files under `tests/` with `test_R<n>_…` tests; `Checked by: review` marks what no program can test.
 
 ### Install and adoption
 
@@ -167,7 +167,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | ID | Requirement | Test |
 |---|---|---|
 | R19 (edit-checks) | Each edit is formatted and linted. | `integration/hooks/test_post_edit.py`, `end-to-end/test_complexity_slow.py` |
-| R20 (stop-checks) | A stop checks the session's own files: secrets under any diff prefix, a missing test or doc without a waiver, an unlogged dependency, types, structure and the fast repository checks; never a suite or a review. | `integration/hooks/test_stop_checks.py`, `integration/hooks/test_bash_files.py` |
+| R20 (stop-checks) | A stop checks the session's own files: secrets under any diff prefix, unwaived missing tests and docs, unlogged dependencies, types, structure and fast repository checks; never a suite or review. | `integration/hooks/test_stop_checks.py`, `integration/hooks/test_bash_files.py` |
 | R21 (command-guard) | Refused: `--no-verify`, a plain force push, rewriting main, a subagent writing Claude Code's settings, a reviewer writing anything, and a command alpha can't parse. | `integration/hooks/test_guard_bash.py` |
 | R22 (merge-gate) | A push to main or a pull request merge waits for a review and a test pass, and is blocked when alpha can't tell. | `integration/hooks/test_review.py`, `integration/hooks/test_worktrees.py`, `integration/hooks/test_guard_bash.py` |
 | R23 (review-scope) | The last reviewed tree is found in the branch's history. | `integration/hooks/test_review.py` |
@@ -191,7 +191,7 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | ID | Requirement | Test |
 |---|---|---|
 | R38 (light-track) | `do` writes no spec files, asks for no branch review, and names the full track. | Checked by: review |
-| R39 (full-track) | A task spec and a plan are approved in turn; the build is reviewed at checkpoints and at the end, and leaves a build log. | Checked by: review |
+| R39 (full-track) | A task spec and a plan are approved in turn; the build is reviewed at checkpoints and its end, and leaves a build log. | Checked by: review |
 | R40 (build-record) | `alpha status --build` prints a build's progress and state; `alpha build record` refuses a line of no known form. | `unit/test_run_status.py`, `integration/test_status_run.py`, `integration/hooks/test_session_context.py` |
 | R41 (build-clean) | `alpha build clean` removes a build's ledger, scratch and check trees; `--scratch` keeps the ledger. | `integration/test_status_run.py` |
 | R42 (plan-check) | `alpha plan check` prints a plan's defects, or `ok:`. | `unit/test_plan_check.py`, `integration/test_plan_check_cli.py` |
@@ -204,8 +204,8 @@ A Test cell names the main files under `tests/` whose `test_R<n>_…` tests hold
 | R44 (recipe-proofs) | A drafted or adopted recipe needs a proof made in this clone, void once edited; saving one without templates is refused. | `integration/test_recipe_cli.py` |
 | R45 (registry-freshness) | `alpha registry` names tools not reviewed in 180 days and actions with a release past the cooldown. | `integration/test_registry.py`, `unit/test_registry_outdated.py` |
 | R46 (user-defaults) | A default in the user layer wins over the kit's, and interviews recommend it. | `integration/test_defaults.py` |
-| R47 (stack-tools) | After setup a recipe's checks run offline; a tool a lockfile adds gets a dependency-log row. | `integration/test_render_tooling.py`, `integration/test_update.py`, `end-to-end/test_bootstrap_slow.py` |
-| R48 (project-agents) | A project gets the principles reviewer, consistency reviewer and committer, and the commit, decision, review-change and audit skills. | `integration/test_apply.py` |
+| R47 (stack-tools) | A recipe's checks run offline after setup; a lockfile's new tool gets a dependency-log row. | `integration/test_render_tooling.py`, `integration/test_update.py`, `end-to-end/test_bootstrap_slow.py` |
+| R48 (project-agents) | A project gets the principles reviewer, consistency reviewer and committer, and the commit, decision, review-change and audit skills; none asks for the user's chat words. | `integration/test_apply.py`, `unit/test_skills.py` |
 | R49 (component-run) | A component's run command, from the answers, else its recipe, is shown in the docs. | `unit/test_answers.py`, `unit/test_principles.py`, `unit/test_render_docs.py` |
 | R50 (cli-startup) | The CLI and hooks ask for Python 3.11; `alpha --help` and `alpha session-start` finish within 200 ms. | `unit/test_pyguard.py`, `integration/hooks/test_common.py`, `end-to-end/test_cli.py` |
 | R51 (no-snapshots) | No committed file alpha writes holds a file hash or tree snapshot. | `integration/test_apply.py` |

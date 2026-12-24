@@ -11,7 +11,7 @@ A UI built from a declared set of tools stays consistent and cheap to change ("A
 ## Fields this area settles
 
 - `ui.components[].name` - one entry per component with a UI, by name; none for the others.
-- `ui.components[].library` - the component library, in the user's words (e.g. `"shadcn/ui"`, `"Material 3"`, `"SwiftUI only"`), or `"none"`.
+- `ui.components[].library` - the component library's name (e.g. `"shadcn/ui"`, `"Material 3"`, `"SwiftUI only"`), or `"none"`.
 - `ui.components[].tokens` - where the design tokens (colors, spacing, type scale) live, as a path relative to the project root (e.g. `"web/src/styles/tokens.css"`); the file may not exist yet.
 - `ui.components[].icons` - the icon set, or `"none"`.
 - `ui.components[].typography` - the typefaces and fallbacks, e.g. `"Inter, system fallback"`.

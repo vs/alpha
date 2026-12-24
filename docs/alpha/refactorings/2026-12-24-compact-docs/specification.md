@@ -7,7 +7,7 @@ Research: research.md · Plan: plan.md
 
 ## Why
 
-The docs repeat themselves until nobody reads them whole: 20,600 words of core docs and 210,948 of finished task folders. The user wants only the necessary points: 7,000 words for all core docs together. Trimming can't reach that, so whole kinds of content go. What alpha enforces changes only where a principle's wording does.
+The docs repeat themselves until nobody reads them whole: 20,600 words of core docs and 210,948 of finished task folders. The owner set a limit on 2026-12-24: 7,000 words for all core docs together. Trimming can't reach that, so whole kinds of content go. What alpha enforces changes only where a principle's wording does.
 
 ## Requirements
 
@@ -30,7 +30,7 @@ The docs repeat themselves until nobody reads them whole: 20,600 words of core d
 
 | File | Before | Built | Cap in the test |
 |---|---|---|---|
-| `docs/specification.md` | 8,999 | 2,824 | 2,850 |
+| `docs/specification.md` | 8,999 | 2,830 | 2,850 |
 | `docs/alpha/principles.toml` | 3,430 | 1,566 | none |
 | `CLAUDE.md` | 3,490 | 1,145 | 1,200 |
 | `CONTRIBUTING.md` | 1,625 | 773 | none |
@@ -40,7 +40,7 @@ The docs repeat themselves until nobody reads them whole: 20,600 words of core d
 | `docs/known-limits.md` | new | 60 | none |
 | `docs/alpha/glossary.md` | 9 | 9 | none |
 | `docs/alpha/adoption.md` | 973 | 52 | none |
-| Total | 20,582 | 6,993 | |
+| Total | 20,582 | 6,999 | |
 
 A file without a cap grows by alpha's normal use, such as a dependency, an exception or a settled area. One target may borrow from another; the total may not.
 

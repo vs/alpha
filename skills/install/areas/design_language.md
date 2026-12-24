@@ -11,7 +11,7 @@ A design language is the one look every visual of the project shares: the diagra
 ## Fields this area settles
 
 - `design_language.defined` - `true` when the project has a design language, `false` when the user skips it. With `false`, send no other field.
-- `design_language.character` - the look and feel in a sentence or two, in the user's words, e.g. `"Calm and technical: flat, high contrast, generous whitespace, no gradients or shadows."`
+- `design_language.character` - the look and feel in a sentence or two you draft and the user confirms, e.g. `"Calm and technical: flat, high contrast, generous whitespace, no gradients or shadows."`
 - `design_language.colors[].name` - one entry per color of the palette, named by its role, e.g. `"accent"`, `"surface"`, `"text"`, `"danger"`.
 - `design_language.colors[].value` - the color as written in code, e.g. `"#0B5FFF"`; for a color that differs by theme, both, e.g. `"#0B5FFF (light), #6EA8FF (dark)"`.
 - `design_language.colors[].use` - where the color is used, e.g. `"links, primary actions, the highlighted path in a diagram"`.
