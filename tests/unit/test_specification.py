@@ -4,6 +4,8 @@ exist, and the docs map ties only the CLI to it."""
 import json
 import re
 
+import pytest
+
 from alpha.cli import PLUGIN_ROOT
 
 SPEC = PLUGIN_ROOT / "docs" / "specification.md"
@@ -47,7 +49,6 @@ def test_spec_shape():
     text = SPEC.read_text("utf-8")
     headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
     assert headings == ["Concepts", "Rules", "Families", "Requirements", "Commands"]
-    assert len(text.split()) <= 9000
     assert "approved by the user on" not in text
     ids = REQUIREMENT_ROW.findall(text)
     assert ids, "no requirement rows found in docs/specification.md"
@@ -55,6 +56,11 @@ def test_spec_shape():
     glossary = _glossary_rows(text)
     assert glossary, "docs/specification.md has no glossary rows"
     assert [row for row in glossary if len(row) < 3 or not row[0] or not row[1]] == []
+
+
+@pytest.mark.parametrize(("doc", "cap"), [("docs/specification.md", 2850)])
+def test_F1_docs_stay_under_their_caps(doc: str, cap: int):
+    assert len((PLUGIN_ROOT / doc).read_text("utf-8").split()) <= cap
 
 
 def test_each_requirement_names_tests_that_exist():
