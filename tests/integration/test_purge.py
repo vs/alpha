@@ -31,7 +31,7 @@ from helpers import (
 from alpha.cli import PLUGIN_ROOT
 from alpha.defaults import Source
 from alpha.generate import copied_files, load_project_principles
-from alpha.gitops import commit
+from alpha.gitops import UPDATE_STATE, commit
 from alpha.owners import row_of
 from alpha.purge import plan
 from alpha.records import read_installed
@@ -636,6 +636,17 @@ def test_R18_an_uncommitted_file_in_alphas_folder_stops_purge(project: Path) -> 
     assert hooks_path(project) == ".claude/alpha/githooks"
     mine.unlink()
     assert run_cli("purge", str(project)).returncode == 0
+
+
+def test_R18_an_unfinished_update_stops_purge(project: Path) -> None:
+    (project / UPDATE_STATE).write_text("{}\n")
+    head = git(project, "rev-parse", "HEAD")
+    done = run_cli("purge", str(project))
+    assert done.returncode == 1
+    assert "An update is waiting for alpha commit" in done.stderr
+    assert "run purge again" in done.stderr
+    assert git(project, "rev-parse", "HEAD") == head
+    assert hooks_path(project) == ".claude/alpha/githooks"
 
 
 def test_R18_purge_keeps_the_users_own_skill(project: Path) -> None:
