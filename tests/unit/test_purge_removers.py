@@ -53,10 +53,11 @@ def rendered(tmp_path: Path, doc: str) -> str:
 
 def test_R18_purge_removes_the_alpha_workflow(tmp_path: Path) -> None:
     contributing = rendered(tmp_path, "CONTRIBUTING.md")
-    assert "## Working with alpha" in contributing
+    assert "## Working with alpha" in contributing and "`ci:tree`" in contributing
     cleaned = clean_markdown(contributing, REMOVED)
     assert "## Working with alpha" not in cleaned
     assert not [line for line in cleaned.splitlines() if "/alpha:" in line]
+    assert "checked_by" not in cleaned and "`ci:tree`" not in cleaned
     assert "## Checks" in cleaned
 
 

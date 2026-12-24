@@ -466,6 +466,21 @@ def test_adoption_doc_lists_steps_by_phase(tmp_path: Path, git_env: None):
     assert "- the user confirms: every CLI error says how to fix it" in doc
 
 
+def test_F7_a_finished_plan_shows_only_counts(tmp_path: Path, git_env: None):
+    settled = [s for s in COMPLIANCE_STEPS if s["status"] != "in_progress"]
+    doc = rendered(plan_repo(tmp_path / "settled", settled))["docs/alpha/adoption.md"]
+    assert "Every step of this plan is settled." in doc
+    assert "| P1 Normalize | 1 | 1 |" in doc and "| P4 Rework | 1 | 1 |" in doc
+    assert "### `p4-errors`: Say how to fix each error" in doc
+    assert "Dropped: The CLI prints no errors of its own." in doc
+    assert "p1-format-ml" not in doc and "## P1 Normalize" not in doc
+
+    left = [*settled, step("p2-lint-ml")]
+    doc = rendered(plan_repo(tmp_path / "left", left))["docs/alpha/adoption.md"]
+    assert "is settled" not in doc
+    assert "### `p1-format-ml`: Format ml in one commit" in doc
+
+
 def test_no_adoption_doc_without_steps(tmp_path: Path, git_env: None):
     root = plan_repo(tmp_path, [])
     texts = rendered(root)

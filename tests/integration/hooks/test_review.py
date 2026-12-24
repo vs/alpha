@@ -21,7 +21,16 @@ from helpers import (
     track_latin1_name,
 )
 
-from .conftest import HOOKS, Project, measure_with_ruff, put_first_on_path, section
+from alpha.toml_write import dumps
+
+from .conftest import (
+    HOOKS,
+    PRINCIPLES,
+    Project,
+    measure_with_ruff,
+    put_first_on_path,
+    section,
+)
 
 FINDING = {
     "name": "swallowed-error",
@@ -88,6 +97,37 @@ def test_R22_merge_waits_for_a_review_of_the_head_tree(project: Project) -> None
     assert dirty is not None and "Commit or stash the changes" in dirty
     with pytest.raises(review.ReviewError, match="uncommitted changes"):
         review.brief(project.root)
+
+
+@pytest.mark.parametrize("form", ["lean", "3.0.0"])
+def test_F5_a_principle_without_active_is_reviewed(project: Project, form: str) -> None:
+    project.drop_principle("lean-structure")
+    data = project.principles()
+    active = [p for p in data["principles"] if p.get("active", True)]
+    stub = {"title": "Off", "statement": "Off.", "checked_by": ["reviewer"]}
+    defaults: dict[str, Any] = {
+        "active": True,
+        "override": "",
+        "params": {},
+        "component_params": {},
+    }
+    unread = {"rationale": "Why.", "applies": ["always"], "core": True}
+    if form == "lean":
+        for p in active:
+            p.pop("active", None)
+    else:
+        data["principles"] = [
+            {**stub, "components": [], **defaults, **unread, **p}
+            for p in data["principles"]
+        ]
+    project.write(PRINCIPLES, dumps(data))
+    on_a_branch(project)
+    commit(project, "outside-every-component.md")
+    listed = section(review.brief(project.root), "Principles")
+    assert len(data["principles"]) > len(active) > 0
+    assert [line.split(" [components: ")[0] for line in listed] == [
+        f"- {p['id']} ({p['title']}): {p['statement']}" for p in active
+    ]
 
 
 def test_R28_a_change_that_isnt_utf8_is_briefed(project: Project) -> None:
@@ -649,12 +689,14 @@ def test_R28_the_brief_quotes_cited_rules_and_lists_shortcuts(
 ) -> None:
     data = project.principles()
     cited = next(
-        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+        p
+        for p in data["principles"]
+        if p.get("active", True) and "reviewer" in p["checked_by"]
     )
     cited["statement"] = "The same inputs give the same bytes (G6, G7)."
     unlisted = next(p for p in data["principles"] if p is not cited)
     unlisted.update(active=False, statement="Seeds are parameters (G8).")
-    project.write_principles(data)
+    project.write(PRINCIPLES, dumps(data))
     project.write("docs/guidelines/README.md", CITED_RULES)
     stale = "docs/alpha/bug-fixes/2026-12-01-x/specification.md"
     project.write(stale, "### G6 A stale copy\n\nOld text.\n")
@@ -753,7 +795,9 @@ def test_R28_a_cited_rule_is_found_at_gits_line(
         project.git("config", *setting.split("="))
     data = project.principles()
     cited = next(
-        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+        p
+        for p in data["principles"]
+        if p.get("active", True) and "reviewer" in p["checked_by"]
     )
     cited["statement"] = "Ordered output (G6)."
     project.write_principles(data)
@@ -921,7 +965,7 @@ def lines(word: str, count: int) -> str:
 LARGE = {
     "api/src/a.py": lines("a", 300),
     "api/tests/test_a.py": lines("t", 300),
-    "docs/guide.md": lines("g", 200),
+    "api/README.md": lines("g", 200),
     "docs/reference.md": lines("r", 1600),
 }
 
@@ -956,7 +1000,7 @@ def test_R25_F12_a_large_change_is_reviewed_in_parts(project: Project) -> None:
     assert diff_lines(project, list(LARGE)) == 2424
     parts = review.parts(project.root)
     assert parts == [
-        ["api/src/a.py", "api/tests/test_a.py", "docs/guide.md"],
+        ["api/src/a.py", "api/tests/test_a.py", "api/README.md"],
         ["docs/reference.md"],
     ]
     assert diff_lines(project, parts[0]) <= review.PART_LINES
@@ -1117,7 +1161,9 @@ def test_R28_the_briefs_sections_keep_their_order(
     data = project.principles()
     data["not_code"] = ["examples"]
     cited = next(
-        p for p in data["principles"] if p["active"] and "reviewer" in p["checked_by"]
+        p
+        for p in data["principles"]
+        if p.get("active", True) and "reviewer" in p["checked_by"]
     )
     cited["statement"] = "Ordered output (G6)."
     project.write_principles(data)

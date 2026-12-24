@@ -81,11 +81,12 @@ def architecture_section(a: Answers) -> list[str]:
     return _responsibilities(a.architecture, separate=a.workspace is False)
 
 
-def errors_section(a: Answers) -> list[str]:
-    lines = ["## Errors", ""]
+def errors_section(a: Answers) -> list[str] | None:
     if a.errors is None:
-        return [*lines, not_settled("errors")]
-    lines += [
+        return None
+    lines = [
+        "## Errors",
+        "",
         "Every error a user sees says what went wrong and how to fix it.",
         "",
         "| Component | Format | Meaning |",
@@ -214,17 +215,13 @@ _EXHAUSTIVE_TESTING = [
 
 def testing_section(a: Answers, principles: dict[str, Any]) -> list[str]:
     assert a.testing is not None
-    spec = linked_doc(a, "requirements") or "docs/alpha/specification.md"
     lines = ["## Testing", "", "| Component | Levels |", "|---|---|"]
     lines += [row(c.name, ", ".join(c.levels)) for c in a.testing.components]
     lines += [
         "",
-        "Put each level's tests under `tests/<level>/` in the component.",
-        "",
-        "A test that covers an acceptance check is named for its requirement: "
-        "`test_R1_<words>` in Python, `test_r1_<words>` in Rust, a title that "
-        "starts with `R1` and a space in TypeScript, so each check in "
-        f"{spec} traces to a test.",
+        "Tests live in `tests/<level>/`. One that covers an acceptance check is named "
+        "for its requirement: `test_R1_<words>` in Python, `test_r1_<words>` in "
+        "Rust, a title that starts with `R1` and a space in TypeScript.",
         "",
     ]
     if _active(principles, "exhaustive-testing"):
@@ -242,21 +239,18 @@ def security_section(a: Answers, principles: dict[str, Any]) -> list[str]:
         "",
         f"Production secrets live in: {store}." if store else "Nothing is deployed.",
         "",
-        "Locally, secrets live in `.env` files, which git ignores; never commit "
-        "them. Claude can't edit them, and the Stop hook blocks a change that adds "
-        "a secret to the repository.",
+        "Locally, secrets live in `.env` files, which git ignores.",
         "",
         "### Protected paths",
         "",
-        "Claude can't edit these. Lockfiles change only through the package "
-        "manager; change the others by hand.",
+        "Claude can't edit these; lockfiles change only through the package manager.",
         "",
     ]
     return lines + [f"- `{glob}`" for glob in principles["protected"]["paths"]]
 
 
-def auth_section(a: Answers) -> list[str]:
-    return ["## Auth", "", a.auth.method if a.auth else not_settled("auth")]
+def auth_section(a: Answers) -> list[str] | None:
+    return None if a.auth is None else ["## Auth", "", a.auth.method]
 
 
 def dependency_policy(a: Answers) -> list[str]:
@@ -277,14 +271,10 @@ def dependency_policy(a: Answers) -> list[str]:
     return [
         "## Policy",
         "",
-        "- Adding: every new dependency gets a row in the log below, with the "
-        "reason. The Stop hook blocks a lockfile change that adds a direct "
-        "dependency without one (it reads uv.lock and Cargo.lock; in any other "
-        "lockfile every change counts); upgrades, removals and the packages they "
-        "pull in need none.",
-        "- Pinning: lockfiles pin every version. Only the package manager changes "
-        "them; Claude can't edit them by hand.",
-        f"- Upgrading: {upgrading}",
+        "- Every new direct dependency gets a row below, with the reason; the Stop "
+        "hook checks.",
+        "- Lockfiles pin every version; only the package manager changes them.",
+        f"- {upgrading}",
         "",
     ]
 
@@ -582,13 +572,17 @@ PHASE_NAMES = {
 
 
 def adoption_doc(a: Answers) -> str | None:
-    """The compliance plan of an adopted repo."""
+    """The compliance plan of an adopted repo; once no step is left, its
+    counts and its dropped steps."""
     if not a.steps:
         return None
+    settled = all(s.status in ("done", "dropped") for s in a.steps)
     lines = [
         "# Compliance plan",
         "",
-        "alpha adopted this repo. These steps bring its code up to the "
+        "Every step of this plan is settled."
+        if settled
+        else "alpha adopted this repo. These steps bring its code up to the "
         "principles in [principles.toml](principles.toml), phase by phase. Run "
         "`/alpha:install` to pick up the next one: each step gets a branch of its "
         "own, and it's done only when everything under its *Done when* holds.",
@@ -605,10 +599,13 @@ def adoption_doc(a: Answers) -> str | None:
         lines.append(
             row(f"{phase} {PHASE_NAMES[phase]}", str(finished), str(len(steps)))
         )
+    shown = [s for s in a.steps if not settled or s.status == "dropped"]
     for phase in phases:
+        steps = [s for s in shown if s.phase == phase]
+        if not steps:
+            continue
         lines += ["", f"## {phase} {PHASE_NAMES[phase]}", ""]
         lines += [row("Step", "Component", "Status"), row("---", "---", "---")]
-        steps = [s for s in a.steps if s.phase == phase]
         lines += [
             row(f"`{s.id}`", s.component or "-", s.status.replace("_", " "))
             for s in steps

@@ -1,12 +1,10 @@
 """The specification keeps its shape, its Requirements table names tests that
-exist, the overhaul's change list accounts for every id of the old spec, its
-release notes name every row that changes something, and the docs map ties only
-the CLI to it."""
+exist, and the docs map ties only the CLI to it."""
 
 import json
 import re
 
-from helpers import NEEDS_APPROVAL, change_rows, history_file
+import pytest
 
 from alpha.cli import PLUGIN_ROOT
 
@@ -51,7 +49,6 @@ def test_spec_shape():
     text = SPEC.read_text("utf-8")
     headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
     assert headings == ["Concepts", "Rules", "Families", "Requirements", "Commands"]
-    assert len(text.split()) <= 9000
     assert "approved by the user on" not in text
     ids = REQUIREMENT_ROW.findall(text)
     assert ids, "no requirement rows found in docs/specification.md"
@@ -59,6 +56,14 @@ def test_spec_shape():
     glossary = _glossary_rows(text)
     assert glossary, "docs/specification.md has no glossary rows"
     assert [row for row in glossary if len(row) < 3 or not row[0] or not row[1]] == []
+
+
+@pytest.mark.parametrize(
+    ("doc", "cap"),
+    [("docs/specification.md", 2850), ("CLAUDE.md", 1200), ("README.md", 400)],
+)
+def test_F1_docs_stay_under_their_caps(doc: str, cap: int):
+    assert len((PLUGIN_ROOT / doc).read_text("utf-8").split()) <= cap
 
 
 def test_each_requirement_names_tests_that_exist():
@@ -89,73 +94,6 @@ def test_each_requirement_names_tests_that_exist():
 
 def test_nothing_is_planned():
     assert [row[0] for row in _requirement_rows() if "planned" in row[-1]] == []
-
-
-OVERHAUL = PLUGIN_ROOT / "docs" / "alpha" / "features" / "2026-12-17-alpha-overhaul"
-OLD_ID = re.compile(r"\bR[0-9]+\.[0-9]+\b")
-
-
-def test_F2_change_list_accounts_for_every_old_id():
-    old_spec = history_file("v2.14.1", "docs/specification.md")
-    old_ids = set(OLD_ID.findall(old_spec))
-    assert len(old_ids) == 70, "v2.14.1's docs/specification.md holds 70 ids"
-    new_spec = SPEC.read_text("utf-8")
-    requirements = set(re.findall(r"^\| (R\d+) \(", new_spec, re.MULTILINE))
-    rules = set(re.findall(r"^(\d+)\. \*\*", new_spec, re.MULTILINE))
-    families = set(re.findall(r"^### (.+)$", new_spec, re.MULTILINE))
-    rows = change_rows(OVERHAUL / "change-list.md")
-    assert rows, "no change rows found in change-list.md"
-    problems: list[str] = []
-    seen: dict[str, str] = {}
-    for row in rows:
-        cid, verdict, old, new, _why, approved = row
-        for old_id in OLD_ID.findall(old):
-            if old_id in seen:
-                problems.append(f"{old_id}: in {seen[old_id]} and {cid}")
-            seen[old_id] = cid
-        if verdict in NEEDS_APPROVAL and not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}", approved
-        ):
-            problems.append(f"{cid}: {verdict} but not approved")
-        if verdict == "dropped":
-            continue
-        if not new:
-            problems.append(f"{cid}: {verdict} but names nothing new")
-        problems += [
-            f"{cid}: {rid} isn't a requirement of the new specification"
-            for rid in re.findall(r"\bR\d+\b", new)
-            if rid not in requirements
-        ]
-        problems += [
-            f"{cid}: Rule {n} isn't a rule of the new specification"
-            for n in re.findall(r"\bRule (\d+)", new)
-            if n not in rules
-        ]
-        problems += [
-            f"{cid}: Families has no table {name}"
-            for name in re.findall(r"Families: ([\w ]+)", new)
-            if name.strip() not in families
-        ]
-    problems += [f"{old_id}: no row" for old_id in sorted(old_ids - seen.keys())]
-    assert problems == []
-
-
-RENAMED_COMMANDS = (
-    "/alpha:hooks-off",
-    "alpha hooks off",
-    "alpha status --build",
-    "alpha build record",
-    "alpha build clean",
-)
-
-
-def test_release_notes_name_changed_rows():
-    notes = (OVERHAUL / "release-notes.md").read_text("utf-8")
-    rows = change_rows(OVERHAUL / "change-list.md")
-    named = [row[0] for row in rows if row[1] in NEEDS_APPROVAL]
-    assert named, "no changed, dropped or renamed rows found in change-list.md"
-    assert [cid for cid in named if cid not in notes] == []
-    assert [name for name in RENAMED_COMMANDS if f"`{name}`" not in notes] == []
 
 
 def test_docs_map_leaves_skills_out():

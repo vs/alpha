@@ -82,6 +82,12 @@ def test_catalog_has_all_core_principles():
     ]
 
 
+def test_F4_principles_carry_no_rationale():
+    principles = load_defaults(Source(ROOT, True))["principles"]
+    assert len(principles) == 37
+    assert [p["id"] for p in principles if "rationale" in p] == []
+
+
 def principle(d: dict[str, Any], pid: str) -> dict[str, Any]:
     return next(p for p in d["principles"] if p["id"] == pid)
 
@@ -89,7 +95,7 @@ def principle(d: dict[str, Any], pid: str) -> dict[str, Any]:
 def test_comments_keep_only_what_the_code_cannot_say():
     d = load_defaults(Source(ROOT, True))
     statement = principle(d, "code-over-comments")["statement"]
-    for kept in ("license", "dependency", "public API", "issue"):
+    for kept in ("license", "constraint", "public API", "issue"):
         assert kept in statement
     assert "renaming" in statement
     assert "comments-say-why" not in {p["id"] for p in d["principles"]}
@@ -103,7 +109,7 @@ def test_subtract_first_replaces_internal_apis_in_one_change():
     assert principle(d, "subtract-first")["applies"] == ["always"]
 
 
-def test_ponytail_code_writing_principles_are_core():
+def test_code_writing_principles_apply_to_every_project():
     d = load_defaults(Source(ROOT, True))
     texts = {
         "smallest-change": (
@@ -113,11 +119,11 @@ def test_ponytail_code_writing_principles_are_core():
         ),
         "scope-first": ("callers, tests, fixtures, config, exports",),
         "fix-at-the-root": ("every caller", "keeps its error handling and validation"),
-        "lean-structure": ("split by job, never by line count", "edge cases"),
+        "lean-structure": ("by job, never by line count", "edge cases"),
     }
     for pid, fragments in texts.items():
         p = principle(d, pid)
-        assert p["core"] is True and p["applies"] == ["always"], pid
+        assert p["applies"] == ["always"], pid
         assert all(f in p["statement"] for f in fragments), pid
 
 

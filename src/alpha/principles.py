@@ -48,9 +48,7 @@ _PROJECT_ONLY = (
 VISUAL_KINDS = ("sources", "carriers", "opaque", "exclude", "palette_files")
 
 _HEADER = """\
-# Single source of truth for this project's principles, review risk paths,
-# protected paths and component commands. Edit by hand or through alpha skills;
-# hooks and reviewers read this file.
+# This project's principles and the settings its hooks read.
 """
 
 
@@ -267,9 +265,6 @@ def _principle(
         "id": p["id"],
         "title": p["title"],
         "statement": p["statement"],
-        "rationale": p["rationale"],
-        "applies": list(p["applies"]),
-        "core": p["core"],
         "checked_by": list(p["checked_by"]),
         "active": bool(names),
         "components": names,
@@ -512,5 +507,28 @@ def _baselines(
     return entries
 
 
+_READ_AS_DEFAULT: dict[str, Any] = {
+    "active": True,
+    "override": "",
+    "params": {},
+    "component_params": {},
+}
+
+
+def _lean(p: dict[str, Any]) -> dict[str, Any]:
+    """The principle without what its readers assume; an inactive one keeps its
+    stub, since a missing principle counts as active."""
+    if p.get("active", True):
+        return {
+            key: value
+            for key, value in p.items()
+            if key not in _READ_AS_DEFAULT or value != _READ_AS_DEFAULT[key]
+        }
+    said = {"override": p["override"]} if p.get("override") else {}
+    return {"id": p["id"], "active": False, **said}
+
+
 def render_principles(data: dict[str, Any]) -> str:
+    if "principles" in data:
+        data = {**data, "principles": [_lean(p) for p in data["principles"]]}
     return _HEADER + "\n" + dumps(data)

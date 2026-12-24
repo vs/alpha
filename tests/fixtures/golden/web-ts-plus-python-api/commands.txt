@@ -16,12 +16,12 @@ alpha update: 3 files to change
   change    docs/alpha/principles.toml
 --- a/CLAUDE.md
 +++ b/CLAUDE.md
-@@ -128,7 +128,7 @@
+@@ -109,7 +109,7 @@
  
  ## Commits
  
--Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: api, web, or another area it touches, enforced by the commit-msg hook.
-+Follow the commit skill (`.claude/skills/commit/SKILL.md`, which the user runs as /commit). Convention: conventional commits, scopes: api, web, docs, or another area it touches, enforced by the commit-msg hook.
+-Follow the commit skill (`.claude/skills/commit/SKILL.md`): conventional commits, scopes api, web, or another area it touches; the commit-msg hook checks the form, not the scope.
++Follow the commit skill (`.claude/skills/commit/SKILL.md`): conventional commits, scopes api, web, docs, or another area it touches; the commit-msg hook checks the form, not the scope.
  
  ## Docs
  
@@ -33,12 +33,12 @@ alpha update: 3 files to change
  - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `build`, `chore`, `perf`, `ci`, `revert`
 -- Scopes: `api`, `web`, or another area the commit touches
 +- Scopes: `api`, `web`, `docs`, or another area the commit touches
- - The description is at most 50 characters, imperative, with no trailing period; it may start lowercase, e.g. with the symbol it changes.
- - Body lines wrap at 72 characters.
+ - Description: at most 50 characters, imperative, no trailing period; body lines wrap at 72.
  
+ ## Testing
 --- a/docs/alpha/principles.toml
 +++ b/docs/alpha/principles.toml
-@@ -21,7 +21,7 @@
+@@ -19,7 +19,7 @@
  [git]
  convention = "conventional"
  types = ["feat", "fix", "docs", "style", "refactor", "test", "build", "chore", "perf", "ci", "revert"]

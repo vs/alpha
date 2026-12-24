@@ -171,10 +171,10 @@ CATALOG: dict[str, Listed] = {
 # CI steps that aren't repository checks, which `checked_by` names as
 # `ci:<step>`. The other `ci:` names are repository check ids.
 CI_STEPS = {
-    "tree": "every CI job ends by checking that the checks left the tree unchanged",
+    "tree": "is CI failing when the checks changed the tree",
     "diff-coverage": (
-        "a pull request's job fails when its tests cover less of the changed "
-        "lines than `testing.diff_coverage`"
+        "when a pull request's tests cover less of its changed lines than "
+        "`testing.diff_coverage`"
     ),
 }
 

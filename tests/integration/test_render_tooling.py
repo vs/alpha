@@ -505,8 +505,7 @@ def test_no_ci_wording_without_ci(tmp_path: Path):
     out = render_project(load_answers(path), D, facts(tmp_path), REGISTRY)
     assert not re.search(r"\bCI\b", out.texts["mise.toml"])
     assert "CI runs" not in out.texts["CLAUDE.md"]
-    assert "CI fails" not in out.texts["CLAUDE.md"]
-    assert "commit what the generator writes with the change." in out.texts["CLAUDE.md"]
+    assert "`depends`; commit what it writes with the change." in out.texts["CLAUDE.md"]
     tasks = tomllib.loads(out.texts["mise.toml"])["tasks"]
     assert tasks["ci"]["description"] == "Run the repository checks"
     assert "Run every check: `mise run check`." in out.texts["CLAUDE.md"]
@@ -514,9 +513,8 @@ def test_no_ci_wording_without_ci(tmp_path: Path):
 
 def test_ci_wording_with_ci(tmp_path: Path):
     out = texts(tmp_path, "rust-cli")
-    assert "(CI runs the same checks)" in out["CLAUDE.md"]
     assert "what CI runs on a pull request" in out["mise.toml"]
-    assert "CI fails when checks change tracked files." in out["CLAUDE.md"]
+    assert "in the `ci` task's `depends`.\n" in out["CLAUDE.md"]
 
 
 CONTRACT = (

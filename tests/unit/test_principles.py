@@ -7,6 +7,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
+import _common
 import pytest
 from helpers import (
     SCENARIOS,
@@ -282,6 +283,33 @@ def test_each_override_says_its_change_scope_and_reason(tmp_path: Path):
     assert said.startswith("loosen (component:api): ")
     assert said.endswith("; tighten (component:web)")
     assert by_id["timeouts"]["override"] == ""
+
+
+def test_F5_the_file_holds_no_default(tmp_path: Path):
+    def drop(data: dict[str, Any]) -> None:
+        reason = "The generated parsers repeat themselves."
+        entry = {"principle": "lean-structure", "scope": "project", "change": "drop"}
+        data["overrides"].append({**entry, "params": {}, "reason": reason})
+
+    out = build_principles(D, variant(tmp_path, drop), "0.1.0")
+    before = copy.deepcopy(out)
+    text = render_principles(out)
+    assert out == before
+    read = tomllib.loads(text)
+    assert [p["id"] for p in read["principles"]] == [p["id"] for p in D["principles"]]
+    for p in read["principles"]:
+        assert not p.keys() & {"rationale", "applies", "core"}, p["id"]
+        for key in ("override", "params", "component_params"):
+            assert p.get(key, "said") not in ("", {}), (p["id"], key)
+    inactive = [p for p in read["principles"] if "active" in p]
+    dropped = "drop (project): The generated parsers repeat themselves."
+    assert inactive == [
+        {"id": "exhaustive-testing", "active": False},
+        {"id": "lean-structure", "active": False, "override": dropped},
+    ]
+    assert f"lean-structure: {dropped}" in _common.overrides_in_effect(read)
+    assert render_principles(read) == text
+    assert tomllib.loads(render_principles({"schema": 1})) == {"schema": 1}
 
 
 def test_output_parses_and_is_deterministic():
