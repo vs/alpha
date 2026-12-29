@@ -122,18 +122,18 @@ env = {}
 # root for a workspace member. Its first use installs the coverage nightly
 # beside it, without making it the default.
 [[ci.steps]]
-uses = "actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30"
-version = "v2.0.1"
+uses = "actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410"
+version = "v2.0.2"
 with = { toolchain = "${coverage_toolchain}", components = "llvm-tools-preview", override = "false", cache = "false" }
 
 [[ci.steps]]
-uses = "actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30"
-version = "v2.0.1"
+uses = "actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410"
+version = "v2.0.2"
 with = { rust-src-dir = "${dir}.", cache-workspaces = "${dir}." }
 
 [[ci.steps]]
-uses = "taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f"
-version = "v2.90.18"
+uses = "taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b"
+version = "v2.91.7"
 with = { tool = "cargo-llvm-cov@0.9.1,cargo-machete@0.9.2" }
 
 [[rules]]
